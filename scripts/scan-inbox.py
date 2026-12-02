@@ -303,7 +303,11 @@ def lark(args: list[str], timeout: int = 1800) -> dict:
 
 def pull_inbox(inbox_token: str) -> list[dict]:
     data = _retry.retry(
-        lambda: lark(["drive", "+pull", "--local-dir", "inbox", "--folder-token", inbox_token]),
+        # 飞书里允许同目录重名（同一份文件被上传两次、或归档推项目根时撞名），
+        # 默认 fail 会让整个扫描在拉取阶段就死掉。取 newest：同名只认最新那份，
+        # 归档本体在飞书另一处已有备份，这里拉下来只是为了触发处理。
+        lambda: lark(["drive", "+pull", "--local-dir", "inbox", "--folder-token", inbox_token,
+                      "--on-duplicate-remote=newest"]),
         label="拉取未分类", log=lambda m: print(m, flush=True))
     return (data.get("data") or {}).get("items") or []
 
@@ -482,6 +486,54 @@ def classify(name: str, preview: str, llm: dict, projects: dict, categories: lis
 
 # ---------- 归档 ----------
 
+def find_project_key(value: str, projects: dict, labels: dict | None = None) -> str | None:
+    """中文项目全名（或项目根目录名）→ feishu-flow.yaml 的 key。
+
+    meta.json 里的 project 可能来自 API（中文全名，如「花都社区保障资金项目」）
+    或手工 CLI（直接写 key）。这里只在「唯一命中」时才归一：
+    1. 原值本身就是 key → 原样返回；
+    2. 反过来包含某个 key 的全名；
+    3. 命中 label 或 label 去掉「社区」后的特征词（惠民 / 花都保障 / 花都激励 / 共享）；
+    4. 用 project_aliases.yaml 的关键词打分，唯一最高分才算。
+    多个候选同等命中时返回 None，宁可报错也不猜错项目。
+    """
+    raw = str(value or "").strip()
+    if not raw:
+        return None
+    if raw in projects:
+        return raw
+    labels = labels or {}
+
+    def _covered(name: str) -> bool:
+        if name in raw:
+            return True
+        short = name.replace("社区", "")
+        return len(short) >= 2 and short in raw.replace("社区", "")
+
+    hits = [k for k in projects if _covered(str(k))]
+    for k in projects:
+        lab = str(labels.get(k) or "")
+        if lab and lab != k and _covered(lab) and k not in hits:
+            hits.append(k)
+    if len(hits) == 1:
+        return hits[0]
+    if len(hits) > 1:
+        return None
+    try:
+        rules = _cr.load_rules(ROOT / "config")
+    except Exception:
+        return None
+    scored = []
+    for k, kws in (rules.get("projects") or {}).items():
+        score = sum(raw.count(str(w)) for w in (kws or []) if w)
+        if score:
+            scored.append((score, k))
+    scored.sort(reverse=True)
+    if scored and (len(scored) == 1 or scored[0][0] > scored[1][0]):
+        return scored[0][1]
+    return None
+
+
 def entity_names(project: str) -> list[str]:
     names: set[str] = set()
     for path in (ROOT / "entities.yaml", ROOT / "sources" / "projects" / project / "entities.yaml"):
@@ -602,10 +654,13 @@ def image_entry_md(src: Path, name: str, decision: dict, cfg: dict,
 
 def archive_one(src: Path, token: str, digest: str, decision: dict, cfg: dict,
                 manifest: dict, conv: dict, dry_run: bool, llm: dict,
-                action: str | None = None, name_info: dict | None = None) -> str:
+                action: str | None = None, name_info: dict | None = None,
+                project_labels: dict | None = None) -> str:
     projects = cfg["projects"]
     project = decision["project"]
     category = decision["category"]
+    if project_labels is None:
+        project_labels = {k: v.get("label", k) for k, v in projects.items()}
     name_info = name_info or {}
     # 只归档：日常工作佐证图片，或 M1 判定 archive_only 的图片。
     # 命名与建索引只吃**文件名**元数据（M10），不依赖 OCR。
@@ -633,7 +688,12 @@ def archive_one(src: Path, token: str, digest: str, decision: dict, cfg: dict,
         header = f"> 原件：[{name}]({url})\n>\n> 分类：{label} / {category}\n\n"
 
     if project:
-        original_dir = f"sources/projects/{project}/{category}"
+        # 原件按**中文项目名**落目录（= projects/ 下的目录名）：
+        # `资料存放说明.md` 写的就是 sources/projects/<项目>/<类别>/。
+        # 2026-12-02 前这里用的是 feishu-flow 的 key，把「花都简报」存进了
+        # sources/projects/huadu_baozhang/，与 projects/ 目录对不上。
+        project_dir = project_labels.get(project) or project
+        original_dir = f"sources/projects/{project_dir}/{category}"
         vault = ROOT / projects[project]["vault"]
     else:
         # 未分类：原件落 sources/_待确认/<类别>/（与 PENDING、fallback.py 保持一致）
@@ -963,6 +1023,17 @@ def main() -> int:
                     meta = json.loads(meta_path.read_text(encoding="utf-8"))
                     forced_project = meta.get("project")
                     forced_category = str(meta.get("category") or "").strip()
+                    # archive.py 会把「中文项目全名 / 项目根目录名」原样写进 meta
+                    # （API 上传、手工 CLI 都可能这样传）；本脚本只认 feishu-flow.yaml
+                    # 的项目 key，不归一就会在 projects[project] 处 KeyError。
+                    if forced_project and forced_project not in projects:
+                        _key = find_project_key(forced_project, projects, project_labels)
+                        if _key:
+                            log(f"  · 元数据项目名 {forced_project} → {_key}")
+                            forced_project = _key
+                        else:
+                            log(f"  ! 元数据项目「{forced_project}」不在项目清单，忽略")
+                            forced_project = None
                     if forced_project:
                         log(f"  · 指定项目（元数据）：{forced_project}")
                     if forced_category:
@@ -1014,7 +1085,8 @@ def main() -> int:
                 decision["pending_reason"] = "文件名无日期/单位"
             try:
                 status = archive_one(src, token, digest, decision, cfg, manifest, conv,
-                                     args.dry_run, llm, action=action, name_info=name_info)
+                                     args.dry_run, llm, action=action, name_info=name_info,
+                                     project_labels=project_labels)
             except Exception as exc:  # noqa: BLE001 - 单文件失败不拖垮整轮
                 log(f"  ! 归档失败：{exc}")
                 brief = _eq.brief_error(exc)

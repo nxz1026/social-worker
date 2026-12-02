@@ -72,9 +72,25 @@ def _legacy_project_key(project: str) -> str:
     # label 形如「花都激励」「花都保障」「惠民」，项目全名形如
     # 「花都社区激励资金项目」。共同汉字前缀去掉后，剩下的特征词
     # （激励 / 保障 / 惠民）直接在全名里找。
+    # 项目根目录里的**中文全名**才是权威对照：projects/ 下三个目录
+    # 与 label 一一对应，全名相等就直接归到 key（2026-12-02 实测：
+    # 只靠 label 去字得不出「保障 / 激励」特征词，API 上传把中文全名
+    # 一路传给 scan-inbox，归档记成 key、飞书目录也对不上）。
+    try:
+        from engine import projects as _projects
+        for item in _projects.list_projects():
+            pname = str(item.get("name") or "")
+            if not pname or pname != raw:
+                continue
+            hits = [k for k, m in projs.items()
+                    if pname.endswith(str((m or {}).get("label") or ""))]
+            if len(hits) == 1:
+                return hits[0]
+    except Exception:
+        pass
     for key, meta in projs.items():
         label = str((meta or {}).get("label") or "")
-        if not label or label == "花都":
+        if not label:
             continue
         # 去掉与项目全名重合的前缀字，剩下的就是特征词
         core = label
@@ -98,7 +114,16 @@ def _legacy_project_key(project: str) -> str:
                 score += len(w)
         if score > best_score:
             best_key, best_score = str(key), score
-    return best_key or raw
+    if best_key:
+        return best_key
+    # 关键词也认不出（中文项目名不在 aliases 里）→ 按「全名以 label 结尾」兜底，
+    # 再不行才原样返回，交给 scan-inbox 的 find_project_key 归一。
+    try:
+        hits = [k for k, m in projs.items()
+                if str((m or {}).get("label") or "") and raw.endswith(str(m.get("label")))]
+    except Exception:
+        hits = []
+    return hits[0] if len(hits) == 1 else raw
 
 def _flow() -> dict:
     """读取飞书流程配置。
@@ -199,6 +224,94 @@ def _cognee_get(path: str, key: str, timeout: float = 6.0):
     req = urllib.request.Request(COGNEE_BASE + path, headers={"X-Api-Key": key})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8"))
+
+_LABELS_CACHE: dict = {"mtime": None, "labels": {}}
+
+# 项目特征词：唯一标识一个项目的那个词。台账里的 key（huimin /
+# huadu_baozhang / huadu_jili）和中文全名都靠它对齐。
+PROJECT_FEATURES = {
+    "huimin": "惠民",
+    "huadu_baozhang": "保障",
+    "huadu_jili": "激励",
+    "共享参考资料": "共享",
+}
+
+
+def _project_labels() -> dict:
+    """feishu-flow 的 key → label（huadu_baozhang → 花都保障），带 mtime 缓存。
+
+    _flow() 读的是仓库根目录的副本（只有 key，没有 label），label 只写在
+    config/feishu-flow.yaml，所以这里单独读。
+    """
+    p = ROOT / "config" / "feishu-flow.yaml"
+    try:
+        mtime = p.stat().st_mtime
+    except OSError:
+        return {}
+    if _LABELS_CACHE["mtime"] == mtime:
+        return _LABELS_CACHE["labels"]
+    try:
+        data = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+    except Exception:
+        data = {}
+    labels = {str(k): str((v or {}).get("label") or "")
+              for k, v in (data.get("projects") or {}).items()}
+    _LABELS_CACHE.update(mtime=mtime, labels=labels)
+    return labels
+
+
+def _feat_from_name(name: str, table: dict) -> str:
+    """中文项目全名 → 特征词：只从「长词优先」的固定表里认，剩下的才是特征词。
+
+    例：「花都社区保障资金项目」去掉「社区保障资金项目」和「花都」→ 空，
+    所以命中「保障」要靠 table 里已有特征词做包含判断；「惠民社区保障资金
+    项目」同理命中「惠民」。
+    """
+    hits = [f for f in set(table.values()) if f and f in name]
+    if len(hits) == 1:
+        return hits[0]
+    trimmed = name
+    for word in ("社区保障资金项目", "社区激励资金项目", "保障资金项目",
+                 "激励资金项目", "花都社区", "花都", "社区", "参考资料"):
+        trimmed = trimmed.replace(word, "")
+    return trimmed.strip("_- ")
+
+
+def _scope_project(entry: dict, scopes: list[str]) -> str | None:
+    """台账条目的项目名 → 命中 scopes 的那个名字；不命中返回 None。
+
+    台账里 project 既可能是 feishu-flow 的 key（huimin / huadu_baozhang，
+    scan-inbox 写），也可能是中文项目全名（API / 早期条目）。
+    2026-12-02 反馈：按项目查花都文档总返回 0，就是这里只认全名导致。
+
+    做法：两边都先换成特征词（huimin → 惠民，huadu_baozhang → 保障，
+    「花都社区保障资金项目」→ 保障），特征词相等才算命中。
+    """
+    raw = str(entry.get("project") or "")
+    if not raw:
+        return None
+    if raw in scopes:
+        return raw
+    table = dict(PROJECT_FEATURES)
+    for key, label in _project_labels().items():
+        # 新加的项目没登记特征词时，用 label 去掉「花都 / 社区」兜底
+        if label:
+            table.setdefault(key, label.replace("花都", "").replace("社区", ""))
+
+    def _feat(name: str) -> str:
+        return table.get(name) or _feat_from_name(name, table)
+
+    raw_feat = _feat(raw)
+    for sc in scopes:
+        # 必须完全相等：只做子串会把「保障」对上「惠民社区保障资金项目」
+        # （花都与惠民都叫「社区保障资金项目」，2026-12-02 踩过）
+        if raw_feat and raw_feat == _feat(sc):
+            return sc
+    for sc in scopes:
+        if raw != sc and raw in sc:
+            return sc
+    return None
+
 
 def _dataset_for(project: str) -> str:
     try:
@@ -309,7 +422,7 @@ def list_docs(project: str = "", category: str = "", q: str = "",
     for token, e in (manifest.get("files") or {}).items():
         if not isinstance(e, dict) or e.get("status") == "deleted":
             continue
-        if _legacy_project_name(str(e.get("project") or "")) not in scopes:
+        if _scope_project(e, scopes) is None:
             continue
         if category and e.get("category") != category:
             continue
@@ -345,8 +458,8 @@ def docs_health(project: str = "", user=Depends(current_user)):
     for token, e in (manifest.get("files") or {}).items():
         if not isinstance(e, dict) or e.get("status") == "deleted":
             continue
-        entry_project = _legacy_project_name(str(e.get("project") or ""))
-        if entry_project not in scopes:
+        entry_project = _scope_project(e, scopes)
+        if entry_project is None:
             continue
         ds = _dataset_for(entry_project)
         st = status_mod.doc_status(
