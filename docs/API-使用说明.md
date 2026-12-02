@@ -1156,6 +1156,15 @@ python3 scripts/verify_assets.py
 **归档是同步执行**：上传后直接返回最终 `status`（`done` / `pending`）。
 大文件要走飞书上传，实测 30KB 约 10 秒、7MB 约 140 秒，**客户端超时建议 300 秒**。
 
+**`project` 参数两种写法都认**（2026-12-02 起）：
+- 中文项目名，取自 `projects/` 目录名：`惠民社区保障资金项目`、`花都社区保障资金项目`、
+  `花都社区激励资金项目`、`共享参考资料`；
+- 配置 key（`config/feishu-flow.yaml`）：`huimin`、`huadu_baozhang`、`huadu_jili`、`共享参考资料`。
+
+权限按中文项目名授权（`/api/me` 的 `projects`）。内部会归一到 key 再归档，原件落
+`sources/projects/<中文项目名>/<类别>/`。查询类端点（`GET /api/docs`、`/api/docs/health`）
+的项目过滤同样两种写法都认。
+
 ### 11.5.5 仪表盘的完整性口径
 
 `GET /api/dashboard` 的 `activity_complete` 与活动页 `/check` 使用**同一个口径**
