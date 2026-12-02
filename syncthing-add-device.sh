@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 把一台新设备加入「社工 vault」同步。
+# 把一台新设备加入「社工知识库」同步（projects/ 三个项目文件夹 + ND vault）。
 #
 # 用法（在客户端机器上执行，需要能 ssh 到服务器）：
 #   ssh ubuntu@<服务器IP> 'bash -s' < syncthing-add-device.sh <客户端设备ID>
@@ -43,12 +43,10 @@ else:
     print('设备已在列表中')
 
 for f in cfg['folders']:
-    if f['id'] != 'social-work-vault':
-        continue
     devs = f.setdefault('devices', [])
     if not any(d['deviceID'] == device_id for d in devs):
         devs.append({'deviceID': device_id, 'introducedBy': '', 'encryptionPassword': ''})
-        print('已共享文件夹 social-work-vault')
+        print(f"已共享文件夹 {f['id']}")
 
 # 顺手关掉崩溃上报与使用统计
 cfg.setdefault('options', {})
