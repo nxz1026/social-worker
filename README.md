@@ -1,5 +1,11 @@
 # social-worker · 社工工作台
 
+> **仓库描述 / Repository description**
+>
+> 中文：一线社工的活动材料生产线——从项目书拆出活动清单，活动前生成计划书、通知、签到表，活动后把现场照片变成简报、总结与图注，报账做三表校验，最后归档并同步 Obsidian 与飞书。
+>
+> English: An activity-driven document production line for frontline social workers — turn a project application into an activity plan, generate pre-event documents, turn photos into briefs and captions, reconcile reimbursement tables, and archive everything to Obsidian and Feishu.
+
 一线社工的**活动材料生产线**：输入少量信息 → 出整套材料 → 归档。
 
 不是知识库。核心链路是「项目 → 活动 → 材料」，检索是副产品。
@@ -7,12 +13,13 @@
 ## 一句话流程
 
 ```
-项目申报书 → 拆出活动清单 → 按指标建活动目录
-                              ↓
-活动前：填活动信息 → 生成计划书/通知/签到表
-活动后：传照片 → 生成简报/总结/图注
-报账：  传发票 → 三表校验（决算=报销=发票）→ 生成明细表
-收尾：  15 项核对 → 归档 → 同步 Obsidian/飞书
+项目书 → 建项目 → 拆活动清单 → 按指标建活动目录
+                                      ↓
+活动前：填活动信息 → 生成计划书 / 通知 / 签到表
+活动后：传照片     → 生成简报 / 总结 / 图注
+报账：  传发票     → 三表校验（决算 = 报销 = 发票）→ 生成明细表
+收尾：  15 项核对  → 归档 → 同步 Obsidian / 飞书
+旁路：  共享资料 / 公众号推文 → 公共知识库（只读检索）
 ```
 
 ## 为什么不是知识库
@@ -25,7 +32,7 @@
 ```
 social-worker/
 ├── api/
-│   ├── app.py             FastAPI 实例、CORS、异常处理、路由挂载（554 行）
+│   ├── app.py             FastAPI 实例、CORS、异常处理、路由挂载（467 行）
 │   ├── deps.py            认证依赖与权限校验（current_user / require_admin / check_project）
 │   ├── auth.py            账号、会话、登录限速、API Key 管理
 │   ├── admin.py           用户 CRUD、踢会话、审计查看（仅 admin）
@@ -33,7 +40,7 @@ social-worker/
 │   ├── errors.py          ApiError（机器可读错误码）
 │   ├── apikey.py          API Key 认证（sk-sw- 前缀，sha256）
 │   ├── keysafe.py         Key 明文加密（AESGCM，密钥单独 0600 文件）
-│   ├── settings.py        配置加载
+│   ├── settings.py        配置加载（唯一配置来源）
 │   ├── status.py          文档状态推导
 │   ├── shared/            跨域共用的纯逻辑
 │   │   ├── paths.py       路径归一、越界防护、生成件覆盖保护
@@ -42,22 +49,25 @@ social-worker/
 │   │   ├── delivery.py    交付完整性判断
 │   │   └── parse.py       布尔解析
 │   └── routes/            按业务域拆分的端点
-│       ├── projects.py    项目 CRUD、活动清单、核对、编号
-│       ├── activities.py  按指标建目录、改名、详情
+│       ├── projects.py    项目 CRUD、建项目、活动清单、核对、编号
+│       ├── activities.py  建活动目录、按指标拆分、改名、详情
 │       ├── materials.py   核对、索引、模板填充、LLM 生成、图注
-│       ├── assets.py      附件、上传下载、发票、照片、满意度
+│       ├── assets.py      附件、上传下载、发票、照片、满意度、回收站
 │       ├── agent.py       /api/sw/* Agent 接口
 │       ├── docs.py        /api/docs/* 文档归档与检索
+│       ├── kb.py          /api/kb/public/* 公共知识库（只读）
+│       ├── wx.py          /api/wx/* 微信公众号抓取后台
 │       └── misc.py        检索、生成、模板、飞书同步、Cognee、仪表盘
 ├── engine/                业务逻辑，不依赖 FastAPI
 │   ├── projects.py        项目主数据读写
+│   ├── project_parse.py   项目书 docx/pdf/md → 项目 yaml（抓不到留空 + warnings）
 │   ├── activities.py      按 indicators 拆活动、建目录
+│   ├── activity.py        项目 yaml + activity.yaml + 用户输入 → 填充数据
 │   ├── coding.py          编号生成 CDYJR{年}{月:03d}-C-{类型}{活动年}{月}{流水}
 │   ├── ingest.py          活动包归档入库
-│   ├── fill.py            模板占位符填充
-│   ├── activity.py        数据合成（项目 yaml + activity.yaml + 用户输入）
-│   ├── calc.py            人民币大写、金额格式化、求和
-│   ├── llm.py             LLM 唯一出口（三层 prompt：角色+文风样例+facts骨架）
+│   ├── fill.py            模板占位符填充（只接数据，不调 LLM）
+│   ├── llm.py             LLM 唯一出口（角色 + 文风样例 + facts 骨架）
+│   ├── grounding.py       LLM 生成前「冷化」：注入项目资料与知识库事实
 │   ├── checks.py          活动 15 项核对
 │   ├── project_checks.py  项目 19 项核对
 │   ├── invoice.py         发票解析、三表金额校验
@@ -66,33 +76,61 @@ social-worker/
 │   ├── doc_mirror.py      docx → 同名 .md 骨架（Obsidian 图谱用）
 │   ├── readme.py          活动/项目索引 md
 │   ├── cognee_index.py    图谱入库
-│   └── llm_styles/        文风样例（务实/平实/党建）
-├── scripts/               运维脚本 + 旧流程归档链路
+│   ├── office_convert.py  Office → PDF（Web 预览，本机 LibreOffice）
+│   ├── photos.py          照片批量上传：压缩、归档、防重复、索引拼图
+│   ├── plan_parse.py      从已有计划书解析环节 / 困难 / 物资
+│   ├── plan_sheet.py      计划书-填写表.xlsx ↔ fill 的 data dict
+│   ├── tidy.py            活动目录自动整理（判定复用 checks）
+│   ├── ylock.py           activity.yaml 互斥读写
+│   ├── wx_client.py       公众号 exporter 客户端（CookieJar + 串行锁）
+│   └── llm_styles/        文风样例（务实 / 平实 / 党建）
+├── scripts/               运维与归档脚本
+│   ├── scan-inbox.py      飞书未分类 → 分类 → 转 md → 归档 → 建图
+│   ├── reconcile.py       vault 是真相源：md 增删改传播到 Cognee / 飞书 / 台账
+│   ├── wx_news_job.py     公众号定时抓取入库（12h 窗口去重）
+│   ├── wx_news.py         单篇推文 → markdown（抓取 + 图片 OCR + 摘要）
+│   ├── archive.py         一条命令归档（对外唯一入口）
+│   ├── verify_assets.py   资产验收门禁（模板 + 项目样本，跳过算失败）
+│   ├── stats.py           端点数 / 测试数现取
+│   ├── manifest.py        台账读写（锁 + 原子写）
+│   ├── retry.py           可重试调用统一封装（指数退避）
+│   ├── error_queue.py     错误队列（state/errors/，不静默失败）
+│   ├── notify.py          飞书通知统一出口
+│   ├── satisfaction.py    满意度：列照片录分 → 统计填汇总表
+│   └── …                  生成 / 校验 / 转换类脚本
 ├── config/
-│   ├── api.yaml           API 配置（LLM、PG DSN）
+│   ├── api.yaml           API 配置（LLM、PG DSN；不进 git）
+│   ├── config.yaml        部署根目录 / 容器名 / 审计保留天数
 │   ├── llm_style.yaml     文风规则
+│   ├── category_keywords.yaml / rule_weights.yaml   分类规则层
+│   ├── image_policy.yaml  图片处置策略（ocr / vision / archive_only）
+│   ├── project_aliases.yaml / entities.yaml         项目别名与实体
+│   ├── excluded_templates.txt  不参与生成与校验的模板
+│   ├── feishu-flow.yaml.example / notify.yaml.example / wechat-news.yaml.example
 │   └── server_endpoint.txt 对外地址（不进 git）
-├── templates/library/     15 个模板，占位符统一 {{字段}} 格式
-├── projects/              三个项目的资料
-├── web/                   Web 管理界面（纯原生 JS）
-├── tests/                 pytest 用例（数量以 pytest 输出为准）
-│   └── conftest.py        按 pid 给每个 pytest 进程独立的 basetemp
-├── deploy.sh              同步到生产并重启
-└── docs/
-    ├── API-使用说明.md     面向 Agent 的接口文档
-    ├── 照片上传协议.md      照片批量上传约定与三层防重复
-    ├── 架构设计-v2.md      多用户 + 权限 + API 架构
-    └── 服务器部署.md       运维手册
+├── templates/library/     18 个模板，占位符统一 {{字段}} 格式
+├── projects/              项目资料（不入库）
+├── web/                   Web 管理界面（纯原生 JS，含公共知识库页）
+├── skill/                 Agent skill（SKILL.md + api.sh + enabled-skills.yaml）
+├── deploy/systemd/        systemd 用户单元（api + readme / feishu / audit / reconcile / scan）
+├── tests/                 pytest 用例（1154 项）
+├── docs/                  接口 / 部署 / 架构 / 照片协议 4 份
+├── deploy.sh              同步到生产并重启（含路由数 + 资产验收两道门禁）
+├── Dockerfile             Cognee 镜像 + OCR / PDF 依赖（钉 digest）
+├── docker-compose.yml     Cognee + Syncthing
+└── requirements.txt       直接依赖（Python 3.14 锁定）
 ```
 
-## 四个任务闭环
+## 任务闭环
 
 | # | 输入 | 输出 |
 |---|---|---|
+| T0 立项 | 项目书（docx / pdf / md） | 项目 yaml + 按指标建好的活动目录 |
 | T1 活动前 | 活动信息表单 | 计划书、活动通知、签到表、物资清单、预算表 |
 | T2 活动后 | 现场照片 | 简报、总结报告、满意度汇总表、图注 |
 | T3 报账 | 发票 | 决算表、报销单、发票明细表（含三表校验） |
-| T4 归档 | — | 15 项核对 + 归档目录 |
+| T4 归档 | — | 15 项核对 + 归档目录 + 同步 Obsidian / 飞书 |
+| T5 公共知识库 | 共享资料 / 公众号推文 | 只读检索入口（Web + API） |
 
 **覆盖保护**：`/api/sw/run` 目标文件已存在、且活动 `status` 为 `reviewed`/`signed`/`edited`/`imported`
 时返回 409 `NEED_FORCE`，需显式传 `force=true` 才覆盖。纯生成件（`generated` 或未标注）直接覆盖。
@@ -104,30 +142,33 @@ social-worker/
 | 归代码 | 归 LLM |
 |---|---|
 | 项目编号、档案编号 | 活动目的、活动目标 |
-| 金额、合计、人民币大写 | 简报正文（导语/目的/过程/成效） |
-| 15/19 项核对 | 总结报告 19 段 |
+| 金额、合计、人民币大写 | 简报正文（导语 / 目的 / 过程 / 成效） |
+| 15 / 19 项核对 | 总结报告 19 段 |
 | 占位符填充 | 监督记录活动内容 |
 | 日期、项目名、归档人 | 图注 |
-| 表格行数推算 | 发票字段抽取（需人工核对） |
+| 项目书 / 计划书字段解析 | 发票字段抽取（需人工核对） |
+| 表格行数推算 | — |
 
 **硬约束**：`fill.py` 只接数据不调 LLM。要 LLM 写文字时先由 `llm.py` 产出，塞进 data 再填。
+LLM 生成前一律先过 `grounding.py`（项目级隔离），把项目资料与知识库事实注入 prompt。
 
 ## 模板
 
-15 个模板，占位符统一 `{{字段名}}`，多行表格带序号 `{{字段_1}}`/`{{字段_2}}`。
+18 个模板文件（17 个参与生成与校验），占位符统一 `{{字段名}}`，多行表格带序号 `{{字段_1}}`/`{{字段_2}}`。
 
-| 模板 | 谁填 |
+| 类别 | 模板 |
 |---|---|
-| 计划书、简报、总结报告、监督记录 | LLM + 代码 |
-| 活动目录、项目管理目录、对公付款申请单、服务对象满意度调查表 | 纯代码 |
-| 决算表、报销单、支出证明单、对公付款申请单 | **人工签字，不生成** |
-| 物资领取表、志愿者补贴领取表、劳务领取表 | **人工填写，不生成** |
+| LLM + 代码生成 | 计划书、活动通知、简报、总结报告、监督记录 |
+| 纯代码生成 / 填充 | 活动目录、项目管理目录、签到表、满意度测评汇总表、发票明细表 |
+| 人工填写，代码只读 / 校验 | 决算表、报销单、劳务领取表、志愿者补贴领取表、物资领取表、服务对象满意度调查表、对公付款申请单 |
+| 不参与生成与校验 | 支出证明单（见 `config/excluded_templates.txt`） |
 
 ## 权限
 
 - **项目级**：`readonly` / `write`
-- **角色级**：`admin` / `editor` / `viewer`
+- **角色级**：`admin` / `editor` / `viewer`（admin 对所有项目恒为 write）
 - **Agent 认证**：`Authorization: Bearer sk-sw-xxx`（长期有效，可吊销）
+- **公共知识库**：账号须对「共享参考资料」有读权限，admin 恒有
 
 ## 安装
 
@@ -154,19 +195,22 @@ curl -H "Authorization: Bearer sk-sw-xxx" https://<host>/sw-api/api/sw/capabilit
 ```
 
 > 模板文件与项目资料**不入 git**（合规要求）。干净检出下资产类测试会 skip，
-> `pytest` 仍显示通过——`verify_assets.py` 覆盖 9 个文件 99 项，把跳过当失败。
+> `pytest` 仍显示通过——`verify_assets.py` 覆盖 9 个文件，把跳过当失败。
 > `deploy.sh` 把它放在**同步之前**：验收不过就不部署。
 >
-> 有资产环境下完整测试：**779 passed, 0 skipped**（2026-11-22 实测）。
+> 实测（2026-12-03）：
+> - 端点 **85 个路径**（`python3 scripts/stats.py`，需服务在跑）
+> - 测试 **1154 项**；干净检出 `1107 passed, 47 skipped, 0 failed`
+> - 有资产环境：资产类 9 个文件 `106 passed, 0 failed, 0 skipped`
 
 ## 文档
 
 | 文档 | 性质 | 内容 |
 |---|---|---|
-| [API-使用说明](docs/API-使用说明.md) | 当前契约 | Agent 接口：认证、错误码、端点、工作流 |
+| [API-使用说明](docs/API-使用说明.md) | 当前契约 | Agent 接口：认证、错误码、端点、工作流；含公共知识库、公众号抓取 |
 | [照片上传协议](docs/照片上传协议.md) | 当前契约 | 照片批量上传约定、三层防重复、压缩规格 |
 | [服务器部署](docs/服务器部署.md) | 当前契约 | 服务清单、部署、数据库、同步、排障 |
-| [架构设计-v2](docs/架构设计-v2.md) | 架构参考 | 多用户、权限矩阵、数据模型；含 2026-11-08/09 历史实施记录 |
+| [架构设计-v2](docs/架构设计-v2.md) | 架构参考 | 多用户、权限矩阵、数据模型；含 2026-11 历史实施记录 |
 
 **端点数与测试数会随迭代变化**，以 `python3 scripts/stats.py` 与 `pytest` 输出为准。
 

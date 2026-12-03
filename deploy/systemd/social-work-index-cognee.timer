@@ -1,0 +1,10 @@
+[Unit]
+Description=每天 03:00（北京时间）把 projects 业务材料提交进 Cognee
+
+[Timer]
+# 系统时区是 UTC，写明 Asia/Shanghai —— systemd 换算成 19:00 UTC
+OnCalendar=*-*-* 03:00:00 Asia/Shanghai
+Persistent=true
+
+[Install]
+WantedBy=timers.target

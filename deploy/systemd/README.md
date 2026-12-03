@@ -8,7 +8,8 @@
 cp deploy/systemd/*.service deploy/systemd/*.timer ~/.config/systemd/user/
 systemctl --user daemon-reload
 systemctl --user enable --now social-work-api.service \
-  social-work-readme.timer social-work-feishu.timer social-work-audit.timer
+  social-work-readme.timer social-work-reconcile.timer social-work-scan.timer \
+  social-work-feishu.timer social-work-audit.timer social-work-index-cognee.timer
 ```
 
 ## 单元清单
@@ -17,11 +18,16 @@ systemctl --user enable --now social-work-api.service \
 |---|---|---|
 | `social-work-api.service` | 常驻 | FastAPI 后端（127.0.0.1:8001） |
 | `social-work-readme.timer` | 15 分钟 | 刷新活动/项目索引 md + docx 骨架 |
-| `social-work-feishu.timer` | 1 小时 | 把 projects/ 镜像到飞书云文档 |
-| `social-work-audit.timer` | 每天 22:00 | 审计摘要 |
+| `social-work-reconcile.timer` | 15 分钟（`Persistent=true`） | vault → Cognee / 飞书 / 台账 / PG 审计对账 |
+| `social-work-scan.timer` | 15 分钟（`Persistent=true`） | 飞书未分类 → 分类 → 转 md → 归档 → Cognee |
+| `social-work-feishu.timer` | 1 小时 | 把 `projects/` 镜像到飞书云文档 |
+| `social-work-audit.timer` | 每天 22:00 | 审计摘要（`scripts/audit.py --send`） |
+| `social-work-index-cognee.timer` | 每天 03:00（`Persistent=true`） | `projects/` 业务材料提交 Cognee 建图（`--no-wait`，`TimeoutStartSec=2h`） |
+| `wx-news.timer` | 每天 09:10 / 19:10 | 公众号抓取入库；**用户级、不在仓库**，由 `scripts/wx_news_job.py` 读写 |
 
 ## 注意
 
 - 单元里写死了 `/srv/social-work` 路径，换部署根目录要同步改
+- `Persistent=true` 的 timer 在机器关机错过触发时间后会补跑；`false` 的不会
 - `social-work-feishu` 依赖 `lark-cli` 的 user 身份，token 过期需重新授权：
   `lark-cli auth login --domain drive --no-wait --json`，再把 verification_url 交给用户

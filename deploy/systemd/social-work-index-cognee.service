@@ -1,0 +1,14 @@
+[Unit]
+Description=社工工作台：projects 业务材料 → Cognee 入库建图
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/srv/social-work
+Environment=PATH=/home/ubuntu/.local/bin:/home/ubuntu/.nvm/versions/node/v24.22.2/bin:/usr/local/bin:/usr/bin:/bin
+Environment=HOME=/home/ubuntu
+EnvironmentFile=-/srv/social-work/.env.service
+# --no-wait：只提交建图不轮询。cognify 约 2 条/分钟，256 条要 2 小时以上，
+# 同步等会把定时任务彻底堵死；Cognee 服务端本来就是 runInBackground。
+ExecStart=/usr/bin/python3 /srv/social-work/scripts/index_cognee.py --no-wait
+TimeoutStartSec=2h

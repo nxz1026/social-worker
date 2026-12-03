@@ -40,6 +40,10 @@ IPV4 = re.compile(
     r"\b(?!0\.0\.0\.0\b)(?!127\.)(?!10\.)(?!192\.168\.)"
     r"(?!172\.(?:1[6-9]|2\d|3[01])\.)(?:\d{1,3}\.){3}\d{1,3}\b"
 )
+# User-Agent 字符串：里面的 Chrome/120.0.0.0 是版本号，形态像公网 IP。
+# 扫生产 IP 前先抹掉整条 UA，否则 wx_news.py 的合法 UA 会一直误报。
+UA_STRING = re.compile(
+    r'"[^"\n]*\b(?:Mozilla|Chrome|Version|Firefox|Edg|Opera|Safari)/[^"\n]*"')
 # 账号/口令对：admin/__REDACTED_PW__、账号：foo / bar（占位符 <...> 豁免）
 CRED_PAIR = re.compile(
     r"(?:账号|账户|用户名|user(?:name)?)\s*[:：=]?\s*"
@@ -159,7 +163,7 @@ def test_no_real_secrets_tracked():
             continue
         text = path.read_text(encoding="utf-8", errors="replace")
         assert not SECRET.search(text), f"{rel} 含疑似密钥"
-        assert not IPV4.search(text), f"{rel} 含疑似生产 IP（文档请用 <host>）"
+        assert not IPV4.search(UA_STRING.sub('""', text)), f"{rel} 含疑似生产 IP（文档请用 <host>）"
         if path.suffix in DOC_SUFFIXES:
             assert not CRED_PAIR.search(text), f"{rel} 含疑似账号/口令对"
             assert not PASSWORD_LABEL.search(text), f"{rel} 含疑似明文口令"

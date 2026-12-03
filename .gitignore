@@ -22,6 +22,9 @@ _synctest/
 config/feishu-flow.yaml
 *.local.yaml
 
+# 配置备份（*.bak-<时间戳>）里是真实密钥 / folder token，绝不进仓
+*.bak-*
+
 # 通知收件人含个人 open_id，只提交 .example
 config/notify.yaml
 
