@@ -19,7 +19,7 @@ from engine import wx_client
 router = APIRouter()
 _RUN_LOCK = threading.Lock()   # /wx/run 的「查 pid → 写 pid」必须原子，否则并发会双启动
 DEFAULT_BASE = "http://127.0.0.1:3100"
-DEFAULT_AUTHKEY = "/home/ubuntu/wx-exporter/authkey.txt"
+DEFAULT_AUTHKEY = "/home/ubuntu/DSH/sw-wechat-bridge/authkey.txt"
 DEFAULT_CATEGORIES = ["政策文件", "时事资讯"]
 DEFAULT_TIMES = ["09:10", "19:10"]
 LOG_TAIL_BYTES = 256 * 1024

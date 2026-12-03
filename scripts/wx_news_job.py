@@ -8,14 +8,14 @@ CODEBUDDY = "/home/ubuntu/.nvm/versions/node/v24.22.3/bin/codebuddy"
 SCRIPT_DIR = Path(__file__).resolve().parent
 ROOT = Path("/srv/social-work")
 WX_NEWS = SCRIPT_DIR / "wx_news.py"
-STATE = Path("/home/ubuntu/wx-exporter/state")
+STATE = Path("/home/ubuntu/DSH/sw-wechat-bridge/state")
 SEEN, FAKEID = STATE / "seen.json", STATE / "fakeid.json"
 INBOX = Path("/srv/social-work/inbox")
 SCAN = Path("/srv/social-work/scripts/scan-inbox.py")
 OUT_ROOT = Path("/tmp/wx-news-job")
 CATS = ("政策文件", "时事资讯")
 DEFAULTS = {"exporter": {"base_url": "http://127.0.0.1:3100",
-                         "authkey_file": "/home/ubuntu/wx-exporter/authkey.txt", "list_size": 20},
+                         "authkey_file": "/home/ubuntu/DSH/sw-wechat-bridge/authkey.txt", "list_size": 20},
             "window": {"since_hours": 12},
             "accounts": [{"name": "成都社工", "fakeid": "", "project": "共享参考资料",
                           "categories": "政策文件|时事资讯"}]}

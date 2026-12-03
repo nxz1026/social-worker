@@ -3,7 +3,7 @@
 exporter:
   base_url: http://127.0.0.1:3100
   # 运行期由队长写入，单行文本；缺失时脚本会提示先扫码，不会抛 traceback
-  authkey_file: /home/ubuntu/wx-exporter/authkey.txt
+  authkey_file: /home/ubuntu/DSH/sw-wechat-bridge/authkey.txt
   list_size: 20
 
 window:
