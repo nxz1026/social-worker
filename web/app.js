@@ -8,7 +8,7 @@
  * ============================================================ */
 
 const API = '/sw-api/api';
-const CATS = ['发票票据', '项目计划', '项目执行', '日常工作佐证', '政策文件', '其他'];
+const CATS = ['发票票据', '项目计划', '项目执行', '日常工作佐证', '政策文件', '其他', '时事资讯'];
 // 15 项核对 → 文件前缀（仅用于点清单项时过滤右侧文件，判定仍以后端 check 为准）
 const CHECK_PREFIX = {
   1: ['01-'], 2: ['02-'], 3: ['03-'], 4: ['05-'], 5: ['06-'],
@@ -241,6 +241,7 @@ async function renderSidebar() {
       `<a class="nav-link" data-nav="search" href="#/search"><span>知识检索</span></a>
        <a class="nav-link" data-nav="docs" href="#/docs"><span>文档库</span></a>`,
       '#/search')}
+    <a class="nav-link" data-nav="kb" href="#/kb">${icon('docs')}<span>公共知识库</span></a>
     ${group('admin', 'users', '管理',
       `<a class="nav-link" data-nav="users" href="#/admin/users"><span>用户</span></a>
        <a class="nav-link" data-nav="audit" href="#/admin/audit"><span>审计</span></a>`,
@@ -262,6 +263,7 @@ function updateActiveNav(parts) {
   else if (parts[0] === 'sync') key = 'sync';
   else if (parts[0] === 'search') key = 'search';
   else if (parts[0] === 'docs' || parts[0] === 'doc') key = 'docs';
+  else if (parts[0] === 'kb') key = 'kb';
   else if (parts[0] === 'admin' && parts[1] === 'users') key = 'users';
   else if (parts[0] === 'admin' && parts[1] === 'audit') key = 'audit';
   els('#sidebarNav [data-nav]').forEach(a => {
@@ -535,6 +537,7 @@ function parseHash() {
 
 async function route() {
   if (!me) return;
+  kbSrcCleanup();
   const seq = ++routeSeq;
   const { parts, params } = parseHash();
   actCtx = null;
@@ -559,6 +562,7 @@ async function route() {
     if (parts[0] === 'search') { await pageSearch(params); return; }
     if (parts[0] === 'docs') { await pageSearch(new URLSearchParams('tab=docs')); return; }
     if (parts[0] === 'doc' && parts[1]) { await pageDoc(parts[1]); return; }
+    if (parts[0] === 'kb') { await pageKb(parts[1], parts[2]); return; }
     if (parts[0] === 'admin' && parts[1] === 'users') { await pageUsers(params); return; }
     if (parts[0] === 'admin' && parts[1] === 'audit') { await pageAudit(); return; }
     history.replaceState(null, '', '#/dashboard');
@@ -3314,6 +3318,33 @@ document.addEventListener('click', async e => {
       return;
     }
     if (act === 'search-run') { await runSearch(); return; }
+    if (act === 'kb-tab') {
+      const t = node.dataset.tab;
+      location.hash = t === 'docs' ? '#/kb/docs'
+        : t === 'src' ? '#/kb/src'
+        : t === 'settings' ? '#/kb/settings' : '#/kb';
+      return;
+    }
+    if (act === 'kb-src-qr') { await kbSrcQr(); return; }
+    if (act === 'kb-src-cancel') { kbSrcCancel(); return; }
+    if (act === 'kb-src-manual') { await kbSrcManual(); return; }
+    if (act === 'kb-src-add') { await kbSrcAdd(); return; }
+    if (act === 'kb-src-toggle') { await kbSrcToggle(node); return; }
+    if (act === 'kb-src-del') { await kbSrcDel(node.dataset.name); return; }
+    if (act === 'kb-settings-save') { await kbSettingsSave(); return; }
+    if (act === 'kb-settings-run') { await kbSettingsRun(); return; }
+    if (act === 'kb-search') {
+      const q = el('#kbQ');
+      kbState.q = q ? q.value.trim() : '';
+      kbState.offset = 0;
+      await pageKb('docs');
+      return;
+    }
+    if (act === 'kb-page') {
+      kbState.offset = Number(node.dataset.offset) || 0;
+      await pageKb('docs');
+      return;
+    }
     if (act === 'docs-filter') { await loadDocsPane(); return; }
     if (act === 'upload-run') { await uploadDoc(); return; }
     if (act === 'doc-del') { await deleteDoc(node.dataset.token, node.dataset.name); return; }
@@ -3490,7 +3521,534 @@ $('btnToggleSidebar').addEventListener('click', () => {
 
 window.addEventListener('hashchange', () => { route(); });
 
-/* 启动 */
+/* ============================================================
+ * 9. 公共知识库（#/kb）
+ * 只读视图：概览 / 文档 / 详情，数据来自 /api/kb/public/*。
+ * 与 pageSearch / pageDoc 完全独立，不改动其行为。
+ * ============================================================ */
+const kbState = { category: '', q: '', offset: 0 };
+const KB_PAGE_SIZE = 20;
+
+function kbTabs(active) {
+  const tabs = [['overview', '概览'], ['docs', '文档'], ['src', '抓取源'], ['settings', '参数']];
+  return `<div class="tabs">${tabs.map(([k, label]) =>
+    `<button data-act="kb-tab" data-tab="${k}" class="${active === k ? 'active' : ''}">${label}</button>`).join('')}</div>`;
+}
+
+async function pageKb(tab, sub) {
+  if (tab === 'doc' && sub) return pageKbDoc(sub);
+  if (tab === 'src') return pageKbSrc();
+  if (tab === 'settings') return pageKbSettings();
+  const which = tab === 'docs' ? 'docs' : 'overview';
+  setTitle('公共知识库');
+  $('view').innerHTML = loading();
+  let stats;
+  try {
+    stats = await api('/kb/public/stats');
+  } catch (e) {
+    $('view').innerHTML = errorState(e);
+    return;
+  }
+  if (which === 'overview') return renderKbOverview(stats);
+  return renderKbDocs(stats);
+}
+
+function renderKbOverview(stats) {
+  const cats = Array.isArray(stats.categories) ? stats.categories : [];
+  const recent = Array.isArray(stats.recent) ? stats.recent.slice(0, 5) : [];
+  const top3 = cats.slice()
+    .sort((a, b) => Number(b.count || 0) - Number(a.count || 0))
+    .slice(0, 3).map(c => c.category).filter(Boolean);
+  const recentHtml = recent.map(r => `<a class="recent-item" href="#/kb/doc/${enc(r.token)}">
+      <div class="t"><b>${esc(r.name || '未命名')}</b><span>${esc(r.category || '未分类')}</span></div>
+      <div class="when">${esc(fmtTime(r.archived_at))}</div>
+    </a>`).join('');
+  $('view').innerHTML = `
+    ${pageHead('公共知识库', '公众号时事管线归档的公共文档，只读浏览')}
+    <div class="card">
+      ${kbTabs('overview')}
+      <div class="stats">
+        <div class="stat"><div class="k">文档总数</div><div class="v">${Number(stats.total || 0)}</div></div>
+        <div class="stat"><div class="k">类别数</div><div class="v">${cats.length}</div></div>
+        <div class="stat"><div class="k">最近入库时间</div><div class="v" style="font-size:18px">${esc(fmtTime(stats.last_archived_at))}</div></div>
+        <div class="stat"><div class="k">覆盖类别 top3</div><div class="v" style="font-size:16px">${top3.length ? esc(top3.join('、')) : '—'}</div></div>
+      </div>
+      <div class="card-head"><h3>最近入库</h3><span class="muted">最近 5 条</span></div>
+      ${recentHtml ? `<div class="recent-list">${recentHtml}</div>` : empty('暂无入库记录')}
+      <div class="hint" style="margin-top:12px">内容来自公众号时事管线，Obsidian 客户端同步可见。</div>
+    </div>`;
+}
+
+async function renderKbDocs(stats) {
+  const cats = Array.isArray(stats.categories) ? stats.categories : [];
+  const catOptions = cats.map(c => `<option value="${esc(c.category)}"${c.category === kbState.category ? ' selected' : ''}>${esc(c.category)}（${Number(c.count || 0)}）</option>`).join('');
+  $('view').innerHTML = `
+    ${pageHead('公共知识库', '公众号时事管线归档的公共文档，只读浏览')}
+    <div class="card">
+      ${kbTabs('docs')}
+      <div class="row">
+        <select id="kbCat">
+          <option value="">全部类别</option>${catOptions}
+        </select>
+        <input id="kbQ" class="grow" placeholder="搜索标题 / 摘要，回车检索" value="${esc(kbState.q)}">
+        <button class="btn primary" data-act="kb-search">搜索</button>
+      </div>
+      <div class="table-wrap" style="margin-top:10px"><table class="tbl">
+        <thead><tr><th>标题</th><th>类别</th><th>入库时间</th><th>摘要</th><th>操作</th></tr></thead>
+        <tbody id="kbRows"><tr><td colspan="5">${loading()}</td></tr></tbody>
+      </table></div>
+      <div class="row" id="kbPager" style="justify-content:flex-end;margin-top:10px"></div>
+    </div>`;
+  await loadKbDocs();
+}
+
+async function loadKbDocs() {
+  const rows = el('#kbRows');
+  if (!rows) return;
+  const qs = new URLSearchParams();
+  if (kbState.category) qs.set('category', kbState.category);
+  if (kbState.q) qs.set('q', kbState.q);
+  qs.set('limit', String(KB_PAGE_SIZE));
+  qs.set('offset', String(kbState.offset));
+  let d;
+  try {
+    d = await api('/kb/public/docs?' + qs.toString());
+  } catch (e) {
+    rows.innerHTML = `<tr><td colspan="5"><div class="error-box">加载失败：${esc(e.message)}</div></td></tr>`;
+    el('#kbPager').innerHTML = '';
+    return;
+  }
+  const items = Array.isArray(d.items) ? d.items : [];
+  rows.innerHTML = items.map(it => {
+    const sum = String(it.summary || '');
+    const short = sum.length > 80 ? sum.slice(0, 80) + '…' : sum;
+    return `<tr>
+      <td><a href="#/kb/doc/${enc(it.token)}">${esc(it.name || '未命名')}</a></td>
+      <td>${esc(it.category || '未分类')}</td>
+      <td class="nowrap">${esc(fmtTime(it.archived_at))}</td>
+      <td>${short ? esc(short) : '<span class="muted">—</span>'}</td>
+      <td class="nowrap"><a class="btn sm" href="#/kb/doc/${enc(it.token)}">查看</a></td>
+    </tr>`;
+  }).join('') || `<tr><td colspan="5">${empty('没有匹配的文档')}</td></tr>`;
+  const total = Number(d.total || 0);
+  const start = total ? kbState.offset + 1 : 0;
+  const end = Math.min(kbState.offset + items.length, total);
+  const prevOff = Math.max(0, kbState.offset - KB_PAGE_SIZE);
+  const nextOff = kbState.offset + KB_PAGE_SIZE;
+  el('#kbPager').innerHTML = `
+    <span class="muted">共 ${total} 条${total ? ` · 当前 ${start}–${end}` : ''}</span>
+    <button class="btn sm" data-act="kb-page" data-offset="${prevOff}" ${kbState.offset <= 0 ? 'disabled' : ''}>上一页</button>
+    <button class="btn sm" data-act="kb-page" data-offset="${nextOff}" ${nextOff >= total ? 'disabled' : ''}>下一页</button>`;
+}
+
+async function pageKbDoc(tok) {
+  setTitle('公共知识库 · 文档');
+  $('view').innerHTML = loading();
+  let d;
+  try {
+    d = await api('/kb/public/doc/' + enc(tok));
+  } catch (e) {
+    $('view').innerHTML = errorState(e);
+    return;
+  }
+  // 下载原件复用现有 downloadDocSource（读 actCtx.docToken / docName）
+  actCtx = { docToken: d.token || tok, docName: d.name || 'source' };
+  const md = d.md || d.body || '';
+  const url = /^https?:\/\//i.test(String(d.url || '')) ? d.url : '';
+  $('view').innerHTML = `
+    <div class="crumb"><a href="#/kb/docs">公共知识库</a> / ${esc(d.name || '未命名')}</div>
+    <div class="page-head">
+      <div>
+        <h2>${esc(d.name || '未命名')}</h2>
+        <div class="sub">${esc(d.category || '未分类')} · 入库 ${esc(fmtTime(d.archived_at))}</div>
+      </div>
+      <div class="actions">
+        ${url ? `<a class="btn" href="${esc(url)}" target="_blank" rel="noopener">打开原文</a>` : ''}
+        <button class="btn" data-act="doc-source">下载原件</button>
+        <a class="btn" href="#/kb/docs">返回</a>
+      </div>
+    </div>
+    <div class="card"><div class="docbody">${md ? renderSimpleMd(md) : empty('（无正文）')}</div></div>`;
+}
+
+/* 公共知识库：回车检索 / 类别切换（change 不冒泡到 click 委托） */
+document.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && e.target && e.target.id === 'kbQ') {
+    e.preventDefault();
+    kbState.q = e.target.value.trim();
+    kbState.offset = 0;
+    pageKb('docs');
+  }
+});
+document.addEventListener('change', e => {
+  if (e.target && e.target.id === 'kbCat') {
+    kbState.category = e.target.value;
+    kbState.offset = 0;
+    pageKb('docs');
+  }
+});
+
+/* ============================================================
+ * 9.1 抓取源 / 参数与运行（#/kb/src、#/kb/settings）
+ * 后端契约见 W7：/wx/status、/wx/login/*、/wx/accounts、/wx/settings、/wx/run(s)
+ * ============================================================ */
+const kbSrcState = { status: null, accounts: [], qrUrl: '' };
+const kbSetState = { data: null, dirty: false };
+const KB_PROJECTS = ['惠民', '花都保障', '花都激励', '共享参考资料'];
+const KB_CATS = ['政策文件', '时事资讯'];
+const KB_MODELS = ['hy3', 'deepseek-v4.1-flash'];
+function kbSrcStopScan() {
+  if (window.__kbScanTimer) { clearInterval(window.__kbScanTimer); window.__kbScanTimer = null; }
+}
+function kbSrcCleanup() {
+  kbSrcStopScan();
+  if (kbSrcState.qrUrl) { URL.revokeObjectURL(kbSrcState.qrUrl); kbSrcState.qrUrl = ''; }
+}
+function kbSrcSetScanMsg(msg) {
+  const n = el('#kbScanMsg');
+  if (n) n.textContent = msg || '';
+}
+/* 二进制接口（二维码）不能用 api()：它按文本解析响应体 */
+async function kbRaw(path, opts = {}) {
+  const headers = Object.assign({}, opts.headers || {});
+  if (token) headers['x-token'] = token;
+  const r = await fetch(API + path, { method: opts.method || 'GET', headers, body: opts.body });
+  if (r.status === 401) { logoutLocal(); throw new Error('登录已失效'); }
+  if (!r.ok) {
+    let msg = String(r.status);
+    try { const d = await r.json(); msg = d.detail || d.message || msg; } catch { /* 非 JSON */ }
+    throw new Error(typeof msg === 'string' ? msg : JSON.stringify(msg));
+  }
+  return r;
+}
+function kbSrcStatusHtml() {
+  const s = kbSrcState.status || {};
+  const days = s.days_left;
+  const danger = !!s.logged_in && days != null && Number(days) <= 1;
+  const cardStyle = danger ? ' style="border-color:#f3c6c1;background:#fdf3f2"' : '';
+  const exp = s.exporter_up ? '<span class="badge ok">在线</span>' : '<span class="badge err">离线</span>';
+  const login = s.logged_in
+    ? `<span class="badge ok">已登录</span> ${esc(s.nickname || '未知')}`
+    : '<span class="badge muted">未登录</span>';
+  const daysTxt = days == null ? '—' : `${Number(days)} 天`;
+  const notices = [];
+  if (!s.logged_in) notices.push('<div class="notice">未登录，抓取任务会被跳过</div>');
+  else if (danger) notices.push('<div class="notice">登录态即将过期，请重新扫码</div>');
+  return `
+    <div class="stats">
+      <div class="stat"${cardStyle}><div class="k">exporter</div><div class="v" style="font-size:18px">${exp}</div></div>
+      <div class="stat"${cardStyle}><div class="k">登录状态</div><div class="v" style="font-size:18px">${login}</div></div>
+      <div class="stat"${cardStyle}><div class="k">剩余天数</div><div class="v">${esc(daysTxt)}</div></div>
+    </div>
+    ${notices.join('')}`;
+}
+function kbSrcShell() {
+  return `
+    ${pageHead('公共知识库', '公众号抓取源与运行参数')}
+    <div class="card">
+      ${kbTabs('src')}
+      <div id="kbSrcStatus"></div>
+      <div class="card-head" style="margin-top:14px"><h3>扫码登录</h3>
+        <div class="actions">
+          <button class="btn primary sm" data-act="kb-src-qr">获取二维码</button>
+          <button class="btn sm" data-act="kb-src-cancel">取消</button>
+        </div>
+      </div>
+      <div id="kbQrBox" class="hidden">
+        <div style="display:flex;gap:14px;align-items:flex-start;flex-wrap:wrap">
+          <img id="kbQrImg" alt="登录二维码" style="width:200px;height:200px;border:1px solid var(--line);border-radius:8px;background:#fff">
+          <div id="kbScanMsg" class="muted"></div>
+        </div>
+      </div>
+      <details style="margin-top:12px">
+        <summary class="muted" style="cursor:pointer">手动粘贴 auth-key</summary>
+        <div class="row" style="margin-top:8px">
+          <input id="kbAuthkey" class="grow" placeholder="粘贴 auth-key">
+          <button class="btn sm" data-act="kb-src-manual">保存</button>
+        </div>
+      </details>
+    </div>
+    <div class="card">
+      <div class="card-head"><h3>添加公众号</h3></div>
+      <div class="form-grid">
+        <label class="field"><span>名称</span><input id="kbAccName" placeholder="公众号名称"></label>
+        <label class="field"><span>fakeid</span><input id="kbAccFakeid" placeholder="留空自动查询"></label>
+        <label class="field"><span>项目</span><select id="kbAccProject">${KB_PROJECTS.map(p => `<option value="${esc(p)}">${esc(p)}</option>`).join('')}</select></label>
+        <div class="field"><span>类别</span><div class="row">${KB_CATS.map(c => `<label class="row" style="gap:4px"><input type="checkbox" name="kbAccCat" value="${esc(c)}">${esc(c)}</label>`).join('')}</div></div>
+      </div>
+      <div class="row" style="margin-top:10px"><button class="btn primary" data-act="kb-src-add">添加</button></div>
+      <div class="card-head" style="margin-top:16px"><h3>公众号</h3><span class="muted">共 ${kbSrcState.accounts.length} 个</span></div>
+      <div class="table-wrap"><table class="tbl">
+        <thead><tr><th>名称</th><th>fakeid</th><th>项目</th><th>类别</th><th>启停</th><th>操作</th></tr></thead>
+        <tbody id="kbAccRows"></tbody>
+      </table></div>
+    </div>`;
+}
+function kbSrcRenderStatus() {
+  const box = el('#kbSrcStatus');
+  if (box) box.innerHTML = kbSrcStatusHtml();
+}
+function kbSrcRenderAccounts() {
+  const box = el('#kbAccRows');
+  if (!box) return;
+  const items = kbSrcState.accounts;
+  box.innerHTML = items.map(a => `<tr>
+    <td>${esc(a.name)}</td>
+    <td class="nowrap">${esc(a.fakeid || '—')}</td>
+    <td>${esc(a.project || '—')}</td>
+    <td>${esc((a.categories || []).join('、') || '—')}</td>
+    <td><label class="row" style="gap:6px"><input type="checkbox" data-act="kb-src-toggle" data-name="${esc(a.name)}"${a.enabled ? ' checked' : ''}>${a.enabled ? '启用' : '停用'}</label></td>
+    <td><button class="btn sm danger" data-act="kb-src-del" data-name="${esc(a.name)}">删除</button></td>
+  </tr>`).join('') || `<tr><td colspan="6">${empty('暂无公众号')}</td></tr>`;
+}
+async function pageKbSrc() {
+  setTitle('公共知识库 · 抓取源');
+  $('view').innerHTML = loading();
+  try {
+    const [st, acc] = await Promise.all([api('/wx/status'), api('/wx/accounts')]);
+    kbSrcState.status = st;
+    kbSrcState.accounts = (acc && acc.items) || [];
+  } catch (e) {
+    $('view').innerHTML = errorState(e);
+    return;
+  }
+  $('view').innerHTML = kbSrcShell();
+  kbSrcRenderStatus();
+  kbSrcRenderAccounts();
+}
+async function kbSrcRefresh() {
+  try {
+    const [st, acc] = await Promise.all([api('/wx/status'), api('/wx/accounts')]);
+    kbSrcState.status = st;
+    kbSrcState.accounts = (acc && acc.items) || [];
+    kbSrcRenderStatus();
+    kbSrcRenderAccounts();
+  } catch (e) {
+    toast('刷新失败：' + e.message, 'err');
+  }
+}
+async function kbSrcQr() {
+  kbSrcStopScan();
+  try {
+    const r = await kbRaw('/wx/login/qrcode');
+    const blob = await r.blob();
+    if (kbSrcState.qrUrl) URL.revokeObjectURL(kbSrcState.qrUrl);
+    kbSrcState.qrUrl = URL.createObjectURL(blob);
+    const img = el('#kbQrImg');
+    if (img) img.src = kbSrcState.qrUrl;
+    const box = el('#kbQrBox');
+    if (box) box.classList.remove('hidden');
+    kbSrcSetScanMsg('等待扫码…');
+    window.__kbScanTimer = setInterval(kbSrcPollScan, 2000);
+  } catch (e) {
+    toast('获取二维码失败：' + e.message, 'err');
+  }
+}
+async function kbSrcPollScan() {
+  let d;
+  try {
+    d = await api('/wx/login/scan');
+  } catch (e) {
+    kbSrcSetScanMsg('查询扫码状态失败：' + e.message);
+    return;
+  }
+  const st = Number(d && d.status);
+  if (st === 4 || st === 6) {
+    kbSrcSetScanMsg('已扫码，请在手机上确认');
+  } else if (st === 1) {
+    kbSrcStopScan();
+    kbSrcSetScanMsg('已确认，正在完成登录…');
+    try {
+      const r = await api('/wx/login/bizlogin', { method: 'POST' });
+      toast('登录成功' + (r && r.nickname ? '：' + r.nickname : ''), 'ok');
+      await kbSrcRefresh();
+    } catch (e) {
+      kbSrcSetScanMsg('登录失败：' + e.message);
+      toast('登录失败：' + e.message, 'err');
+    }
+  } else if (st === 2 || st === 3) {
+    kbSrcStopScan();
+    kbSrcSetScanMsg('二维码已过期，点击刷新');
+  } else if (st === 5) {
+    kbSrcStopScan();
+    kbSrcSetScanMsg('该微信未绑定，请手动粘贴 auth-key');
+  } else {
+    kbSrcSetScanMsg('等待扫码…');
+  }
+}
+function kbSrcCancel() {
+  kbSrcCleanup();
+  const box = el('#kbQrBox');
+  if (box) box.classList.add('hidden');
+  kbSrcSetScanMsg('');
+}
+async function kbSrcManual() {
+  const input = el('#kbAuthkey');
+  const key = input ? input.value.trim() : '';
+  if (!key) { toast('请先粘贴 auth-key', 'warn'); return; }
+  try {
+    const r = await api('/wx/login/manual', { method: 'POST', body: { authkey: key } });
+    toast('登录成功' + (r && r.nickname ? '：' + r.nickname : ''), 'ok');
+    if (input) input.value = '';
+    await kbSrcRefresh();
+  } catch (e) {
+    toast('登录失败：' + e.message, 'err');
+  }
+}
+async function kbSrcAdd() {
+  const name = (el('#kbAccName') || {}).value?.trim() || '';
+  const fakeid = (el('#kbAccFakeid') || {}).value?.trim() || '';
+  const project = (el('#kbAccProject') || {}).value || '';
+  const categories = els('input[name="kbAccCat"]:checked').map(x => x.value);
+  if (!name) { toast('请填写公众号名称', 'warn'); return; }
+  try {
+    await api('/wx/accounts', { method: 'POST', body: { name, fakeid, project, categories } });
+    toast('已添加', 'ok');
+    await kbSrcRefresh();
+  } catch (e) {
+    toast('添加失败：' + e.message, 'err');
+  }
+}
+async function kbSrcToggle(node) {
+  try {
+    await api('/wx/accounts/' + enc(node.dataset.name), { method: 'PATCH', body: { enabled: !!node.checked } });
+    await kbSrcRefresh();
+  } catch (e) {
+    toast('更新失败：' + e.message, 'err');
+    await kbSrcRefresh();
+  }
+}
+async function kbSrcDel(name) {
+  if (!confirm('确认删除公众号「' + name + '」？')) return;
+  try {
+    await api('/wx/accounts/' + enc(name), { method: 'DELETE' });
+    toast('已删除', 'ok');
+    await kbSrcRefresh();
+  } catch (e) {
+    toast('删除失败：' + e.message, 'err');
+  }
+}
+/* ---------------- 参数与运行 ---------------- */
+function kbSettingsShell(d, runs) {
+  const cats = Array.isArray(d.categories) ? d.categories : [];
+  const sched = d.schedule || {};
+  const times = Array.isArray(sched.times) ? sched.times : [];
+  const win = d.window || {}, exp = d.exporter || {};
+  const catBox = KB_CATS.map(c => `<label class="row" style="gap:4px"><input type="checkbox" name="kbSetCat" value="${esc(c)}"${cats.includes(c) ? ' checked' : ''}>${esc(c)}</label>`).join('');
+  const modelOpts = KB_MODELS.map(m => `<option value="${esc(m)}"${d.summary_model === m ? ' selected' : ''}>${esc(m)}</option>`).join('');
+  const slots = Math.max(2, Math.min(4, times.length || 0));
+  const timeInputs = Array.from({ length: slots }, (_, i) => {
+    const fallback = i === 0 ? '09:10' : i === 1 ? '19:10' : '';
+    return `<label class="field"><span>时间${['一', '二', '三', '四'][i]}</span><input class="kb-set-time" type="time" value="${esc(times[i] || fallback)}"></label>`;
+  }).join('');
+  return `
+    ${pageHead('公共知识库', '公众号抓取源与运行参数')}
+    <div class="card">
+      ${kbTabs('settings')}
+      <form id="kbSetForm">
+        <div class="form-grid">
+          <label class="field"><span>窗口小时数</span><input id="kbSetHours" type="number" min="1" value="${esc(win.since_hours ?? 12)}"></label>
+          <label class="field"><span>每次条数</span><input id="kbSetSize" type="number" min="1" value="${esc(exp.list_size ?? 20)}"></label>
+          <label class="field"><span>摘要模型</span><select id="kbSetModel">${modelOpts}</select></label>
+          <div class="field"><span>类别</span><div class="row">${catBox}</div></div>
+          <label class="field"><span>推送飞书</span><input id="kbSetPush" type="checkbox"${d.push_feishu ? ' checked' : ''}></label>
+          <label class="field"><span>即时建 Cognee</span><input id="kbSetCognee" type="checkbox"${d.cognee_now ? ' checked' : ''}></label>
+          <label class="field"><span>定时运行</span><input id="kbSetSched" type="checkbox"${sched.enabled ? ' checked' : ''}></label>
+          ${timeInputs}
+        </div>
+        <div class="row" style="margin-top:12px">
+          <button type="button" class="btn primary" data-act="kb-settings-save">保存</button>
+          <button type="button" class="btn" data-act="kb-settings-run">立即运行</button>
+          <span id="kbSetDirty" class="muted"></span>
+        </div>
+      </form>
+    </div>
+    <div class="card">
+      <div class="card-head"><h3>运行记录</h3><span class="muted">最近 20 条</span></div>
+      <div class="table-wrap"><table class="tbl">
+        <thead><tr><th>开始时间</th><th>状态</th><th>新增数</th></tr></thead>
+        <tbody id="kbRunRows"></tbody>
+      </table></div>
+    </div>`;
+}
+function kbSettingsRenderRuns(runs) {
+  const box = el('#kbRunRows');
+  if (!box) return;
+  const items = Array.isArray(runs) ? runs : [];
+  box.innerHTML = items.map(r => `<tr>
+    <td class="nowrap">${esc(fmtTime(r.started_at))}</td>
+    <td>${esc(r.status || '—')}</td>
+    <td>${esc((r.totals && r.totals.new) ?? '—')}</td>
+  </tr>`).join('') || `<tr><td colspan="3">${empty('暂无运行记录')}</td></tr>`;
+}
+function kbSettingsMarkDirty() {
+  kbSetState.dirty = true;
+  const n = el('#kbSetDirty');
+  if (n) n.textContent = '有未保存修改';
+}
+function kbSettingsCollect() {
+  const cats = els('input[name="kbSetCat"]:checked').map(x => x.value);
+  const times = els('.kb-set-time').map(x => x.value).filter(Boolean);
+  return {
+    window: { since_hours: Number(el('#kbSetHours').value) || 0 },
+    exporter: { list_size: Number(el('#kbSetSize').value) || 0 },
+    summary_model: el('#kbSetModel').value,
+    categories: cats,
+    push_feishu: el('#kbSetPush').checked,
+    cognee_now: el('#kbSetCognee').checked,
+    schedule: { enabled: el('#kbSetSched').checked, times },
+  };
+}
+async function pageKbSettings() {
+  setTitle('公共知识库 · 参数与运行');
+  $('view').innerHTML = loading();
+  let d, runs;
+  try {
+    [d, runs] = await Promise.all([api('/wx/settings'), api('/wx/runs?limit=20')]);
+  } catch (e) {
+    $('view').innerHTML = errorState(e);
+    return;
+  }
+  kbSetState.data = d;
+  kbSetState.dirty = false;
+  $('view').innerHTML = kbSettingsShell(d, runs && runs.items);
+  kbSettingsRenderRuns(runs && runs.items);
+  const form = el('#kbSetForm');
+  if (form) {
+    form.addEventListener('input', kbSettingsMarkDirty);
+    form.addEventListener('change', kbSettingsMarkDirty);
+  }
+}
+async function kbSettingsSave() {
+  try {
+    const d = await api('/wx/settings', { method: 'PUT', body: kbSettingsCollect() });
+    kbSetState.data = d;
+    kbSetState.dirty = false;
+    const n = el('#kbSetDirty');
+    if (n) n.textContent = '';
+    toast('已保存', 'ok');
+  } catch (e) {
+    toast('保存失败：' + e.message, 'err');
+  }
+}
+async function kbSettingsRefreshRuns() {
+  try {
+    const d = await api('/wx/runs?limit=20');
+    kbSettingsRenderRuns(d && d.items);
+  } catch (e) {
+    toast('刷新运行记录失败：' + e.message, 'err');
+  }
+}
+async function kbSettingsRun() {
+  try {
+    await api('/wx/run', { method: 'POST' });
+    toast('已启动，稍后看下方运行记录', 'ok');
+    await kbSettingsRefreshRuns();
+  } catch (e) {
+    if (e.status === 409) toast('已有任务在跑', 'warn');
+    else toast('启动失败：' + e.message, 'err');
+  }
+}/* 启动 */
 (async function boot() {
   if (!token) { showLogin(); return; }
   try {

@@ -1,0 +1,16 @@
+# 公众号时事任务配置模板
+# 用法：复制成 config/wechat-news.yaml 后按需修改；真配置不要提交。
+exporter:
+  base_url: http://127.0.0.1:3100
+  # 运行期由队长写入，单行文本；缺失时脚本会提示先扫码，不会抛 traceback
+  authkey_file: /home/ubuntu/wx-exporter/authkey.txt
+  list_size: 20
+
+window:
+  since_hours: 12          # 只看 12 小时内新文
+
+accounts:
+  - name: 成都社工          # exporter 用名字查 fakeid，查到的 fakeid 缓存到 state/fakeid.json
+    fakeid: ""             # 留空则自动查询
+    project: 共享参考资料   # 入库项目（feishu-flow 的 key）
+    categories: 政策文件|时事资讯   # 允许落的类别，只能在这两个里选

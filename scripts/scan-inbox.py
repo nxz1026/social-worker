@@ -144,12 +144,13 @@ CLASSIFY_PROMPT = """你是社工知识库的分类助手。根据文件名和�
 - 惠民：惠民社区的项目资料
 - 共享：跨项目通用资料、政策文件、上级通知
 
-## 类别（必须六选一）
+## 类别（必须七选一）
 - 发票票据：发票、收据、报销凭证、采购清单、费用明细
 - 项目计划：项目方案、申报书、年度计划、策划书、预算
 - 项目执行：活动记录、会议纪要、进展表、推文、总结
 - 日常工作佐证：台账、签到表、走访记录、走访照片说明
 - 政策文件：上级文件、法规、通知、办法、标准
+- 时事资讯：行业动态、本地/外地优秀项目报道、培训与学习机会、招聘与活动通知（非本机构项目档案；政策原文/通知/办法一律归政策文件）
 - 其他：无法归入以上类别
 
 ## 输入
@@ -159,7 +160,7 @@ CLASSIFY_PROMPT = """你是社工知识库的分类助手。根据文件名和�
 
 ## 输出
 只输出 JSON，不要任何解释：
-{{"project": "花都|惠民|共享", "category": "发票票据|项目计划|项目执行|日常工作佐证|政策文件|其他", "confidence": 0.0到1.0, "reason": "一句话理由", "title": "图片主题词：2-8 个汉字，用 - 连接（如 宣传栏-微网实格公示）；非图片文件留空字符串"}}"""
+{{"project": "花都|惠民|共享", "category": "发票票据|项目计划|项目执行|日常工作佐证|政策文件|其他|时事资讯", "confidence": 0.0到1.0, "reason": "一句话理由", "title": "图片主题词：2-8 个汉字，用 - 连接（如 宣传栏-微网实格公示）；非图片文件留空字符串"}}"""
 
 OCR_SCRIPT = r"""
 import sys
@@ -655,7 +656,7 @@ def image_entry_md(src: Path, name: str, decision: dict, cfg: dict,
 def archive_one(src: Path, token: str, digest: str, decision: dict, cfg: dict,
                 manifest: dict, conv: dict, dry_run: bool, llm: dict,
                 action: str | None = None, name_info: dict | None = None,
-                project_labels: dict | None = None) -> str:
+                project_labels: dict | None = None, no_feishu: bool = False) -> str:
     projects = cfg["projects"]
     project = decision["project"]
     category = decision["category"]
@@ -797,10 +798,14 @@ def archive_one(src: Path, token: str, digest: str, decision: dict, cfg: dict,
         dest_folder = (_proj.get("folder")
                        or (cfg.get("category_folders", {}).get(_proj["label"], {})
                            .get(category)))
-        if not dest_folder:
+        if not dest_folder and not no_feishu:
             raise RuntimeError(f"飞书目标目录未配置：项目 {project}")
         try:
-            if is_local:
+            if no_feishu:
+                # --no-feishu：本地与飞书来源都不碰飞书，只做本地归档。
+                # 原实现把本地文件错走 move_to_archive(token=None) → 飞书 1061003 not found。
+                entry["note"] = "已跳过飞书归档（--no-feishu）"
+            elif is_local:
                 ft = upload_to_archive(str(dest.relative_to(ROOT)), dest_folder)
                 if ft:
                     entry["feishu_token"] = ft
@@ -842,6 +847,8 @@ def main() -> int:
     ap.add_argument("--only", metavar="REL",
                     help="只处理 inbox/ 下的这一个文件（API 上传用，不顺手处理别人刚放的文件）")
     ap.add_argument("--no-pull", action="store_true", help="不拉飞书未分类，只处理本地 inbox/")
+    ap.add_argument("--no-feishu", action="store_true",
+                    help="不入飞书云盘，只落本机（时事管线用）")
     ap.add_argument("--lock-timeout", type=float, default=300,
                     help="等全局归档锁的秒数（默认 300）")
     args = ap.parse_args()
@@ -1086,7 +1093,8 @@ def main() -> int:
             try:
                 status = archive_one(src, token, digest, decision, cfg, manifest, conv,
                                      args.dry_run, llm, action=action, name_info=name_info,
-                                     project_labels=project_labels)
+                                     project_labels=project_labels,
+                                     no_feishu=args.no_feishu)
             except Exception as exc:  # noqa: BLE001 - 单文件失败不拖垮整轮
                 log(f"  ! 归档失败：{exc}")
                 brief = _eq.brief_error(exc)

@@ -323,6 +323,161 @@ curl -H "Authorization: Bearer sk-sw-xxx" \
   "https://<host>/sw-api/api/sw/search?q=决算金额&project=惠民社区保障资金项目&limit=10"
 ```
 
+### 4.5 公共知识库（`/api/kb/public/*`）
+
+「共享参考资料」知识库的只读接口：数据来自台账 `state/manifest.yaml` 中
+`project=共享参考资料` 的条目，正文从 vault 的 md 读取。**只读**，不写台账、
+不触发归档或 Cognee 建图。
+
+> 这组是 Web 管理端 `/api/*` 接口，也接受 API Key（不必用 Web 登录态）。
+
+**权限**：需要认证；账号必须对项目「共享参考资料」有读权限，否则 403
+（`{"error":{"code":"FORBIDDEN",...}}`，同 §3）。admin 恒有权限。
+
+| 端点 | 参数 | 说明 |
+|---|---|---|
+| `GET /api/kb/public/stats` | 无 | 总数、按类别计数、最近 5 条 |
+| `GET /api/kb/public/docs` | `category`、`q`、`limit`(1–100，默认 20)、`offset`(≥0) | 分页列表；`category` 精确匹配；`q` 只匹配**标题**子串（不区分大小写） |
+| `GET /api/kb/public/doc/{token}` | 路径参数 `token` | 单篇全文；token 不存在或不属于共享库 → 404 |
+| `GET /api/kb/public/search` | `q`、`limit`(1–50，默认 10) | Cognee 语义检索；上游 20 秒超时返回 `{"items":[]}` |
+
+`stats` 实际返回：
+
+```json
+{"total":4,
+ "categories":[{"category":"时事资讯","count":3},{"category":"其他","count":1}],
+ "recent":[{"token":"local-8490e6926a998bad",
+            "name":"成都市民政局关于开展2025年成都市社会组织能力提升培训（第一期）的通知-20251013.md",
+            "category":"时事资讯","archived_at":"2026-12-03T08:29:37+08:00"}],
+ "last_archived_at":"2026-12-03T08:29:37+08:00"}
+```
+
+`docs` 的 `items[]` 字段：`token` / `name` / `category` / `archived_at`（可能为
+`null`）/ `status` / `summary`（正文首段，最多 120 字）/ `url`（原文链接）。
+
+```bash
+curl -H "x-token: $TOK" \
+  "https://<host>/sw-api/api/kb/public/docs?category=时事资讯&limit=2&offset=0"
+```
+
+```json
+{"total":3,
+ "items":[{"token":"local-8490e6926a998bad","name":"成都市民政局…-20251013.md",
+           "category":"时事资讯","archived_at":"2026-12-03T08:29:37+08:00",
+           "status":"done","summary":"培训共3期9天，第一期10月21日至23日，每家任选一天参训",
+           "url":"https://mp.weixin.qq.com/s/yg0R326rKdZmtYJ34pRf3w"}]}
+```
+
+`doc/{token}` 返回全文；`body` 是完整 md，`md` / `original` 是服务端相对路径：
+
+```json
+{"token":"local-8490e6926a998bad","name":"成都市民政局…-20251013.md",
+ "category":"时事资讯","archived_at":"2026-12-03T08:29:37+08:00","status":"done",
+ "md":"vault-shared/md/时事资讯/…/….md",
+ "original":"sources/projects/共享/时事资讯/….md",
+ "url":"https://mp.weixin.qq.com/s/yg0R326rKdZmtYJ34pRf3w",
+ "summary":"培训共3期9天，…","body":"> 原件：…\n\n> 原文：[…](https://…)\n…"}
+```
+
+`search` 的 `items[]` 来自 Cognee `CHUNKS` 检索，`source` 是 chunk 所在文档名，
+`text` 是命中片段，`score` 可能缺省：
+
+```json
+{"items":[{"dataset":"共享参考资料",
+           "source":"【学员招募】2026年成都市家事社工实务实训项目学员招募开始啦！-20261202",
+           "score":0.386,"text":"阶段 课程名称 内容要点 学时 …"}]}
+```
+
+### 4.6 微信公众号抓取（`/api/wx/*`）
+
+公众号抓取由 exporter 容器（`127.0.0.1:3100`，浏览器不能直连）完成，这组接口
+做代理并管理配置、登录态与运行记录。配置在 `config/wechat-news.yaml`，
+运行日志在 `state/wx-news.log`，登录态（authkey）全局共享：**扫码一次，所有
+客户端共用**，任务脚本也读同一个 authkey 文件。
+
+**权限**：以下「读」接口需认证（Web 登录态 `x-token` 或 API Key）；
+「写」接口仅 admin。
+
+| 端点 | 方法/权限 | 说明 |
+|---|---|---|
+| `/api/wx/status` | GET / 读 | exporter 连通性、登录态、定时器状态 |
+| `/api/wx/login/qrcode` | GET / 读 | exporter 返回的二维码，`image/jpeg` 二进制 |
+| `/api/wx/login/scan` | GET / 读 | 轮询扫码状态 `{"ret":0,"status":0}` |
+| `/api/wx/login/bizlogin` | POST / admin | 扫码确认后换取 authkey 并落盘 |
+| `/api/wx/login/manual` | POST / admin | body `{"authkey":"…"}` 手工写入 |
+| `/api/wx/logout` | POST / admin | 删除 authkey 与登录态 |
+| `/api/wx/accounts` | GET / 读 | 账号配置列表 |
+| `/api/wx/accounts` | POST / admin | 新增账号 |
+| `/api/wx/accounts/{name}` | PATCH / admin | 只改 `{"enabled":true|false}` |
+| `/api/wx/accounts/{name}` | DELETE / admin | 删除账号（按 name） |
+| `/api/wx/settings` | GET / 读 | 运行参数 |
+| `/api/wx/settings` | PUT / admin | 改运行参数（见下） |
+| `/api/wx/run` | POST / admin | 立即启动一次抓取任务 |
+| `/api/wx/runs` | GET / 读 | 运行记录，`limit`(1–100，默认 20) |
+
+`status` 实际返回（未登录时）：
+
+```json
+{"exporter_up":true,"logged_in":false,"nickname":null,"avatar":null,
+ "authkey_set":false,"login_at":null,"expires_at":null,"days_left":null,
+ "login_in_progress":false,"timer_enabled":true,
+ "timer_next":"2026-12-03T19:10:00+08:00"}
+```
+
+扫码流程：`GET /login/qrcode` 拿图 → 手机扫码确认 → 轮询
+`GET /login/scan`，`ret=0` 且 `status` 表示已确认 → `POST /login/bizlogin`
+换取 authkey（返回 `{"ok":true,"nickname":…,"expires_at":…}`）。
+exporter 不可用时二维码/扫码接口返回 **502**。
+
+账号项（`accounts.items[]`）：
+
+```json
+{"name":"成都社工","fakeid":"","enabled":true,"project":"共享参考资料",
+ "categories":["政策文件","时事资讯"]}
+```
+
+`fakeid` 留空表示按昵称搜索；`categories` 决定该账号入库类别；
+`enabled=false` 的账号**不参与抓取**。
+
+`settings` 是**分区对象**，`since_hours` 在 `window` 里、`list_size` 在
+`exporter` 里，顶层另放 `summary_model` / `categories` / `push_feishu` /
+`cognee_now` / `schedule`：
+
+```json
+{"window":{"since_hours":12.0},"exporter":{"list_size":20},
+ "summary_model":"","categories":["政策文件","时事资讯"],
+ "push_feishu":false,"cognee_now":true,
+ "schedule":{"enabled":true,"times":["09:10","19:10"]}}
+```
+
+PUT 用同样的结构，**整对象替换**该分区里传了的字段；`schedule.times` 最多 4
+个、格式 `HH:MM`，会同步到 systemd user timer（`wx-news.timer`）。
+`summary_model` 为空表示用默认模型 `hy3`：
+
+```bash
+curl -X PUT -H "x-token: $TOK" -H "Content-Type: application/json" \
+  -d '{"window":{"since_hours":6},"exporter":{"list_size":30},
+       "schedule":{"enabled":true,"times":["09:10","19:10"]}}' \
+  https://<host>/sw-api/api/wx/settings
+```
+
+`run` 启动后立即返回；同一时刻只允许一个任务，已在跑 → **409**
+（`{"detail":"已有任务在跑（pid …）"}`）：
+
+```json
+{"ok":true,"started_at":"2026-12-03T19:10:51+08:00"}
+```
+
+`runs.items[]` 的 `status`：`running`（无 EXIT 行）/ `ok`（EXIT=0）/
+`failed`（EXIT=3，有入库失败）/ `error`（EXIT=2，未登录或拉取失败）；
+`totals` 从摘要行累加，`raw` 只在解析不出摘要时出现：
+
+```json
+{"items":[{"started_at":"2026-12-03 09:10:51","status":"error",
+           "totals":{"accounts":0,"new":0,"failed":0,"policy":0,"news":0},
+           "raw":"[2026-12-03 09:10:51] 未登录 exporter：…\n… EXIT=2"}]}
+```
+
 ## 5. 写操作：一步生成
 
 ### 5.1 `POST /api/sw/run`
