@@ -25,9 +25,18 @@ DEFAULTS = {
     "container_root": "/host/social-work",
     "key_file": ".cognee-key",
     "audit_retention_days": 90,
+    # 建图开关。2026-12-03 起默认关闭：检索全部走 CHUNKS（向量），图没有任何
+    # 调用方，建图却要 2 条/分钟、还会卡在 classify_documents 让数据集永远停在
+    # PROCESSING_STARTED。需要真图时把 config.yaml 的 cognify_enabled 改 true。
+    "cognify_enabled": False,
+    # cognee 的访问/运行流水账（pipeline_runs、queries/results、session_*）
+    # 每检索都追加，不清会一直涨。prune 保留最近 N 天。
+    # 文档本体、权限表、资料溯源（provenance_*）不在清理范围。
+    "retention_days": 30,
     "datasets": {
-        "huadu": "huadu",
-        "huimin": "huimin",
+        # key = 项目目录名/reconcile 的 key，value = cognee 数据集名（= 项目 short）
+        "huadu": "花都社区保障资金项目",
+        "huimin": "惠民社区保障资金项目",
     },
     "llm": {
         "provider": "openai",
@@ -45,6 +54,8 @@ class Config:
     container_root: str
     key_file: Path
     audit_retention_days: int
+    cognify_enabled: bool
+    retention_days: int
     datasets: dict
     llm: dict
     path: Path | None = None
@@ -85,6 +96,10 @@ def load_config(path: str | Path | None = None) -> Config:
         container_root=str(raw.get("container_root") or DEFAULTS["container_root"]),
         key_file=key_file,
         audit_retention_days=int(raw.get("audit_retention_days") or DEFAULTS["audit_retention_days"]),
+        cognify_enabled=bool(raw.get("cognify_enabled", DEFAULTS["cognify_enabled"])),
+        # 兼容旧键名 runs_retention_days（2026-12-03 曾用）
+        retention_days=int(raw.get("retention_days") or raw.get("runs_retention_days")
+                           or DEFAULTS["retention_days"]),
         datasets={**DEFAULTS["datasets"], **(raw.get("datasets") or {})},
         llm={**DEFAULTS["llm"], **(raw.get("llm") or {})},
         path=cfg_path,

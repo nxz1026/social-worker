@@ -1,0 +1,10 @@
+[Unit]
+Description=每天 03:20（北京时间）清理 cognee 运行流水账
+
+[Timer]
+# 系统时区是 UTC，写明 Asia/Shanghai 让 systemd 换算
+OnCalendar=*-*-* 03:20:00 Asia/Shanghai
+Persistent=true
+
+[Install]
+WantedBy=timers.target

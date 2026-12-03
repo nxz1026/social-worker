@@ -9,7 +9,8 @@ cp deploy/systemd/*.service deploy/systemd/*.timer ~/.config/systemd/user/
 systemctl --user daemon-reload
 systemctl --user enable --now social-work-api.service \
   social-work-readme.timer social-work-reconcile.timer social-work-scan.timer \
-  social-work-feishu.timer social-work-audit.timer social-work-index-cognee.timer
+  social-work-feishu.timer social-work-audit.timer social-work-index-cognee.timer \
+  social-work-cognee-prune.timer
 ```
 
 ## 单元清单
@@ -23,6 +24,7 @@ systemctl --user enable --now social-work-api.service \
 | `social-work-feishu.timer` | 1 小时 | 把 `projects/` 镜像到飞书云文档 |
 | `social-work-audit.timer` | 每天 22:00 | 审计摘要（`scripts/audit.py --send`） |
 | `social-work-index-cognee.timer` | 每天 03:00（`Persistent=true`） | `projects/` 业务材料提交 Cognee 建图（`--no-wait`，`TimeoutStartSec=2h`） |
+| `social-work-cognee-prune.timer` | 每天 03:20（`Persistent=true`） | 清 cognee 访问/运行流水账，保留 30 天（`scripts/cognee.py prune --days 30`） |
 | `wx-news.timer` | 每天 09:10 / 19:10 | 公众号抓取入库；**用户级、不在仓库**，由 `scripts/wx_news_job.py` 读写 |
 
 ## 注意

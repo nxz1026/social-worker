@@ -7,6 +7,7 @@
   cognee.py cognify [--dataset NAME]
   cognee.py datasets
   cognee.py status
+  cognee.py prune [--days N] [--dry-run]
 
 鉴权：读配置里的 key_file（默认 <root>/.cognee-key）里的 API key（X-Api-Key）。
 路径：add 时自动把服务端 root 映射为容器内 container_root
@@ -19,6 +20,7 @@ import json
 import re
 import subprocess
 import sys
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -28,6 +30,9 @@ from config import load_config
 
 CLI = "/app/.venv/bin/cognee-cli"
 API_URL = "http://127.0.0.1:8000"
+# HTTP 检索超时（秒）。CHUNKS 实测 0.2–0.3s；带 LLM 合成的类型 10–30s，
+# 留足余量但不至于让单个数据集把整条请求拖死（工作台侧另有总超时）。
+SEARCH_TIMEOUT = 120
 
 CFG = None
 
@@ -117,6 +122,83 @@ def run(args, key, timeout=900):
     return proc.stdout
 
 
+def _docker_py(code, *argv, timeout=900):
+    """在 cognee 容器里跑一段 python。
+
+    sqlite 文件在容器卷里、属 root，宿主机改不动，运维类清理只能进容器做。
+    """
+    cmd = ["docker", "exec", get_config().container, "python3", "-c", code, *argv]
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    if proc.returncode != 0:
+        sys.stderr.write((proc.stderr or "") + (proc.stdout or ""))
+        sys.exit(proc.returncode)
+    return proc.stdout
+
+
+# pipeline_runs 清理：只留最近 N 天，但两类行永远留 ——
+#   1) 每个数据集每条流水线（cognify_pipeline / add_pipeline …）的最新一条：
+#      数据集状态接口读的就是 `<dataset, pipeline_name>` 最新那条；
+#   2) 每个数据集最新一条整体（保住"这个数据集最近还在动"这条线）。
+# 否则一个休眠超过 N 天的数据集，最新 cognify 行被删，状态会变成查不到。
+_PRUNE_SQL = """
+import datetime, os, sqlite3, sys
+
+db = "/cognee-storage/system/databases/cognee_db"
+days = int(sys.argv[1])
+dry = sys.argv[2] == "1"
+cutoff = (datetime.datetime.now() - datetime.timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
+
+# pipeline_runs 的 run 行是活数据（状态接口要读），其余是流水账，按时间一刀切。
+# 保护：每个数据集每条流水线最新一条 + 每个数据集整体最新一条。
+keep = ("select id from ("
+        "select id, "
+        "row_number() over (partition by dataset_id, pipeline_name "
+        "order by created_at desc, id desc) rn_name, "
+        "row_number() over (partition by dataset_id order by created_at desc, id desc) rn_ds "
+        "from pipeline_runs) where rn_name = 1 or rn_ds = 1")
+
+# 只清「访问 / 运行流水账」这类每请求写一行的日志表。
+# 不清：data、datasets（文档本体），acls/permissions/users 等权限表，
+# provenance_*（资料溯源链）、graph_metrics（图快照指标）—— 这些是资料属性，
+# 只在入库/建图时增长，按访问日志清掉会让老文档丢掉溯源。
+targets = [
+    ("results", "created_at", None),
+    ("queries", "created_at", None),
+    ("session_records", "started_at", None),
+    ("session_model_usage", "updated_at", None),
+    ("pipeline_runs", "created_at", "id not in (%s)" % keep),
+]
+
+c = sqlite3.connect(db, timeout=60)
+c.execute("PRAGMA busy_timeout=60000")
+have = {r[0] for r in c.execute("select name from sqlite_master where type = 'table'")}
+plan = [(t, col, extra, "%s < ?" % col + (" and " + extra if extra else ""))
+        for t, col, extra in targets if t in have]
+
+print("清理窗口：保留 %d 天（截止 %s）" % (days, cutoff))
+total = 0
+for table, _col, _extra, where in plan:
+    n = c.execute("select count(*) from %s where %s" % (table, where), (cutoff,)).fetchone()[0]
+    total += n
+    print("  %-26s 待删 %6d 行" % (table, n))
+if dry or total == 0:
+    c.close()
+    print("合计待删 %d 行%s" % (total, "（dry-run，未改库）" if dry else "（无过期数据）"))
+    sys.exit(0)
+
+before = os.path.getsize(db)
+for table, _col, _extra, where in plan:
+    n = c.execute("delete from %s where %s" % (table, where), (cutoff,)).rowcount
+    print("  %-26s 已删 %6d 行" % (table, n))
+c.commit()
+c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+c.execute("VACUUM")
+c.close()
+print("cognee_db: %.1fMB -> %.1fMB" % (before / 1e6, os.path.getsize(db) / 1e6))
+"""
+
+
+
 def to_container(path):
     """相对路径按服务端 root 解析，再映射成容器内路径。"""
     cfg = get_config()
@@ -150,6 +232,35 @@ def extract_results(data, out):
                     out.append((name, item.get("score"), text))
 
 
+def _http_search(query, qtype, dataset, top_k, key):
+    """POST /api/v1/search，返回与 cognee-cli 同形的 list[dataset]。
+
+    不再走 `docker exec cognee-cli search`：每次 exec 都要新起进程并导入
+    cognee（约 10 秒），而同样的检索走 HTTP 只要 0.2–0.3 秒（实测 2026-12-03，
+    同一份索引、同一批 chunk、同样带 document_name/score）。
+    """
+    payload = {"query": query, "searchType": qtype}
+    if dataset:
+        payload["datasets"] = [dataset]
+    # 服务端默认 topK=15，而 cognee-cli 原来默认 10。这里显式给 10，保证换
+    # 通道后返回条数与之前完全一致（下游按字符数截断，条数变了会改上下文）。
+    payload["topK"] = int(top_k) if top_k else 10
+    req = urllib.request.Request(
+        f"{API_URL}/api/v1/search",
+        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+        headers={"X-Api-Key": key, "Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=SEARCH_TIMEOUT) as resp:
+            return json.loads(resp.read().decode("utf-8", "replace"))
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode("utf-8", "replace")
+        sys.exit(f"! 检索失败：HTTP {exc.code} {body[:300]}")
+    except Exception as exc:  # noqa: BLE001
+        sys.exit(f"! 检索失败：{exc}")
+
+
 def cmd_search(args, key):
     qtype = pick_type(args.query) if args.type == AUTO else args.type
     dataset = args.dataset
@@ -157,23 +268,7 @@ def cmd_search(args, key):
         dataset = pick_dataset(args.query, get_config(), None)
         if dataset:
             print(f"· 自动选数据集：{dataset}", file=sys.stderr)
-    cli_args = ["search", args.query, "--query-type", qtype,
-                "--output-format", "json"]
-    if dataset:
-        cli_args += ["--datasets", dataset]
-    if args.top_k:
-        cli_args += ["--top-k", str(args.top_k)]
-    stdout = run(cli_args, key)
-    # cognee-cli 会在 JSON 前打印 "Searching for: ..." 之类的提示行
-    starts = [i for i in (stdout.find("["), stdout.find("{")) if i >= 0]
-    if not starts:
-        print(stdout)
-        return
-    try:
-        data = json.loads(stdout[min(starts):])
-    except json.JSONDecodeError:
-        print(stdout)
-        return
+    data = _http_search(args.query, qtype, dataset, args.top_k, key)
     results = []
     extract_results(data, results)
     if not results:
@@ -198,6 +293,9 @@ def cmd_add(args, key):
 
 
 def cmd_cognify(args, key):
+    if not get_config().cognify_enabled:
+        print("· 建图已停用（config.yaml: cognify_enabled: false），跳过")
+        return
     cli_args = ["cognify"]
     if args.dataset:
         cli_args += ["--datasets", args.dataset]
@@ -221,6 +319,16 @@ def cmd_status(args, key):
             print(r.read().decode())
     except Exception as exc:
         sys.exit(f"服务端不可达：{exc}")
+
+
+def cmd_prune(args, key):
+    """清理 cognee 运行流水账（保留天数取 --days 或配置 retention_days）。"""
+    cfg = get_config()
+    days = args.days or cfg.retention_days
+    if days < 1:
+        sys.exit("! 保留天数至少 1 天")
+    out = _docker_py(_PRUNE_SQL, str(days), "1" if args.dry_run else "0")
+    sys.stdout.write(out)
 
 
 def _api(path, key, method="GET", body=None):
@@ -268,6 +376,26 @@ def _is_text_entry(entry):
     return entry.get("extension") in (None, "txt")
 
 
+_EXTERNAL_SUFFIX = re.compile(
+    r"\.(md|markdown|pdf|docx?|xlsx?|pptx?|jpe?g|png|gif|bmp|webp|txt|csv"
+    r"|wav|mp3|m4a|mp4|mov|avi|zip|rar|7z)$",
+    re.IGNORECASE,
+)
+
+
+def _is_external_entry(entry):
+    """判断条目是不是 index_cognee 直入的外部文件，而不是本镜像的 md。
+
+    `index_cognee.upload_name()` 的命名是 `rel.replace("/", "__") + ".md"`，
+    所以外部条目要么带 `__`（目录层级被扁平化），要么带原始文件扩展名。
+    这类条目由 index_cognee 自己维护，本镜像动了就会互删。
+    """
+    name = str(entry.get("name") or "")
+    if "__" in name or "照片清单" in name:
+        return True
+    return bool(_EXTERNAL_SUFFIX.search(name))
+
+
 def plan_sync(entries, jobs):
     """纯函数：算出这次 sync 该加什么、该改什么、该删什么。
 
@@ -281,6 +409,8 @@ def plan_sync(entries, jobs):
 
     规则：
       - 非文本条目（图片等）→ 一律不动
+      - index_cognee 直入的外部文件条目（见 `_is_external_entry`）→ 一律不动
+      - 本镜像的 md 条目在本地已删/已改名 → 删掉库里对应条目
       - 同名同内容的重复条目只留一条
       - 同名同内容的多份本地 md 只入一条（避免重复入库）
     """
@@ -311,7 +441,9 @@ def plan_sync(entries, jobs):
                     break
             else:
                 to_delete.append(e)
-        else:
+        # 名字不在本地 md 集合里：外部文件条目不动（动了会和 index_cognee
+        # 互删），本镜像的 md 条目则是真的被删/改名了，库里跟着删。
+        elif not _is_external_entry(e):
             to_delete.append(e)
 
     # 库里已保留同名同内容、或本地多份完全相同的 md，都不必再入
@@ -332,11 +464,12 @@ def sync_dataset(md_root, dataset, key, dry_run=False, log=None):
     没变的跳过。数据集里的非文本条目（图片等）不动。
 
     返回 {"added": int, "updated": int, "deleted": int,
-          "cognified": bool, "error": str|None}。
+          "pending_cognify": bool, "error": str|None}。
     """
     log = log or print
     root = Path(md_root)
-    st = {"added": 0, "updated": 0, "deleted": 0, "cognified": False, "error": None}
+    st = {"added": 0, "updated": 0, "deleted": 0,
+          "pending_cognify": False, "error": None}
     if not root.is_dir():
         st["error"] = f"目录不存在：{root}"
         return st
@@ -403,20 +536,47 @@ def sync_dataset(md_root, dataset, key, dry_run=False, log=None):
         st["error"] = (f"{delete_failed} 个旧条目删除失败、" if delete_failed else "") \
             + (f"{len(failed)} 个条目入库失败" if failed else "")
     if stale or to_add:
-        st["cognified"] = cognify(dataset, key, log=log)
-        if not st["cognified"] and not st.get("error"):
-            st["error"] = "cognify 失败"
+        # 增量建图策略：reconcile 只负责入库，不再自动 cognify。
+        # 原因：增量场景（旧数据 + 少量新增）下 cognify 会长时间卡在
+        # classify_documents（20 分钟以上无进展，需 force-recreate 容器
+        # 才恢复），而全量重建正常。图谱由手动全量重建维护：
+        #   SOCIAL_WORK_ROOT=/srv/social-work python3 scripts/cognee.py cognify --dataset NAME
+        # （容器临时 16G 下同步跑，跑完改回 8G，步骤见运维记录）。
+        st["pending_cognify"] = True
     return st
 
 
-def cognify(dataset, key, log=None):
-    """重建数据集的知识图谱，返回是否成功。"""
+def cognify(dataset, key, log=None, timeout=7200):
+    """重建数据集的知识图谱，返回是否成功。
+
+    走 HTTP 同步提交（runInBackground=false）而非 CLI/background：
+    - 显式带 chunksPerBatch/dataPerBatch，避免默认 2000 chunk/批次 OOM；
+    - 同步模式不依赖服务端 background asyncio task（该 task 会在历史 run
+      异常后静默死亡，只写库不跑、无日志）。
+    超时默认 2 小时（增量规模小，通常 10 分钟内）。
+    """
     log = log or print
-    r = subprocess.run(["docker", "exec", "-e", f"COGNEE_API_KEY={key}", get_config().container,
-                        CLI, "--api-url", API_URL, "cognify", "--datasets", dataset],
-                       capture_output=True, text=True)
+    if not get_config().cognify_enabled:
+        log("· 建图已停用（cognify_enabled: false），跳过 cognify")
+        return True
+    payload = json.dumps({
+        "datasets": [dataset],
+        "runInBackground": False,
+        "chunksPerBatch": 8,
+        "dataPerBatch": 4,
+    })
+    r = subprocess.run([
+        "curl", "-s", "-m", str(timeout), "-X", "POST",
+        "-H", f"X-Api-Key: {key}",
+        "-H", "Content-Type: application/json",
+        "-d", payload,
+        f"{API_URL}/api/v1/cognify",
+    ], capture_output=True, text=True)
     log((r.stdout or r.stderr).strip()[:300])
-    return r.returncode == 0
+    if r.returncode == 28:
+        log("cognify 超时，等待下次 reconcile 重试")
+        return False
+    return '"pipeline_run_id"' in (r.stdout or "")
 
 
 def delete_by_name(dataset, name, key, dry_run=False, log=None):
@@ -481,6 +641,12 @@ def main():
 
     st = sub.add_parser("status", help="检查服务端健康")
     st.set_defaults(func=cmd_status)
+
+    for name in ("prune", "prune-runs"):        # prune-runs 是旧名，保留兼容
+        pr = sub.add_parser(name, help="按保留天数清理运行流水账（文档本体不清理）")
+        pr.add_argument("--days", type=int, help="保留天数；默认取配置 retention_days（30）")
+        pr.add_argument("--dry-run", action="store_true", help="只报待删行数，不真删")
+        pr.set_defaults(func=cmd_prune)
 
     args = p.parse_args()
     global CFG

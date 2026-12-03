@@ -307,12 +307,17 @@ def run(root: Path, project: str = "", *, wait: bool = True) -> dict:
             added += 1
             print(f"  + {item.rel} -> {data_id}", flush=True)
 
-    # 全部送完后，按项目统一 cognify
+    # 全部送完后，按项目统一 cognify（cognify_enabled: false 时整段跳过）
     # 建图逐个做。**单个项目失败不能中断后面项目**：cognify 很慢（约 2 条/分钟），
     # 大项目超时是常态，但那不该让其它项目一条都建不了
     # （2026-11-25 实测：惠民超时后花都两个项目 0/152、0/32 完全没开始）。
     cognify_errors: list[str] = []
-    for proj in by_project:
+    try:
+        from config import load_config
+        cognify_on = bool(load_config().cognify_enabled)
+    except Exception:  # noqa: BLE001
+        cognify_on = True
+    for proj in (by_project if cognify_on else []):
         print(f"[{proj}] cognify 开始（大项目可能 1-2 小时）……", flush=True)
         try:
             cognee_index.cognify(root, proj, wait=wait)
@@ -321,6 +326,9 @@ def run(root: Path, project: str = "", *, wait: bool = True) -> dict:
             cognify_errors.append(f"{proj}: {exc}")
             print(f"[{proj}] cognify 失败（数据已入库，不影响检索）：{exc}",
                   flush=True)
+    if not cognify_on:
+        print("（建图已停用 cognify_enabled: false，数据已入库，检索不受影响）",
+              flush=True)
     if cognify_errors:
         print(f"\n建图失败 {len(cognify_errors)} 个项目（数据均已入库，"
               f"可稍后重跑补图）：", flush=True)

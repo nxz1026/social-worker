@@ -100,7 +100,7 @@ social-worker/
 │   └── …                  生成 / 校验 / 转换类脚本
 ├── config/
 │   ├── api.yaml           API 配置（LLM、PG DSN；不进 git）
-│   ├── config.yaml        部署根目录 / 容器名 / 审计保留天数
+│   ├── config.yaml        部署根目录 / 容器名 / 保留天数（审计 90、cognee 流水账 30）
 │   ├── llm_style.yaml     文风规则
 │   ├── category_keywords.yaml / rule_weights.yaml   分类规则层
 │   ├── image_policy.yaml  图片处置策略（ocr / vision / archive_only）
@@ -112,7 +112,7 @@ social-worker/
 ├── projects/              项目资料（不入库）
 ├── web/                   Web 管理界面（纯原生 JS，含公共知识库页）
 ├── skill/                 Agent skill（SKILL.md + api.sh + enabled-skills.yaml）
-├── deploy/systemd/        systemd 用户单元（api + readme / feishu / audit / reconcile / scan）
+├── deploy/systemd/        systemd 用户单元（api + readme / feishu / audit / reconcile / scan / cognee-prune）
 ├── tests/                 pytest 用例（1154 项）
 ├── docs/                  接口 / 部署 / 架构 / 照片协议 4 份
 ├── deploy.sh              同步到生产并重启（含路由数 + 资产验收两道门禁）
@@ -178,6 +178,27 @@ pip install -r requirements.txt
 
 版本已按当前部署环境锁定；OCR / PDF 转换依赖（rapidocr、docling 等）体积较大，只在 Docker 镜像里安装，见 `Dockerfile`。
 
+## 数据保留
+
+两类"流水账"按天清理，文档本体、权限表与资料溯源链**不清理**。
+
+| 表 / 目录 | 保留期 | 配置键 | 谁在清 |
+|---|---|---|---|
+| `state/audit/*.jsonl`（审计） | 90 天 | `audit_retention_days` | `scripts/audit_log.py prune()`，scan timer 顺手调 |
+| cognee 访问/运行流水账：`pipeline_runs`、`queries`、`results`、`session_records`、`session_model_usage` | 30 天 | `retention_days` | `scripts/cognee.py prune`，`social-work-cognee-prune.timer` 每天 03:20 |
+
+```bash
+# 先看会删多少，不动库
+python3 scripts/cognee.py prune --days 30 --dry-run
+# 真删（VACUUM 收尾）
+python3 scripts/cognee.py prune --days 30
+```
+
+`pipeline_runs` 每检索写一行，是涨得最快的表。清理时**每个数据集每条流水线的最新一条、
+以及每个数据集整体最新一条永远保留** —— 数据集状态接口（`DATASET_PROCESSING_COMPLETED`
+等）读的就是那条，删了状态会变成查不到。`provenance_*`、`graph_metrics`、`data`、
+`datasets` 及权限表都不在清理范围。
+
 ## 快速开始
 
 ```bash
@@ -200,7 +221,7 @@ curl -H "Authorization: Bearer sk-sw-xxx" https://<host>/sw-api/api/sw/capabilit
 >
 > 实测（2026-12-03）：
 > - 端点 **85 个路径**（`python3 scripts/stats.py`，需服务在跑）
-> - 测试 **1154 项**；干净检出 `1107 passed, 47 skipped, 0 failed`
+> - 测试 **1157 项**；干净检出 `1110 passed, 47 skipped, 0 failed`
 > - 有资产环境：资产类 9 个文件 `106 passed, 0 failed, 0 skipped`
 
 ## 文档

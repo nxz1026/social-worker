@@ -8,9 +8,17 @@ container: social-work-cognee   # cognee 容器名
 container_root: /host/social-work
 key_file: .cognee-key            # 相对 root
 audit_retention_days: 90
+# cognee 访问/运行流水账保留天数（pipeline_runs、queries/results、session_*）。
+# 每检索都追加，不清会一直涨；scripts/cognee.py prune --days N 用。
+# 不清理：文档本体（data/datasets）、权限表、资料溯源（provenance_*）。
+# 每个数据集最新一条 run 永远保留（状态接口要读）。
+retention_days: 30
+# 建图（cognify）开关。检索只用 CHUNKS 向量，图没有调用方；建图慢（2 条/分钟）
+# 且会卡在 classify_documents。要恢复建图改成 true 再跑 scripts/cognee.py cognify。
+cognify_enabled: false
 datasets:
-  huadu: huadu
-  huimin: huimin
+  huadu: 花都社区保障资金项目
+  huimin: 惠民社区保障资金项目
 llm:
   provider: openai
   model: <模型名>

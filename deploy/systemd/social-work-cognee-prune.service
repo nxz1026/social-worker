@@ -1,0 +1,10 @@
+[Unit]
+Description=社工知识库：清理 cognee 运行流水账（保留最近 30 天，文档本体不动）
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/srv/social-work
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+Environment=HOME=/home/ubuntu
+ExecStart=/usr/bin/python3 /srv/social-work/scripts/cognee.py prune --days 30

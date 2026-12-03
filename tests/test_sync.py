@@ -75,6 +75,23 @@ def test_orphan_entry_removed():
     assert to_update == []
 
 
+def test_external_entry_kept():
+    """index_cognee 直入的外部文件条目（名字带 __ 或原扩展名）不能删。
+
+    删了 index_cognee 会补回，两者互删；所以本镜像只删自己管的 md 条目。
+    """
+    with tempfile.TemporaryDirectory() as d:
+        j = make_job(d, "keep.md", "x")
+        ext_dir = entry("e2", "活动__14-志愿服务__21-报销单.md", "abc")
+        ext_file = entry("e3", "2026年满意度调查.docx", "def")
+        ext_photo = entry("e4", "14-志愿服务__照片清单", "ghi")
+        entries = [entry("e1", "keep", j[1]), ext_dir, ext_file, ext_photo]
+        to_add, to_update, to_delete = plan_sync(entries, [j])
+    assert to_delete == []
+    assert to_add == []
+    assert to_update == []
+
+
 def test_duplicate_entry_deduped():
     """同名同内容的重复条目只留一条。"""
     with tempfile.TemporaryDirectory() as d:

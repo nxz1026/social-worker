@@ -118,7 +118,9 @@ def search_datasets(query: str, datasets: list[str],
             timeouts += 1
             continue
         oks.append(proc.returncode == 0)
-        text = re.sub(r"<[^>]+>", "", proc.stdout[-int(SETTINGS.search["snippet_chars"]):]).strip()
+        # 取开头：cognee 输出里得分最高的片段在前，原来取尾部等于只把
+        # 得分最低的几条喂给 LLM。
+        text = re.sub(r"<[^>]+>", "", proc.stdout[:int(SETTINGS.search["snippet_chars"])]).strip()
         if text:
             outs.append(text)
     all_timeout = bool(datasets) and timeouts == len(datasets)
