@@ -199,6 +199,16 @@ python3 scripts/cognee.py prune --days 30
 等）读的就是那条，删了状态会变成查不到。`provenance_*`、`graph_metrics`、`data`、
 `datasets` 及权限表都不在清理范围。
 
+## 建图（cognify）已默认关闭
+
+2026-12-03 起 `config/config.yaml` 的 `cognify_enabled: false`：检索全部走 CHUNKS 向量，
+图（图谱问答）**没有任何调用方**，而建图要 2 条/分钟、还会卡在 classify_documents
+让数据集永远停在 PROCESSING_STARTED ⇒ 得不偿失，先关。
+
+要恢复建图：`cognify_enabled: true` + `python3 scripts/cognee.py cognify`
+（内存要吃 16G，见 `docs/服务器部署.md` 排障段）。门户社工卡「Cognee 运维」折叠区只有
+**重新对账 / 重新入库**两个受控按钮，**没有**建图按钮（见 portal 仓 README）。
+
 ## 快速开始
 
 ```bash
