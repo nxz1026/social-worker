@@ -43,6 +43,24 @@ for d in "${DIRS[@]}"; do
         "$src/" "$PROD/$d/"
 done
 
+# 2026-12-05 审计：rsync 不带 --delete，开发仓删掉的模块会永远滞留在生产。
+# 不加全局 --delete：生产目录有只在那儿存在的文件（如 scripts/audit_log.py，
+# scripts/delete.py 与 scan-inbox.py 会 import 它）。改为显式清单，删前留 .bak。
+RETIRED_FILES=(
+    "engine/doc_mirror.py"
+    "tests/test_engine_doc_mirror.py"
+)
+STAMP="$(date +%Y%m%d-%H%M%S)"
+for f in "${RETIRED_FILES[@]}"; do
+    if [ -f "$PROD/$f" ]; then
+        echo "-- 退役文件 $f"
+        if [ -z "$DRY" ]; then
+            cp -p "$PROD/$f" "$PROD/$f.bak-$STAMP"
+            rm -f "$PROD/$f"
+        fi
+    fi
+done
+
 if [ -n "$DRY" ]; then
     echo "== dry-run，未重启服务 =="
     exit 0
