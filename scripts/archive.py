@@ -177,13 +177,25 @@ def main(argv=None):
                     help="只处理刚放进 inbox 的这个文件，不顺手处理别人刚放进去的")
     ap.add_argument("--scan-timeout", type=float, default=600,
                     help="scan-inbox 的超时秒数（默认 600）")
-    ap.add_argument("--root", default=None)
+    # 审计 P2：--root 原先把目录直接喂给 load_config（它要的是配置文件），
+    # 传目录必 FileNotFoundError。现在拆成两个参数，各司其职。
+    ap.add_argument("--root", default=None, help="仓库根目录（默认取配置里的 root）")
+    ap.add_argument("--config", default=None,
+                    help="配置文件路径（默认自动找 config/social-work.yaml）")
     ap.add_argument("--dry-run", action="store_true", help="只看会做什么，不动文件")
     ap.add_argument("--json", action="store_true",
                     help="最后一行输出 __RESULT__ {json}，供 API 解析回执")
     args = ap.parse_args(argv)
 
-    CFG = _cfg.load_config(Path(args.root) if args.root else None)
+    cfg_path = Path(args.config).expanduser() if args.config else None
+    if args.root:
+        # 指定的根目录同时作为环境默认值：load_config 没写 root 时就用它
+        os.environ.setdefault("SOCIAL_WORK_ROOT", str(Path(args.root).expanduser()))
+    try:
+        CFG = _cfg.load_config(cfg_path)
+    except FileNotFoundError as exc:
+        print(f"✗ {exc}")
+        return 2
     root = CFG.root
     src = Path(args.file).expanduser()
 
@@ -201,6 +213,21 @@ def main(argv=None):
                              else root / "config")
     projects = sorted(rules["projects"]) if isinstance(rules.get("projects"), dict) else None
     categories = sorted(rules["categories"]) if isinstance(rules.get("categories"), dict) else None
+
+    # 审计 P2：显式 --project/--category 原先完全绕过校验（非法值 dry-run 也成功），
+    # 写盘前必须拒绝未知值；dry-run 走同一套检查。
+    if args.project and projects and args.project not in projects:
+        print(f"✗ 未知项目：{args.project}")
+        print(f"  可选：{', '.join(projects)}")
+        return 3
+    if args.category and categories and args.category not in categories:
+        print(f"✗ 未知类别：{args.category}")
+        print(f"  可选：{', '.join(categories)}")
+        return 3
+    if src.stat().st_size > _cfg.MAX_UPLOAD_BYTES:
+        limit = _cfg.MAX_UPLOAD_BYTES // (1024 * 1024)
+        print(f"✗ 文件超过上限 {limit} MB：{src.stat().st_size} 字节")
+        return 3
 
     project, decision = decide_project(src.name, src, rules, projects, args.project)
     if not project:

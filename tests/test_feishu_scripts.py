@@ -443,7 +443,6 @@ def _sample_tree(root: Path) -> Path:
 
 
 def test_scan_project按类型与扩展名筛选(ic, tmp_path):
-    proj = _sample_tree(tmp_path).parent / "样例项目" if False else None
     proj = _sample_tree(tmp_path) / "样例项目"
     items = ic.scan_project(proj)
     got = {(i.kind, i.rel) for i in items}
@@ -454,7 +453,8 @@ def test_scan_project按类型与扩展名筛选(ic, tmp_path):
     assert ("活动图片清单", "活动/A1") in got
     # 2026-11-25 起 txt 与图片（按文件名，不 OCR）也入图：
     # 用户明确「要进去，图片用文件名进，就不 OCR 图片了，成本太高」
-    assert all("说明.txt" in rel or "说明.txt" not in rel for _, rel in got)  # 存在即可
+    # 审计 P2：原来那句 `in rel or not in rel` 恒真，等于没测。改成精确断言。
+    assert ("方案", "方案/说明.txt") in got
     # 真正不读的格式仍不收
     assert all("打包.zip" not in rel for _, rel in got)
     assert all("归档.7z" not in rel for _, rel in got)

@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import re
+from datetime import date
 from pathlib import Path
 
 # 2026-11-05 / 2026.11.5 / 2026_11_05 / 2026年11月5日
@@ -28,8 +29,13 @@ def parse_date(name: str) -> str:
     for rx in (_DATE_SEP, _DATE_TS, _DATE_COMPACT):
         for m in rx.finditer(text):
             y, mo, d = (int(x) for x in m.groups())
-            if 1 <= mo <= 12 and 1 <= d <= 31:
-                return f"{y:04d}-{mo:02d}-{d:02d}"
+            # 审计 P2：只查 1..31 会放过 2026-02-31 / 2026-04-31。
+            # date() 自己会拒掉小月与平年闰年，不用手写规则。
+            try:
+                date(y, mo, d)
+            except ValueError:
+                continue
+            return f"{y:04d}-{mo:02d}-{d:02d}"
     return ""
 
 

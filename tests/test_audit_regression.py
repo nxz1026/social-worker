@@ -122,3 +122,51 @@ def test_atomic_write_leaves_no_part_file(tmp_path):
     agent._atomic_write(dest, b"payload")
     assert dest.read_bytes() == b"payload"
     assert not list(tmp_path.glob(".*.part"))
+
+
+# ---------------- 第二轮审计：路径 / 日期 / 上传上限 ----------------
+
+SCRIPTS = REPO / "scripts"
+if str(SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS))
+
+
+def _tool(name: str):
+    import importlib
+    return importlib.import_module(name)
+
+
+@pytest.mark.parametrize("raw, want", [
+    (".trash/2026/文件.docx", ".trash/2026/文件.docx"),
+    (".hidden/方案.md", ".hidden/方案.md"),
+    (".obsidian/app.json", ".obsidian/app.json"),
+    ("./a/b.md", "a/b.md"),
+    ("../a/b.md", "a/b.md"),
+    ("a\\b.md", "a/b.md"),
+    ("", ""),
+])
+def test_normalize_rel_keeps_dot_dirs(raw, want):
+    """审计 P2：lstrip('./') 是字符集剥离，会把 .trash 剥成 trash。"""
+    manifest = _tool("manifest")
+    assert manifest.normalize_rel(raw) == want
+
+
+@pytest.mark.parametrize("name, want", [
+    ("2026-02-31-方案.docx", ""),          # 平年没有 2 月 31 日
+    ("2026-02-29-方案.docx", ""),          # 2026 不是闰年
+    ("2024-02-29-方案.docx", "2024-02-29"),  # 闰年成立
+    ("2026-04-31-通知.doc", ""),           # 小月
+    ("2026-06-30-简报.docx", "2026-06-30"),
+    ("2026-13-01-错月.doc", ""),
+])
+def test_parse_date_rejects_impossible_dates(name, want):
+    """审计 P2：原来只查 1..31，2026-02-31 能过。"""
+    name_parse = _tool("name_parse")
+    assert name_parse.parse_date(name) == want
+
+
+def test_upload_limit_single_source():
+    """API 与命令行必须用同一个上限，否则一边拒一边放。"""
+    config = _tool("config")
+    from api import state
+    assert state._ARCHIVE_MAX_BYTES == config.MAX_UPLOAD_BYTES

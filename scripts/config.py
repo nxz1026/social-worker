@@ -76,6 +76,11 @@ def find_config_path(path: str | Path | None = None) -> Path | None:
     return None
 
 
+# 单个上传文件/压缩包的字节上限。API（api/state.py）与命令行（archive.py）
+# 必须用同一个数，否则界面上传被拒、命令行却放行，审计 P2 就是这么吵起来的。
+MAX_UPLOAD_BYTES = 500 * 1024 * 1024
+
+
 def load_config(path: str | Path | None = None) -> Config:
     """读取配置。path 或 SOCIAL_WORK_CONFIG 指定的文件必须存在。"""
     cfg_path = find_config_path(path)

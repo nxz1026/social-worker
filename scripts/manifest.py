@@ -145,8 +145,17 @@ def rel_posix(path, root) -> str:
 
 
 def normalize_rel(rel: str) -> str:
-    """把历史台账里可能出现的 `a\\b.md` 归一成 `a/b.md`。"""
-    return str(rel or "").replace("\\", "/").lstrip("./")
+    """把历史台账里的 `a\\b.md` 与 `./a/b.md` 归一成 `a/b.md`。
+
+    不能用 `lstrip("./")`：那是字符集剥离，会把 `.trash/2026/x.docx` 剥成
+    `trash/2026/x.docx`、`.hidden/a.md` 剥成 `hidden/a.md`（审计 P2）。
+    回收站恢复、删除、对账都走这里，剥掉前缀就会去找一个不存在的路径。
+    这里只去掉真正的 `./` 与 `../` 前缀段，点开头的目录名原样保留。
+    """
+    text = str(rel or "").strip().replace("\\", "/")
+    while text.startswith("./") or text.startswith("../"):
+        text = text[2:] if text.startswith("./") else text[3:]
+    return text
 
 
 def entry_path(root, entry: dict, key: str = "md") -> Path | None:

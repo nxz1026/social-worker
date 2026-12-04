@@ -11,6 +11,7 @@ from pathlib import Path
 
 # 配置本身仍由 settings.py 负责加载，这里只做派生，不新增配置读取逻辑。
 from .settings import SETTINGS
+from scripts.config import MAX_UPLOAD_BYTES as _MAX_UPLOAD_BYTES
 
 # 测试会用 monkeypatch.setattr("api.state.ROOT", tmp) 造隔离根目录；
 # 绑定到本模块的函数在调用时才读 ROOT，才跟得上替换。
@@ -77,7 +78,8 @@ _PHOTO_MAX_PIXELS = 80_000_000
 # 与 engine.photos.IMAGE_SUFFIXES 保持一致；这里单独写一份便于错误提示
 _PHOTO_EXTS = {".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp"}
 # zip 上传预算：先看中央目录，再决定读不读，避免解压炸弹打爆内存/磁盘
-_ARCHIVE_MAX_BYTES = 500 * 1024 * 1024            # 压缩包本身 500 MB（原 1 GB）
+# 压缩包/单文件上限：唯一定义在 scripts/config.py，这里引用避免两处漂移
+_ARCHIVE_MAX_BYTES = _MAX_UPLOAD_BYTES
 _ARCHIVE_MAX_ENTRIES = 5000                        # 条目数上限
 _ARCHIVE_MAX_UNCOMPRESSED = 2 * 1024 * 1024 * 1024  # 解压后总量 2 GB
 _ARCHIVE_RATIO_LIMIT = 200                         # 单条压缩比上限
