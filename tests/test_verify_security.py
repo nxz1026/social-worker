@@ -495,6 +495,10 @@ def test_rate_limit_does_not_lock_admin():
         _login(user, "wrong-password")
     st, raw, _ = _http("POST", "/api/login",
                        {"username": "admin", "password": ADMIN_PW})
+    # 2026-12-05：缺 SOCIALWORK_ADMIN_PW 时服务端回 400「用户名或密码为空」，
+    # 原来断言 200 会把「环境没配口令」报成「admin 被误锁」，误导排查方向。
+    if not ADMIN_PW:
+        pytest.skip("未设 SOCIALWORK_ADMIN_PW，无法验证 admin 是否被误锁")
     assert st == 200, f"admin 被误锁，实际 {st}：{raw[:160]}"
     _SESSION_TOKENS.append(json.loads(raw)["token"])
 
@@ -505,6 +509,8 @@ def test_login_fails_counters_cleared():
         _login(_fresh_rate_user(), "wrong")
     st, raw, _ = _http("POST", "/api/login",
                        {"username": "admin", "password": ADMIN_PW})
+    if not ADMIN_PW:
+        pytest.skip("未设 SOCIALWORK_ADMIN_PW，无法验证失败计数清零")
     assert st == 200
     _SESSION_TOKENS.append(json.loads(raw)["token"])
     # 服务端进程的计数 pytest 读不到；直接验「还能再失败 10 次」更实在

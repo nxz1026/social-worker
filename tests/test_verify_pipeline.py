@@ -22,6 +22,8 @@ import uuid
 from pathlib import Path
 
 import pytest
+
+import verify_guard
 import requests
 
 import sys as _sys
@@ -41,7 +43,11 @@ FILE_MARK = "__verify_pipeline_"       # 本文件生成文件的统一前缀，
 
 # 直连库拿 token（工单给定的连接方式）
 # 审计 P0：口令不许写死在仓库里，必须从环境变量取。
-PG_ENV = {**os.environ, "PGPASSWORD": os.environ.get("SOCIALWORK_ADMIN_PW", "")}
+# 2026-12-05：PGPASSWORD 必须取数据库口令，不能复用 Web 登录口令
+# （SOCIALWORK_ADMIN_PW）。两者不同是常态，混用会让整文件报
+# "fe_sendauth: no password supplied"。优先 SOCIALWORK_PG_PASSWORD，
+# 其次从 SOCIALWORK_DB_DSN（key=value 形式）里解析 password。
+PG_ENV = {**os.environ, "PGPASSWORD": verify_guard.pg_password()}
 PSQL = ["psql", "-h", "127.0.0.1", "-U", "admin", "-d", "socialwork"]
 
 
@@ -146,14 +152,19 @@ def test_run_activity_catalog_dry_run_filled(api):
     assert out["path"].endswith("活动目录.docx")
 
 
-def test_run_juesuan_biao_dry_run_ok(api):
-    """同一活动换决算表模板：同样返回 200。"""
+def test_run_juesuan_biao_blocked_with_explicit_code(api):
+    """决算表必须人工按票据填：生成端点应 400 + TEMPLATE_NOT_GENERATABLE。
+
+    2026-12-05：用例原先期望 200，与 api/shared/paths.py 的 NO_GENERATE
+    （决算表/报销单「只校验不生成」，2026-11-24 审计定案）直接冲突，说明
+    该 live 用例自加 NO_GENERATE 后就没再跑过。这里改成钉住正确行为。
+    """
     resp = api.post(f"{BASE}/api/sw/run", json={
         "project": PROJECT, "activity": ACTIVITY,
         "template": "决算表", "dry_run": True}, timeout=TIMEOUT)
-    assert resp.status_code == 200, resp.text
-    assert resp.json()["ok"] is True
-    assert resp.json()["dry_run"] is True
+    assert resp.status_code == 400, resp.text
+    body = resp.json()
+    assert body["error"]["code"] == "TEMPLATE_NOT_GENERATABLE"
 
 
 def test_run_unknown_template_404(api):
@@ -227,11 +238,20 @@ def test_check_reviewed_count_after_review(api, clean_reviews):
 
 
 def test_review_signed_without_scan_ok(api, clean_reviews):
-    """signed=true 不传 scan：人工确认签字即可，允许后补扫描件。"""
-    _assert_unreviewed(api, 8)
-    clean_reviews(8)
+    """signed=true 不传 scan：人工确认签字即可，允许后补扫描件。
+
+    2026-12-05：原来写死第 8 项，真实活动里那条一旦被人工核对过，
+    `_assert_unreviewed` 就直接 pytest.fail —— 这不是被测代码的问题，
+    是 live 用例对真实数据状态过敏。改成先找一条尚未核对的项，
+    15 项全核对过才 skip。
+    """
+    item = next((it["no"] for it in _check(api)["items"]
+                 if it.get("review") is None), None)
+    if item is None:
+        pytest.skip("该活动 15 项全部已核对，跳过（不覆盖真实人工记录）")
+    clean_reviews(item)
     resp = api.post(_activity_url("/review"), json={
-        "item": 8, "signed": True}, timeout=TIMEOUT)
+        "item": item, "signed": True}, timeout=TIMEOUT)
     assert resp.status_code == 200, resp.text
     record = resp.json()["record"]
     assert record["signed"] is True

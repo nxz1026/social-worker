@@ -24,6 +24,23 @@ def _service_up() -> bool:
         return False
 
 
+def pg_password() -> str:
+    """数据库口令：优先 SOCIALWORK_PG_PASSWORD，其次从 SOCIALWORK_DB_DSN 解析。
+
+    2026-12-05：此前 psql 探针取的是 PGPASSWORD，而 pipeline 用例取的是
+    SOCIALWORK_ADMIN_PW（Web 登录口令），两个口令在真实部署里根本不是同一个，
+    结果「探针连着、用例全 error」。现在统一走本函数。
+    """
+    pw = os.environ.get("SOCIALWORK_PG_PASSWORD", "").strip()
+    if pw:
+        return pw
+    dsn = os.environ.get("SOCIALWORK_DB_DSN", "").strip()
+    for part in dsn.split():
+        if part.startswith("password="):
+            return part.split("=", 1)[1]
+    return os.environ.get("PGPASSWORD", "")
+
+
 def _db_up() -> bool:
     """数据库是否可用：不猜 DSN 来源（可能在 systemd 单元里），直接探测。
 
@@ -37,7 +54,7 @@ def _db_up() -> bool:
             ["psql", "-h", "127.0.0.1", "-U", "admin", "-d", "socialwork",
              "-Atc", "select 1"],
             capture_output=True, text=True, timeout=10,
-            env={**os.environ, "PGPASSWORD": os.environ.get("PGPASSWORD", "")})
+            env={**os.environ, "PGPASSWORD": pg_password()})
         if r.returncode == 0:
             return True
     dsn = os.environ.get("SOCIALWORK_DB_DSN", "").strip()
