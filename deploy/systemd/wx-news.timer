@@ -1,0 +1,11 @@
+[Unit]
+Description=公众号时事：每天 09:10 与 21:10
+
+[Timer]
+OnCalendar=*-*-* 09:10:00 Asia/Shanghai
+OnCalendar=*-*-* 21:10:00 Asia/Shanghai
+Persistent=true
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

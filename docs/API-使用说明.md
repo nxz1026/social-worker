@@ -483,8 +483,8 @@ curl -X POST -H "Authorization: Bearer sk-sw-xxx" \
 
 ### 4.6 微信公众号抓取（`/api/wx/*`）
 
-不再登录公众号后台，也不再同步账号列表。公众号文章链接由外部（Windows 上的
-workbuddy）通过 `POST /api/kb/public/ingest` 直接提交，或先放进本机的 URL 队列，
+不再登录公众号后台、不再同步账号列表、没有 12 小时窗口。公众号文章链接由外部（Windows 上的
+workbuddy 或任意 Agent）通过 `POST /api/kb/public/ingest` 直接提交，或先放进本机的 URL 队列，
 再由本机按 URL 抓取入库。配置在 `config/wechat-news.yaml`，运行日志在
 `state/wx-news.log`，队列存储在 `state/ingest_queue.json`。
 
@@ -589,6 +589,14 @@ curl -X POST -H "x-token: $TOK" \
 定时任务（`scripts/wx_news_job.py`）**只做一件事**：消费队列 pending 项。
 每轮条数由 `config/wechat-news.yaml` 的 `queue.max_per_run`（默认 20）控制。
 不再登录公众号后台、不再拉账号列表、没有 12 小时窗口——推一条处理一条。
+md 里只有一个规则词表生成的 `#tags` 行（`scripts/wx_news.py:TAG_WORDS`），不调任何 LLM；
+要点交给 IMA / Cognee 按需生成。
+
+#### 4.6.1 IMA 单向备份（不在 API 里，跑在服务器上）
+
+`scripts/ima_sync.py` 把工作台必要文档推到 IMA「社工」知识库，由 `ima-sync.timer`
+每天 21:40 触发；**只推不删、不覆盖**，对账键为「路径 + 文件名 + 字节数」。
+推哪些见 `docs/服务器部署.md` §5.5。
 
 ## 5. 写操作：一步生成
 

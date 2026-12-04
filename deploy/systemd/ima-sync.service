@@ -1,0 +1,13 @@
+[Unit]
+Description=工作台必要文档单向备份到 IMA（只推不删）
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/srv/social-work
+Environment=PATH=/home/ubuntu/bin:/usr/local/bin:/usr/bin:/bin:/home/ubuntu/.nvm/versions/node/v24.22.3/bin
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 /srv/social-work/scripts/ima_sync.py
+StandardOutput=append:/srv/social-work/state/ima-sync.log
+StandardError=append:/srv/social-work/state/ima-sync.log
+TimeoutStartSec=3600

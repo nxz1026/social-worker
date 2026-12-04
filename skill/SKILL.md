@@ -17,6 +17,18 @@ description: 社工工作助手：检索知识库（政策文件、项目资料�
 
 项目：huadu（花都）/ huimin（惠民）。
 
+## 公众号 / 网页资料入库
+
+拿到文章链接或正文，调公共知识库入库接口（需要 `sk-sw-` 开头的 API Key，放进 `X-Api-Key` 头）：
+
+| 情况 | 调用 |
+|---|---|
+| 只有链接 | `POST /kb/public/ingest`，body `{"url":"…","category":"时事资讯或政策文件"}` |
+| 手上已有正文（最稳，绕开反爬） | `POST /kb/public/text-ingest`，body `{"title","content","source_url","account","publish_date","category"}` |
+
+返回 `ok:true` 即已进「共享参考资料」（飞书云盘 + vault + Cognee）。同一链接重复提交返回
+HTTP 409 `DUPLICATE`；非公众号链接返回 400 `INVALID_URL`。完整字段见 `docs/API-使用说明.md` §4.5。
+
 ## 生成文书
 
 读 `templates/<type>.md` + `review-checklists/<type>.yaml`，先 `api.sh search` 取政策与案例，按模板填充、引用标来源、不补造事实。

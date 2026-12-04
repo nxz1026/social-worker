@@ -20,6 +20,7 @@
 报账：  传发票     → 三表校验（决算 = 报销 = 发票）→ 生成明细表
 收尾：  15 项核对  → 归档 → 同步 Obsidian / 飞书
 旁路：  共享资料 / 公众号推文 → 公共知识库（只读检索）
+随身：  每日 21:40 → 必要文档单向备份到 IMA（只推不删）
 ```
 
 ## 为什么不是知识库
@@ -32,93 +33,96 @@
 ```
 social-worker/
 ├── api/
-│   ├── app.py             FastAPI 实例、CORS、异常处理、路由挂载（467 行）
-│   ├── deps.py            认证依赖与权限校验（current_user / require_admin / check_project）
-│   ├── auth.py            账号、会话、登录限速、API Key 管理
-│   ├── admin.py           用户 CRUD、踢会话、审计查看（仅 admin）
-│   ├── state.py           配置派生常量 + 进程内缓存
-│   ├── errors.py          ApiError（机器可读错误码）
-│   ├── apikey.py          API Key 认证（sk-sw- 前缀，sha256）
-│   ├── keysafe.py         Key 明文加密（AESGCM，密钥单独 0600 文件）
-│   ├── settings.py        配置加载（唯一配置来源）
-│   ├── status.py          文档状态推导
-│   ├── shared/            跨域共用的纯逻辑
-│   │   ├── paths.py       路径归一、越界防护、生成件覆盖保护
-│   │   ├── domain.py      项目/活动定位、编号、模板解析
-│   │   ├── audit.py       审计写入与脱敏
-│   │   ├── delivery.py    交付完整性判断
-│   │   └── parse.py       布尔解析
-│   └── routes/            按业务域拆分的端点
-│       ├── projects.py    项目 CRUD、建项目、活动清单、核对、编号
-│       ├── activities.py  建活动目录、按指标拆分、改名、详情
-│       ├── materials.py   核对、索引、模板填充、LLM 生成、图注
-│       ├── assets.py      附件、上传下载、发票、照片、满意度、回收站
-│       ├── agent.py       /api/sw/* Agent 接口
-│       ├── docs.py        /api/docs/* 文档归档与检索
-│       ├── kb.py          /api/kb/public/* 公共知识库（只读）
-│       ├── wx.py          /api/wx/* 微信公众号抓取后台
-│       └── misc.py        检索、生成、模板、飞书同步、Cognee、仪表盘
-├── engine/                业务逻辑，不依赖 FastAPI
-│   ├── projects.py        项目主数据读写
-│   ├── project_parse.py   项目书 docx/pdf/md → 项目 yaml（抓不到留空 + warnings）
-│   ├── activities.py      按 indicators 拆活动、建目录
-│   ├── activity.py        项目 yaml + activity.yaml + 用户输入 → 填充数据
-│   ├── coding.py          编号生成 CDYJR{年}{月:03d}-C-{类型}{活动年}{月}{流水}
-│   ├── ingest.py          活动包归档入库
-│   ├── fill.py            模板占位符填充（只接数据，不调 LLM）
-│   ├── llm.py             LLM 唯一出口（角色 + 文风样例 + facts 骨架）
-│   ├── grounding.py       LLM 生成前「冷化」：注入项目资料与知识库事实
-│   ├── checks.py          活动 15 项核对
-│   ├── project_checks.py  项目 19 项核对
-│   ├── invoice.py         发票解析、三表金额校验
-│   ├── caption.py         挑图 + 生成图注
-│   ├── markdown.py        docx/xlsx/pdf → Markdown
-│   ├── doc_mirror.py      docx → 同名 .md 骨架（Obsidian 图谱用）
-│   ├── readme.py          活动/项目索引 md
-│   ├── cognee_index.py    图谱入库
-│   ├── office_convert.py  Office → PDF（Web 预览，本机 LibreOffice）
-│   ├── photos.py          照片批量上传：压缩、归档、防重复、索引拼图
-│   ├── plan_parse.py      从已有计划书解析环节 / 困难 / 物资
-│   ├── plan_sheet.py      计划书-填写表.xlsx ↔ fill 的 data dict
-│   ├── tidy.py            活动目录自动整理（判定复用 checks）
-│   ├── ylock.py           activity.yaml 互斥读写
-│   ├── wx_client.py       公众号 exporter 客户端（CookieJar + 串行锁）
-│   └── llm_styles/        文风样例（务实 / 平实 / 党建）
-├── scripts/               运维与归档脚本
-│   ├── scan-inbox.py      飞书未分类 → 分类 → 转 md → 归档 → 建图
-│   ├── reconcile.py       vault 是真相源：md 增删改传播到 Cognee / 飞书 / 台账
-│   ├── wx_news_job.py     公众号定时抓取入库（12h 窗口去重）
-│   ├── wx_news.py         单篇推文 → markdown（抓取 + 图片 OCR + 摘要）
-│   ├── archive.py         一条命令归档（对外唯一入口）
-│   ├── verify_assets.py   资产验收门禁（模板 + 项目样本，跳过算失败）
-│   ├── stats.py           端点数 / 测试数现取
-│   ├── manifest.py        台账读写（锁 + 原子写）
-│   ├── retry.py           可重试调用统一封装（指数退避）
-│   ├── error_queue.py     错误队列（state/errors/，不静默失败）
-│   ├── notify.py          飞书通知统一出口
-│   ├── satisfaction.py    满意度：列照片录分 → 统计填汇总表
+│   ├── app.py              FastAPI 实例、CORS、异常处理、路由挂载（467 行）
+│   ├── deps.py             认证依赖与权限校验（current_user / require_admin / check_project）
+│   ├── auth.py             账号、会话、登录限速、API Key 管理
+│   ├── admin.py            用户 CRUD、踢会话、审计查看（仅 admin）
+│   ├── state.py            配置派生常量 + 进程内缓存
+│   ├── errors.py           ApiError（机器可读错误码）
+│   ├── apikey.py           API Key 认证（sk-sw- 前缀，sha256）
+│   ├── keysafe.py          Key 明文加密（AESGCM，密钥单独 0600 文件）
+│   ├── settings.py         配置加载（唯一配置来源）
+│   ├── status.py           文档状态推导
+│   ├── shared/             跨域共用的纯逻辑
+│   │   ├── paths.py            路径归一、越界防护、生成件覆盖保护
+│   │   ├── domain.py           项目/活动定位、编号、模板解析
+│   │   ├── audit.py            审计写入与脱敏
+│   │   ├── delivery.py         交付完整性判断
+│   │   └── parse.py            布尔解析
+│   └── routes/             按业务域拆分的端点
+│       ├── projects.py         项目 CRUD、建项目、活动清单、核对、编号
+│       ├── activities.py       建活动目录、按指标拆分、改名、详情
+│       ├── materials.py        核对、索引、模板填充、LLM 生成、图注
+│       ├── assets.py           附件、上传下载、发票、照片、满意度、回收站
+│       ├── agent.py            /api/sw/* Agent 接口
+│       ├── docs.py             /api/docs/* 文档归档与检索
+│       ├── kb.py               /api/kb/public/* 知识库（只读）+ 入库 ingest / text-ingest
+│       ├── wx.py               /api/wx/* 公众号抓取：队列 + 设置 + 手动触发
+│       ├── queue.py            /api/wx/queue* 待抓 URL 队列
+│       └── misc.py             检索、生成、模板、飞书同步、Cognee、仪表盘
+├── engine/             业务逻辑，不依赖 FastAPI
+│   ├── projects.py         项目主数据读写
+│   ├── project_parse.py    项目书 docx/pdf/md → 项目 yaml（抓不到留空 + warnings）
+│   ├── activities.py       按 indicators 拆活动、建目录
+│   ├── activity.py         项目 yaml + activity.yaml + 用户输入 → 填充数据
+│   ├── coding.py           编号生成 CDYJR{年}{月:03d}-C-{类型}{活动年}{月}{流水}
+│   ├── ingest.py           活动包归档入库
+│   ├── fill.py             模板占位符填充（只接数据，不调 LLM）
+│   ├── llm.py              LLM 唯一出口（角色 + 文风样例 + facts 骨架）
+│   ├── grounding.py        LLM 生成前「冷化」：注入项目资料与知识库事实
+│   ├── checks.py           活动 15 项核对
+│   ├── project_checks.py   项目 19 项核对
+│   ├── invoice.py          发票解析、三表金额校验
+│   ├── caption.py          挑图 + 生成图注
+│   ├── markdown.py         docx/xlsx/pdf → Markdown
+│   ├── doc_mirror.py       docx → 同名 .md 骨架（Obsidian 图谱用）
+│   ├── readme.py           活动/项目索引 md
+│   ├── cognee_index.py     图谱入库
+│   ├── office_convert.py   Office → PDF（Web 预览，本机 LibreOffice）
+│   ├── photos.py           照片批量上传：压缩、归档、防重复、索引拼图
+│   ├── plan_parse.py       从已有计划书解析环节 / 困难 / 物资
+│   ├── plan_sheet.py       计划书-填写表.xlsx ↔ fill 的 data dict
+│   ├── tidy.py             活动目录自动整理（判定复用 checks）
+│   ├── ylock.py            activity.yaml 互斥读写
+│   └── llm_styles/         文风样例（务实 / 平实 / 党建）
+├── scripts/            运维与归档脚本
+│   ├── scan-inbox.py       飞书未分类 → 分类 → 转 md → 归档 → 建图
+│   ├── reconcile.py        vault 是真相源：md 增删改传播到 Cognee / 飞书 / 台账
+│   ├── wx_news_job.py      消费 URL 队列 → 逐条入库（09:10 / 21:10 定时）
+│   ├── wx_news.py          单篇推文 → markdown（桌面 UA 抓取 + 图片 OCR + #tags）
+│   ├── wx_ingest.py        链接 → 入库，供 /api/kb/public/ingest
+│   ├── text_ingest.py      正文直传 → 入库，供 /api/kb/public/text-ingest
+│   ├── ima_sync.py         必要文档单向备份到 IMA（路径+名+字节数对账，不删）
+│   ├── archive.py          一条命令归档（对外唯一入口）
+│   ├── verify_assets.py    资产验收门禁（模板 + 项目样本，跳过算失败）
+│   ├── stats.py            端点数 / 测试数现取
+│   ├── manifest.py         台账读写（锁 + 原子写）
+│   ├── retry.py            可重试调用统一封装（指数退避）
+│   ├── error_queue.py      错误队列（state/errors/，不静默失败）
+│   ├── notify.py           飞书通知统一出口
+│   ├── satisfaction.py     满意度：列照片录分 → 统计填汇总表
 │   └── …                  生成 / 校验 / 转换类脚本
 ├── config/
-│   ├── api.yaml           API 配置（LLM、PG DSN；不进 git）
-│   ├── config.yaml        部署根目录 / 容器名 / 保留天数（审计 90、cognee 流水账 30）
-│   ├── llm_style.yaml     文风规则
+│   ├── api.yaml            API 配置（LLM、PG DSN；不进 git）
+│   ├── config.yaml         部署根目录 / 容器名 / 保留天数（审计 90、cognee 流水账 30）
+│   ├── llm_style.yaml      文风规则
 │   ├── category_keywords.yaml / rule_weights.yaml   分类规则层
-│   ├── image_policy.yaml  图片处置策略（ocr / vision / archive_only）
+│   ├── image_policy.yaml   图片处置策略（ocr / vision / archive_only）
 │   ├── project_aliases.yaml / entities.yaml         项目别名与实体
-│   ├── excluded_templates.txt  不参与生成与校验的模板
+│   ├── excluded_templates.txt不参与生成与校验的模板
 │   ├── feishu-flow.yaml.example / notify.yaml.example / wechat-news.yaml.example
 │   └── server_endpoint.txt 对外地址（不进 git）
-├── templates/library/     18 个模板，占位符统一 {{字段}} 格式
-├── projects/              项目资料（不入库）
-├── web/                   Web 管理界面（纯原生 JS，含公共知识库页）
-├── skill/                 Agent skill（SKILL.md + api.sh + enabled-skills.yaml）
-├── deploy/systemd/        systemd 用户单元（api + readme / feishu / audit / reconcile / scan / cognee-prune）
-├── tests/                 pytest 用例（1154 项）
-├── docs/                  接口 / 部署 / 架构 / 照片协议 4 份
-├── deploy.sh              同步到生产并重启（含路由数 + 资产验收两道门禁）
-├── Dockerfile             Cognee 镜像 + OCR / PDF 依赖（钉 digest）
-├── docker-compose.yml     Cognee + Syncthing
-└── requirements.txt       直接依赖（Python 3.14 锁定）
+├── templates/library/  18 个模板，占位符统一 {{字段}} 格式
+├── projects/           项目资料（不入库）
+├── web/                Web 管理界面（纯原生 JS，含公共知识库页）
+├── skill/              Agent skill（SKILL.md + api.sh + enabled-skills.yaml）
+├── deploy/systemd/     systemd 用户单元（api / readme / feishu / audit / reconcile / scan / cognee-prune / wx-news / ima-sync）
+├── tests/              pytest 用例
+├── docs/               接口 / 部署 / 架构 / 照片协议 4 份
+├── deploy.sh           同步到生产并重启（含路由数 + 资产验收两道门禁）
+├── Dockerfile          Cognee 镜像 + OCR / PDF 依赖（钉 digest）
+├── docker-compose.yml  Cognee + Syncthing
+└── requirements.txt    直接依赖（Python 3.14 锁定）
 ```
 
 ## 任务闭环
@@ -130,7 +134,8 @@ social-worker/
 | T2 活动后 | 现场照片 | 简报、总结报告、满意度汇总表、图注 |
 | T3 报账 | 发票 | 决算表、报销单、发票明细表（含三表校验） |
 | T4 归档 | — | 15 项核对 + 归档目录 + 同步 Obsidian / 飞书 |
-| T5 公共知识库 | 共享资料 / 公众号推文 | 只读检索入口（Web + API） |
+| T5 公共知识库 | 共享资料 / 公众号推文（链接或正文） | 只读检索入口（Web + API），每天 09:10 / 21:10 消费队列 |
+| T6 随身备份 | 项目/活动必要文档 | IMA 知识库副本，每天 21:40 兜底一次（只推不删） |
 
 **覆盖保护**：`/api/sw/run` 目标文件已存在、且活动 `status` 为 `reviewed`/`signed`/`edited`/`imported`
 时返回 409 `NEED_FORCE`，需显式传 `force=true` 才覆盖。纯生成件（`generated` 或未标注）直接覆盖。
@@ -229,9 +234,9 @@ curl -H "Authorization: Bearer sk-sw-xxx" https://<host>/sw-api/api/sw/capabilit
 > `pytest` 仍显示通过——`verify_assets.py` 覆盖 9 个文件，把跳过当失败。
 > `deploy.sh` 把它放在**同步之前**：验收不过就不部署。
 >
-> 实测（2026-12-03）：
-> - 端点 **85 个路径**（`python3 scripts/stats.py`，需服务在跑）
-> - 测试 **1157 项**；干净检出 `1110 passed, 47 skipped, 0 failed`
+> 实测（2026-12-04）：
+> - 端点 **82 个路径**（`python3 scripts/stats.py`，需服务在跑）
+> - 测试 **1171 项**；`1124 passed, 47 skipped, 0 failed`
 > - 有资产环境：资产类 9 个文件 `106 passed, 0 failed, 0 skipped`
 
 ## 文档

@@ -1,0 +1,13 @@
+[Unit]
+Description=公众号时事：消费 URL 队列 → 入库
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/srv/social-work
+Environment=PATH=/home/ubuntu/bin:/usr/local/bin:/usr/bin:/bin
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 /srv/social-work/scripts/wx_news_job.py --config /srv/social-work/config/wechat-news.yaml
+StandardOutput=append:/srv/social-work/state/wx-news.log
+StandardError=append:/srv/social-work/state/wx-news.log
+TimeoutStartSec=1800

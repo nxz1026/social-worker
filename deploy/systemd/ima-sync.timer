@@ -1,0 +1,10 @@
+[Unit]
+Description=每天 21:40 备份必要文档到 IMA
+
+[Timer]
+OnCalendar=*-*-* 21:40:00 Asia/Shanghai
+Persistent=true
+Unit=ima-sync.service
+
+[Install]
+WantedBy=timers.target
