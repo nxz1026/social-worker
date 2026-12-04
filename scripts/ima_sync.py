@@ -277,7 +277,8 @@ class Folders:
         key = (parent_id, name)
         if key in self.cache:
             return self.cache[key]
-        if not self.dry_run and parent_id not in self.listed:
+        # 审计 P3：dry-run 也必须读远端目录，否则已有文件夹被报成「将新建」。
+        if parent_id not in self.listed:
             self.listed[parent_id] = _list_children(self.kb, parent_id)
         for it in self.listed.get(parent_id) or []:
             if it.get("media_type") == 99 and it.get("title") == name:

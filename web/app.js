@@ -1490,7 +1490,7 @@ async function openPhotoUploadModal() {
         <input type="date" id="photoDate" max="${todayIso()}" value="${todayIso()}"></label>
       <label class="field"><span>场景（可选）</span>
         <input type="text" id="photoScene" placeholder="主会场 / 分组走访"></label>
-      <label class="field full"><span>照片（最多 200 张，单张 ≤50MB）</span>
+      <label class="field full"><span>照片（最多 60 张，单张 ≤20MB，整批 ≤120MB）</span>
         <div id="photoDrop" class="photo-drop">
           <input type="file" id="photoFiles" accept="image/*" multiple hidden>
           <div>拖拽照片到这里，或 <a href="#" data-act="photo-pick">选择文件</a></div>

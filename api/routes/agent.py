@@ -620,7 +620,8 @@ def _photo_payloads(files: list[UploadFile]) -> list[tuple[str, bytes]]:
         data = item.file.read()
         if len(data) > _PHOTO_MAX_BYTES:
             raise ApiError(413, "FILE_TOO_LARGE",
-                           f"单张超过 50 MB：{name}（{len(data) // 1024 // 1024} MB）")
+                           f"单张超过 {_PHOTO_MAX_BYTES // 1024 // 1024} MB："
+                           f"{name}（{len(data) // 1024 // 1024} MB）")
         total += len(data)
         if total > _PHOTO_MAX_TOTAL_BYTES:
             raise ApiError(413, "PAYLOAD_TOO_LARGE",
@@ -790,7 +791,7 @@ def api_sw_photos_upload(
         allow_duplicate: bool = Form(False), compress: bool = Form(True),
         files: list[UploadFile] = File(...),
         user=Depends(current_user), conn=Depends(db)):
-    """多文件批量上传。最多 200 张，单张 50MB；返回协议 §3.1 的结构。"""
+    """多文件批量上传。张数与单张体积见 api/state.py 的 _PHOTO_MAX_*；返回协议 §3.1 的结构。"""
     act_dir, meta = _sw_activity_dir(project, activity, user, write=True)
     day = _photo_shot_date(shot_date)
     payloads = _photo_payloads(files)
