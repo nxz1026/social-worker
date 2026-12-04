@@ -132,7 +132,7 @@
       <li><span class="flow-no">T1</span><h3>活动前</h3><p>计划书、活动通知、签到表、物资清单、预算表，一次生成。</p></li>
       <li><span class="flow-no">T2</span><h3>活动后</h3><p>现场照片 → 简报、总结报告、满意度汇总、逐张图注。</p></li>
       <li><span class="flow-no">T3</span><h3>报账</h3><p>发票识别 → 决算表、报销单、发票明细，三表金额交叉校验。</p></li>
-      <li><span class="flow-no">T4</span><h3>归档</h3><p>15 项核对通过才允许归档；项目级 19 项核对兜底。</p></li>
+      <li><span class="flow-no">T4</span><h3>归档</h3><p>15 项材料核对报告，逐项列出缺什么；项目级 19 项核对兜底。</p></li>
       <li><span class="flow-no">T5</span><h3>知识库</h3><p>共享资料、公众号推文进公共库，只读检索，服务下一次写作。</p></li>
       <li><span class="flow-no">T6</span><h3>随身</h3><p>每天 21:40 把必要文档单向同步到 ima，只推不删。</p></li>
     </ol>
@@ -161,16 +161,18 @@
         <p>技能只是壳，内核是 API。任何能发 HTTP 的 Agent 都能接：</p>
         <div class="code">
           <button class="copy copy-mini" type="button" data-copy="#curl" aria-label="复制 curl">复制</button>
-          <pre id="curl"><span class="t-muted"># 项目书 → 项目 + 活动清单</span>
+          <pre id="curl"><span class="t-muted"># 项目书 → 项目 + 活动清单（需管理员 Web 会话，不接受 API Key）</span>
+TOKEN="$(curl -s -X POST "$API/login" -H "content-type: application/json" \
+  -d '{"username":"...","password":"..."}' | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')"
 curl -X POST "$API/projects/from-docx" \
-  -H "X-Api-Key: sk-sw-..." \
+  -H "Authorization: Bearer $TOKEN" \
   -F "file=@项目书.docx"
 
-<span class="t-muted"># 生成某个活动的整套材料</span>
+<span class="t-muted"># 生成某个活动的一份材料（一次一个 task + 模板）</span>
 curl -X POST "$API/projects/huimin/activities/11-01/llm-fill" \
   -H "X-Api-Key: sk-sw-..." \
   -H "content-type: application/json" \
-  -d '{"tasks":["plan","notice","summary"]}'</pre>
+  -d '{"task":"plan","template":"activity_plan"}'</pre>
         </div>
       </article>
 
@@ -237,7 +239,7 @@ curl -X POST "$API/projects/huimin/activities/11-01/llm-fill" \
         <p class="price-num">面议<span>/ 一次性 + 年维护</span></p>
         <ul>
           <li>部署到你自己的服务器或内网</li>
-          <li>数据不出机构，接口可审计</li>
+          <li>部署即自管，外部依赖可开关、可审计</li>
           <li>可与现有 OA / 飞书 / ima 对接</li>
         </ul>
         <a class="btn btn-block ghost" href="mailto:nd0104@qq.com?subject=%E5%92%A8%E8%AF%A2%E7%A4%BE%E5%B7%A5%E5%B7%A5%E4%BD%9C%E5%8F%B0%E7%A7%81%E6%9C%89%E9%83%A8%E7%BD%B2">询价</a>
@@ -259,11 +261,11 @@ curl -X POST "$API/projects/huimin/activities/11-01/llm-fill" \
       </details>
       <details>
         <summary>我的资料存在哪？</summary>
-        <p>默认部署在你自己控制的服务器上，项目原件、照片、发票都留在本机目录；只有 ima 备份是单向推送。私有部署版完全不经过我们的机器。</p>
+        <p>文件库存放在你自己控制的服务器上，项目原件、照片、发票都在本机目录。生成文书会把相关事实和资料片段经接口发给大模型服务（默认是外部 API，可换成自建或本地模型，也可改走本地规则填充）；飞书归档与 ima 备份是可选开关，只做单向推送。私有部署版完全不经过我们的机器。</p>
       </details>
       <details>
         <summary>能写哪些文书？</summary>
-        <p>活动线：计划书、通知、签到表、预算表、简报、总结、图注、满意度汇总、决算与报销单。个案线：个案记录、家访提纲、服务计划、活动方案、项目申报、评估报告六类。政策文号、统计数据不编造，引用要给可核查来源。</p>
+        <p>活动线可生成的：计划书、通知、签到表、预算表、简报、总结、图注、满意度汇总；决算与报销单只做校验和汇总，不替你编表。个案线：个案记录、家访提纲、服务计划、活动方案、项目申报、评估报告六类。政策文号、统计数据不编造，引用要给可核查来源。</p>
       </details>
       <details>
         <summary>和 ima 是什么关系？</summary>
@@ -275,7 +277,7 @@ curl -X POST "$API/projects/huimin/activities/11-01/llm-fill" \
       </details>
       <details>
         <summary>数据合规怎么处理？</summary>
-        <p>含真实姓名、证件号、电话、精确地址的个案材料，先在机构内部脱敏再入库；工作台不替你脱敏，也不把未脱敏内容发给第三方模型。私有部署可断外网模型，只走本地规则填充。</p>
+        <p>含真实姓名、证件号、电话、精确地址的个案材料，请先在机构内部脱敏再入库；工作台不替你脱敏。生成文书时，相关字段与资料片段会发给你配置的大模型服务（服务商、地址、模型在 <code>config/api.yaml</code> 的 <code>llm</code> 段，可换成自建或本地模型）；涉敏场景建议改为本地模型，或只走本地规则填充。飞书、ima 同步均为可选开关，可随时关闭。</p>
       </details>
     </div>
   </section>
