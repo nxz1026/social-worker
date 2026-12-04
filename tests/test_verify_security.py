@@ -28,9 +28,11 @@ REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "api"))
 os.environ.setdefault("SOCIAL_WORK_ROOT", str(REPO))
 # 与 test_auth_chain.py 对齐：连真实库，验真实账号 / Key
+# 审计 P0（2026-12-04）：生产口令曾硬编码在这里并进了 Git 历史。
+# 现在一律从环境变量读；默认值只指向本地 test 库（跑不起来就 skip，不泄露）。
 os.environ.setdefault(
     "SOCIALWORK_DB_DSN",
-    "host=127.0.0.1 port=5432 dbname=socialwork user=admin password=__REDACTED_PW__")
+    "host=127.0.0.1 port=5432 dbname=test user=test password=x")
 
 import app  # noqa: E402
 from api.deps import can_write, check_project, current_user, project_access  # noqa: E402
@@ -50,7 +52,8 @@ TMP_KEY_NAME = "__sec_verify_tmp__"
 # 靠 token 识别；admin_token 是 session 级 fixture，中途删会让后续用例 401）。
 _SESSION_TOKENS: list[str] = []
 
-ADMIN_PW = os.environ.get("SOCIALWORK_ADMIN_PW", "__REDACTED_PW__")
+# 需要真库的用例自行提供；缺省为空 → fixture 里 skip，不再有硬编码口令。
+ADMIN_PW = os.environ.get("SOCIALWORK_ADMIN_PW", "")
 
 ADMIN = {"id": 1, "username": "admin", "role": "admin",
          "real_name": "管理员", "projects": {PROJECT: "write"},

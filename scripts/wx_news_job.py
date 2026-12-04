@@ -29,36 +29,16 @@ def _scalar(s):
     return s
 
 def load_yaml(path):
-    lines = []
-    for raw in path.read_text(encoding="utf-8").splitlines():
-        line = raw.split("#", 1)[0].rstrip()
-        if line.strip(): lines.append((len(line) - len(line.lstrip()), line.strip()))
-    root = {}
-    stack = [(-1, root)]
-    for i, (ind, s) in enumerate(lines):
-        # 缩进列表项允许与父键同缩进（yaml 默认 dump 布局）：此时不能把父列表弹掉。
-        while stack[-1][0] >= ind:
-            if stack[-1][0] == ind and s.startswith("- ") and isinstance(stack[-1][1], list):
-                break
-            stack.pop()
-        parent = stack[-1][1]
-        if s.startswith("- "):
-            item = s[2:].strip()
-            # YAML map 的冒号后必须有空白或行尾，"09:10" 这类纯标量不能当 map 拆。
-            if ":" in item and (item.endswith(":") or ": " in item):
-                k, v = item.split(":", 1)
-                d = {k.strip(): _scalar(v)}
-                parent.append(d); stack.append((ind, d))
-            else: parent.append(_scalar(item))
-        else:
-            k, v = s.split(":", 1)
-            k, v = k.strip(), v.strip()
-            if v: parent[k] = _scalar(v)
-            else:
-                nxt = lines[i + 1][1] if i + 1 < len(lines) and lines[i + 1][0] >= ind else ""
-                child = [] if nxt.startswith("- ") else {}
-                parent[k] = child; stack.append((ind, child))
-    return root
+    """读 YAML（审计 P4：原来手写了个简化解析器，同文件 167 行其实已经在 import yaml）。
+
+    手写版对多行字符串、引号内 # 号、行内注释的处理都不完整，配置一复杂就静默解析错。
+    """
+    import yaml
+
+    data = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    return data if isinstance(data, dict) else {}
+
+
 def merge(base, over):
     out = dict(base)
     for k, v in (over or {}).items():

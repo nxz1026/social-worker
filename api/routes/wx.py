@@ -13,12 +13,14 @@ from pathlib import Path
 import yaml
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from api.deps import check_project, current_user, require_admin, require_write
+from api.deps import (current_user, ensure_write, project_access, require_admin,
+                      require_write)
 from api.routes.queue import queue_stats
 from api.state import REPO_ROOT, ROOT, TZ
 
 router = APIRouter()
 _RUN_LOCK = threading.Lock()   # /wx/run 的「查 pid → 写 pid」必须原子，否则并发会双启动
+_PROJECT = "共享参考资料"          # 队列、运行记录、设置都落在这个项目
 DEFAULT_CATEGORIES = ["政策文件", "时事资讯"]
 DEFAULT_TIMES = ["09:10", "21:10"]
 LOG_TAIL_BYTES = 256 * 1024
@@ -321,8 +323,15 @@ def _last_run() -> tuple[str | None, bool | None]:
     return at, (exit_code.group(1) == "0") if exit_code else None
 
 
+def _require_shared_read(user) -> None:
+    """审计 P2：wx 只读端点的内容属于「共享参考资料」，无该项目权限应 403。"""
+    if project_access(user, _PROJECT) is None:
+        raise HTTPException(403, f"无项目 {_PROJECT} 权限")
+
+
 @router.get("/api/wx/status")
 def wx_status(user=Depends(current_user)):
+    _require_shared_read(user)
     raw = _load_cfg()
     timer = _timer_status()
     last_run_at, last_run_ok = _last_run()
@@ -337,6 +346,7 @@ def wx_status(user=Depends(current_user)):
 
 @router.get("/api/wx/settings")
 def wx_settings(user=Depends(current_user)):
+    _require_shared_read(user)
     return _settings(_load_cfg())
 
 
@@ -405,12 +415,13 @@ def _start_job():
 
 @router.post("/api/wx/run")
 def wx_run(user=Depends(require_write)):
-    check_project(user, "共享参考资料", write=True)
+    ensure_write(user, _PROJECT)
     return _start_job()
 
 
 @router.get("/api/wx/runs")
 def wx_runs(limit: int = Query(20, ge=1, le=100), user=Depends(current_user)):
+    _require_shared_read(user)
     log = _log_file()
     if not log.is_file():
         return {"items": []}

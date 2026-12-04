@@ -17,6 +17,7 @@
 import argparse
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -113,9 +114,14 @@ def load_key():
 
 
 def run(args, key, timeout=900):
-    cmd = ["docker", "exec", "-e", f"COGNEE_API_KEY={key}", get_config().container,
+    # 审计 P1-B：密钥不能进 argv。`docker exec -e COGNEE_API_KEY=...` 会让
+    # 同机任何用户 `ps aux` 直接看到密钥（curl -H 同理）。改成从环境变量继承：
+    # docker exec 不在 -e 里给值时会透传调用方的同名环境变量。
+    cmd = ["docker", "exec", "-e", "COGNEE_API_KEY", get_config().container,
            CLI, "--api-url", API_URL] + args
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    env = {**os.environ, "COGNEE_API_KEY": key}
+    proc = subprocess.run(cmd, capture_output=True, text=True,
+                          timeout=timeout, env=env)
     if proc.returncode != 0:
         sys.stderr.write((proc.stderr or "") + (proc.stdout or ""))
         sys.exit(proc.returncode)
@@ -518,10 +524,11 @@ def sync_dataset(md_root, dataset, key, dry_run=False, log=None):
     added = 0
     failed: list[str] = []
     for m, _ in to_add:
-        r = subprocess.run(["docker", "exec", "-e", f"COGNEE_API_KEY={key}", get_config().container,
+        r = subprocess.run(["docker", "exec", "-e", "COGNEE_API_KEY", get_config().container,
                             CLI, "--api-url", API_URL, "add", to_container(str(m)),
                             "--dataset-name", dataset],
-                           capture_output=True, text=True)
+                           capture_output=True, text=True,
+                           env={**os.environ, "COGNEE_API_KEY": key})
         if r.returncode != 0:
             failed.append(m.name)
             log(f"  ! add 失败 {m.name}: {(r.stderr or r.stdout).strip()[:160]}")
@@ -565,18 +572,26 @@ def cognify(dataset, key, log=None, timeout=7200):
         "chunksPerBatch": 8,
         "dataPerBatch": 4,
     })
-    r = subprocess.run([
-        "curl", "-s", "-m", str(timeout), "-X", "POST",
-        "-H", f"X-Api-Key: {key}",
-        "-H", "Content-Type: application/json",
-        "-d", payload,
-        f"{API_URL}/api/v1/cognify",
-    ], capture_output=True, text=True)
-    log((r.stdout or r.stderr).strip()[:300])
-    if r.returncode == 28:
+    # 审计 P1-B：原来用 curl -H "X-Api-Key: <key>"，密钥出现在 argv 里所有人可见。
+    # 同文件的 _api() 早就在用 urllib，这里改成同样的进程内请求。
+    req = urllib.request.Request(API_URL + "/api/v1/cognify", method="POST",
+                                 data=payload.encode())
+    req.add_header("X-Api-Key", key)
+    req.add_header("Content-Type", "application/json")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            stdout = resp.read().decode("utf-8", "replace")
+        returncode = 0
+    except urllib.error.HTTPError as exc:
+        stdout = exc.read().decode("utf-8", "replace")
+        returncode = 0 if '"pipeline_run_id"' in stdout else exc.code
+    except TimeoutError:
+        returncode, stdout = 28, ""
+    log((stdout or "").strip()[:300])
+    if returncode == 28:
         log("cognify 超时，等待下次 reconcile 重试")
         return False
-    return '"pipeline_run_id"' in (r.stdout or "")
+    return '"pipeline_run_id"' in (stdout or "")
 
 
 def delete_by_name(dataset, name, key, dry_run=False, log=None):

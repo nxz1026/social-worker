@@ -25,9 +25,11 @@ sys.path.insert(0, str(REPO / "api"))
 os.environ.setdefault("SOCIAL_WORK_ROOT", "/srv/social-work")
 # 本文件要连真实库：其他测试模块已用 setdefault 把 DSN 设成 user=test，
 # 这里必须强制覆盖，否则全量跑时会被前面的设置挡住、静默 skip。
-os.environ["SOCIALWORK_DB_DSN"] = (
-    os.environ.get("SOCIALWORK_AUTH_TEST_DSN")
-    or "host=127.0.0.1 port=5432 dbname=socialwork user=admin password=__REDACTED_PW__")
+# 审计 P0：口令从环境变量读，不留默认值（缺了就在下面 skip，而不是连错库）。
+_ADMIN_PW = os.environ.get("SOCIALWORK_ADMIN_PW", "")
+os.environ["SOCIALWORK_DB_DSN"] = os.environ.get("SOCIALWORK_AUTH_TEST_DSN") or (
+    "host=127.0.0.1 port=5432 dbname=socialwork user=admin password=" + _ADMIN_PW
+    if _ADMIN_PW else "")
 
 psycopg = pytest.importorskip("psycopg")
 

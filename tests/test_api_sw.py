@@ -420,8 +420,11 @@ def _fake_request():
 
 
 # 本文件的多数用例用假 DSN（离线跑），只有需要真实库的用例走这个
-REAL_DSN = (os.environ.get("SOCIALWORK_REAL_TEST_DSN")
-            or "host=127.0.0.1 port=5432 dbname=socialwork user=admin password=__REDACTED_PW__")
+# 审计 P0：口令从环境变量读；没有就留空，走 _db() 里既有的 skip 分支。
+_ADMIN_PW = os.environ.get("SOCIALWORK_ADMIN_PW", "")
+REAL_DSN = os.environ.get("SOCIALWORK_REAL_TEST_DSN") or (
+    "host=127.0.0.1 port=5432 dbname=socialwork user=admin password=" + _ADMIN_PW
+    if _ADMIN_PW else "")
 
 
 def _db():

@@ -95,7 +95,7 @@ def test_docs_health_zero_projects_empty():
 
 def test_safe_detail_redacts_secrets_and_case_text():
     out = safe_detail({
-        "password": "__REDACTED_PW__", "token": "abc", "context": "个案正文",
+        "password": "<占位口令>", "token": "abc", "context": "个案正文",
         "role": "admin", "projects": ["huadu"],
     })
     assert out["password"] == "<redacted>"

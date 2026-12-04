@@ -199,3 +199,26 @@ def require_project_write(user, meta: dict) -> None:
         raise HTTPException(403, "无写权限（需 editor/admin）")
     # 同时认目录名与 short，历史授权数据两种写法都能命中
     check_project(user, meta["name"], write=True)
+
+
+def ensure_write(user, project: str) -> None:
+    """项目写权限的唯一判定入口（2026-12-04 审计 P1-A）。
+
+    此前 /api/sw/* 在各端点手写 `role in (admin, editor)` + check_project，
+    漏了 API Key 的 readonly 标记：只读 Key 的 role/projects 都继承 owner，
+    两道手写检查全部放行，导致只读 Key 能生成文件、viewer 能上传。
+
+    现在统一成三道：
+      1) is_readonly_key → 403 READONLY（会话账号没有此概念，自动通过）
+      2) 角色 admin/editor → 403 FORBIDDEN
+      3) 项目 access=write → 403 READONLY/FORBIDDEN
+    抛 ApiError，保持 /api/sw/* 的机器可读错误体。
+    """
+    # 循环导入：apikey 依赖 deps 的权限判定，这里延迟导入。
+    from api.apikey import is_readonly_key
+
+    if is_readonly_key(user):
+        raise ApiError(403, "READONLY", "该 API Key 为只读权限，不能执行写操作")
+    if user.get("role") not in ("admin", "editor"):
+        raise ApiError(403, "FORBIDDEN", "无写权限（需 editor/admin）")
+    check_project(user, project, write=True)

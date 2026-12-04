@@ -327,9 +327,15 @@ def api_cognee_datasets(user=Depends(current_user)):
     except Exception:
         summary = {}          # 图还没建 / 接口暂不可用时节点数留 None
 
+    # 审计 P2：此前零项目账号也能看到全部数据集（会泄露项目名与规模），
+    # 这里只保留当前用户有读权限的项目。
+    visible = [p for p in _projects.list_projects() if project_allowed(user, p)]
+    allowed_names = {str(p.get("name") or "") for p in visible}
     items: list[dict] = []
     for ds in datasets:
         if not isinstance(ds, dict):
+            continue
+        if str(ds.get("name") or "") not in allowed_names:
             continue
         did = str(ds.get("id") or "")
         try:

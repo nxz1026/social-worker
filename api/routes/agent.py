@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import base64
+import binascii
 import contextlib
 import io
+import os
 import shutil
 import tempfile
 import zipfile
@@ -15,7 +17,7 @@ from fastapi import (APIRouter, Depends, File, Form, HTTPException, Request,
 from PIL import Image
 
 from api.deps import (can_write, check_project, current_user, db,
-                      project_access, require_delete, scopes_of)
+                      ensure_write, project_access, require_delete, scopes_of)
 from api.errors import ApiError
 from api.shared import audit as _audit_mod
 from api.shared.delivery import sw_delivery
@@ -37,6 +39,7 @@ from engine import llm as _llm
 from engine import photos as _photos
 from engine import project_checks as _project_checks
 from engine import projects as _projects
+from api.shared.audit import audit as _audit
 
 router = APIRouter()
 
@@ -67,9 +70,8 @@ def _sw_activity_dir(project: str, activity: str, user, *, write: bool) -> tuple
     """定位活动目录并做项目级授权；错误转成 ApiError。"""
     meta = _sw_project_meta(project)
     if write:
-        if user.get("role") not in ("admin", "editor"):
-            raise ApiError(403, "FORBIDDEN", "无写权限（需 editor/admin）")
-        check_project(user, meta["name"], write=True)
+        # 三道门（Key readonly → 角色 → 项目写权限）统一在 ensure_write 里做。
+        ensure_write(user, meta["name"])
     else:
         check_project(user, meta["name"])
     try:
@@ -342,6 +344,49 @@ def api_sw_run(body: dict, request: Request, conn=Depends(db),
         raise ApiError(exc.status_code, code, str(exc.detail))
 
 
+def _sw_decode_upload(item):
+    """把批量上传的一项（name + content_base64）解成 (文件名, 字节)。
+
+    审计 P2 修复点：
+      1) base64.b64decode 默认 validate=False，会把 `%%%%` 之类静默解成 0 字节；
+         这里先做严格解码，失败再试一次去掉空白的宽松解码，仍失败就 400。
+      2) 正常解码但内容为空 → 一律 400，绝不落 0 字节文件。
+      3) 单文件超过 _ARCHIVE_MAX_BYTES → 413，避免一个请求占满磁盘。
+    """
+    if not isinstance(item, dict):
+        raise ApiError(400, "VALIDATION", "files 的每一项必须是对象")
+    filename = activity_upload_filename(item.get("name"))
+    raw = str(item.get("content_base64") or "")
+    try:
+        content = base64.b64decode(raw, validate=True)
+    except (binascii.Error, ValueError):
+        try:
+            content = base64.b64decode("".join(raw.split()), validate=True)
+        except (binascii.Error, ValueError):
+            raise ApiError(400, "INVALID_BASE64",
+                           f"{filename} 的 content_base64 不是合法 Base64")
+    if not content:
+        raise ApiError(400, "EMPTY_CONTENT", f"{filename} 解码后为空（0 字节）")
+    if len(content) > _ARCHIVE_MAX_BYTES:
+        raise ApiError(413, "FILE_TOO_LARGE",
+                       f"{filename} 超过单文件上限 {_ARCHIVE_MAX_BYTES // (1024 * 1024)} MB")
+    return filename, content
+
+
+def _atomic_write(dest: Path, content: bytes) -> None:
+    """同目录临时文件 + fsync + os.replace，崩溃不会留下截断文件（审计 P2）。"""
+    tmp = dest.with_name(f".{dest.name}.part")
+    try:
+        with open(tmp, "wb") as fh:
+            fh.write(content)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, dest)
+    finally:
+        if tmp.exists():
+            tmp.unlink(missing_ok=True)
+
+
 def _sw_batch_projects(body: dict, user) -> list[dict]:
     """批量操作的项目范围：指定项目或全部授权项目。"""
     project = str(body.get("project") or "").strip()
@@ -410,17 +455,23 @@ def api_sw_batch(body: dict, request: Request, conn=Depends(db),
                     if not isinstance(files, list) or not files:
                         raise ApiError(400, "VALIDATION", "upload 需要 params.files")
                     sub = activity_sub_dir(act_dir, str(params.get("sub") or ""))
+                    # 先全部解码校验，再落盘：避免前几个文件写成功、后面一个
+                    # Base64 不合法时留下半批文件（审计 P2）。
+                    decoded = [_sw_decode_upload(it) for it in files]
+                    for filename, _content in decoded:
+                        if (sub / filename).exists():
+                            raise ApiError(409, "FILE_EXISTS",
+                                           f"同名文件已存在：{filename}")
                     written = []
-                    for item in files:
-                        if not isinstance(item, dict):
-                            raise ApiError(400, "VALIDATION", "files 的每一项必须是对象")
-                        filename = activity_upload_filename(item.get("name"))
-                        content = base64.b64decode(str(item.get("content_base64") or ""))
-                        dest = sub / filename
-                        if dest.exists():
-                            raise ApiError(409, "FILE_EXISTS", f"同名文件已存在：{filename}")
-                        dest.write_bytes(content)
+                    for filename, content in decoded:
+                        _atomic_write(sub / filename, content)
                         written.append(filename)
+                    try:
+                        _audit(conn, user.get("id"), "sw_batch_upload",
+                               target=f"活动/{activity}",
+                               detail={"project": name, "uploaded": written})
+                    except Exception:  # noqa: BLE001 - 审计失败不影响上传
+                        pass
                     row.update(status="ok", detail={"uploaded": written})
             except ApiError as exc:
                 row.update(status="failed", detail={
@@ -639,7 +690,7 @@ def api_sw_project_file_upload(
     存住和能搜到，认不出是什么不该挡人。
     """
     meta = _sw_project_meta(project)
-    check_project(user, meta["name"], write=True)
+    ensure_write(user, meta["name"])          # 审计 P1-A：此前连角色都不查
     name = _sw_project_meta(meta["name"])  # 归一后重取，拿真实目录名
     project_dir = _projects._project_dir(name["name"])
     filename = activity_upload_filename(file.filename or "")
@@ -778,9 +829,7 @@ def api_sw_photos_upload_archive(
         user=Depends(current_user), conn=Depends(db)):
     """zip 上传。一级目录名 = 活动目录名（允许前缀匹配，如 '11' 匹配 '11-共治行动-第一期'）。"""
     meta = _sw_project_meta(project)
-    if user.get("role") not in ("admin", "editor"):
-        raise ApiError(403, "FORBIDDEN", "无写权限（需 editor/admin）")
-    check_project(user, meta["name"], write=True)
+    ensure_write(user, meta["name"])
 
     day = _photo_shot_date(shot_date, required=False)
     fname = str(archive.filename or "")

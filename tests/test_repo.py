@@ -36,15 +36,19 @@ SECRET = re.compile(
     r"\b(ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{10,})\b"
 )
 # 公网 IPv4（排除回环 / 私网 / 0.0.0.0；文档里应写 <host>）
+# RFC 5737 的文档地址段（192.0.2.0/24、198.51.100.0/24、203.0.113.0/24）是
+# 专门留给文档与测试的假地址，测试里拿来当客户端 IP 是正确做法，不算泄露
+# （2026-12-04 扫描范围扩大到 tests/ 之后才暴露）。
 IPV4 = re.compile(
     r"\b(?!0\.0\.0\.0\b)(?!127\.)(?!10\.)(?!192\.168\.)"
+    r"(?!(?:192\.0\.2|198\.51\.100|203\.0\.113)\.)"
     r"(?!172\.(?:1[6-9]|2\d|3[01])\.)(?:\d{1,3}\.){3}\d{1,3}\b"
 )
 # User-Agent 字符串：里面的 Chrome/120.0.0.0 是版本号，形态像公网 IP。
 # 扫生产 IP 前先抹掉整条 UA，否则 wx_news.py 的合法 UA 会一直误报。
 UA_STRING = re.compile(
     r'"[^"\n]*\b(?:Mozilla|Chrome|Version|Firefox|Edg|Opera|Safari)/[^"\n]*"')
-# 账号/口令对：admin/__REDACTED_PW__、账号：foo / bar（占位符 <...> 豁免）
+# 账号/口令对：admin/<口令>、账号：foo / bar（占位符 <...> 豁免）
 CRED_PAIR = re.compile(
     r"(?:账号|账户|用户名|user(?:name)?)\s*[:：=]?\s*"
     r"(?!<)[A-Za-z0-9_.-]{2,}\s*[/／]\s*(?!<)[^\s`'\"]{6,}"
@@ -54,7 +58,18 @@ PASSWORD_LABEL = re.compile(
     r"(?:password|passwd|pwd|密码|口令)\s*[:：=]\s*(?!<)[^\s`'\"]{6,}", re.I
 )
 DOC_SUFFIXES = {".md", ".sh", ".yaml", ".yml", ".example", ".txt"}
-SKIP_DIRS = {".git", "__pycache__", ".pytest_cache", "tests"}
+# 测试里写死的口令：password=<口令> / "PGPASSWORD": "xxx" / ADMIN_PW = "xxx"
+HARDCODED_PASSWORD = re.compile(
+    r"(?:password|PGPASSWORD|PASSWORD|ADMIN_PW|DB_PASS(?:WORD)?)"
+    r"[\"']?\s*[:=]\s*[\"']([^\"'<\s]{6,})[\"']"
+)
+# 测试文件（.py）也进扫描：它们和文档一样会进 Git，写死凭据一样是泄露。
+TEST_SUFFIXES = {".py"}
+# 审计 P0（2026-12-04）：原来把整个 tests/ 排除，而且只扫文档后缀，
+# 结果测试文件里写死的生产口令、DSN 从来没被扫到。现在 tests/ 也扫，
+# 且测试文件按代码后缀处理（见 _iter_doc_files）。
+SKIP_DIRS = {".git", "__pycache__", ".pytest_cache"}
+SELF_FILE = Path(__file__).resolve().relative_to(ROOT) if Path(__file__).resolve().is_relative_to(ROOT) else Path("tests/test_repo.py")
 
 # 脚本里不该再出现写死的服务端根目录 / 容器名赋值（文档字符串里的说明文字不算）
 HARDCODED = re.compile(
@@ -159,6 +174,8 @@ def test_no_real_secrets_tracked():
         rel = path.relative_to(ROOT)
         if any(part in SKIP_DIRS for part in rel.parts):
             continue
+        if rel == SELF_FILE:          # 本文件里全是检测用的正则，不自扫
+            continue
         if path.suffix not in text_suffixes:
             continue
         text = path.read_text(encoding="utf-8", errors="replace")
@@ -167,6 +184,13 @@ def test_no_real_secrets_tracked():
         if path.suffix in DOC_SUFFIXES:
             assert not CRED_PAIR.search(text), f"{rel} 含疑似账号/口令对"
             assert not PASSWORD_LABEL.search(text), f"{rel} 含疑似明文口令"
+        # 测试代码：口令不许写死，必须从环境变量读（审计 P0，2026-12-04）。
+        # 只看「口令形态的赋值」，不碰测试里合法的 password 关键字参数示例。
+        if path.suffix in TEST_SUFFIXES:
+            hit = HARDCODED_PASSWORD.search(text)
+            assert not hit, (
+                f"{rel} 写死了口令：{hit.group(0)[:40]}…（改成从环境变量读，"
+                "测试连生产库请用 SOCIALWORK_* 环境变量）")
         if path.name.endswith(".example"):
             assert not FEISHU_TOKEN.search(text), f"{rel} 含疑似真实 folder token"
 

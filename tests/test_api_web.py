@@ -373,8 +373,10 @@ def test_cognee_index_schedules_background(projects_root, monkeypatch):
 
 
 def test_cognee_datasets_with_stats(monkeypatch):
+    # 2026-12-04 审计 P2：数据集列表按项目权限过滤，测试名要能在
+    # projects/<name>/ 下真实存在（这里用真实的「惠民社区保障资金项目」）。
     monkeypatch.setattr(app._cognee_index, "list_datasets",
-                        lambda root: [{"id": "d1", "name": "惠民",
+                        lambda root: [{"id": "d1", "name": "惠民社区保障资金项目",
                                        "createdAt": "2026-11-18"}])
     monkeypatch.setattr(app._cognee_index, "graph_summary",
                         lambda root: {"d1": {"numNodes": 278}})
@@ -382,8 +384,25 @@ def test_cognee_datasets_with_stats(monkeypatch):
 
     out = api_cognee_datasets(ADMIN)
     assert out["total"] == 1
-    assert out["items"][0] == {"id": "d1", "name": "惠民", "count": 69,
+    assert out["items"][0] == {"id": "d1", "name": "惠民社区保障资金项目", "count": 69,
                                "nodes": 278, "created_at": "2026-11-18"}
+
+
+def test_cognee_datasets_filtered_by_project_scope(monkeypatch):
+    """审计 P2：零项目账号看不到任何数据集；只有 huimin 的只看得到 huimin。"""
+    monkeypatch.setattr(app._cognee_index, "list_datasets",
+                        lambda root: [{"id": "d1", "name": "惠民社区保障资金项目"},
+                                      {"id": "d2", "name": "花都社区保障资金项目"}])
+    monkeypatch.setattr(app._cognee_index, "graph_summary", lambda root: {})
+    monkeypatch.setattr(app._cognee_index, "data_count", lambda root, did: 1)
+
+    zero = {"id": 9, "username": "z", "role": "editor", "projects": {}}
+    assert api_cognee_datasets(zero)["total"] == 0
+
+    only = {"id": 9, "username": "z", "role": "editor",
+            "projects": {"惠民社区保障资金项目": "readonly"}}
+    names = [i["name"] for i in api_cognee_datasets(only)["items"]]
+    assert names == ["惠民社区保障资金项目"]
 
 
 def test_cognee_datasets_upstream_error_502(monkeypatch):

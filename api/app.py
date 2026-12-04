@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import contextlib
 import fcntl
 import hashlib
 import importlib.util
@@ -149,7 +150,6 @@ def audit(*a, **k):
 _audit_mod.audit = audit
 
 
-@app.on_event("startup")
 def _ensure_api_key_secret_column() -> None:
     """补 api_keys.secret_enc 列（幂等）。
 
@@ -168,6 +168,19 @@ def _ensure_api_key_secret_column() -> None:
         # 缺列的后果是「查看 API Key 明文」报 SQL 错误，属于要修但不必停服的问题。
         log.warning("启动迁移失败（api_keys.secret_enc 未补）：%s: %s",
                     type(exc).__name__, exc)
+
+
+# 审计 P4：FastAPI 0.162 起 @app.on_event("startup") 已弃用（每次导入都打
+# DeprecationWarning），改注册到 lifespan。直接往 router 的 lifespan 上下文里
+# 挂回调，而不是重建 FastAPI 实例 —— 后面那些 @app.exception_handler / @app.get
+# 的注册不受影响。
+@contextlib.asynccontextmanager
+async def _lifespan(_app):
+    _ensure_api_key_secret_column()
+    yield
+
+
+app.router.lifespan_context = _lifespan
 
 
 # ---------- 统一错误 ----------

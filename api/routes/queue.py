@@ -1,14 +1,14 @@
 """公众号 URL 队列：state/ingest_queue.json，flock 保护读写，最多 500 条。"""
 from __future__ import annotations
 
-import contextlib, fcntl, json, os, sys, time
+import contextlib, fcntl, json, os, sys
 from datetime import datetime
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from api.deps import check_project, current_user, db, require_write
-from api.shared.audit import audit
+from api.deps import (check_project, current_user, db, ensure_write,
+                      project_access, require_write)
 from api.state import REPO_ROOT, ROOT, TZ
 
 _SCRIPTS = REPO_ROOT / "scripts"
@@ -20,7 +20,7 @@ router = APIRouter()
 _PROJECT = "共享参考资料"
 QUEUE_FILE = "ingest_queue.json"
 LOCK_FILE = ".queue.lock"
-MAX_ITEMS, MAX_ADD, MAX_GET, RUN_LIMIT = 500, 50, 100, 600
+MAX_ITEMS, MAX_ADD, MAX_GET = 500, 50, 100
 DEFAULT_CATEGORY = "时事资讯"
 
 def _state_dir() -> Path:
@@ -55,16 +55,6 @@ def _save(items: list[dict]) -> None:
     tmp.write_text(json.dumps({"items": items[-MAX_ITEMS:]}, ensure_ascii=False, indent=1), encoding="utf-8")
     tmp.replace(path)
 
-def _mark(url: str, status: str, message: str = "") -> None:
-    with _locked():
-        items = _load()
-        hit = False
-        for item in items:
-            if str(item.get("url") or "") == url:
-                item["status"], item["message"] = status, message
-                hit = True
-        if hit:
-            _save(items)
 def queue_stats() -> tuple[int, int]:
     """(总条数, pending 条数)。"""
     with _locked():
@@ -84,6 +74,9 @@ def _body_urls(body) -> list[str]:
     return [str(x).strip() for x in raw if str(x).strip()]
 @router.get("/api/wx/queue")
 def wx_queue(user=Depends(current_user)):
+    # 审计 P2：此前零项目账号也能读到全部待抓链接，这里按项目权限收口。
+    if project_access(user, _PROJECT) is None:
+        raise HTTPException(403, f"无项目 {_PROJECT} 权限")
     with _locked():
         items = _load()
     return {"items": items[-MAX_GET:][::-1]}
@@ -132,27 +125,3 @@ def wx_queue_run(user=Depends(require_write), conn=Depends(db)):
     check_project(user, _PROJECT, write=True)
     from api.routes import wx as wx_routes
     return wx_routes._start_job()
-    deadline = time.monotonic() + RUN_LIMIT
-    done = failed = 0
-    with _locked():
-        pending = [x for x in _load() if x.get("status") == "pending"]
-    for item in pending:
-        url = str(item.get("url") or "")
-        if time.monotonic() > deadline:
-            _mark(url, "pending", "超时跳过")
-            continue
-        category = str(item.get("category") or DEFAULT_CATEGORY)
-        try:
-            _wx_ingest.ingest(url, category, root=ROOT, scripts=REPO_ROOT / "scripts")
-            done += 1
-            _mark(url, "done")
-        except Exception as exc:  # noqa: BLE001 - 单条失败不中断整批
-            failed += 1
-            _mark(url, "failed", str(exc)[-300:])
-    try:
-        audit(conn, user.get("id"), "wx_queue_run", detail={"done": done, "failed": failed})
-    except Exception:  # noqa: BLE001 - 审计失败不影响主流程
-        pass
-    with _locked():
-        items = _load()
-    return {"ok": True, "done": done, "failed": failed, "items": items}

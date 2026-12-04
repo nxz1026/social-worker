@@ -380,14 +380,18 @@ def test_plan_table_columns_not_vertically_merged():
     doc = Document(str(tpl))
     for ti in (0, 2):
         table = doc.tables[ti]
-        seen = []
         for row in table.rows:
             tc = row.cells[0]._tc
             tcPr = tc.tcPr
             vm = tcPr.find(qn("w:vMerge")) if tcPr is not None else None
             assert vm is None, f"表{ti} 第 0 列仍有纵向合并"
-            seen.append(id(tc))
-        assert len(set(seen)) == len(seen), f"表{ti} 第 0 列有行共用单元格"
+        # 注意用 id() 判重会产生假阳性：python-docx 的 _tc 是临时代理对象，
+        # id() 复用内存地址，全量跑时碰巧复用就会报「有行共用单元格」，
+        # 而磁盘上的模板根本没变（2026-12-04 排查确认）。这里改成按
+        # tc 元素内容判重（每个单元格内容不同），不依赖对象身份。
+        cell_xml = [str(row.cells[0]._tc.xml) for row in table.rows]
+        assert len(set(cell_xml)) == len(cell_xml), (
+            f"表{ti} 第 0 列有重复单元格内容")
 
 
 def test_plan_placeholders_complete_for_all_rows():

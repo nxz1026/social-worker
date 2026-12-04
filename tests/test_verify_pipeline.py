@@ -40,7 +40,8 @@ ACT_DIR = PROJECTS_ROOT / PROJECT / "活动" / ACTIVITY
 FILE_MARK = "__verify_pipeline_"       # 本文件生成文件的统一前缀，清理时只删这个前缀
 
 # 直连库拿 token（工单给定的连接方式）
-PG_ENV = {**os.environ, "PGPASSWORD": "__REDACTED_PW__"}
+# 审计 P0：口令不许写死在仓库里，必须从环境变量取。
+PG_ENV = {**os.environ, "PGPASSWORD": os.environ.get("SOCIALWORK_ADMIN_PW", "")}
 PSQL = ["psql", "-h", "127.0.0.1", "-U", "admin", "-d", "socialwork"]
 
 
