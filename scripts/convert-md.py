@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""原始文件 → markdown，落进对应项目的 vault，供 Obsidian 浏览、Cognee 检索。
+"""原始文件 → markdown，落进对应项目的 vault，供 Cognee 检索与飞书归档。
 
 转换规则
   .docx                         → pandoc（快，结构干净，自动抽图到 media/）
   .xlsx .pptx .pdf .csv .xls
   .ppt .odt .ods .rtf .html     → docling（容器内，表格/图片更好）
   .md .txt .markdown            → 直接复制
-  图片 / 音频 / 视频             → 复制到 vault/media/（Obsidian 原生支持，不转）
+  图片 / 音频 / 视频             → 复制到 vault/media/（原始二进制，不转）
 
-转换后按实体名册自动插入 [[链接]]，让 Obsidian 图谱长出边。
+转换后按实体名册自动插入 [[链接]]（实体名册 config/entities.yaml）。
 
 用法
   python3 convert-md.py                    # 两个项目，增量
@@ -73,7 +73,7 @@ CONVERTIBLE = {
 }
 # 纯文本：直接复制
 TEXTUAL = {".md", ".txt", ".markdown"}
-# 媒体：直接复制（Obsidian 原生支持）
+# 媒体：直接复制（不转格式）
 MEDIA = {
     ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".svg", ".tif", ".tiff",
     ".mp3", ".wav", ".m4a", ".flac", ".ogg", ".oga",

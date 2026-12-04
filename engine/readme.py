@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """项目 / 活动 README 索引生成。
 
-活动目录里的 README.md 给 Obsidian 看：活动基本信息、15 项材料核对状态、
+活动目录里的 README.md 给人看：活动基本信息、15 项材料核对状态、
 材料清单与文件列表。项目目录里的 README.md 汇总 19 项项目资料 + 活动清单。
 
 README 只写人要看的东西：不写 activity.yaml 里的 source / imported_at 这类
@@ -30,7 +30,7 @@ README_NAME = "README.md"   # 单文件模式（兼容旧调用）
 def readme_filename(dirname: str = "", project_name: str = "") -> str:
     """README 文件名。
 
-    Obsidian 图谱按「文件名」建节点，所有活动都叫 README 会变成一堆同名节点。
+    知识库按「文件名」建节点，所有活动都叫 README 会变成一堆同名节点。
     活动级用「活动名-资料索引.md」，项目级用「项目名-项目资料索引.md」，
     保证图谱里每个节点唯一、可读。
     """
@@ -83,7 +83,7 @@ def _status_cell(status: str) -> str:
 
 
 def _wikilink(rel: str) -> str:
-    """Obsidian 内链：同目录 [[文件名]]，子目录 [[子目录/文件名]]。"""
+    """md 内链：同目录 [[文件名]]，子目录 [[子目录/文件名]]。"""
     return f"[[{rel}]]"
 
 

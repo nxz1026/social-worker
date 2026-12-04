@@ -6,7 +6,7 @@
   - xlsx：openpyxl，每个 sheet 一节，公式保留「公式 + 缓存值」
   - doc ：soffice 转成 docx 后再走 docx_to_md
   - pdf ：优先 pdftotext，其次 pypdf，最后 soffice 转 txt
-  - md  ：本身就是 Markdown，只去 front-matter 与 Obsidian 双链语法
+  - md  ：本身就是 Markdown，只去 front-matter 与 md 双链语法
 
 所有转换失败统一抛 RuntimeError，调用方据此跳过单个文件。
 """
@@ -296,10 +296,10 @@ def pdf_to_md(path: Path) -> str:
 
 
 def md_to_text(path: Path) -> str:
-    """`.md` / `.markdown` 直接读正文（Obsidian 骨架本身就是 Markdown）。
+    """`.md` / `.markdown` 直接读正文（本身就是 Markdown）。
 
     去掉 YAML front-matter 与 `[[双链]]` 的方括号、`![[嵌入]]` 整行 —— 这些是
-    Obsidian 的导航语法，入图只会产生噪音边。正文原样保留。
+    双链是导航语法，入图只会产生噪音边。正文原样保留。
     """
     path = Path(path)
     if not path.is_file():

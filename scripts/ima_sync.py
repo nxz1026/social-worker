@@ -11,8 +11,11 @@ IMA 侧目录严格镜像工作台：项目/协议|方案|报告|其他、项目
                              [--ledger PATH] [--root PATH] [--kb-id ID]
 """
 import argparse
+import hashlib
 import json
 import os
+import shutil
+import tempfile
 import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
@@ -81,9 +84,20 @@ def _scan_dir(d, parts, items, skipped, prefixes=None):
             "key": "/".join(parts + [name]),
             "path": str(f),
             "size": size,
+            # 2026-12-05 审计 P2：只比 size 时「内容变了但字节数相同」会永久漏同步
+            "sha256": _sha256(f),
             "media_type": media_type,
             "parts": parts + [name],
         })
+
+
+def _sha256(path, chunk=1 << 20):
+    """流式算文件摘要，不整文件进内存。"""
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(chunk), b""):
+            h.update(block)
+    return h.hexdigest()
 
 
 def collect(root, project=None):
@@ -112,6 +126,17 @@ def collect(root, project=None):
 
 
 # ---------- 账本 ----------
+
+def _unchanged(entry, item) -> bool:
+    """账本里记的那份和磁盘上的是不是同一份。
+
+    2026-12-05 审计 P2：旧账本只记 size，内容改了但字节数没变会被永久跳过。
+    现在以 sha256 为准；老账本没有 sha256 时退回比 size（升级后首轮会补算）。
+    """
+    if entry.get("sha256"):
+        return entry["sha256"] == item.get("sha256")
+    return entry.get("size") == item.get("size")
+
 
 def load_ledger(path):
     try:
@@ -169,23 +194,44 @@ def _api(api_name, body):
         raise RuntimeError(f"{api_name} 返回非 JSON: {r.stdout.strip()[:300]}")
 
 
+_SECRET_ARG_KEYS = {"--secret-id", "--secret-key", "--token"}
+
+
 def _cos_upload(path, cred, content_type):
-    """调 cos-upload.cjs；非零退出抛异常（调用方不得再调 add_knowledge）。"""
-    cmd = [
-        "node", str(COS_UPLOAD),
-        "--file", str(path),
-        "--secret-id", str(cred.get("secret_id", "")),
-        "--secret-key", str(cred.get("secret_key", "")),
-        "--token", str(cred.get("token", "")),
-        "--bucket", str(cred.get("bucket_name", "")),
-        "--region", str(cred.get("region", "")),
-        "--cos-key", str(cred.get("cos_key", "")),
-        "--content-type", content_type,
-        "--start-time", str(cred.get("start_time", "")),
-        "--expired-time", str(cred.get("expired_time", "")),
-        "--timeout", "300000",
-    ]
-    r = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+    """调 cos-upload.cjs；非零退出抛异常（调用方不得再调 add_knowledge）。
+
+    2026-12-05 审计 P2：凭据走命令行参数时，本机任何用户 `ps`/`/proc/<pid>/cmdline`
+    都能读到 COS secret-key。这里把三类机密改为「命令行只留 --<k>-file 指向
+    0600 的 proc 替代文件」，文件在子进程退出后立即删除；非机密参数照旧走 argv。
+    """
+    secret_files = []
+    tmpdir = tempfile.mkdtemp(prefix="ima-cos-")
+    try:
+        cmd = ["node", str(COS_UPLOAD),
+               "--file", str(path),
+               "--bucket", str(cred.get("bucket_name", "")),
+               "--region", str(cred.get("region", "")),
+               "--cos-key", str(cred.get("cos_key", "")),
+               "--content-type", content_type,
+               "--start-time", str(cred.get("start_time", "")),
+               "--expired-time", str(cred.get("expired_time", "")),
+               "--timeout", "300000"]
+        for flag, key in (("--secret-id", "secret_id"), ("--secret-key", "secret_key"),
+                          ("--token", "token")):
+            fd, fp = tempfile.mkstemp(dir=tmpdir, prefix=flag.lstrip("-") + "-")
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(str(cred.get(key, "")))
+            os.chmod(fp, 0o600)
+            secret_files.append(fp)
+            cmd += [flag + "-file", fp]
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+    finally:
+        for fp in secret_files:
+            try:
+                os.unlink(fp)
+            except OSError:
+                pass
+        shutil.rmtree(tmpdir, ignore_errors=True)
     if r.returncode != 0:
         raise RuntimeError(f"cos-upload 失败 rc={r.returncode}: {(r.stderr or r.stdout).strip()[:300]}")
 
@@ -325,6 +371,7 @@ def sync_file(item, folder_id, kb, ledger, dry_run=False):
     ledger["items"][key] = {
         "path": key,
         "size": item["size"],
+        "sha256": item.get("sha256", ""),
         "media_id": media_id,
         "folder_id": folder_id or "",
         "synced_at": now_iso(),
@@ -365,7 +412,7 @@ def main(argv=None):
 
     for it in items:
         entry = ledger["items"].get(it["key"])
-        if not args.force and entry and entry.get("size") == it["size"]:
+        if not args.force and entry and _unchanged(entry, it):
             skip += 1
             continue
         try:

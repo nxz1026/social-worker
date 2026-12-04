@@ -3558,7 +3558,7 @@ function renderKbOverview(stats) {
       </div>
       <div class="card-head"><h3>最近入库</h3><span class="muted">最近 5 条</span></div>
       ${recentHtml ? `<div class="recent-list">${recentHtml}</div>` : empty('暂无入库记录')}
-      <div class="hint" style="margin-top:12px">内容来自公众号时事管线，Obsidian 客户端同步可见。</div>
+      <div class="hint" style="margin-top:12px">内容来自公众号时事管线，入库后可在共享参考资料中检索。</div>
     </div>`;
 }
 

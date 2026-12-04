@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """对账：vault md 的增/改/删 → Cognee / 飞书 / 台账 / 审计。
 
-vault 是真相源。用户在 Obsidian 里改的、删的，经 Syncthing 同步到服务器后，
+vault 是真相源。后台在服务器上对 vault 做的增/改/删，
 由这条命令传播到所有投影：
   - Cognee：镜像 md（加/改/删），有变更才 cognify
   - 飞书：md 消失 → 删掉对应飞书文档；md 恢复 → 重新上传一份
@@ -164,7 +164,7 @@ def restore_feishu(entry, root, flow, dry_run):
     """md 恢复了 → 重新上传一份到飞书「已分类」，返回新 token（失败返回空串）。
 
     优先上传**改过的 md**（vault 是真相源）；md 不存在才退回原件。
-    以前上传 sources/ 原件，用户在 Obsidian 改过内容再删/恢复，飞书会回到旧版本。
+    以前上传 sources/ 原件，内容改过再删/恢复时飞书会回到旧版本。
     """
     original = entry.get("original")
     md_rel = entry.get("md")

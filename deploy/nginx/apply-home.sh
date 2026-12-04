@@ -80,11 +80,13 @@ systemctl reload nginx
 log "nginx 已 reload"
 
 # ---------- 自检 ----------
+# 2026-12-05 审计 P2：此前 check 只打印 ✗，失败不累计，最后照样打印「完成」并 exit 0。
+CHECK_FAIL=0
 check() {  # $1 路径  $2 期望状态  $3 说明
   local code
   code="$(curl -sk -o /dev/null -w '%{http_code}' -H "Host: $HOST_HEADER" "https://127.0.0.1$1")"
   if [ "$code" = "$2" ]; then printf '  ✓ %-14s %s  %s\n' "$1" "$code" "$3"
-  else printf '  ✗ %-14s %s（期望 %s）  %s\n' "$1" "$code" "$2" "$3"; fi
+  else printf '  ✗ %-14s %s（期望 %s）  %s\n' "$1" "$code" "$2" "$3"; CHECK_FAIL=$((CHECK_FAIL+1)); fi
 }
 
 title="$(curl -sk -H "Host: $HOST_HEADER" https://127.0.0.1/ | grep -o '<title>[^<]*' | head -1)"
@@ -98,4 +100,8 @@ check /sw/         301 "旧入口跳 /app/"
 check /app/app.css 200 "工作台样式"
 check /dsh/        401 "DSH 控制台（会话门禁，原有行为）"
 check /sync/       404 "Syncthing 残留已移除"
+if [ "$CHECK_FAIL" -ne 0 ]; then
+  log "自检有 $CHECK_FAIL 项未通过，请按上面 ✗ 排查（配置已写入并 reload，未自动回滚）"
+  exit 1
+fi
 log "完成。清缓存或换标签页：https://<本机IP>/ 现在是主页，门户在 /portal/。"

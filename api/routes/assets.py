@@ -30,7 +30,7 @@ from api.state import TZ, _root
 
 router = APIRouter()
 
-# 缩略图缓存目录：放 ROOT/state 下，不落进项目目录（避免 Syncthing 同步缓存）
+# 缩略图缓存目录：放 ROOT/state 下，不落进项目目录（缓存不该混进业务文件）
 _THUMB_DIR = "thumbs"
 _THUMB_WIDTH = 320
 

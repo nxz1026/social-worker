@@ -1218,7 +1218,7 @@ def _process_item(it: dict, ctx: dict) -> tuple[str, dict | None]:
 
 
 def _reconcile_all(projects: dict) -> None:
-    """对账：vault 是真相源，用户在 Obsidian 里的增/改/删都从这里传播。"""
+    """对账：vault 是真相源，vault 里的增/改/删都从这里传播。"""
     log("\n=== 对账（vault → Cognee / 飞书 / 台账）===")
     for project, pcfg in projects.items():
         try:

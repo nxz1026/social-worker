@@ -96,3 +96,53 @@ def test_read_scopes_fails_closed():
         def cursor(self):
             raise RuntimeError("db down")
     assert apikey._read_scopes(1, BadConn()) == [apikey.KEY_SCOPE_READONLY]
+
+
+# ---------------- 2026-12-05 第三轮审计 P2 ----------------
+
+def test_archive_prefix_ambiguous_returns_409(tmp_path, monkeypatch):
+    """前缀匹配到多个活动时必须 409，不能默默选第一个（写错活动不可接受）。"""
+    import api.routes.agent as agent_routes
+    from api.errors import ApiError
+
+    names = ["11-共治行动-第一期", "11-共治行动-第二期"]
+    with pytest.raises(ApiError) as exc:
+        agent_routes._match_activity_dir("11", names)
+    assert exc.value.status_code == 409
+    assert exc.value.code == "AMBIGUOUS_ACTIVITY"
+
+
+def test_archive_collect_spills_to_temp_not_memory(tmp_path):
+    """ZIP 分支必须把图片落到临时目录，groups 只记路径。"""
+    import io
+    import zipfile
+
+    import api.routes.agent as agent_routes
+
+    from PIL import Image
+
+    img = io.BytesIO()
+    Image.new("RGB", (16, 16), (10, 20, 30)).save(img, format="JPEG")
+    jpeg = img.getvalue()
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("11-共治行动-第一期/IMG_001.jpg", jpeg)
+    buf.seek(0)
+    with zipfile.ZipFile(buf) as zf:
+        groups, unmatched, total = agent_routes._archive_collect(
+            zf, zf.infolist(), ["11-共治行动-第一期"], tmp_path)
+
+    assert total == 1
+    (leaf, path), = groups["11-共治行动-第一期"]
+    assert leaf == "IMG_001.jpg"
+    assert Path(path).read_bytes() == jpeg
+    assert Path(path).parent == tmp_path
+
+
+def test_max_upload_and_extract_limits_are_separate():
+    """上传体积与解压量必须是两个口径：普通 API 20MB，解压 500MB。"""
+    from scripts import config
+
+    assert config.MAX_UPLOAD_BYTES == 20 * 1024 * 1024
+    assert config.MAX_EXTRACT_BYTES == 500 * 1024 * 1024

@@ -89,7 +89,9 @@ def main() -> int:
     done = []
 
     # 1+2. 站点根与门户
-    if "location /portal/" in text:
+    # 2026-12-05 审计 P2：只看「有没有 location /portal/」会把「旧根反代还在、
+    # 旁边多了个 /portal/」误判成改造完成。必须确认新根块完整存在且旧根块已消失。
+    if "location /portal/" in text and OLD_ROOT not in text and NEW_ROOT in text:
         done.append("根/门户：已就位")
     else:
         if text.count(OLD_ROOT) != 1:

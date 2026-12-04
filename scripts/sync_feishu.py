@@ -33,7 +33,7 @@ ROOT = Path(PROJECTS_ROOT)
 # 飞书「已分类/益嘉仁」
 FEISHU_YIJIAREN = "CRXgfg1ljlJiUadvmPMcJA0CnLg"
 
-# 不该进飞书的本地同步元数据（Obsidian 配置 / Syncthing 标记 / 回收站）。
+# 不该进飞书的本地元数据（点目录配置 / 同步标记 / 回收站）。
 # 之前没排除，导致飞书上出现 .obsidian/、.stfolder/、.stignore 的重名副本。
 FEISHU_SKIP_DIRS = {".obsidian", ".stfolder", ".stversions", ".trash", "__pycache__",
                     ".thumbs"}

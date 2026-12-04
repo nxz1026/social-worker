@@ -351,7 +351,7 @@ def _api(path, key, method="GET", body=None):
 
 
 def _collect_mds(root):
-    """收集 root 下要索引的 md，排除 Obsidian 配置、Syncthing 元数据与 media。"""
+    """收集 root 下要索引的 md，排除编辑器的点目录元数据与 media。"""
     skip_parts = {".obsidian", ".stfolder", ".stversions", "media", ".trash"}
     out = []
     for p in sorted(root.rglob("*.md")):

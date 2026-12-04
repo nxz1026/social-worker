@@ -640,6 +640,11 @@ def _match_activity_dir(dirname: str, names: list[str]) -> str | None:
     if raw in names:
         return raw
     hits = [n for n in names if n.startswith(raw)]
+    if len(hits) > 1:
+        # 2026-12-05 审计 P2：'11' 同时匹配多个活动时不能猜第一个，否则照片会进错活动
+        raise ApiError(409, "AMBIGUOUS_ACTIVITY",
+                       f"压缩包目录 {raw} 匹配到多个活动：{'、'.join(hits)}",
+                       "请用完整活动目录名作为一级目录")
     return hits[0] if hits else None
 
 
@@ -875,9 +880,11 @@ def _archive_check_budget(infos: list[zipfile.ZipInfo]) -> None:
 
 
 def _archive_collect(zf: zipfile.ZipFile, infos: list[zipfile.ZipInfo],
-                     names: list[str]) -> tuple[dict, dict, int]:
+                     names: list[str], temp_root: Path) -> tuple[dict, dict, int]:
     """按一级目录名分组；返回 (groups, unmatched, total_images)。"""
-    groups: dict[str, list[tuple[str, bytes]]] = {}
+    # 2026-12-05 审计 P2：不再把图片字节攒进 groups（累加到 2GB 会打爆内存），
+    # 每张图立刻写进 temp_root 下的临时文件，groups 只记 (原名, 临时路径)。
+    groups: dict[str, list[tuple[str, str]]] = {}
     unmatched: dict[str, int] = {}
     total_images = 0
     read_total = 0
@@ -892,7 +899,7 @@ def _archive_collect(zf: zipfile.ZipFile, infos: list[zipfile.ZipInfo],
             continue
         if info.file_size > _PHOTO_MAX_BYTES:
             raise ApiError(413, "FILE_TOO_LARGE",
-                           f"单张超过 50 MB：{info.filename}")
+                           f"单张超过 {_PHOTO_MAX_BYTES // 1024 // 1024} MB：{info.filename}")
         total_images += 1
         dirname = parts[0] if len(parts) > 1 else ""
         matched = _match_activity_dir(dirname, names)
@@ -903,7 +910,7 @@ def _archive_collect(zf: zipfile.ZipFile, infos: list[zipfile.ZipInfo],
         data = zf.read(info)
         if len(data) > _PHOTO_MAX_BYTES:      # 声明大小可能造假，读后再核一次
             raise ApiError(413, "FILE_TOO_LARGE",
-                           f"单张超过 50 MB：{info.filename}")
+                           f"单张超过 {_PHOTO_MAX_BYTES // 1024 // 1024} MB：{info.filename}")
         # 实际字节也累计一遍：声明大小可能造假，读超预算立刻中止
         read_total += len(data)
         if read_total > _ARCHIVE_MAX_UNCOMPRESSED:
@@ -914,14 +921,18 @@ def _archive_collect(zf: zipfile.ZipFile, infos: list[zipfile.ZipInfo],
         # 与直接上传走同一套像素闸门：小体积巨图（解压炸弹）必须在这里挡住，
         # 否则 zip 分支会成为绕过路径。
         _check_photo_pixels(leaf, data)
-        groups.setdefault(matched, []).append((leaf, data))
+        fd, tmp = tempfile.mkstemp(dir=temp_root, prefix=".sw-photo-",
+                                   suffix=Path(leaf).suffix)
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+        groups.setdefault(matched, []).append((leaf, tmp))
     return groups, unmatched, total_images
 
 
-def _archive_read(tmp_path: Path, meta: dict) -> tuple[Path, dict, dict, int]:
+def _archive_read(zip_path: Path, tmp_root: Path, meta: dict) -> tuple[Path, dict, dict, int]:
     """读 zip：预算闸门 → 按一级目录分组 → 逐张像素闸门。"""
     try:
-        zf = zipfile.ZipFile(tmp_path)
+        zf = zipfile.ZipFile(zip_path)
     except (zipfile.BadZipFile, OSError) as exc:
         raise ApiError(400, "ARCHIVE_UNSUPPORTED", f"压缩包无法读取：{exc}")
 
@@ -932,7 +943,7 @@ def _archive_read(tmp_path: Path, meta: dict) -> tuple[Path, dict, dict, int]:
     with zf:
         infos = zf.infolist()
         _archive_check_budget(infos)
-        groups, unmatched, total_images = _archive_collect(zf, infos, names)
+        groups, unmatched, total_images = _archive_collect(zf, infos, names, tmp_root)
     return act_root, groups, unmatched, total_images
 
 
@@ -953,8 +964,17 @@ def _archive_save_groups(groups: dict, act_root: Path, day: str, user: dict,
     matched_count: dict[str, int] = {}
     total_saved = 0
     for name, items in groups.items():
+        # 审计 P2：groups 里存的是临时文件路径，落盘时逐张读回，
+        # 读完即删，避免整包常驻内存（上限 500MB 解压量 × 并发）。
+        payload: list[tuple[str, bytes]] = []
+        for leaf, tmp in items:
+            try:
+                payload.append((leaf, Path(tmp).read_bytes()))
+            finally:
+                with contextlib.suppress(OSError):
+                    Path(tmp).unlink()
         result = _photos.save_photos(
-            act_root / name, items, day,
+            act_root / name, payload, day,
             uploaded_by=str(user.get("real_name") or user.get("username") or ""),
             allow_duplicate=bool(allow_duplicate))
         matched_count[name] = result["saved"]
@@ -979,11 +999,25 @@ def api_sw_photos_upload_archive(
                        "7z/rar 请先解压，或改用 /api/sw/photos/upload")
 
     tmp_path = _archive_stream_to_temp(archive)
+    # 解压出来的图片逐张落到同一个临时根目录，读完或失败后整目录清掉。
+    tmp_root = Path(tempfile.mkdtemp(prefix="sw-archive-"))
     try:
-        act_root, groups, unmatched, total_images = _archive_read(tmp_path, meta)
+        act_root, groups, unmatched, total_images = _archive_read(tmp_path, tmp_root, meta)
+        return _archive_finish(project_meta=meta, fname=fname, act_root=act_root,
+                               groups=groups, unmatched=unmatched,
+                               total_images=total_images, day=day, user=user,
+                               allow_duplicate=allow_duplicate, conn=conn)
     finally:
+        shutil.rmtree(tmp_root, ignore_errors=True)
         with contextlib.suppress(OSError):
             tmp_path.unlink()
+
+
+def _archive_finish(*, project_meta: dict, fname: str, act_root: Path, groups: dict,
+                    unmatched: dict, total_images: int, day: str, user: dict,
+                    allow_duplicate: bool, conn) -> dict:
+    """校验并落盘（临时图片必须在 rmtree 之前消费完）。"""
+    meta = project_meta
 
     if total_images == 0:
         raise ApiError(400, "ARCHIVE_EMPTY", "压缩包里没有图片")

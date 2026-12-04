@@ -87,6 +87,7 @@ def _patch_upload(monkeypatch, calls, repeated=False):
 
 
 def test_ledger_same_size_skips_without_api(tmp_path, monkeypatch):
+    """老账本只有 size、没有 sha256 时按 size 兼容跳过（升级过渡）。"""
     _make_tree(tmp_path)
     items, _ = ima_sync.collect(tmp_path)
     ledger = {"version": 1, "kb_id": ima_sync.DEFAULT_KB,
@@ -199,3 +200,62 @@ def test_one_failure_continues_and_exits_3(tmp_path, monkeypatch):
     assert rc == 3
     added = [b["title"] for n, b in calls if n.endswith("add_knowledge")]
     assert len(added) == len(PUSHABLE) - 1
+
+
+def test_ledger_same_size_but_changed_content_is_resynced(tmp_path, monkeypatch):
+    """2026-12-05 审计 P2：内容改了但字节数没变，必须重新同步（sha256 判定）。"""
+    _make_tree(tmp_path)
+    items, _ = ima_sync.collect(tmp_path)
+    ledger = {"version": 1, "kb_id": ima_sync.DEFAULT_KB,
+              "items": {i["key"]: {"size": i["size"], "sha256": "0" * 64}
+                        for i in items}}
+    ledger_path = tmp_path / "state" / "ledger.json"
+    ledger_path.parent.mkdir(parents=True)
+    ledger_path.write_text(json.dumps(ledger), encoding="utf-8")
+
+    uploaded = []
+    monkeypatch.setattr(ima_sync, "Folders", lambda *a, **k: type(
+        "F", (), {"ensure_chain": lambda self, *x: ""})())
+
+    def _sync(item, *a, **k):
+        uploaded.append(item["key"])
+        ledger["items"][item["key"]] = {"size": item["size"], "sha256": item["sha256"]}
+
+    monkeypatch.setattr(ima_sync, "sync_file", _sync)
+    rc = ima_sync.main(["--root", str(tmp_path), "--ledger", str(ledger_path)])
+    assert rc == 0
+    assert len(uploaded) == len(items), "内容变了却没有重新上传"
+
+
+def test_unchanged_prefers_sha256():
+    item = {"size": 10, "sha256": "a" * 64}
+    assert ima_sync._unchanged({"size": 10, "sha256": "a" * 64}, item) is True
+    assert ima_sync._unchanged({"size": 10, "sha256": "b" * 64}, item) is False
+    # 老账本无 sha256，退回比 size
+    assert ima_sync._unchanged({"size": 10}, item) is True
+
+
+def test_cos_upload_keeps_secrets_out_of_argv(tmp_path, monkeypatch):
+    """2026-12-05 审计 P2：secret-key/token 不得出现在子进程命令行里。"""
+    seen = {}
+
+    def _run(cmd, **kw):
+        seen["argv"] = cmd
+        seen["files"] = {Path(cmd[i + 1]).name: Path(cmd[i + 1]).read_text(encoding="utf-8")
+                         for i, a in enumerate(cmd) if isinstance(a, str) and a.endswith("-file")
+                         and Path(cmd[i + 1]).exists()}
+        class R:
+            returncode = 0
+            stdout = stderr = ""
+        return R()
+
+    monkeypatch.setattr(ima_sync.subprocess, "run", _run)
+    cred = {"secret_id": "AKID_FAKE_ID", "secret_key": "SECRET_KEY_VALUE",
+            "token": "TOKEN_VALUE", "bucket_name": "b", "region": "r",
+            "cos_key": "k", "start_time": "1", "expired_time": "2"}
+    ima_sync._cos_upload(tmp_path / "x.docx", cred, "application/octet-stream")
+    argv_text = " ".join(seen["argv"])
+    assert "SECRET_KEY_VALUE" not in argv_text
+    assert "TOKEN_VALUE" not in argv_text
+    assert any(k.startswith("secret-key-") for k in seen["files"])
+    assert any(k.startswith("token-") for k in seen["files"])

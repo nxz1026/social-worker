@@ -40,7 +40,7 @@ IMAGE_EXTS = {".jpg", ".jpeg", ".png"}
 ASSET_EXTS = {".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".txt"}
 # 这些目录名里的图片交给「照片清单」聚合，不单独建条目
 PHOTO_DIR_MARKERS = ("物资照片", "活动照片", "发票")
-# `.md` 是 Obsidian 骨架（由 docx 转出，如 01-计划书.docx + 01-计划书.md 成对存在）。
+# `.md` 是 docx 转出的骨架（如 01-计划书.docx + 01-计划书.md 成对存在）。
 # 用户 2026-11-24 要求 `.md` 也要能搜到，但成对入图会让同一内容重复建边 ——
 # 所以只在**没有同名原件**时才索引 .md（见 drop_md_with_twin）。
 MD_EXTS = {".md", ".markdown"}
@@ -110,7 +110,7 @@ def drop_md_with_twin(paths: list[Path]) -> list[Path]:
     """去掉「有同名原件」的 .md，只保留原件；只有 .md 的才留 .md。
 
     一个活动里 `01-计划书.docx` 与 `01-计划书.md` 通常成对存在（后者是前者转出的
-    Obsidian 骨架）。两个都送给 Cognee，同一份内容会重复入图、重复建边 ——
+    docx 转出的 md 骨架）。两个都送给 Cognee，同一份内容会重复入图、重复建边 ——
     所以有原件就跳过 .md，没有原件才索引 .md。
     规则按「同目录 + 同主名」判断，不同目录的同名文件互不影响。
     """
