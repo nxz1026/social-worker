@@ -14,7 +14,7 @@
 | HTTPS 端口 | **443** |
 | HTTP 端口 | **80**（仅做重定向，不建议 Agent 使用） |
 | API Base URL | `https://<host>/sw-api` |
-| Web 管理界面 | `https://<host>/sw/` |
+| Web 管理界面 | `https://<host>/app/`（旧 `/sw/` 已不再由 nginx 提供） |
 | 后端上游 | `127.0.0.1:8001`（仅本机，**不对外暴露**） |
 
 **链路**：`客户端 → nginx :443 → 反代 127.0.0.1:8001`
@@ -69,22 +69,27 @@ curl --cacert sw.crt https://<host>/sw-api/api/sw/capabilities
 
 ### 1.4 文件上传限制
 
-三条上传链路的上限不同，详见 **§11.7**。速查：
+三条上传链路的上限不同，详见 **§11.3**。速查：
 
 | 链路 | 单文件 | 单次 | 条数 |
 |---|---|---|---|
 | 活动文件 `POST /api/projects/{p}/activities/{a}/upload` | 20 MB | — | — |
 | 照片 `POST /api/sw/photos/upload` | 20 MB | 120 MB | 60 张 |
-| 压缩包 `POST /api/sw/photos/upload-archive` | 500 MB | 解压后 2 GB | 5000 条 |
+| 压缩包 `POST /api/sw/photos/upload-archive` | **20 MB（压缩包本身）** | **解压后 500 MB** | **2000 条** |
 
 活动文件允许扩展名：`.docx .xlsx .doc .xls .pdf .jpg .jpeg .png .gif .bmp .webp .txt .md .zip .7z`
 nginx `client_max_body_size` 是 100 MB，API 层更严，超限由 API 回 413。
+
+> 压缩包的两个数字容易混：**上传的 zip 文件本身 ≤20 MB**（`api/state.py` 的
+> `_ARCHIVE_MAX_BYTES = MAX_UPLOAD_BYTES`）；**解压后累计 ≤500 MB**
+> （`MAX_EXTRACT_BYTES`）。条目数上限 **2000 条**，三个常量全部唯一定义在
+> `scripts/config.py`，`api/state.py` 只做引用，命令行与 API 不再各说各话。
 
 ### 1.5 超时
 
 | 项 | 值 |
 |---|---|
-| nginx 读超时 | 600 秒 |
+| nginx 读超时 | **300 秒**（`deploy/nginx/shegong.me.conf` 的 `proxy_read_timeout`） |
 | LLM 调用超时 | 240 秒（`/api/sw/run` 带 `task` 时可能接近该值） |
 | 建议 Agent 客户端超时 | ≥ 300 秒 |
 
@@ -101,20 +106,27 @@ nginx `client_max_body_size` 是 100 MB，API 层更严，超限由 API 回 413�
 
 ### 2.1 签发 API Key
 
+> **签发、列表、吊销都只允许 Web 登录会话（`x-token`）**。API Key 访问这三个端点一律
+> 403「API Key 不能访问凭据管理接口（只允许 Web 登录会话）」（2026-12-05 审计 P0）。
+
 ```bash
 curl -X POST https://<host>/sw-api/api/sw/keys \
   -H "x-token: <管理员 session>" -H "Content-Type: application/json" \
   -d '{"user":"admin","name":"my-agent","expires_days":365}'
 ```
 
+请求体字段：`user`（可选，默认当前管理员）、`name`（必填）、`expires_days`
+（可选，正整数或 `null`）、`scopes`（可选数组，目前只认 `readonly`）。
+
 返回：
 
 ```json
-{"key":"sk-sw-xxxxxxxx","id":5,"name":"my-agent",
- "prefix":"sk-sw-pnPz","expires_at":"2027-11-19T11:06:12+08:00"}
+{"key":"sk-sw-xxxxxxxx","id":5,"name":"my-agent","prefix":"sk-sw-pnPz",
+ "user":"admin","expires_at":"2027-11-19T11:06:12+08:00"}
 ```
 
-**明文 `key` 只返回这一次**，之后只能看到 `prefix`。丢失就重新签发。
+**明文 `key` 只返回这一次**，之后列表接口的 `secret` 恒为 `null`，只能看到 `prefix`。
+丢失就重新签发。
 
 ### 2.2 权限模型
 
@@ -146,6 +158,13 @@ GET    /api/sw/keys            # 列表（admin 看全部，普通人看自己�
 DELETE /api/sw/keys/{key_id}   # 吊销（软删，写 revoked_at）
 ```
 
+- **只允许 Web 会话**：这两个端点对 `auth_type=api_key` 一律 403。用 `x-token` 调。
+- 列表项含 `id` / `user_id` / `user` / `real_name` / `name` / `prefix` / `scopes` /
+  `expires_at` / `created_at` / `last_used_at` / `revoked_at` / `revoked` / `active`，
+  **`secret` 恒为 `null`**（明文只在 §2.1 签发时出现一次）。
+- 吊销：admin 可吊销任何人的；普通账号只能吊销自己的，否则 403 `FORBIDDEN`；
+  key 不存在 → 404 `KEY_NOT_FOUND`。
+
 ## 3. 错误格式
 
 `/api/sw/*` 的错误统一为：
@@ -160,30 +179,45 @@ DELETE /api/sw/keys/{key_id}   # 吊销（软删，写 revoked_at）
 | `UNAUTHORIZED` | 401 | 未认证 / Key 无效 / 已吊销 / 已过期 |
 | `PROJECT_NOT_FOUND` | 404 | 项目不存在 |
 | `ACTIVITY_NOT_FOUND` | 404 | 活动目录不存在 |
-| `FORBIDDEN` | 403 | 无该项目权限 |
-| `READONLY` | 403 | 该项目只读，不能写 |
-| `CODE_MISSING` | 400 | 项目编号未配置 |
+| `FORBIDDEN` | 403 | 无该项目权限 / API Key 不能访问管理或凭据接口 |
+| `READONLY` | 403 | 该项目只读（或 API Key 被标为只读），不能写 |
+| `CODE_MISSING` | 400 | **活动缺编号**（`activity.yaml` 的 `code` 为空），无法生成材料 |
 | `TEMPLATE_NOT_FOUND` | 404 | 模板不存在 |
+| `TEMPLATE_NOT_GENERATABLE` | 400 | 模板被列为「不可生成」（决算表 / 报销单，需人工填） |
 | `VALIDATION` | 400 | 参数校验失败 |
 | `LLM_FAILED` | 502 | 上游 LLM 调用失败 |
 | `NEED_FORCE` | 409 | 目标文件已存在且可能被人工改过，需 `force=true` |
 | `DUPLICATE_NAME` | 409 | 同名文件已存在（项目资料上传） |
-| `FILE_EXISTS` | 409 | 目标路径已有同名文件（/api/sw/run 生成时） |
+| `FILE_EXISTS` | 409 | 目标路径已有同名文件（/api/sw/run 或批量上传） |
 | `KEY_NOT_FOUND` | 404 | 要吊销的 API Key 不存在 |
 | `DUPLICATE_BATCH` | 409 | 24 小时内同活动+同日期+同场景已传过（照片） |
-| `TOO_MANY_FILES` | 400 | 单请求超 60 张（照片，§11.7） |
-| `FILE_TOO_LARGE` | 413 | 单文件超限 |
-| `PAYLOAD_TOO_LARGE` | 413 | 整批上传总量超限（照片 500 MB / zip 1 GB） |
+| `TOO_MANY_FILES` | 400 | 单请求超 60 张（照片，§11.3） |
+| `FILE_TOO_LARGE` | 413 | 单文件超限（活动文件 / 照片 20 MB；zip 内单张 20 MB） |
+| `PAYLOAD_TOO_LARGE` | 413 | 整批或压缩包总量超限（照片 120 MB；zip 包体 20 MB） |
 | `IMAGE_TOO_LARGE` | 400 | 单图像素超过 8000 万（防解压炸弹） |
 | `NOT_AN_IMAGE` | 400 | 扩展名不是图片，或图片无法解析 |
 | `ARCHIVE_UNSUPPORTED` | 400 | 压缩格式不支持（只收 zip） |
 | `ARCHIVE_EMPTY` | 400 | 压缩包里没有图片 |
-| `ARCHIVE_TOO_MANY_ENTRIES` | 400 | zip 条目数超过 5000 |
-| `ARCHIVE_TOO_LARGE` | 400 | zip 解压后总量超过 2 GB |
+| `ARCHIVE_TOO_MANY_ENTRIES` | 400 | zip 条目数超过 2000（见 §11.3） |
+| `ARCHIVE_TOO_LARGE` | 400 | zip 解压后总量超过 **500 MB** |
 | `ARCHIVE_SUSPICIOUS` | 400 | zip 单条压缩比异常（疑似压缩炸弹） |
 | `NO_MATCHED_ACTIVITY` | 400 | 压缩包内目录匹配不上任何活动 |
+| `AMBIGUOUS_ACTIVITY` | 409 | 压缩包一级目录前缀匹配到多个活动，无法判定归属 |
+| `CONFIRM_REQUIRED` | 400 | 删除未带 `confirm="DELETE"`（Agent 删除端点） |
+| `NOT_FOUND` | 404 | 通用「文件 / 资源不存在」 |
+| `INVALID_BASE64` | 400 | 批量上传的 `content_base64` 不合法 |
+| `EMPTY_CONTENT` | 400 | 批量上传解码后为 0 字节 |
+| `INVALID_URL` / `INVALID_CATEGORY` | 400 | 知识库入库：链接非 `mp.weixin.qq.com` / 类别不在白名单 |
+| `INVALID` | 400 | 文本入库参数非法（标题、正文长度、日期等） |
+| `DUPLICATE` | 409 | 知识库入库：同一 URL / 同名标题已入库 |
+| `BUSY` | 409 | 已有一个 ingest 正在执行 |
+| `FETCH_FAILED` | 502 | 知识库抓取 / OCR / 摘要失败 |
+| `ARCHIVE_FAILED` | 503 | 归档脚本返回非 0 或超时 |
 | `TOO_MANY_ATTEMPTS` | 429 | 登录失败过多（15 分钟内同账号 + IP 失败 10 次） |
 | `TASKS_NOT_IMPLEMENTED` | 501 | 异步任务端点尚未接入 |
+
+> 非 `/api/sw/*` 的 Web 端点仍用 FastAPI 默认的 `{"detail": ...}`；只有
+> `/api/sw/*`（以及知识库 ingest 的两个端点）返回上面的 `{"error":{...}}` 机器可读结构。
 
 ## 4. 读操作
 
@@ -194,7 +228,7 @@ curl -H "Authorization: Bearer sk-sw-xxx" https://<host>/sw-api/api/sw/projects
 ```
 
 ```json
-{"total":3,"items":[{"name":"惠民社区保障资金项目","yaml_path":"...","data":{"project":{...}}}]}
+{"total":3,"items":[{"name":"惠民社区保障资金项目","yaml_path":"...","access":"write","data":{"project":{...}}}]}
 ```
 
 `data` 是项目 yaml 的完整内容，含 `project.name`、`code_rules`、`budget`、`indicators`、`indicators[].act_types`。
@@ -233,7 +267,9 @@ curl -H "Authorization: Bearer sk-sw-xxx" \
 ```
 
 **15 项核对状态**：`ok` 齐 / `partial` 待补（如只有未签字 docx）/ `missing` 缺 / `na` 不适用。
-`complete` 要求 `partial_count == 0` 且 `missing_count == 0`。
+`complete` 要求 **`effective_partial_count == 0` 且 `effective_missing_count == 0`**
+（即签字补位后不再有未签的 partial / missing），不是直接看物理的
+`partial_count` / `missing_count`。
 
 核对结果里每项还带 `review`（谁核对 / 何时 / 备注，未核对为 `null`）与 `signed`；
 顶层带：
@@ -249,7 +285,7 @@ curl -H "Authorization: Bearer sk-sw-xxx" \
 | `effective_ok_count` / `effective_partial_count` / `effective_missing_count` | 叠加人工签字后的**有效**计数 |
 | `signed_absent_count` | 物理缺失但已签字的项数 |
 
-### 物理计数 vs 有效计数（2026-11-24 起）
+#### 物理计数 vs 有效计数（2026-11-24 起）
 
 `ok_count` / `partial_count` / `missing_count` **永远是物理事实**——文件到底在不在。
 
@@ -275,7 +311,7 @@ curl -H "Authorization: Bearer sk-sw-xxx" \
 **`reviewed_required_count` 只数必需项**（`na` 项即使有核对记录也不计入）——
 否则「13/14 必需项核对 + na 项凑数」会错位（审计 R-03）。
 
-### 4.3.1 标记核对 / 签字
+#### 4.3.1 标记核对 / 签字
 
 ```bash
 curl -X POST -H "x-token: $TOK" -H "Content-Type: application/json" \
@@ -287,7 +323,7 @@ curl -X POST -H "x-token: $TOK" -H "Content-Type: application/json" \
   传活动目录内已存在的图片/PDF（不传表示人工确认、扫描件后补）；`clear: true` 撤销该序号记录。
 - 权限：项目 write（admin/editor）。记录写进 `activity.yaml` 的 `reviews` 字段，并记 `audit_log`。
 
-### 4.3.2 回收站：列出与恢复
+#### 4.3.2 回收站：列出与恢复
 
 删除活动内文件时不会真删，而是移到 `<活动目录>/.trash/<时间戳>/<原相对路径>`。
 
@@ -322,6 +358,10 @@ curl -X POST -H "x-token: $TOK" -H "Content-Type: application/json" \
 curl -H "Authorization: Bearer sk-sw-xxx" \
   "https://<host>/sw-api/api/sw/search?q=决算金额&project=惠民社区保障资金项目&limit=10"
 ```
+
+返回 `{"query":"…","results":[…]}`。`limit` 上限 50（默认 10）；`project` 省略时检索
+当前账号有权限的全部项目；零项目 → 403 `FORBIDDEN`。结果项含 `source`
+（`document` / `cognee`）、`path`、`snippet`、`score`。
 
 ### 4.5 公共知识库（`/api/kb/public/*`）
 
@@ -488,8 +528,10 @@ workbuddy 或任意 Agent）通过 `POST /api/kb/public/ingest` 直接提交，�
 再由本机按 URL 抓取入库。配置在 `config/wechat-news.yaml`，运行日志在
 `state/wx-news.log`，队列存储在 `state/ingest_queue.json`。
 
-**权限**：以下「读」接口需认证（Web 登录态 `x-token` 或 API Key）；
-「写」接口需 editor/admin（可用 API Key），且对「共享参考资料」有 write 权限。
+**权限**：以下「读」接口需认证（Web 登录态 `x-token` 或 API Key），**且对
+「共享参考资料」有读权限**（否则 403）；「写」接口需 editor/admin（可用 API Key），
+且对「共享参考资料」有 write 权限。`PUT /api/wx/settings` 是 `require_admin`，
+**只允许 Web 会话**（API Key 会 403）。
 注意 `require_admin` 里的管理接口白名单：如果给队列端点改用 `require_admin`，
 API Key 会直接 403「API Key 不能访问管理接口」，所以队列写端点用的是
 `require_write` + `check_project(..., write=True)`。
@@ -544,9 +586,10 @@ curl -X PUT -H "x-token: $TOK" -H "Content-Type: application/json" \
 ```
 
 `runs.items[]` 的 `status`：`running`（无 EXIT 行）/ `ok`（EXIT=0）/
-`failed`（EXIT=3，有入库失败）/ `error`（EXIT=2，拉取失败）。
+`partial`（EXIT=4，队列里有失败条目）/ `failed`（EXIT=3，有入库失败）/
+`error`（EXIT=2，拉取失败）。
 
-#### URL 队列
+#### 4.6.1 URL 队列
 
 队列项：
 
@@ -592,7 +635,7 @@ curl -X POST -H "x-token: $TOK" \
 md 里只有一个规则词表生成的 `#tags` 行（`scripts/wx_news.py:TAG_WORDS`），不调任何 LLM；
 要点交给 IMA / Cognee 按需生成。
 
-#### 4.6.1 IMA 单向备份（不在 API 里，跑在服务器上）
+#### 4.6.2 IMA 单向备份（不在 API 里，跑在服务器上）
 
 `scripts/ima_sync.py` 把工作台必要文档推到 IMA「社工」知识库，由 `ima-sync.timer`
 每天 21:40 触发；**只推不删、不覆盖**，对账键为「路径 + 文件名 + 字节数」。
@@ -629,10 +672,10 @@ curl -X POST -H "Authorization: Bearer sk-sw-xxx" -H "Content-Type: application/
 | `project` | 项目名（必填） |
 | `activity` | 活动目录名（必填） |
 | `template` | 模板名，如 `活动目录`、`决算表`、`简报` |
-| `task` | LLM 任务：`brief`（简报）/`plan`（计划书）/`summary`（总结报告）/`supervision`（监督记录）。各 task 的输出字段见 5.2 |
+| `task` | LLM 任务：`brief`（简报）/`plan`（计划书）/`summary`（总结报告）/`supervision`（监督记录）/`notice`（活动通知正文）。各 task 的输出字段见 5.3 |
 | `style` | 文风：`务实`（默认）/`平实`/`党建` |
 | `data` | 覆盖字段，key 就是占位符名，不带 `{{}}` |
-| `output` | 输出文件名，默认 `<模板名>.docx` |
+| `output` | 输出文件名；默认按「序号-模板名」命名（如 `01-计划书.docx`），无序号登记时退回 `<模板名>.docx` |
 | `dry_run` | `true` 不落盘，只返回预览 |
 | `force` | `true` 允许覆盖已存在且可能被人工改过的文件（见下） |
 
@@ -694,6 +737,7 @@ curl -X POST -H "Authorization: Bearer sk-sw-xxx" -H "Content-Type: application/
 | `plan` | 计划书.docx | `活动背景内容` `活动目的内容` `活动目标内容` `目标人群` `宣传方式` `筛选方式` `环节`（数组）`预计困难`（数组）`物资`（数组） |
 | `summary` | 总结报告.docx | 19 个：`策划目标` `策划问题` `策划行动` `准备目标` `准备问题` `准备行动` `执行目标` `执行内容` `执行表现` `执行挑战` `执行行动` `宣传目标` `宣传成效` `总结目标` `总结挑战` `总结行动` `工作员表现` `工作员反思` `跟进工作` |
 | `supervision` | 监督记录.docx | `活动内容` |
+| `notice` | 活动通知.docx | `活动简介` |
 
 **数组字段**（`环节` / `预计困难` / `物资`）由代码展开成带序号的 key：
 
@@ -717,16 +761,46 @@ curl -X POST -H "Authorization: Bearer sk-sw-xxx" -H "Content-Type: application/
 | 归档人 | 当前用户的 `real_name` |
 | 年月日、填表日期 | 当天 |
 
-## 5.5 材料生成与维护（活动级）
+### 5.5 材料生成与维护（活动级）
 
 以下端点都在 `/api/projects/{p}/activities/{a}/` 下，`{p}`/`{a}` 为 URL 编码的项目名与活动目录名。
-除标注外均需项目 write 权限。
+除标注「读」外均需项目 write 权限（只读 API Key 一律 403 `READONLY`）。
 
-| 端点 | 说明 |
-|---|---|
-| `POST .../fill` | 模板填充：`{"template":"决算表","data":{...}}` → 写盘，返回 `{path,filled,missing}` |
-| | **缺字段清空**（2026-11-23）：成品里绝不留 `{{占位符}}`；缺了什么只在 `missing` 里报告 |
-| | **默认命名带序号**（2026-11-23）：不给 `output` 时按「序号-模板名」命名，如 `01-计划书.docx` |
+| 端点 | 权限 | 说明 / 请求体 |
+|---|---|---|
+| `GET .../check` | 读 | 15 项核对结果（已合并人工签字） |
+| `PATCH .../check` | write | 标记不适用：`{"not_applicable":[15,3]}`（序号 1–15） |
+| `POST .../review` | write | 标记核对/签字：`{"item":1,"note":"","signed":false,"scan":"","clear":false}` |
+| `PATCH .../code` | write | 补写编号：`{"code":"CDYJR…"}` 或 `{"auto":true}` |
+| `POST .../fill` | write | 模板填充：`{"template":"决算表","data":{...}}` → 写盘，返回 `{path,filled,missing}` |
+| `POST .../llm` | write | LLM 生成，**只返回不落盘**：`{"task":"summary","style":"务实"}`。实测 2–4 分钟 |
+| `GET .../llm-progress` | 读 | 生成进度：`{running, stage, percent}`。前端轮询它显示阶段 |
+| `GET .../llm-cache?task=` | 读 | 读上次生成结果（留档在 `_llm/<task>.json`）。不传 task 列出全部留档 |
+| `POST .../llm-fill` | write | LLM 生成后合并进模板并落盘：`{"task","template","style"}` |
+| `POST .../captions` | write | 生成图注：`{"sub","style","picked"}`；`picked` 为空时按文件名挑图 |
+| `POST .../captions/fill` | write | 把图注填进模板 `{{图注_N}}`：`{"captions":[{file,caption}],"template"}` |
+| `POST .../readme` | write | 重生成单个活动的索引 md；内容没变返回 `written=false` |
+| `GET .../files?sub=` | 读 | 列目录一级条目（`name/size/mtime/is_dir`） |
+| `POST .../upload` | write | multipart：`file`、`sub`（目标子目录）；返回 `{path,size,sha256}`，重名 409 |
+| `GET .../download?path=` | 读 | 下载活动内文件；`path` 相对活动目录，越界 → 400 |
+| `GET .../preview?path=` | 读 | 预览；Office 转 PDF，压缩包 415 |
+| `DELETE .../files` | write | 软删到 `.trash/`：`{"path":"..."}`（Web 端点不需要 `confirm`） |
+| `GET .../tidy` | 读 | 出整理方案 |
+| `POST .../tidy` | write | 执行整理：`{"actions":[...]}`；不传则先现算方案 |
+| `POST .../invoice/scan` | write | 三表校验（决算 / 报销 / 发票） |
+| `POST .../invoice/report` | write | 生成发票明细表：`{"output":"..."}`，返回 `{path,count,total}` |
+| `GET .../photos?sub=` | 读 | 列照片：文件名/大小/mtime/缩略图/是否默认选中 |
+| `POST .../satisfaction/list` | write | 扫问卷照片生成/更新 `scores.json`（保留已录分数） |
+| `GET .../satisfaction` | 读 | 读 `scores.json` |
+| `PUT .../satisfaction` | write | 写回分数：`{"scores":[{"file","score","satisfied"}]}` |
+| `POST .../satisfaction/fill` | write | 把分数统计填进汇总表模板 |
+| `GET .../trash` | 读 | 列回收站：`{trash,original,deleted_at,size,mtime}` |
+| `POST .../trash/restore` | write | 恢复：`{"trash":".trash/20261121-120000/01-计划书.docx"}`；同名 409 |
+
+`POST .../fill` 的补充约定：
+
+- **缺字段清空**（2026-11-23）：成品里绝不留 `{{占位符}}`；缺了什么只在 `missing` 里报告
+- **默认命名带序号**（2026-11-23）：不给 `output` 时按「序号-模板名」命名，如 `01-计划书.docx`
 
 **不可生成的模板**（`api/shared/paths.py` 的 `NO_GENERATE`）：
 
@@ -736,7 +810,7 @@ curl -X POST -H "Authorization: Bearer sk-sw-xxx" -H "Content-Type: application/
 | 报销单 | 同上 |
 
 `GET /api/templates` 每项返回 `fillable` + `reason`；`POST .../fill`、
-`POST .../llm-fill`、`POST /api/sw/run` **三个入口都会 400 拒绝**——
+`POST .../llm-fill`、`POST /api/sw/run` **三个入口都会 400 `TEMPLATE_NOT_GENERATABLE` 拒绝**——
 只在界面隐藏不够，API 仍能造出空壳让人拿去归档。
 
 **模板 → 默认文件名**（`api/shared/paths.py` 的 `TEMPLATE_SERIAL`）：
@@ -753,24 +827,11 @@ curl -X POST -H "Authorization: Bearer sk-sw-xxx" -H "Content-Type: application/
 | 支出证明单 | `26-...xlsx` | 对公付款申请单 | `27-...docx` |
 
 活动目录 / 项目管理目录 是归档索引，不带序号。传了 `output` 就完全按它来。
-| | **活动通知**（2026-11-23 新增）：11 个占位符自动填，`missing` 为空 |
-| | **签到表**（2026-11-23 新增）：5 个占位符（活动名称两处 / 活动编号 / 活动时间 / 项目社工 / 页眉项目名称） |
-| `POST .../llm` | LLM 生成，**只返回不落盘**：`{"task":"summary","style":"务实"}`。实测 2–4 分钟 |
-| `GET  .../llm-progress` | 生成进度：`{running, stage, percent}`。前端轮询它显示阶段 |
-| `GET  .../llm-cache?task=` | 读上次生成结果（留档在 `_llm/<task>.json`）。不传 task 列出全部留档 |
-| `POST .../llm-fill` | LLM 生成后合并进模板并落盘 |
-| `POST .../captions` | 生成图注；`picked` 为空时程序按文件名挑图 |
-| `POST .../captions/fill` | 把图注填进模板 `{{图注_N}}` |
-| `POST .../readme` | 重生成单个活动的索引 md；内容没变返回 `written=false` |
-| `GET  .../download?path=` | 下载活动内文件；`path` 相对活动目录，越界 → 400 |
-| `POST .../invoice/report` | 生成发票明细表，返回 `{path,count,total}` |
-| `GET  .../satisfaction` | 读 `scores.json`（读权限即可） |
-| `PUT  .../satisfaction` | 写回分数：`{"scores":[{"file","score","satisfied"}]}` |
-| `POST .../satisfaction/list` | 扫问卷照片生成/更新 `scores.json`（保留已录分数） |
-| `POST .../satisfaction/fill` | 把分数统计填进汇总表模板 |
-| `GET  .../photos` | 列照片：文件名/大小/mtime/缩略图/是否程序默认选中 |
 
-### 5.5.1 LLM 端点的两个形态
+**活动通知**（2026-11-23 新增）：11 个占位符自动填，`missing` 为空。
+**签到表**（2026-11-23 新增）：5 个占位符（活动名称两处 / 活动编号 / 活动时间 / 项目社工 / 页眉项目名称）。
+
+#### 5.5.1 LLM 端点的两个形态
 
 - `.../llm` 用来**预览**：生成结果直接返回，用户看过再决定落不落盘。
 - `.../llm-fill` 直接写盘。两者都用同一个 `engine.llm.write()`。
@@ -788,7 +849,7 @@ stage 依次为 `generating`（首次生成，约占 2/3 时间）→ `checking`
 `rewriting`（不达标重写）→ 完成后 `{"running": false}`。
 没有正在跑的任务也是 `{"running": false}`。
 
-### 5.5.2 活动通知模板
+#### 5.5.2 活动通知模板
 
 `templates/library/活动通知.docx`，11 个占位符：
 
@@ -798,7 +859,7 @@ stage 依次为 `generating`（首次生成，约占 2/3 时间）→ `checking`
 | `{{活动名称}}` | activity.yaml 活动名称 / 目录名 |
 | `{{社区名称}}` | `parties.funder.name` 去掉省市区街道前缀 →「惠民社区居民委员会」 |
 | `{{活动时间}}` / `{{活动时间_cn}}` | activity.yaml 活动时间；后者转成「2026年11月11日」 |
-| `{{活动地点}}` / `{{服务对象}}` | activity.yaml 同名「字段，没填就留空 |
+| `{{活动地点}}` / `{{服务对象}}` | activity.yaml 同名字段，没填就留空 |
 | `{{活动简介}}` / `{{活动简介_suffix}}` | 可选；有内容时 suffix 自动补「，」 |
 | `{{项目社工}}` / `{{联系电话}}` / `{{年月日}}` | 项目 yaml / activity.yaml / 当天 |
 
@@ -806,7 +867,7 @@ stage 依次为 `generating`（首次生成，约占 2/3 时间）→ `checking`
 现在补了 `funder`（社区全称）+ `staff.leader.phone`（项目 yaml 里的电话），
 没有 phone 时回退到活动里的「联系电话」。
 
-### 5.5.3 签到表模板
+#### 5.5.3 签到表模板
 
 `templates/library/签到表.docx`，正文 24 行 5 列（序号/姓名/联系电话/单位/备注）。
 
@@ -822,7 +883,7 @@ stage 依次为 `generating`（首次生成，约占 2/3 时间）→ `checking`
 改成段落右对齐（`WD_ALIGN_PARAGRAPH.RIGHT`），`test_template_layout` 的
 前导空格与宽度检查才通过。
 
-### 5.5.4 计划书物资（必备内容）
+#### 5.5.4 计划书物资（必备内容）
 
 `plan` 任务的 schema 本来就要求输出「物资」列表（类别/名称/规格/单价），
 但 `PLAN_ROW_SPECS` 里没有物资项，导致模板的 28 个物资占位符填不上。
@@ -839,7 +900,7 @@ stage 依次为 `generating`（首次生成，约占 2/3 时间）→ `checking`
 实测：横幅 2条×60 + KT板 4个×80 + 矿泉水 3箱×45 → 小计 120/320/135，
 合计 575。
 
-### 5.5.5 字段回读（生成材料不再空壳）
+#### 5.5.5 字段回读（生成材料不再空壳）
 
 `activity.yaml` 通常只有 `code` / `活动时间` / 执行社工 几个键，
 地点、对象、人数、背景、目的都**不在里面**——但在已归档的计划书和总结报告里。
@@ -858,7 +919,7 @@ stage 依次为 `generating`（首次生成，约占 2/3 时间）→ `checking`
 实测 13-爱邻议事会：回读前四项全空，回读后
 `世纪光华物业二楼党群办公室 / 社区议事代表… / 11 / 11`。
 
-### 5.5.6 活动编号：补写 / 自动分配
+#### 5.5.6 活动编号：补写 / 自动分配
 
 活动缺 `code` 时所有生成接口返回 400 `CODE_MISSING`。三个修编号的入口：
 
@@ -886,15 +947,18 @@ POST  /api/projects/{name}/activities/backfill-code
 API 另返回 `act_year_full`（完整年份）与 `act_year_note` 说明。
 传 `2026` / `26` / `0`（取当前年）三种写法都接受。
 
-### 5.5.6a 新建项目（必须上传项目书）
+#### 5.5.7 新建项目（必须上传项目书）
 
 ```http
-POST /api/projects/from-docx      multipart/form-data
-  file=<项目书.docx|pdf|md>      必填
-  project_name=<目录名>           可选，覆盖解析出的项目名
-  short=<项目简称>                可选，默认同 project_name
-  dry_run=true                    可选，只解析不落盘（Web 预览用）
+POST /api/projects/from-docx      multipart/form-data + query
+  file=<项目书.docx|pdf|md>      必填（multipart 字段）
+  ?project_name=<目录名>          可选，覆盖解析出的项目名
+  ?short=<项目简称>               可选，默认同 project_name
+  ?dry_run=true                   可选，只解析不落盘（Web 预览用）
 ```
+
+> `project_name` / `short` / `dry_run` 是 **query 参数**，不是 multipart 字段；
+> `file` 才是 multipart 字段。
 
 **必须上传项目书**，缺失返回 400。流程：转 Markdown → 正则抽字段 →
 校验简称 → 建目录骨架（`方案/协议/报告/活动/其他`）→ 写项目 yaml，
@@ -929,7 +993,7 @@ POST /api/projects/from-docx      multipart/form-data
 新项目**会自动被 Cognee 索引扫到**（`index_cognee.scan()` 扫磁盘 `projects/`，
 不看 `config/api.yaml` 的 projects 清单——那份是历史遗留，无代码读取）。
 
-### 5.5.6b 新建活动目录（开放的建目录 API）
+#### 5.5.8 新建活动目录（开放的建目录 API）
 
 ```http
 POST /api/projects/{name}/activities
@@ -969,7 +1033,7 @@ POST /api/projects/{name}/activities
 （每期 `{period, community, placeholder}`），`POST .../activities/split`
 即可按小区名批量生成目录名，不再只产出「第N期」。
 
-### 5.5.6c `POST .../activities/split` 的匹配规则（方案 A）
+#### 5.5.9 `POST .../activities/split` 的匹配规则（方案 A）
 
 **按「去掉序号后的活动名」配对，序号不参与比对。**
 
@@ -997,7 +1061,7 @@ POST /api/projects/{name}/activities/split
 对应实现：`engine.activities.activity_key()` 去序号、
 `match_existing()` 配对，split 端点两处（预演与执行）都走它。
 
-### 5.5.7 三表校验（决算 / 报销 / 发票）
+#### 5.5.10 三表校验（决算 / 报销 / 发票）
 
 ```http
 POST /api/projects/{name}/activities/{dirname}/invoice/scan    # 校验并返回结果
@@ -1032,7 +1096,7 @@ POST /api/projects/{name}/activities/{dirname}/invoice/report  # 写明细表
 不一致写进 `issues`。实测 13-爱邻议事会：合计 340.90，大写写
 「叁佰肆拾元玖角肆分」(340.94)，差 0.04 被检出。
 
-### 5.5.8 自动整理（材料归位）
+#### 5.5.11 自动整理（材料归位）
 
 ```http
 GET  /api/projects/{name}/activities/{dirname}/tidy   # 出方案（只读）
@@ -1063,7 +1127,7 @@ POST /api/projects/{name}/activities/{dirname}/tidy   # 执行 {"actions":[...]}
 
 实测：`11-活动照片资料/签到表.pdf` → `03-签到表.pdf`（`.md` 一并搬）。
 
-### 5.5.9 LLM 冷化（项目级隔离）
+#### 5.5.12 LLM 冷化（项目级隔离）
 
 `/llm` 与 `/llm-fill` 生成前自动取事实注入 prompt，避免模型凭空编内容：
 
@@ -1076,7 +1140,7 @@ POST /api/projects/{name}/activities/{dirname}/tidy   # 执行 {"actions":[...]}
 两个来源都失败时返回空，生成照常进行（冷化是增强，不阻塞主流程）。
 返回体带 `grounding` 字段说明用了多少材料。
 
-### 5.5.10 生成入口已合并
+#### 5.5.13 生成入口已合并
 
 「生成材料」页内的**「使用 LLM 生成内容」勾选框**取代了原来的独立「LLM 生成」按钮：
 
@@ -1091,7 +1155,7 @@ POST /api/projects/{name}/activities/{dirname}/tidy   # 执行 {"actions":[...]}
 **`LLM_TASK_BY_TPL` 必须与后端 task 一一对应**：漏了哪个模板，它会被
 `|| 'plan'` 静默降级成计划书任务，生成一堆填不进模板的字段。
 
-### 5.5.11 文件预览（Web 界面）
+#### 5.5.14 文件预览（Web 界面）
 
 活动页点文件名 → 弹窗预览；点行内「下载」按钮才下载。
 
@@ -1117,7 +1181,7 @@ Office 预览走 `GET .../preview`：服务端用 LibreOffice 转 PDF，浏览�
 转好的 PDF 缓存到活动目录 `.preview/`，键含 `(mtime, size)`，源文件一改自动失效；
 每次转换顺带清理旧缓存（保留最近 20 个）。
 
-### 5.5.12 活动文件列表的显示规则
+#### 5.5.15 活动文件列表的显示规则
 
 活动页的文件列表（`GET .../files` 的渲染）会过滤下列条目（Obsidian 退役后 md 骨架那条已去掉）：
 
@@ -1140,7 +1204,7 @@ Office 预览走 `GET .../preview`：服务端用 LibreOffice 转 PDF，浏览�
 **`mirror` 字段与 `↗ md` 徽标已移除**（2026-12-04，随 Obsidian 退役）：
 后端不再输出 `mirror`，前端不再按它隐藏 md，也不再显示徽标。
 
-### 5.5.13 侧边栏导航（菜单-子菜单）
+#### 5.5.16 侧边栏导航（菜单-子菜单）
 
 项目做成**可折叠子菜单**：3 个项目 × 2 个子项平铺太乱。
 
@@ -1154,7 +1218,7 @@ Office 预览走 `GET .../preview`：服务端用 LibreOffice 转 PDF，浏览�
 侧边栏渲染在 `route()` 之前，所以当前项目的展开判断放在 `updateActiveNav()`
 里补一次 —— 那里 hash 已就绪。
 
-### 5.5.14 占位符清理（所有生成的文档通用）
+#### 5.5.17 占位符清理（所有生成的文档通用）
 
 `fill.render` 的 `_substitute` 对**找不到值的占位符**一律替换成空串，
 不再原样留在成品里。docx / xlsx 共用这段逻辑，所以对全部生成文档生效。
@@ -1194,6 +1258,7 @@ POST /api/sw/photos/precheck
 ```
 
 只比对不落盘。**建议先预检再上传**，避免传完才发现全是重复。
+可选带 `shot_date` + `scene`，预检会顺带算一次 L3 整批重复并返回 `duplicate_batch`。
 
 ### 6.2 批量上传
 
@@ -1208,13 +1273,16 @@ Content-Type: multipart/form-data
 | `activity` | ✅ | 活动目录名 |
 | `shot_date` | ✅ | 拍摄日期 `YYYY-MM-DD`，不得晚于今天 |
 | `scene` | 可选 | 场景，如「主会场」 |
-| `files` | ✅ | 同名字段重复 N 次，**最多 60 张，单张 ≤20MB，整批 ≤120MB**（§11.7） |
+| `note` | 可选 | 批次备注 |
+| `files` | ✅ | 同名字段重复 N 次，**最多 60 张，单张 ≤20MB，整批 ≤120MB**（§11.3） |
 | `allow_duplicate` | 可选 | `true` 跳过 L2/L3 去重 |
+| `compress` | 可选 | 默认 `true`，压缩到 2560px q95；`false` 保留原图 |
 
 ```json
-{"ok":true,"batch_id":"20261120-143025","saved":62,
+{"ok":true,"batch_id":"20261120-143025","activity":"11-共治行动-第一期",
+ "received":62,"saved":62,"compressed":62,
  "skipped":[{"original":"IMG_001.jpg","reason":"duplicate","existing":"20261110_005.jpg"}],
- "paths":["11-活动照片资料/20261110_062.jpg"]}
+ "paths":["11-活动照片资料/20261110_062.jpg"],"total_bytes":123456}
 ```
 
 文件由服务端重命名为 `{shot_date}_{序号:03d}.jpg`，原名记入 `_photos.json`。
@@ -1238,12 +1306,14 @@ Content-Type: multipart/form-data
 |---|---|
 | `project` | ✅ |
 | `archive` | ✅ `.zip` 文件，**只收 zip** |
-| `shot_date` | 可选 |
+| `shot_date` | 可选（缺省用当天，不得晚于今天） |
+| `allow_duplicate` | 可选，`true` 跳过 L3 整批去重 |
 
-压缩包**一级目录名即活动目录名**（支持前缀匹配，`11` 可匹配 `11-共治行动-第一期`）。
+压缩包**一级目录名即活动目录名**（支持前缀匹配，`11` 可匹配 `11-共治行动-第一期`；
+前缀同时命中多个活动 → **409 `AMBIGUOUS_ACTIVITY`**，请改用完整目录名）。
 
 预算（读取前按 zip 中央目录校验，超限直接 400/413，不解压）：
-压缩包 ≤500MB、条目 ≤5000、解压后总量 ≤2GB；单条压缩比 >200 且原始大小 >10MB
+压缩包本身 **≤20 MB**、条目 **≤2000**、解压后总量 **≤500 MB**；单条压缩比 >200 且原始大小 >10MB
 视为可疑压缩炸弹，返回 `ARCHIVE_SUSPICIOUS`。
 
 **图片像素闸门同样生效**：逐条读取后、落盘前会做像素检查，
@@ -1301,7 +1371,7 @@ curl -X POST -H "Authorization: Bearer sk-sw-xxx" -H "Content-Type: application/
 |---|---|
 | `check` | 批量 15 项核对 |
 | `generate` | 批量按模板生成（`params.template` 指定） |
-| `upload` | 批量上传（`params.files` 指定路径列表） |
+| `upload` | 批量上传：`params.files` 是 `[{name, content_base64}]`，可选 `params.sub` 指定子目录；同名 → 409 `FILE_EXISTS` |
 
 返回：
 
@@ -1392,43 +1462,50 @@ python3 scripts/verify_assets.py
 **注意**：仓库 `/home/ubuntu/DSH/social-worker` 是开发目录，生产服务跑 `/srv/social-work` 副本。
 **改代码不同步就没生效**——必须跑 `deploy.sh`。
 
-## 11.5 管理与系统端点
+### 11.1 管理与系统端点
 
-### 11.5.1 认证
+#### 11.1.1 认证
 
 | 端点 | 说明 |
 |---|---|
-| `POST /api/login` | `{"username","password"}` → `{token, user}`。连续 11 次失败 → 429 |
-| `POST /api/logout` | 吊销当前 session |
-| `GET  /api/me` | 当前用户与项目权限 |
+| `POST /api/login` | `{"username","password"}` → `{token, username, role}`。同一账号 + IP 15 分钟内失败 10 次后，下一次请求返回 429 `TOO_MANY_ATTEMPTS`（带 `Retry-After`） |
+| `POST /api/logout` | 吊销当前 session（服务端删 token） |
+| `GET  /api/me` | 当前用户与项目权限：`{id, username, real_name, role, projects}` |
 
-### 11.5.2 用户管理（仅 admin）
+#### 11.1.2 用户管理（仅 admin）
 
 | 端点 | 说明 |
 |---|---|
 | `GET  /api/admin/users` | 用户列表（含 `real_name`、`projects` 字典） |
-| `POST /api/admin/users` | 建用户：`{username,password,role,real_name,projects}` |
-| `PATCH /api/admin/users/{uid}` | 改 role / 项目 / 启用状态 |
-| `DELETE /api/admin/users/{uid}` | 删用户 |
+| `POST /api/admin/users` | 建用户：`{username,password,role,real_name,projects}`；`role` 为 `admin/editor/viewer` |
+| `PATCH /api/admin/users/{uid}` | 改 `real_name` / `role` / `enabled` / `password` / `projects`；改密会清掉该用户全部会话 |
+| `DELETE /api/admin/users/{uid}` | 删用户（不能删自己、不能删最后一个 admin） |
 | `DELETE /api/admin/users/{uid}/sessions` | 踢掉该用户全部会话 |
-| `GET  /api/admin/audit` | 审计日志查询 |
+| `GET  /api/admin/audit` | 审计日志查询，`limit` 1–500（默认 100） |
 
 **API Key 不能访问 `/api/admin/*`**（403，错误信息含「API Key」），必须用 session。
+`PATCH` 还有两条保护：不能改自己的管理员角色、不能禁用自己。
 
-### 11.5.3 文档归档（/api/docs）
+#### 11.1.3 文档归档（/api/docs）
 
-| 端点 | 说明 |
-|---|---|
-| `GET  /api/docs` | 文档列表，可按项目/类别/关键词过滤 |
-| `POST /api/docs` | 上传归档（multipart）。同内容幂等返回原 token；**跨项目不泄露** |
-| `GET  /api/docs/{token}` | 文档详情与 Markdown 正文 |
-| `PATCH /api/docs/{token}` | 改分类 / 项目 / 备注 |
-| `DELETE /api/docs/{token}?purge=true` | 下架（默认进回收站）或彻底删除 |
-| `GET  /api/docs/{token}/source` | 下载原件 |
-| `GET  /api/docs/health` | 各项目归档健康度 |
+| 端点 | 鉴权 | 说明 |
+|---|---|---|
+| `GET  /api/docs` | 登录 | 文档列表；query `project` / `category` / `q` |
+| `POST /api/docs` | write | multipart：`file`、`project`（可空）、`category`（可空）。同内容幂等返回原 token；**跨项目不泄露** |
+| `GET  /api/docs/{token}` | 登录 | 文档详情与 Markdown 正文（`content`） |
+| `PATCH /api/docs/{token}` | write | **只改 Markdown 正文**：`{"content":"…"}`，随后触发索引重建 |
+| `DELETE /api/docs/{token}?purge=true` | **仅 admin** | 下架（默认进回收站）或彻底删除 |
+| `GET  /api/docs/{token}/source` | 登录 | 下载原件 |
+| `GET  /api/docs/health` | 登录 | 各项目归档健康度；query `project` |
 
-**归档是同步执行**：上传后直接返回最终 `status`（`done` / `pending`）。
-大文件要走飞书上传，实测 30KB 约 10 秒、7MB 约 140 秒，**客户端超时建议 300 秒**。
+**上传自动归属项目**（`project` 省略时）要求当前账号**对全部项目都有 write 权限**，
+否则 400「请指定项目（project）」——只读项目也算「没有全部写权限」。
+显式传 `project` 时按该项目 write 校验；归档完成后还会按实际落到的项目**复核写权限**。
+
+**归档是同步执行**：正常返回最终 `status`（`done` / `pending`）；归档超时会返回
+**202** `{"ok":false,"accepted":true,"token":"…","status":"unknown"}`，可用该 token
+再查 `GET /api/docs/{token}`。大文件走飞书上传，实测 30KB 约 10 秒、7MB 约 140 秒，
+**客户端超时建议 300 秒**。
 
 **`project` 参数两种写法都认**（2026-12-02 起）：
 - 中文项目名，取自 `projects/` 目录名：`惠民社区保障资金项目`、`花都社区保障资金项目`、
@@ -1439,7 +1516,31 @@ python3 scripts/verify_assets.py
 `sources/projects/<中文项目名>/<类别>/`。查询类端点（`GET /api/docs`、`/api/docs/health`）
 的项目过滤同样两种写法都认。
 
-### 11.5.5 仪表盘的完整性口径
+#### 11.1.4 系统维护（仅 admin，`dashboard` 除外）
+
+| 端点 | 说明 |
+|---|---|
+| `GET  /api/dashboard` | 仪表盘：项目/活动数、完整性、最近活动（登录即可，不要求 admin） |
+| `GET  /api/templates` | 模板清单：`name` / `kind` / `placeholders` / `fillable` / `reason` |
+| `POST /api/readme/refresh` | 全量重写所有活动索引 md。**有全局副作用**，耗时长 |
+| `POST /api/sync/feishu` | 启动飞书镜像后台任务，返回 `{started:true}`；body `{"project":"…"}` 可选 |
+| `POST /api/cognee/index` | 启动 Cognee 入库后台任务，返回 `{started:true}`；body `{"project":"…"}` 可选 |
+| `GET  /api/cognee/datasets` | Cognee 数据集列表（按当前用户有权限的项目过滤） |
+
+`sync/feishu`、`cognee/index` 是**后台任务**：端点只受理并返回 `started`，进度与结果看服务日志。
+`dashboard` 与 `templates` 只要求登录，不限 admin。
+
+#### 11.1.5 检索与文书生成
+
+| 端点 | 说明 |
+|---|---|
+| `GET /api/search` | 知识库检索：query `q`、`project`（可选）；返回 `{ok, output, datasets}`，全部超时返回空结果 + note |
+| `POST /api/generate` | LLM 生成文书：`{"type":"…","context":"…","project":"…"}`。**必须带 `project` 且对该项目有写权限**；返回 `{ok, content, truncated, finish_reason}` |
+
+`type` 取值见 `api/state.py` 的 `TYPE_MAP`：`个案记录` / `家访提纲` / `服务计划` /
+`活动方案` / `项目申报` / `评估报告`。生成会消耗 LLM 额度，只读 Key / viewer 一律 403。
+
+#### 11.1.6 仪表盘的完整性口径
 
 `GET /api/dashboard` 的 `activity_complete` 与活动页 `/check` 使用**同一个口径**
 （`merge_review_status` 之后的结果），即签字确认过的项按齐备计入。
@@ -1447,20 +1548,7 @@ python3 scripts/verify_assets.py
 如果两处不一致，说明有一方漏了合并 reviews —— 2026-11-23 仪表盘就漏过，
 导致活动页显示完整、仪表盘「已完整活动」恒为 0。
 
-### 11.5.4 系统维护（仅 admin）
-
-| 端点 | 说明 |
-|---|---|
-| `GET  /api/dashboard` | 仪表盘：项目/活动数、完整性、最近活动 |
-| `GET  /api/templates` | 模板清单（名称 / 类型 / 占位符） |
-| `POST /api/readme/refresh` | 全量重写所有活动索引 md。**有全局副作用**，耗时长 |
-| `POST /api/sync/feishu` | 启动飞书镜像后台任务，返回 `{started:true}` |
-| `POST /api/cognee/index` | 启动 Cognee 入库后台任务，返回 `{started:true}` |
-| `GET  /api/cognee/datasets` | Cognee 数据集列表 |
-
-后三个是**后台任务**：端点只受理并返回 `started`，进度与结果看服务日志。
-
-## 11.6 删除文件与回收站（Agent API）
+### 11.2 删除文件与回收站（Agent API）
 
 ```http
 DELETE /api/sw/projects/{p}/activities/{a}/files
@@ -1470,29 +1558,37 @@ DELETE /api/sw/projects/{p}/activities/{a}/files
 | 检查 | 行为 |
 |---|---|
 | `confirm` 不是 `DELETE` | 400 CONFIRM_REQUIRED（防误删） |
-| 无写权限 / 只读 API Key | 403 |
+| 无删除权限 / 只读 API Key | 403 |
 | 文件不存在 | 404 |
 | 路径在 `.trash/` 里 | 400（回收站文件不能再删） |
 
 成功后文件移到 `.trash/<时间戳>/<原相对路径>`，**可恢复**：
 
 ```http
-GET  /api/sw/projects/{p}/activities/{a}/trash     # 列回收站
-POST /api/projects/{name}/activities/{dirname}/trash/restore  # 恢复
+GET  /api/sw/projects/{p}/activities/{a}/trash     # 列回收站（Agent）
+POST /api/projects/{name}/activities/{dirname}/trash/restore  # 恢复（Web 端点）
 ```
+
+> 两个「列回收站」返回结构不同：
+> - Agent `GET /api/sw/.../trash`：`{total, items:[{trash_path, deleted_at, size}]}`；
+> - Web `GET /api/projects/.../trash`：`{items:[{trash, original, deleted_at, size, mtime}]}`
+>   （`trash` 可直接回传给 restore，见 §4.3.2）。
 
 **API Key 权限（2026-11-23 修复）**：`api_keys.scopes` 列此前从未被读取，
 标了 `readonly` 的 key 实际拥有 owner 的全部权限。现在 `scopes` 含
 `readonly` 的 key 一切写操作与删除都返回 403；**空 scopes 保持继承 owner**
 （历史行为不变）。现有 2 个活跃 key 均为空 scopes，不受影响。
 
-## 11.7 上传限制（2026-11-23 收紧）
+**2026-12-05 补充**：`scopes` 读取失败时 **fail closed**（按 `readonly` 处理），
+不再因查库异常放大权限。
+
+### 11.3 上传限制（2026-11-23 收紧，2026-12-05 复核）
 
 | 接口 | 单文件 | 单次总量 | 条数 | 其他 |
 |---|---|---|---|---|
 | 活动文件上传 | **20MB**（原 50） | — | — | 同名 409、sha256 |
 | 照片上传 | **20MB**（原 50） | **120MB**（原 500） | **60 张**（原 200） | 像素 8000 万 |
-| zip 上传 | **500MB**（原 1GB） | 解压后 2GB | 5000 条 | 压缩比 200x |
+| zip 上传 | **20MB（包体，原 500MB）** | **解压后 500MB（原 2GB）** | **2000 条** | 压缩比 200x |
 
 收紧理由（2026-11-23）：项目方明确「那么多图片不上传」，一次活动实际照片
 在 50 张上下；单次几千张散图不是支持场景，超了应先筛选或打 zip 走归档。
@@ -1502,14 +1598,18 @@ POST /api/projects/{name}/activities/{dirname}/trash/restore  # 恢复
 超限响应：API 回 `413`（`FILE_TOO_LARGE` / `PAYLOAD_TOO_LARGE` /
 `TOO_MANY_FILES`），不会留半截文件。
 
+> 条目数上限原先在 `api/state.py` 硬写 5000、在 `scripts/config.py` 写 2000，
+> 而 `_ARCHIVE_MAX_ENTRIES` 从没被 API 实际引用过，等于文档、API、命令行三处口径漂移。
+> 2026-12-05 已统一：`api/state.py` 改为引用 `MAX_EXTRACT_ENTRIES`，全链路 **2000 条**。
+
 ## 12. 已知限制
 
 | 限制 | 说明 |
 |---|---|
-| 删除只到文件级 | 可删单个文件（软删到 `.trash`，见 §11.6）；**不能删整个活动目录** |
+| 删除只到文件级 | 可删单个文件（软删到 `.trash`，见 §11.2）；**不能删整个活动目录** |
 | `tasks` 端点返回 501 | 无真实异步任务，所有操作同步完成 |
 | 照片只收 zip | `.7z`/`.rar` 需客户端先解压 |
-| 照片原图不保留 | 压到 2560px q95（约 1/3 体积） |
+| 照片默认压缩 | 默认压到 2560px q95（约 1/3 体积）；传 `compress=false` 可保留原图 |
 | 旧项目键歧义 | `huadu` 可能指激励或保障，读旧台账时按列表顺序落到保障资金 |
 | 满意度分数需人工录 | 手写体不 OCR，Agent 可读写 `scores.json` |
 
@@ -1520,12 +1620,170 @@ POST /api/projects/{name}/activities/{dirname}/trash/restore  # 恢复
 | 以为 `PATCH .../activities/{dirname}` 能改编号 | 那是**重命名**端点，`new_name` 必填。改编号用 `PATCH .../code`（§5.5.6） |
 | 以为 `ok_count` 是"有效齐备数" | `ok_count` 是**物理**计数；签字补位的项只在 `effective_ok_count` 里体现（§4.3） |
 | 以为 `deliverable=false` 说明缺材料 | 它只表示必需项没全齐；核对进度看 `reviewed_required_count` |
-| 以为决算表/报销单能生成 | 两者 `fillable=false`，三个生成入口都返回 400（§5.5.10） |
+| 以为决算表/报销单能生成 | 两者 `fillable=false`，三个生成入口都返回 400（§5.5.13） |
 | 以为 `act_year` 是四位数 | 编号只存活动年**个位**（`6` 不是 `2026`）；完整年份看 `act_year_full` |
-| 以为 `其他/` 目录的资料搜不到 | 已入 Cognee（§5.5.9 的数据源含项目级 `其他/`） |
+| 以为 `其他/` 目录的资料搜不到 | 已入 Cognee（§5.5.12 的数据源含项目级 `其他/`） |
 | 用 `GET` 调三表校验 | 是 `POST .../invoice/scan`，`GET .../invoice` 不存在 |
-| 以为 `.doc` 不支持 | 决算表/票据都支持 `.doc`（走 soffice 转换，§5.5.7） |
+| 以为 `.doc` 不支持 | 决算表/票据都支持 `.doc`（走 soffice 转换，§5.5.10） |
 | 以为索引页会进知识库 | `_X-资料索引.md`、`活动目录.docx`、支出证明一律排除 |
 | 以为 `split` 会按序号比对 | 按**活动名**比对、忽略序号（方案 A），否则已有活动会被重复建 |
 | 以为编号能手工指定任意值 | `POST /activities` 可传 `code`，但全项目必须唯一；不给则自动分配 |
-| 以为目录名可随意起 | 必须 `两位序号-活动名-期次或小区`，服务端 400 拒绝（§5.5.6b） |
+| 以为目录名可随意起 | 必须 `两位序号-活动名-期次或小区`，服务端 400 拒绝（§5.5.8） |
+
+## 14. 完整端点清单（2026-12-05 与代码对账）
+
+> 本节按 `api/routes/*.py`、`api/auth.py`、`api/admin.py` 里的 `@router` 装饰器逐条列出，
+> 共 **99 个路由**。鉴权列含义：
+>
+> - **公开**：无需认证；
+> - **登录**：已认证（`x-token` 或 API Key 均可）；项目级读写仍按各端点要求校验；
+> - **写**：登录 + `editor/admin` + 项目 `write`；只读 API Key 一律 403；
+> - **admin**：仅 Web 登录会话（API Key 一律 403）；
+> - **共享写**：对「共享参考资料」有 write 权限（editor/admin）。
+>
+> 请求体只列关键字段；未列出的字段以各章节说明为准。
+
+### 14.1 认证与 Key
+
+| 方法 | 路径 | 鉴权 | 用途 | 请求体 / 参数 |
+|---|---|---|---|---|
+| POST | `/api/login` | 公开 | 登录换 session | `{username,password}` |
+| POST | `/api/logout` | 登录 | 吊销当前 session | — |
+| GET | `/api/me` | 登录 | 当前用户与项目权限 | — |
+| GET | `/api/sw/me` | 登录 | 当前身份 + `auth_type` | — |
+| POST | `/api/sw/keys` | **admin（仅 Web）** | 签发 API Key | `{user?,name,expires_days?,scopes?}` |
+| GET | `/api/sw/keys` | **仅 Web** | 列 Key（`secret` 恒 null） | — |
+| DELETE | `/api/sw/keys/{key_id}` | **仅 Web** | 吊销 Key | — |
+
+### 14.2 用户管理（仅 Web admin）
+
+| 方法 | 路径 | 用途 | 请求体 / 参数 |
+|---|---|---|---|
+| GET | `/api/admin/users` | 用户列表 | — |
+| POST | `/api/admin/users` | 建用户 | `{username,password,role,real_name,projects}` |
+| PATCH | `/api/admin/users/{uid}` | 改用户 | `{real_name?,role?,enabled?,password?,projects?}` |
+| DELETE | `/api/admin/users/{uid}` | 删用户 | — |
+| DELETE | `/api/admin/users/{uid}/sessions` | 踢会话 | — |
+| GET | `/api/admin/audit` | 审计日志 | `limit` 1–500 |
+
+### 14.3 项目
+
+| 方法 | 路径 | 鉴权 | 用途 | 请求体 / 参数 |
+|---|---|---|---|---|
+| GET | `/api/projects` | 登录 | 列项目（含 `community`） | — |
+| GET | `/api/projects/{name}` | 登录 | 单项目主数据 | — |
+| GET | `/api/projects/{name}/activities` | 登录 | 计划/已有/缺失/多余活动 | — |
+| POST | `/api/projects` | **admin** | 建空项目骨架 | `{name,short?,code_rules?}` |
+| PUT | `/api/projects/{name}` | **admin** | 整体覆盖项目 yaml | 完整 yaml 对象 |
+| POST | `/api/projects/from-docx` | **admin** | 按项目书建项目 | multipart `file`；query `project_name?`,`short?`,`dry_run?` |
+| GET | `/api/projects/{name}/permissions-audit` | **admin** | 授权缺口清单 | — |
+| GET | `/api/projects/{name}/check` | 登录 | 项目级 19 项核对 | — |
+| GET | `/api/projects/{name}/code` | 登录 | 生成项目编号 | query `act_type,act_month,act_year?,serial?` |
+
+### 14.4 活动目录
+
+| 方法 | 路径 | 鉴权 | 用途 | 请求体 / 参数 |
+|---|---|---|---|---|
+| POST | `/api/projects/{name}/activities` | 写 | 新建活动目录 | `{dirname,code?,fields?}` |
+| POST | `/api/projects/{name}/activities/split` | 写 | 按指标批量建目录 | `{dry_run?}`（默认 true） |
+| PATCH | `/api/projects/{name}/activities/{dirname}` | 写 | **重命名**（不是改编号） | `{new_name}` |
+| GET | `/api/projects/{name}/activities/{dirname}` | 登录 | 活动详情 + 核对 | — |
+
+### 14.5 活动材料（`/api/projects/{p}/activities/{a}/…`）
+
+| 方法 | 路径后缀 | 鉴权 | 用途 | 请求体 / 参数 |
+|---|---|---|---|---|
+| GET | `check` | 登录 | 15 项核对 | — |
+| PATCH | `check` | 写 | 标记不适用 | `{not_applicable:[1..15]}` |
+| POST | `review` | 写 | 标记核对/签字 | `{item,note?,signed?,scan?,clear?}` |
+| PATCH | `code` | 写 | 补写活动编号 | `{code}` 或 `{auto:true}` |
+| POST | `fill` | 写 | 模板填充 | `{template,data?,output?}` |
+| POST | `llm` | 写 | LLM 生成（不落盘） | `{task,style?}` |
+| GET | `llm-progress` | 登录 | 生成进度 | — |
+| GET | `llm-cache` | 登录 | 读生成留档 | `task?` |
+| POST | `llm-fill` | 写 | LLM 生成并落盘 | `{task,template,style?}` |
+| POST | `captions` | 写 | 生成图注 | `{sub?,style?,picked?}` |
+| POST | `captions/fill` | 写 | 图注填模板 | `{captions:[{file,caption}],template}` |
+| POST | `readme` | 写 | 重生成活动索引 | — |
+| GET | `files` | 登录 | 列目录条目 | `sub?` |
+| POST | `upload` | 写 | 上传活动文件 | multipart `file`,`sub?` |
+| GET | `download` | 登录 | 下载文件 | `path` |
+| GET | `preview` | 登录 | 预览（Office 转 PDF） | `path` |
+| DELETE | `files` | 写 | 软删到回收站 | `{path}`（Web 端不需 confirm） |
+| GET | `tidy` | 登录 | 整理方案 | — |
+| POST | `tidy` | 写 | 执行整理 | `{actions?}` |
+| POST | `invoice/scan` | 写 | 三表校验 | — |
+| POST | `invoice/report` | 写 | 生成发票明细表 | `{output?}` |
+| GET | `photos` | 登录 | 列照片 + 缩略图 | `sub?` |
+| POST | `satisfaction/list` | 写 | 扫问卷生成 `scores.json` | — |
+| GET | `satisfaction` | 登录 | 读分数 | — |
+| PUT | `satisfaction` | 写 | 写回分数 | `{scores:[{file,score,satisfied}]}` |
+| POST | `satisfaction/fill` | 写 | 填满意度汇总表 | — |
+| GET | `trash` | 登录 | 列回收站（Web 结构） | — |
+| POST | `trash/restore` | 写 | 从回收站恢复 | `{trash}` |
+
+另有项目级批量补编号：`POST /api/projects/{name}/activities/backfill-code`，
+鉴权「写」，请求体 `{dry_run?}`（默认 true）。
+
+### 14.6 Agent（`/api/sw/*`）
+
+| 方法 | 路径 | 鉴权 | 用途 | 请求体 / 参数 |
+|---|---|---|---|---|
+| GET | `/api/sw/capabilities` | **公开** | 能力自述 | — |
+| GET | `/api/sw/projects` | 登录 | 列可见项目 + `access` | — |
+| GET | `/api/sw/projects/{p}/activities` | 登录 | 列活动 | — |
+| GET | `/api/sw/projects/{p}/activities/{a}` | 登录 | 活动详情 + 核对 | — |
+| POST | `/api/sw/run` | 写 | 一步生成（template / task） | `{project,activity,template?,task?,style?,data?,output?,dry_run?,force?}` |
+| POST | `/api/sw/batch` | 登录 | 批量 check/generate/upload | `{action,project?,activities?,params?}` |
+| GET | `/api/sw/tasks/{task_id}` | 登录 | 异步任务（固定 501） | — |
+| GET | `/api/sw/search` | 登录 | 文档 + Cognee 检索 | `q,project?,limit?`（≤50） |
+| POST | `/api/sw/project-files/upload` | 写 | 项目级资料上传 | multipart `project`,`file` |
+| POST | `/api/sw/photos/precheck` | 登录 | 照片哈希预检 | `{project,activity,hashes,shot_date?,scene?}` |
+| POST | `/api/sw/photos/upload` | 写 | 照片批量上传 | multipart `project,activity,shot_date,files[],scene?,note?,allow_duplicate?,compress?` |
+| POST | `/api/sw/photos/upload-archive` | 写 | zip 上传 | multipart `project,archive,shot_date?,allow_duplicate?` |
+| DELETE | `/api/sw/projects/{p}/activities/{a}/files` | 删除 | 软删单文件 | `{path,confirm:"DELETE"}` |
+| GET | `/api/sw/projects/{p}/activities/{a}/trash` | 登录 | 列回收站（Agent 结构） | — |
+
+### 14.7 知识库、公众号、文档
+
+| 方法 | 路径 | 鉴权 | 用途 | 请求体 / 参数 |
+|---|---|---|---|---|
+| GET | `/api/kb/public/stats` | 登录 | 共享库统计 | — |
+| GET | `/api/kb/public/docs` | 登录 | 共享库列表 | `category?,q?,limit?,offset?` |
+| GET | `/api/kb/public/doc/{token}` | 登录 | 单篇全文 | — |
+| GET | `/api/kb/public/search` | 登录 | 语义检索 | `q,limit?`（≤50） |
+| POST | `/api/kb/public/ingest` | 共享写 | 按 URL 入库 | `{url,category?}` |
+| POST | `/api/kb/public/text-ingest` | 共享写 | 文本入库 | `{title,content,source_url?,account?,publish_date?,category?}` |
+| GET | `/api/wx/status` | 登录 | 抓取状态 | — |
+| GET | `/api/wx/settings` | 登录 | 运行参数 | — |
+| PUT | `/api/wx/settings` | **admin（仅 Web）** | 改运行参数 | `{categories?,push_feishu?,cognee_now?,schedule?}` |
+| POST | `/api/wx/run` | 共享写 | 立即跑一次 | — |
+| GET | `/api/wx/runs` | 登录 | 运行记录 | `limit` 1–100 |
+| GET | `/api/wx/queue` | 登录 | 列队列（最多 100 条） | — |
+| POST | `/api/wx/queue` | 共享写 | 加 URL（≤50 条） | `{urls:[…]}` 或 `{url}` |
+| DELETE | `/api/wx/queue` | 共享写 | 删 URL / 清 done+failed | `{urls?:[…]}` |
+| POST | `/api/wx/queue/run` | 共享写 | 后台抓 pending | — |
+| GET | `/api/docs` | 登录 | 文档列表 | `project?,category?,q?` |
+| GET | `/api/docs/health` | 登录 | 归档健康度 | `project?` |
+| GET | `/api/docs/{token}` | 登录 | 文档详情 + 正文 | — |
+| GET | `/api/docs/{token}/source` | 登录 | 下载原件 | — |
+| POST | `/api/docs` | 写 | 上传归档 | multipart `file,project?,category?` |
+| PATCH | `/api/docs/{token}` | 写 | 改 Markdown 正文 | `{content}` |
+| DELETE | `/api/docs/{token}` | **admin** | 下架/彻底删除 | query `purge?` |
+
+### 14.8 检索、生成与运维
+
+| 方法 | 路径 | 鉴权 | 用途 | 请求体 / 参数 |
+|---|---|---|---|---|
+| GET | `/api/search` | 登录 | 知识库检索 | `q,project?` |
+| POST | `/api/generate` | 写 | LLM 生成文书 | `{type,context,project}` |
+| GET | `/api/templates` | 登录 | 模板清单 | — |
+| POST | `/api/readme/refresh` | **admin** | 全量重写索引 | — |
+| POST | `/api/sync/feishu` | **admin** | 后台飞书同步 | `{project?}` |
+| POST | `/api/cognee/index` | **admin** | 后台 Cognee 入库 | `{project?}` |
+| GET | `/api/cognee/datasets` | 登录 | 数据集列表 | — |
+| GET | `/api/dashboard` | 登录 | 仪表盘 | — |
+
+> ⚠️ **代码提示与实际路由不一致**：`POST /api/docs` 超时响应里提示
+> 「用该 token 查 `/api/docs/{token}/status`」，但代码中并没有 `/status` 路由；
+> 实际应查 `GET /api/docs/{token}`。这是代码提示文案的问题，文档按实际路由写。

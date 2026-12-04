@@ -6,6 +6,8 @@ description: 社工工作助手：检索知识库（政策文件、项目资料�
 # social-work
 
 服务端 API：由 `SOCIALWORK_API` 指定（形如 `https://<host>/sw-api/api`，token 存 `~/.dsh/skills/social-work/.token`）。
+Web 界面是 `/app/`（2026-12 起由 `/sw/` 更名），API 前缀仍是 `/sw-api/`。
+完整端点见 [`docs/API-使用说明.md`](../docs/API-使用说明.md) §14。
 
 ## 命令
 
@@ -29,6 +31,9 @@ description: 社工工作助手：检索知识库（政策文件、项目资料�
 返回 `ok:true` 即已进「共享参考资料」（飞书云盘 + vault + Cognee）。同一链接重复提交返回
 HTTP 409 `DUPLICATE`；非公众号链接返回 400 `INVALID_URL`。完整字段见 `docs/API-使用说明.md` §4.5。
 
+注意：这两个端点要求**共享参考资料**的写权限。API Key 的 scope 限制 `scopes` 读取失败时
+按只读处理（fail closed），此时会返回 403 而不是静默降级。
+
 ## 生成文书
 
 读 `templates/<type>.md` + `review-checklists/<type>.yaml`，先 `api.sh search` 取政策与案例，按模板填充、引用标来源、不补造事实。
@@ -39,4 +44,5 @@ HTTP 409 `DUPLICATE`；非公众号链接返回 400 `INVALID_URL`。完整字段
 
 - 含真实姓名/证件号/电话/精确地址 → 提醒用户先脱敏，不代为脱敏
 - 不编造政策文号、统计数据、案例细节；引用给可核查来源；正文 ≤14,000 字
-- token 失效（401）→ 让用户重新登录 `${SOCIALWORK_WEB:-https://<host>/sw/}` 并更新 `.token`
+- token 失效（401）→ 让用户重新登录 `${SOCIALWORK_WEB:-https://<host>/app/}` 并更新 `.token`
+- **不要**调 `/api/admin/*` 或 `/api/sw/keys`：API Key 访问这些端点一律 403，这是设计而非故障

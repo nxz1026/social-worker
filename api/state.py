@@ -12,6 +12,7 @@ from pathlib import Path
 # 配置本身仍由 settings.py 负责加载，这里只做派生，不新增配置读取逻辑。
 from .settings import SETTINGS
 from scripts.config import MAX_EXTRACT_BYTES as _MAX_EXTRACT_BYTES
+from scripts.config import MAX_EXTRACT_ENTRIES as _MAX_EXTRACT_ENTRIES
 from scripts.config import MAX_UPLOAD_BYTES as _MAX_UPLOAD_BYTES
 
 # 测试会用 monkeypatch.setattr("api.state.ROOT", tmp) 造隔离根目录；
@@ -82,7 +83,8 @@ _PHOTO_EXTS = {".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp"}
 # 压缩包/单文件上限：唯一定义在 scripts/config.py，这里引用避免两处漂移
 _ARCHIVE_MAX_BYTES = _MAX_UPLOAD_BYTES
 _EXTRACT_MAX_BYTES = _MAX_EXTRACT_BYTES
-_ARCHIVE_MAX_ENTRIES = 5000                        # 条目数上限
+# 条目数上限：同样只在 scripts/config.py 定义一处，避免与文档/测试三处漂移
+_ARCHIVE_MAX_ENTRIES = _MAX_EXTRACT_ENTRIES
 # 解压后总量上限：2026-12-05 审计 P2，2GB 会一次读进内存，收到 500MB
 _ARCHIVE_MAX_UNCOMPRESSED = _EXTRACT_MAX_BYTES
 _ARCHIVE_RATIO_LIMIT = 200                         # 单条压缩比上限
