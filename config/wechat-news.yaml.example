@@ -1,12 +1,5 @@
 # 公众号时事任务配置模板
 # 用法：复制成 config/wechat-news.yaml 后按需修改；真配置不要提交。
-# 不再登录公众号后台：未配置 accounts 或 exporter 不可用时，脚本只消费
-# state/ingest_queue.json 里的 pending 链接。
-exporter:
-  base_url: http://127.0.0.1:3100
-
-window:
-  since_hours: 12          # 只看 12 小时内新文
-
+# 不再登录公众号后台：脚本只消费 state/ingest_queue.json 里的 pending 链接。
 queue:
   max_per_run: 20          # 每轮最多消费多少条 URL 队列

@@ -3691,7 +3691,6 @@ document.addEventListener('change', e => {
 const kbSrcState = { status: null, queue: [], busy: false };
 const kbSetState = { data: null, dirty: false };
 const KB_CATS = ['政策文件', '时事资讯'];
-const KB_MODELS = ['hy3', 'deepseek-v4.1-flash'];
 function kbSrcStatusHtml() {
   const s = kbSrcState.status || {};
   const timer = s.timer_enabled
@@ -3833,12 +3832,10 @@ function kbSettingsShell(d, runs) {
   const cats = Array.isArray(d.categories) ? d.categories : [];
   const sched = d.schedule || {};
   const times = Array.isArray(sched.times) ? sched.times : [];
-  const win = d.window || {};
   const catBox = KB_CATS.map(c => `<label class="row" style="gap:4px"><input type="checkbox" name="kbSetCat" value="${esc(c)}"${cats.includes(c) ? ' checked' : ''}>${esc(c)}</label>`).join('');
-  const modelOpts = KB_MODELS.map(m => `<option value="${esc(m)}"${d.summary_model === m ? ' selected' : ''}>${esc(m)}</option>`).join('');
   const slots = Math.max(2, Math.min(4, times.length || 0));
   const timeInputs = Array.from({ length: slots }, (_, i) => {
-    const fallback = i === 0 ? '09:10' : i === 1 ? '19:10' : '';
+    const fallback = i === 0 ? '09:10' : i === 1 ? '21:10' : '';
     return `<label class="field"><span>时间${['一', '二', '三', '四'][i]}</span><input class="kb-set-time" type="time" value="${esc(times[i] || fallback)}"></label>`;
   }).join('');
   return `
@@ -3847,8 +3844,6 @@ function kbSettingsShell(d, runs) {
       ${kbTabs('settings')}
       <form id="kbSetForm">
         <div class="form-grid">
-          <label class="field"><span>窗口小时数</span><input id="kbSetHours" type="number" min="1" value="${esc(win.since_hours ?? 12)}"></label>
-          <label class="field"><span>摘要模型</span><select id="kbSetModel">${modelOpts}</select></label>
           <div class="field"><span>类别</span><div class="row">${catBox}</div></div>
           <label class="field"><span>推送飞书</span><input id="kbSetPush" type="checkbox"${d.push_feishu ? ' checked' : ''}></label>
           <label class="field"><span>即时建 Cognee</span><input id="kbSetCognee" type="checkbox"${d.cognee_now ? ' checked' : ''}></label>
@@ -3889,8 +3884,6 @@ function kbSettingsCollect() {
   const cats = els('input[name="kbSetCat"]:checked').map(x => x.value);
   const times = els('.kb-set-time').map(x => x.value).filter(Boolean);
   return {
-    window: { since_hours: Number(el('#kbSetHours').value) || 0 },
-    summary_model: el('#kbSetModel').value,
     categories: cats,
     push_feishu: el('#kbSetPush').checked,
     cognee_now: el('#kbSetCognee').checked,

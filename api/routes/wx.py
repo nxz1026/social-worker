@@ -13,14 +13,14 @@ from pathlib import Path
 import yaml
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from api.deps import current_user, require_admin
+from api.deps import check_project, current_user, require_admin, require_write
 from api.routes.queue import queue_stats
 from api.state import REPO_ROOT, ROOT, TZ
 
 router = APIRouter()
 _RUN_LOCK = threading.Lock()   # /wx/run 的「查 pid → 写 pid」必须原子，否则并发会双启动
 DEFAULT_CATEGORIES = ["政策文件", "时事资讯"]
-DEFAULT_TIMES = ["09:10", "19:10"]
+DEFAULT_TIMES = ["09:10", "21:10"]
 LOG_TAIL_BYTES = 256 * 1024
 
 def _root() -> Path:
@@ -80,10 +80,8 @@ def _norm_categories(value) -> list[str]:
     return [str(c).strip() for c in value if str(c).strip()] if isinstance(value, list) else []
 
 def _settings(raw: dict) -> dict:
-    window, schedule = raw.get("window") or {}, raw.get("schedule") or {}
-    return {"window": {"since_hours": float(window.get("since_hours", 12))},
-            "summary_model": str(raw.get("summary_model") or ""),
-            "categories": _norm_categories(raw.get("categories")) or list(DEFAULT_CATEGORIES),
+    schedule = raw.get("schedule") or {}
+    return {"categories": _norm_categories(raw.get("categories")) or list(DEFAULT_CATEGORIES),
             "push_feishu": bool(raw.get("push_feishu", False)),
             "cognee_now": bool(raw.get("cognee_now", True)),
             "schedule": {"enabled": bool(schedule.get("enabled", False)),
@@ -346,15 +344,10 @@ def wx_settings(user=Depends(current_user)):
 def wx_settings_put(body: dict, user=Depends(require_admin)):
     raw = _load_cfg()
     old_schedule = _settings(raw)["schedule"]
-    window, schedule = body.get("window"), body.get("schedule")
-    for name, value in (("window", window), ("schedule", schedule)):
-        if value is not None and not isinstance(value, dict):
-            raise HTTPException(400, f"{name} 必须是对象")
-    if window and "since_hours" in window:
-        _section(raw, "window")["since_hours"] = _as_number(
-            window["since_hours"], "window.since_hours", 0.1, 720)
-    if "summary_model" in body:
-        raw["summary_model"] = str(body["summary_model"] or "").strip()
+    schedule = body.get("schedule")
+    # 已废弃：window 只服务旧的「列表+12h 窗口」，现在推一条处理一条，收到也忽略
+    if schedule is not None and not isinstance(schedule, dict):
+        raise HTTPException(400, "schedule 必须是对象")
     if "categories" in body:
         cats = _norm_categories(body["categories"])
         if not cats:
@@ -411,7 +404,8 @@ def _start_job():
 
 
 @router.post("/api/wx/run")
-def wx_run(user=Depends(require_admin)):
+def wx_run(user=Depends(require_write)):
+    check_project(user, "共享参考资料", write=True)
     return _start_job()
 
 

@@ -100,19 +100,6 @@ def _duplicate(root: Path, url: str) -> bool:
     return False
 
 
-def _summary_model(root: Path) -> str:
-    try:
-        lines = (Path(root) / "config" / "wechat-news.yaml").read_text(
-            encoding="utf-8").splitlines()
-    except OSError:
-        return "hy3"
-    for line in lines:
-        m = re.match(r"^\s*summary_model\s*:\s*([^#\n]+)", line)
-        if m:
-            return _scalar(m.group(1)) or "hy3"
-    return "hy3"
-
-
 @contextlib.contextmanager
 def _lock(root: Path):
     state = Path(root) / "state"
@@ -165,8 +152,7 @@ def ingest(url: str, category: str = DEFAULT_CATEGORY, *, root, scripts) -> dict
     with _lock(root):
         if _duplicate(root, url):
             raise DuplicateError("该链接已入库")
-        args = SimpleNamespace(max_images=20, no_summary=False,
-                               summary_model=_summary_model(root), dry_run=False)
+        args = SimpleNamespace(max_images=20, no_summary=True, dry_run=False)
         try:
             result = wx_news.process(url, root / "inbox", args)
         except Exception as exc:  # noqa: BLE001 - 抓取/OCR/摘要统一按抓取失败

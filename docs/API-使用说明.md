@@ -499,7 +499,7 @@ API Key 会直接 403「API Key 不能访问管理接口」，所以队列写端
 | `/api/wx/status` | GET / 读 | 运行状态、定时器、队列计数 |
 | `/api/wx/settings` | GET / 读 | 运行参数 |
 | `/api/wx/settings` | PUT / admin | 改运行参数（见下） |
-| `/api/wx/run` | POST / admin | 立即启动一次定时抓取任务 |
+| `/api/wx/run` | POST / 写 | 立即启动一次定时抓取任务（写权限，API Key 亦可，需共享参考资料写权限） |
 | `/api/wx/runs` | GET / 读 | 运行记录，`limit`(1–100，默认 20) |
 | `/api/wx/queue` | GET / 读 | 最近的 URL 队列（最多 100 条，倒序） |
 | `/api/wx/queue` | POST / 写 | 添加 URL（单次 ≤50 条） |
@@ -519,22 +519,20 @@ API Key 会直接 403「API Key 不能访问管理接口」，所以队列写端
 最后一段，`EXIT=0` 记为成功。两者分开写，避免定时器与手动运行交错。
 `exporter_up` 仅为兼容旧前端保留，恒为 `false`。
 
-`settings` 是**分区对象**，`since_hours` 在 `window` 里，顶层另放
-`summary_model` / `categories` / `push_feishu` / `cognee_now` / `schedule`：
+`settings` 是**分区对象**，顶层放 `categories` / `push_feishu` / `cognee_now` / `schedule`。
+旧字段 `window`（12h 窗口）与 `summary_model` 已废弃：现在推上来一条处理一条，
+窗口不再生效；点要交给 IMA / Cognee 按需生成，md 里只留一行 `#tags`。收到这两个字段会被忽略：
 
 ```json
-{"window":{"since_hours":12.0},"summary_model":"",
- "categories":["政策文件","时事资讯"],"push_feishu":false,
+{"categories":["政策文件","时事资讯"],"push_feishu":false,
  "cognee_now":true,"schedule":{"enabled":true,"times":["09:10","21:10"]}}
 ```
 
 PUT 用同样的结构，**整对象替换**该分区里传了的字段；`schedule.times` 最多 4
 个、格式 `HH:MM`，会同步到 systemd user timer（`wx-news.timer`）。
-`summary_model` 为空表示用默认模型 `hy3`：
-
 ```bash
 curl -X PUT -H "x-token: $TOK" -H "Content-Type: application/json" \
-  -d '{"window":{"since_hours":6},"schedule":{"enabled":true,"times":["09:10","21:10"]}}' \
+  -d '{"schedule":{"enabled":true,"times":["09:10","21:10"]}}' \
   https://<host>/sw-api/api/wx/settings
 ```
 
@@ -542,7 +540,7 @@ curl -X PUT -H "x-token: $TOK" -H "Content-Type: application/json" \
 （`{"detail":"已有任务在跑（pid …）"}`）：
 
 ```json
-{"ok":true,"started_at":"2026-12-04T19:10:51+08:00"}
+{"ok":true,"started_at":"2026-12-04T21:10:51+08:00"}
 ```
 
 `runs.items[]` 的 `status`：`running`（无 EXIT 行）/ `ok`（EXIT=0）/
@@ -578,18 +576,19 @@ curl -X DELETE -H "x-token: $TOK" -H "Content-Type: application/json" \
   https://<host>/sw-api/api/wx/queue
 ```
 
-抓取 pending 项。单条失败不中断；整体超过 10 分钟仍未开始的项保持 `pending`
-并写 `message="超时跳过"`：
+抓取 pending 项。单条失败不中断，失败原因写进该条的 `message`。
+`queue/run` 与 `/api/wx/run` 等价：起一个后台进程后立即返回 `started_at`，
+不会在请求里同步抓：
 
 ```bash
 curl -X POST -H "x-token: $TOK" \
   https://<host>/sw-api/api/wx/queue/run
-# {"ok":true,"done":1,"failed":0,"items":[...]}
+# {"ok":true,"started_at":"2026-12-04T21:10:51+08:00"}
 ```
 
-定时任务（`scripts/wx_news_job.py`）在未配置 `accounts` 或 exporter 不可用时，
-也只消费队列 pending 项；每轮条数由 `config/wechat-news.yaml` 的
-`queue.max_per_run`（默认 20）控制。
+定时任务（`scripts/wx_news_job.py`）**只做一件事**：消费队列 pending 项。
+每轮条数由 `config/wechat-news.yaml` 的 `queue.max_per_run`（默认 20）控制。
+不再登录公众号后台、不再拉账号列表、没有 12 小时窗口——推一条处理一条。
 
 ## 5. 写操作：一步生成
 
