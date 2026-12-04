@@ -273,7 +273,7 @@ def _loose_find(item: dict, act_dir: Path,
     words = _NAME_WORDS.get(item["name"], ())
     if not words:
         return []
-    # .md 是 Obsidian 骨架（由 docx 转出），不是原始材料，绝不能当凭证
+    # .md 不是原始材料（旧版由 docx 转出的 Obsidian 骨架，2026-12-04 已停用），绝不能当凭证
     skip = {".md", ".markdown"}
     item_name = str(item["name"])
     out: list[Path] = []

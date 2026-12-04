@@ -30,7 +30,6 @@ from api.state import TZ, _root
 
 router = APIRouter()
 
-_MIRROR_EXTS = {".docx", ".doc", ".xlsx", ".pdf"}
 # 缩略图缓存目录：放 ROOT/state 下，不落进项目目录（避免 Syncthing 同步缓存）
 _THUMB_DIR = "thumbs"
 _THUMB_WIDTH = 320
@@ -39,8 +38,7 @@ _THUMB_WIDTH = 320
 def _file_item(path: Path) -> dict:
     """文件/目录条目：name / size / mtime / is_dir。
 
-    文档类文件若旁边已有同名 ``.md`` 骨架，额外给 ``mirror`` 字段（md 文件名），
-    前端据此显示「↗ md」提示，不参与下载或权限判断。
+    不再给 ``mirror`` 字段：docx 同名 md 骨架随 Obsidian 退役（2026-12-04）停用。
     """
     st = path.stat()
     item = {
@@ -49,10 +47,6 @@ def _file_item(path: Path) -> dict:
         "mtime": datetime.fromtimestamp(st.st_mtime, TZ).isoformat(),
         "is_dir": path.is_dir(),
     }
-    if not item["is_dir"] and path.suffix.lower() in _MIRROR_EXTS:
-        mirror = path.with_suffix(".md")
-        if mirror.is_file():
-            item["mirror"] = mirror.name
     return item
 
 def _count_files(directory: Path) -> int:

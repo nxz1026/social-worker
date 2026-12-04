@@ -1038,21 +1038,12 @@ function renderFileRows(entries, sub, check) {
       list = [];
     }
   }
-  // md 是给 Obsidian 客户端与关系图谱用的骨架，和 office 文件摆在一起太乱。
-  // 后端在每个 office 文件上带 mirror=<该文件对应的 md 名>，据此把
-  // 被引用的 md 隐藏（2026-11-23 用户要求：文档重复就忽略 md，不显示）。
-  // 只隐藏有对应 office 文件的 md；纯 md（无同名 docx/xlsx）照常显示。
-  const mirrored = new Set();
-  for (const e of list) {
-    if (e && !e.is_dir && e.mirror) mirrored.add(String(e.mirror));
-  }
   // 活动元数据与索引文件不是给用户看的：activity.yaml 是内部配置，
   // _X-资料索引.md 是生成的目录清单，列出来只会让人困惑。
   const HIDDEN_NAMES = new Set(['activity.yaml', '_photos.json', 'scores.json']);
   const visible = list.filter(e => {
     if (!e || e.is_dir) return true;
     const name = String(e.name);
-    if (mirrored.has(name)) return false;              // 被 office 文件引用的 md 骨架
     if (HIDDEN_NAMES.has(name)) return false;          // 内部元数据
     if (name.startsWith('_') && name.endsWith('.md')) return false;  // 生成的索引
     return true;
@@ -1067,13 +1058,9 @@ function renderFileRows(entries, sub, check) {
     const nameHtml = isDir
       ? `<a href="#" data-act="enter-dir" data-path="${esc(path)}">${esc(item.name)}/</a>`
       : `<a href="#" data-act="preview" data-path="${esc(path)}">${esc(item.name)}</a>`;
-    // Obsidian 骨架只做提示：Web 上不跳转，文件仍走「下载」原件
-    const mirrorHtml = item.mirror
-      ? ` <span class="badge muted" title="Obsidian 骨架：${esc(item.mirror)}">↗ md</span>`
-      : '';
     return `<div class="file-row ${isDir ? 'dir' : ''}">
       <span class="ico">${isDir ? '▸' : '·'}</span>
-      <span class="nm">${nameHtml}${mirrorHtml}</span>
+      <span class="nm">${nameHtml}</span>
       <span class="sz">${isDir ? '目录' : esc(fmtBytes(item.size))}</span>
       <span class="tm">${esc(fmtTime(item.mtime))}</span>
       <span class="op">
