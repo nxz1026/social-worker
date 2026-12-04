@@ -1,0 +1,201 @@
+"""ima_sync 纯逻辑测试：不连网、不连 IMA，_api / _cos_upload 全部 monkeypatch。"""
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO / "scripts"))
+
+import ima_sync  # noqa: E402
+
+PROJECT = "花都社区激励资金项目"
+ACT = "01-队伍招募与组建-第一期"
+PUSHABLE = [
+    "协议/花小帮邻里队-花都社区矛盾纠纷预防与化解微治理项目协议.doc",
+    "方案/花小帮邻里队-项目申报书-20260921.docx",
+    f"活动/{ACT}/01-计划书-队伍招募与组建（第一期）.docx",
+    f"活动/{ACT}/02-活动通知.docx",
+    f"活动/{ACT}/05-满意度测评汇总表.docx",
+    f"活动/{ACT}/06-总结报告.docx",
+    f"活动/{ACT}/07-简报.docx",
+    f"活动/{ACT}/08-决算表.docx",
+]
+DISTRACTORS = [
+    f"活动/{ACT}/03-签到表-世纪朝阳.docx",
+    f"活动/{ACT}/25-物资领取表-队伍招募与组建（第一期）.docx",
+    f"活动/{ACT}/项目管理目录.docx",
+    f"活动/{ACT}/活动目录.docx",
+    f"活动/{ACT}/01-计划书-队伍招募与组建（第一期）.md",
+    f"活动/{ACT}/activity.yaml",
+    f"活动/{ACT}/_photos.json",
+    f"活动/{ACT}/_01-队伍招募与组建-第一期-资料索引.md",
+    f"活动/{ACT}/.trash/01-计划书.docx",
+    f"活动/{ACT}/.preview/01-计划书.docx",
+    "协议/花小帮邻里队-花都社区矛盾纠纷预防与化解微治理项目协议.md",
+    "_花都社区激励资金项目-项目资料索引.md",
+]
+
+
+def _make_tree(root: Path) -> Path:
+    base = root / "projects" / PROJECT
+    for rel in PUSHABLE + DISTRACTORS:
+        p = base / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b"x" * 10)
+    return base
+
+
+def test_collect_only_whitelisted(tmp_path):
+    _make_tree(tmp_path)
+    items, skipped = ima_sync.collect(tmp_path)
+    assert sorted(i["key"] for i in items) == sorted(f"{PROJECT}/{r}" for r in PUSHABLE)
+    assert all(i["size"] == 10 for i in items)
+    reasons = {s["key"]: s["reason"] for s in skipped}
+    assert f"{PROJECT}/活动/{ACT}/03-签到表-世纪朝阳.docx" in reasons
+    assert f"{PROJECT}/活动/{ACT}/25-物资领取表-队伍招募与组建（第一期）.docx" in reasons
+
+
+def _ok(data=None):
+    return {"code": 0, "msg": "成功", "data": data or {}}
+
+
+def _patch_upload(monkeypatch, calls, repeated=False):
+    def fake_api(name, body):
+        calls.append((name, body))
+        if name.endswith("get_knowledge_list"):
+            return _ok({"knowledge_list": [], "is_end": True})
+        if name.endswith("create_folder"):
+            return _ok({"media_id": "folder_" + body["name"]})
+        if name.endswith("check_repeated_names"):
+            return _ok({"results": [{"name": body["params"][0]["name"], "is_repeated": repeated}]})
+        if name.endswith("create_media"):
+            return _ok({"media_id": "media_1", "cos_credential": {
+                "secret_id": "s", "secret_key": "k", "token": "t",
+                "bucket_name": "b", "region": "r", "cos_key": "ck",
+                "start_time": 1, "expired_time": 2,
+            }})
+        if name.endswith("add_knowledge"):
+            return _ok({"media_id": "media_1"})
+        raise AssertionError(f"unexpected api {name}")
+
+    monkeypatch.setattr(ima_sync, "_api", fake_api)
+    monkeypatch.setattr(ima_sync, "_cos_upload", lambda *a, **k: None)
+
+
+def test_ledger_same_size_skips_without_api(tmp_path, monkeypatch):
+    _make_tree(tmp_path)
+    items, _ = ima_sync.collect(tmp_path)
+    ledger = {"version": 1, "kb_id": ima_sync.DEFAULT_KB,
+              "items": {i["key"]: {"size": i["size"]} for i in items}}
+    ledger_path = tmp_path / "state" / "ledger.json"
+    ledger_path.parent.mkdir(parents=True)
+    ledger_path.write_text(json.dumps(ledger), encoding="utf-8")
+
+    calls = []
+    monkeypatch.setattr(ima_sync, "_api", lambda *a: calls.append(a) or _ok())
+    rc = ima_sync.main(["--root", str(tmp_path), "--ledger", str(ledger_path)])
+    assert rc == 0
+    assert calls == []
+
+
+def test_size_changed_uses_timestamped_name(tmp_path, monkeypatch):
+    base = _make_tree(tmp_path)
+    rel = PUSHABLE[1]
+    target = base / rel
+    target.write_bytes(b"y" * 20)          # 账本记 10，实际 20 → 新版
+    key = f"{PROJECT}/{rel}"
+    ledger_path = tmp_path / "state" / "ledger.json"
+    ledger_path.parent.mkdir(parents=True)
+    ledger_path.write_text(json.dumps({"version": 1, "kb_id": ima_sync.DEFAULT_KB,
+                                       "items": {key: {"size": 10}}}), encoding="utf-8")
+
+    calls = []
+    _patch_upload(monkeypatch, calls, repeated=True)
+    rc = ima_sync.main(["--root", str(tmp_path), "--ledger", str(ledger_path),
+                        "--project", PROJECT])
+    assert rc == 0
+    names = [n for n, _ in calls]
+    assert "openapi/wiki/v1/check_repeated_names" in names
+    add = [b for n, b in calls if n.endswith("add_knowledge")
+           and b["title"].startswith("花小帮邻里队-项目申报书-20260921")]
+    assert len(add) == 1
+    title = add[0]["title"]
+    assert title.startswith("花小帮邻里队-项目申报书-20260921_")
+    assert title.endswith(".docx")
+    assert add[0]["file_info"]["file_name"] == title
+    saved = json.loads(ledger_path.read_text(encoding="utf-8"))
+    assert saved["items"][key]["size"] == 20
+
+
+def test_existing_folder_reused(tmp_path, monkeypatch):
+    _make_tree(tmp_path)
+    calls = []
+
+    def fake_api(name, body):
+        calls.append((name, body))
+        if name.endswith("get_knowledge_list"):
+            return _ok({"knowledge_list": [
+                {"media_id": "folder_" + n, "title": n, "media_type": 99}
+                for n in (PROJECT, "协议", "方案", "报告", "其他", "活动", ACT)
+            ], "is_end": True})
+        if name.endswith("check_repeated_names"):
+            return _ok({"results": [{"is_repeated": False}]})
+        if name.endswith("create_media"):
+            return _ok({"media_id": "m", "cos_credential": {
+                "secret_id": "s", "secret_key": "k", "token": "t",
+                "bucket_name": "b", "region": "r", "cos_key": "ck",
+                "start_time": 1, "expired_time": 2}})
+        if name.endswith("add_knowledge"):
+            return _ok({"media_id": "m"})
+        raise AssertionError(f"unexpected api {name}")
+
+    monkeypatch.setattr(ima_sync, "_api", fake_api)
+    monkeypatch.setattr(ima_sync, "_cos_upload", lambda *a, **k: None)
+    rc = ima_sync.main(["--root", str(tmp_path), "--ledger", str(tmp_path / "l.json")])
+    assert rc == 0
+    assert not [n for n, _ in calls if n.endswith("create_folder")]
+
+
+def test_list_never_calls_api(tmp_path, monkeypatch):
+    _make_tree(tmp_path)
+
+    def boom(*a, **k):
+        raise AssertionError("--list 不应调用 _api")
+
+    monkeypatch.setattr(ima_sync, "_api", boom)
+    assert ima_sync.main(["--list", "--root", str(tmp_path)]) == 0
+
+
+def test_one_failure_continues_and_exits_3(tmp_path, monkeypatch):
+    _make_tree(tmp_path)
+    calls = []
+
+    def fake_api(name, body):
+        calls.append((name, body))
+        if name.endswith("get_knowledge_list"):
+            return _ok({"knowledge_list": [], "is_end": True})
+        if name.endswith("create_folder"):
+            return _ok({"media_id": "folder_" + body["name"]})
+        if name.endswith("check_repeated_names"):
+            if body["params"][0]["name"].startswith("花小帮邻里队-花都社区"):
+                return {"code": 500, "msg": "服务端炸了", "data": {}}
+            return _ok({"results": [{"is_repeated": False}]})
+        if name.endswith("create_media"):
+            return _ok({"media_id": "m", "cos_credential": {
+                "secret_id": "s", "secret_key": "k", "token": "t",
+                "bucket_name": "b", "region": "r", "cos_key": "ck",
+                "start_time": 1, "expired_time": 2}})
+        if name.endswith("add_knowledge"):
+            return _ok({"media_id": "m"})
+        raise AssertionError(f"unexpected api {name}")
+
+    monkeypatch.setattr(ima_sync, "_api", fake_api)
+    monkeypatch.setattr(ima_sync, "_cos_upload", lambda *a, **k: None)
+    rc = ima_sync.main(["--root", str(tmp_path), "--ledger", str(tmp_path / "l.json")])
+    assert rc == 3
+    added = [b["title"] for n, b in calls if n.endswith("add_knowledge")]
+    assert len(added) == len(PUSHABLE) - 1
