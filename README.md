@@ -111,6 +111,8 @@ social-worker/
 │   ├── excluded_templates.txt不参与生成与校验的模板
 │   ├── feishu-flow.yaml.example / notify.yaml.example / wechat-news.yaml.example
 │   └── server_endpoint.txt 对外地址（不进 git）
+├── landing/            对外主页（纯静态、零外部请求；发版 = rsync 到 /srv/social-work/landing）
+├── deploy/nginx/       对外站点脚本与域名站模板（apply-home.sh / patch_dsh_web.py / shegong.me.conf）
 ├── templates/library/  18 个模板，占位符统一 {{字段}} 格式
 ├── projects/           项目资料（不入库）
 ├── web/                Web 管理界面（纯原生 JS，含公共知识库页）

@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>社工工作台 · 把材料活，交给一条生产线</title>
+<meta name="description" content="社工工作台：从项目书到归档，7 个环节一条链跑完。不装客户端——在 WorkBuddy 等 Agent 里说一句话，资料在 ima 里随身带走。">
+<meta name="theme-color" content="#08090a">
+<meta property="og:type" content="website">
+<meta property="og:title" content="社工工作台 · 把材料活，交给一条生产线">
+<meta property="og:description" content="项目书拆活动，活动前出计划书/通知/签到表，活动后照片成简报，报账三表校验，15 项核对后归档。Agent Skill + API，内测申请中。">
+<meta property="og:url" content="https://shegong.me/">
+<link rel="icon" href="./favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="./style.css">
+</head>
+<body id="top">
+
+<header class="top">
+  <div class="wrap top-in">
+    <a class="brand" href="#top" aria-label="社工工作台 首页">
+      <span class="brand-mark">社</span>
+      <span class="brand-name">社工工作台</span>
+      <span class="brand-sub">SOCIAL&nbsp;WORK&nbsp;OS</span>
+    </a>
+    <nav class="nav" aria-label="主导航">
+      <a href="#why">为什么</a>
+      <a href="#flow">工作流</a>
+      <a href="#use">怎么用</a>
+      <a href="#features">能力</a>
+      <a href="#price">价格</a>
+      <a href="#faq">问答</a>
+      <a class="nav-app" href="/app/" title="工作台登录后进入">工作台</a>
+    </nav>
+    <a class="btn btn-sm" href="#apply">申请内测 <span aria-hidden="true">↗</span></a>
+    <a class="nav-portal" href="/portal/" title="内部管理台，需登录">Portal</a>
+  </div>
+</header>
+
+<main>
+
+  <!-- HERO -->
+  <section class="hero wrap" aria-labelledby="hero-title">
+    <div class="hero-copy">
+      <p class="eyebrow"><span class="pulse"></span> v1.0 内测中 <span class="sep">/</span> Agent Skill + API <span class="sep">/</span> 无需下载</p>
+      <h1 id="hero-title">把材料活，<br>交给一条<span class="hl">生产线</span>。</h1>
+      <p class="lede">从项目书拆活动，到计划书、简报、报账、归档——七个环节一条链跑完。不装客户端：在 WorkBuddy 里说一句话，资料在 ima 里随身带走。</p>
+      <div class="hero-actions">
+        <a class="btn btn-lg" href="#apply">申请内测 <span aria-hidden="true">→</span></a>
+        <a class="btn btn-lg ghost" href="#flow">看它怎么跑</a>
+      </div>
+      <dl class="hero-meta">
+        <div><dt>模板</dt><dd>18 类</dd></div>
+        <div><dt>核对</dt><dd>15 + 19 项</dd></div>
+        <div><dt>报账</dt><dd>三表校验</dd></div>
+        <div><dt>部署</dt><dd>支持私有化</dd></div>
+      </dl>
+    </div>
+
+    <figure class="term" aria-label="一次任务的输出示意">
+      <div class="term-bar">
+        <span class="dots"><i></i><i></i><i></i></span>
+        <span class="term-title">social-worker — WorkBuddy</span>
+        <button class="copy" type="button" data-copy="#term-body" aria-label="复制文本">复制</button>
+      </div>
+      <div class="term-body" id="term-body">
+        <p class="t-line"><span class="t-prompt">$</span> sw run --project 惠民社区 --month 11</p>
+        <p class="t-line t-row"><span class="t-label">读取项目书</span><span class="leader"></span><span class="t-ok">ok</span></p>
+        <p class="t-line t-row"><span class="t-label">拆出活动</span><span class="leader"></span><span class="t-ok">7 个</span></p>
+        <p class="t-line t-row"><span class="t-label">活动前材料</span><span class="leader"></span><span class="t-ok">7/7</span></p>
+        <p class="t-line t-row"><span class="t-label">照片 → 简报</span><span class="leader"></span><span class="t-ok">3 篇</span></p>
+        <p class="t-line t-row"><span class="t-label">图注</span><span class="leader"></span><span class="t-ok">42 条</span></p>
+        <p class="t-line t-row"><span class="t-label">三表校验</span><span class="leader"></span><span class="t-ok">0 差异</span></p>
+        <p class="t-line t-row"><span class="t-label">15 项核对</span><span class="leader"></span><span class="t-ok">15/15</span></p>
+        <p class="t-line t-row"><span class="t-label">同步 ima</span><span class="leader"></span><span class="t-ok">done</span></p>
+        <p class="t-line t-done">✓ 11 月材料已归档 <span class="cursor"></span></p>
+      </div>
+      <figcaption>示意：技能在 Agent 里调用同一套 API，输出结构固定。</figcaption>
+    </figure>
+  </section>
+
+  <div class="rule wrap" aria-hidden="true">
+    <span>────────────────────────────────────────────────────────────</span>
+    <span>社工的材料活，不该耗在复制粘贴上</span>
+    <span>────────────────────────────────────────────────────────────</span>
+  </div>
+
+  <!-- WHY -->
+  <section class="wrap sec" id="why">
+    <header class="sec-head">
+      <p class="sec-no">[ 01 ]</p>
+      <h2>知识库解决「存」，<br>生产线解决「交」。</h2>
+      <p class="sec-sub">早期版本也是「丢文件 → 分类 → 检索」，结果是归档完就不再打开。<br>现在反过来了：文件是为办活动产生的。</p>
+    </header>
+
+    <div class="compare">
+      <div class="compare-col">
+        <p class="compare-tag">传统知识库</p>
+        <ul>
+          <li><span>01</span>先存，再分类，最后靠检索</li>
+          <li><span>02</span>产出是一堆文件</li>
+          <li><span>03</span>归档 = 结束</li>
+          <li><span>04</span>找不到、对不上、交不了</li>
+        </ul>
+      </div>
+      <div class="compare-col is-on">
+        <p class="compare-tag">社工工作台</p>
+        <ul>
+          <li><span>01</span>先立项，再拆活动，按活动生成</li>
+          <li><span>02</span>产出是一套能交的材料</li>
+          <li><span>03</span>15 项核对 = 才算结束</li>
+          <li><span>04</span>编号、金额、日期由代码写</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="split-note">
+      <p><span class="mono-tag">CODE</span> 写数字：编号、金额、大写、日期、15/19 项核对、占位符填充。</p>
+      <p><span class="mono-tag">LLM</span> 写文字：简报正文、总结、图注、监督记录；生成前先注入项目资料。</p>
+    </div>
+  </section>
+
+  <!-- FLOW -->
+  <section class="wrap sec" id="flow">
+    <header class="sec-head">
+      <p class="sec-no">[ 02 ]</p>
+      <h2>一个项目，七个环节。</h2>
+      <p class="sec-sub">每一步都有明确输入和可验收的输出；跳过哪步，最后核对就会红。</p>
+    </header>
+
+    <ol class="flow">
+      <li><span class="flow-no">T0</span><h3>立项</h3><p>项目书（docx / pdf / md）→ 项目档案 + 按指标拆好的活动目录。</p></li>
+      <li><span class="flow-no">T1</span><h3>活动前</h3><p>计划书、活动通知、签到表、物资清单、预算表，一次生成。</p></li>
+      <li><span class="flow-no">T2</span><h3>活动后</h3><p>现场照片 → 简报、总结报告、满意度汇总、逐张图注。</p></li>
+      <li><span class="flow-no">T3</span><h3>报账</h3><p>发票识别 → 决算表、报销单、发票明细，三表金额交叉校验。</p></li>
+      <li><span class="flow-no">T4</span><h3>归档</h3><p>15 项核对通过才允许归档；项目级 19 项核对兜底。</p></li>
+      <li><span class="flow-no">T5</span><h3>知识库</h3><p>共享资料、公众号推文进公共库，只读检索，服务下一次写作。</p></li>
+      <li><span class="flow-no">T6</span><h3>随身</h3><p>每天 21:40 把必要文档单向同步到 ima，只推不删。</p></li>
+    </ol>
+  </section>
+
+  <!-- USE -->
+  <section class="wrap sec" id="use">
+    <header class="sec-head">
+      <p class="sec-no">[ 03 ]</p>
+      <h2>没有客户端，<br>能力装进你已经在用的 Agent。</h2>
+      <p class="sec-sub">内测阶段只发两种东西：一个技能包，一套 API。不提供 exe，不绑电脑。</p>
+    </header>
+
+    <div class="cards3">
+      <article class="card">
+        <p class="card-kicker">01 / AGENT SKILL</p>
+        <h3>在 WorkBuddy 里</h3>
+        <p>把「社工工作台」技能装进 WorkBuddy / CodeBuddy，直接说人话：</p>
+        <div class="quote">“用社工工作台，把惠民社区 11 月的活动材料补齐。”</div>
+        <p class="card-foot">Agent 负责规划和调工具，工作台负责生成与校验。</p>
+      </article>
+
+      <article class="card">
+        <p class="card-kicker">02 / HTTP API</p>
+        <h3>在任意脚本里</h3>
+        <p>技能只是壳，内核是 API。任何能发 HTTP 的 Agent 都能接：</p>
+        <div class="code">
+          <button class="copy copy-mini" type="button" data-copy="#curl" aria-label="复制 curl">复制</button>
+          <pre id="curl"><span class="t-muted"># 项目书 → 项目 + 活动清单</span>
+curl -X POST "$API/projects/from-docx" \
+  -H "X-Api-Key: sk-sw-..." \
+  -F "file=@项目书.docx"
+
+<span class="t-muted"># 生成某个活动的整套材料</span>
+curl -X POST "$API/projects/huimin/activities/11-01/llm-fill" \
+  -H "X-Api-Key: sk-sw-..." \
+  -H "content-type: application/json" \
+  -d '{"tasks":["plan","notice","summary"]}'</pre>
+        </div>
+      </article>
+
+      <article class="card">
+        <p class="card-kicker">03 / IMA</p>
+        <h3>在手机上随身带走</h3>
+        <p>项目资料、活动成果、政策文件，每天定时单向备份到 ima 知识库。</p>
+        <div class="quote">只推不删；手机上打开 ima 就能翻，不用回办公室开电脑。</div>
+        <p class="card-foot">换手机、换电脑，资料都在。</p>
+      </article>
+    </div>
+
+    <p class="fineprint">内测申请通过后，提供技能包、API Key、接口文档与一台可用的服务端；不提供桌面客户端下载。</p>
+  </section>
+
+  <!-- FEATURES -->
+  <section class="wrap sec" id="features">
+    <header class="sec-head">
+      <p class="sec-no">[ 04 ]</p>
+      <h2>一条链上的硬活。</h2>
+    </header>
+
+    <div class="grid6">
+      <article><span>01</span><h3>项目书拆解</h3><p>docx / pdf / md 抓项目名、指标、周期；抓不到的字段留空并给 warnings，不瞎编。</p></article>
+      <article><span>02</span><h3>活动前四件套</h3><p>计划书、通知、签到表、预算表共用一份活动数据，改一处，四处同步。</p></article>
+      <article><span>03</span><h3>照片成稿</h3><p>批量上传自动压缩、去重、按环节归档；挑图后生成简报与逐张图注。</p></article>
+      <article><span>04</span><h3>三表校验</h3><p>决算 = 报销 = 发票，金额不一致直接标红；人民币大写由代码生成。</p></article>
+      <article><span>05</span><h3>15 / 19 项核对</h3><p>活动 15 项、项目 19 项，缺件、错名、漏签都能定位到具体文件。</p></article>
+      <article><span>06</span><h3>归档与备份</h3><p>一条命令归档；21:40 单向同步到 ima，原件仍留在你自己的服务器。</p></article>
+    </div>
+  </section>
+
+  <!-- PRICE -->
+  <section class="wrap sec" id="price">
+    <header class="sec-head">
+      <p class="sec-no">[ 05 ]</p>
+      <h2>内测期不收费。</h2>
+      <p class="sec-sub">先把流程跑顺，再谈钱。正式价格按机构规模与部署方式定，公开页不标虚价。</p>
+    </header>
+
+    <div class="price">
+      <article class="price-card is-featured">
+        <p class="price-tag">内测版</p>
+        <p class="price-num">¥0<span>/ 限 20 家</span></p>
+        <ul>
+          <li>全功能，含 API 与 Agent 技能</li>
+          <li>1 对 1 建项目、跑通首个活动</li>
+          <li>需要按模板反馈使用问题</li>
+        </ul>
+        <a class="btn btn-block" href="#apply">申请内测</a>
+      </article>
+      <article class="price-card">
+        <p class="price-tag">团队版</p>
+        <p class="price-num">面议<span>/ 按席位年付</span></p>
+        <ul>
+          <li>多项目、多账号、权限与审计</li>
+          <li>机构模板定制与迁移</li>
+          <li>工作时段响应</li>
+        </ul>
+        <a class="btn btn-block ghost" href="mailto:nd0104@qq.com?subject=%E5%92%A8%E8%AF%A2%E7%A4%BE%E5%B7%A5%E5%B7%A5%E4%BD%9C%E5%8F%B0%E5%9B%A2%E9%98%9F%E7%89%88">询价</a>
+      </article>
+      <article class="price-card">
+        <p class="price-tag">私有部署</p>
+        <p class="price-num">面议<span>/ 一次性 + 年维护</span></p>
+        <ul>
+          <li>部署到你自己的服务器或内网</li>
+          <li>数据不出机构，接口可审计</li>
+          <li>可与现有 OA / 飞书 / ima 对接</li>
+        </ul>
+        <a class="btn btn-block ghost" href="mailto:nd0104@qq.com?subject=%E5%92%A8%E8%AF%A2%E7%A4%BE%E5%B7%A5%E5%B7%A5%E4%BD%9C%E5%8F%B0%E7%A7%81%E6%9C%89%E9%83%A8%E7%BD%B2">询价</a>
+      </article>
+    </div>
+  </section>
+
+  <!-- FAQ -->
+  <section class="wrap sec" id="faq">
+    <header class="sec-head">
+      <p class="sec-no">[ 06 ]</p>
+      <h2>先把丑话说前面。</h2>
+    </header>
+
+    <div class="faq">
+      <details open>
+        <summary>需要下载软件吗？</summary>
+        <p>不需要。内测只提供技能包和 API：技能装进 WorkBuddy 等 Agent，API 给脚本或自建应用调用。没有 exe、没有安装包，也就不存在「换电脑重装」。</p>
+      </details>
+      <details>
+        <summary>我的资料存在哪？</summary>
+        <p>默认部署在你自己控制的服务器上，项目原件、照片、发票都留在本机目录；只有 ima 备份是单向推送。私有部署版完全不经过我们的机器。</p>
+      </details>
+      <details>
+        <summary>能写哪些文书？</summary>
+        <p>活动线：计划书、通知、签到表、预算表、简报、总结、图注、满意度汇总、决算与报销单。个案线：个案记录、家访提纲、服务计划、活动方案、项目申报、评估报告六类。政策文号、统计数据不编造，引用要给可核查来源。</p>
+      </details>
+      <details>
+        <summary>和 ima 是什么关系？</summary>
+        <p>ima 是「随身副本」，不是主库。工作台每天 21:40 把项目与活动的必要文档单向同步过去，只推不删；你在手机上查、给督导看，都方便。</p>
+      </details>
+      <details>
+        <summary>能只用 API、不装 Agent 吗？</summary>
+        <p>可以。API 是完整能力面：建项目、拆活动、生成材料、传照片、发票校验、归档、检索都有端点。Agent 技能只是把常用流程包成了几句话。</p>
+      </details>
+      <details>
+        <summary>数据合规怎么处理？</summary>
+        <p>含真实姓名、证件号、电话、精确地址的个案材料，先在机构内部脱敏再入库；工作台不替你脱敏，也不把未脱敏内容发给第三方模型。私有部署可断外网模型，只走本地规则填充。</p>
+      </details>
+    </div>
+  </section>
+
+  <!-- APPLY -->
+  <section class="apply" id="apply">
+    <div class="wrap apply-in">
+      <p class="sec-no">[ 07 ]</p>
+      <h2>先让 20 家机构跑起来。</h2>
+      <p class="apply-lede">内测申请请直接发邮件，写清三件事：机构名、在手项目数、现在最耗时的材料。三个工作日内回复。</p>
+      <div class="apply-actions">
+        <a class="btn btn-lg" href="mailto:nd0104@qq.com?subject=%E7%94%B3%E8%AF%B7%E7%A4%BE%E5%B7%A5%E5%B7%A5%E4%BD%9C%E5%8F%B0%E5%86%85%E6%B5%8B&body=%E6%9C%BA%E6%9E%84%E5%90%8D%EF%BC%9A%0A%E5%9C%A8%E6%89%8B%E9%A1%B9%E7%9B%AE%E6%95%B0%EF%BC%9A%0A%E6%9C%80%E8%80%97%E6%97%B6%E7%9A%84%E6%9D%90%E6%96%99%EF%BC%9A%0A%E7%8E%B0%E5%9C%A8%E6%80%8E%E4%B9%88%E5%81%9A%EF%BC%9A">发申请邮件 <span aria-hidden="true">↗</span></a>
+        <a class="mail" href="mailto:nd0104@qq.com">nd0104@qq.com</a>
+      </div>
+      <p class="apply-note">内测期免费；不卖课、不卖模板包、不承诺「一键通过评估」。</p>
+    </div>
+  </section>
+
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-in">
+    <div class="foot-brand">
+      <span class="brand-mark">社</span>
+      <div>
+        <p class="foot-name">社工工作台</p>
+        <p class="foot-desc">把材料活，交给一条生产线。</p>
+      </div>
+    </div>
+    <div class="foot-links">
+      <a href="#why">为什么</a>
+      <a href="#flow">工作流</a>
+      <a href="#use">怎么用</a>
+      <a href="#price">价格</a>
+      <a href="mailto:nd0104@qq.com">联系</a>
+    </div>
+    <p class="foot-copy">© <span id="year">2026</span> 社工工作台 · shegong.me <span class="foot-dim">（域名备案中）</span></p>
+  </div>
+  <div class="wrap foot-ascii" aria-hidden="true">social-work/os ── project → activity → material → check → archive → ima</div>
+</footer>
+
+<script src="./main.js" defer></script>
+</body>
+</html>

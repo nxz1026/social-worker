@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="社工工作台">
+  <rect width="32" height="32" rx="7" fill="#08090a"/>
+  <rect x="0.75" y="0.75" width="30.5" height="30.5" rx="6.4" fill="none" stroke="#f2b04a" stroke-opacity=".55"/>
+  <path d="M9.5 11h13M16 11v10M9.5 21h13" fill="none" stroke="#f2b04a" stroke-width="2.3" stroke-linecap="round"/>
+</svg>
