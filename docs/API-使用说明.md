@@ -1123,7 +1123,7 @@ Office 预览走 `GET .../preview`：服务端用 LibreOffice 转 PDF，浏览�
 
 | 过滤 | 依据 | 原因 |
 |---|---|---|
-| md 骨架 | 后端在每个 office 文件上带 `mirror=<对应 md 名>`，被引用的 md 隐藏 | md 是给 Obsidian 与关系图谱用的，和 docx/xlsx 混在一起太乱 |
+| md 骨架 | 后端在每个 office 文件上带 `mirror=<对应 md 名>`，被引用的 md 隐藏 | 兼容字段；Obsidian 退役后不再生成新骨架，历史骨架已清理 |
 | 内部元数据 | `activity.yaml` / `_photos.json` / `scores.json` | 不是给用户看的 |
 | 生成的索引 | `_X-资料索引.md` / `_X-项目资料索引.md` | 自动生成的目录清单，只有文件名和核对状态 |
 | 目录清单 | `活动目录.docx` / `项目管理目录.docx` | 同上 |
@@ -1136,7 +1136,7 @@ Office 预览走 `GET .../preview`：服务端用 LibreOffice 转 PDF，浏览�
 `test_readme_filename_still_matches_marker`，改命名规则时会失败提醒同步。
 
 **`.md` 去重**：同目录有同名 `.docx/.doc/.xlsx/.pdf` 时跳过 `.md`
-（Obsidian 骨架，内容由原件代表）；只有 `.md` 没有原件时才索引。
+（旧版 Obsidian 骨架，已不再生成）；只有 `.md` 没有原件时才索引。
 
 **只有「有对应 office 文件的 md」被隐藏**；纯 md（无同名 docx/xlsx）照常显示。
 office 文件名后面的 `↗ md` 徽标仍保留，鼠标悬停能看到对应的 md 名。

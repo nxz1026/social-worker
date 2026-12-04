@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""给 docx / xlsx / pdf 生成同名 .md 骨架，让 Obsidian 图谱能连起来。
+"""（已退役）Obsidian 不再使用，本模块保留仅供测试与历史数据参考，不再被任何生产路径调用。
+
+给 docx / xlsx / pdf 生成同名 .md 骨架，让 Obsidian 图谱能连起来。
 
 为什么不直接同步原件：
 - docx / xlsx / pdf 体积大，Syncthing 同步成本高；

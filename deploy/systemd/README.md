@@ -18,7 +18,7 @@ systemctl --user enable --now social-work-api.service \
 | 单元 | 频率 | 作用 |
 |---|---|---|
 | `social-work-api.service` | 常驻 | FastAPI 后端（127.0.0.1:8001） |
-| `social-work-readme.timer` | 15 分钟 | 刷新活动/项目索引 md + docx 骨架 |
+| `social-work-readme.timer` | 15 分钟 | 刷新活动/项目索引 md（`_…资料索引.md`） |
 | `social-work-reconcile.timer` | 15 分钟（`Persistent=true`） | vault → Cognee / 飞书 / 台账 / PG 审计对账 |
 | `social-work-scan.timer` | 15 分钟（`Persistent=true`） | 飞书未分类 → 分类 → 转 md → 归档 → Cognee |
 | `social-work-feishu.timer` | 1 小时 | 把 `projects/` 镜像到飞书云文档 |

@@ -2,9 +2,9 @@
 
 > **仓库描述 / Repository description**
 >
-> 中文：一线社工的活动材料生产线——从项目书拆出活动清单，活动前生成计划书、通知、签到表，活动后把现场照片变成简报、总结与图注，报账做三表校验，最后归档并同步 Obsidian 与飞书。
+> 中文：一线社工的活动材料生产线——从项目书拆出活动清单，活动前生成计划书、通知、签到表，活动后把现场照片变成简报、总结与图注，报账做三表校验，最后归档与飞书备份。
 >
-> English: An activity-driven document production line for frontline social workers — turn a project application into an activity plan, generate pre-event documents, turn photos into briefs and captions, reconcile reimbursement tables, and archive everything to Obsidian and Feishu.
+> English: An activity-driven document production line for frontline social workers — turn a project application into an activity plan, generate pre-event documents, turn photos into briefs and captions, reconcile reimbursement tables, and archive everything and back it up to Feishu.
 
 一线社工的**活动材料生产线**：输入少量信息 → 出整套材料 → 归档。
 
@@ -18,7 +18,7 @@
 活动前：填活动信息 → 生成计划书 / 通知 / 签到表
 活动后：传照片     → 生成简报 / 总结 / 图注
 报账：  传发票     → 三表校验（决算 = 报销 = 发票）→ 生成明细表
-收尾：  15 项核对  → 归档 → 同步 Obsidian / 飞书
+收尾：  15 项核对  → 归档 → 飞书备份
 旁路：  共享资料 / 公众号推文 → 公共知识库（只读检索）
 随身：  每日 21:40 → 必要文档单向备份到 IMA（只推不删）
 ```
@@ -75,7 +75,6 @@ social-worker/
 │   ├── invoice.py          发票解析、三表金额校验
 │   ├── caption.py          挑图 + 生成图注
 │   ├── markdown.py         docx/xlsx/pdf → Markdown
-│   ├── doc_mirror.py       docx → 同名 .md 骨架（Obsidian 图谱用）
 │   ├── readme.py           活动/项目索引 md
 │   ├── cognee_index.py     图谱入库
 │   ├── office_convert.py   Office → PDF（Web 预览，本机 LibreOffice）
@@ -87,7 +86,7 @@ social-worker/
 │   └── llm_styles/         文风样例（务实 / 平实 / 党建）
 ├── scripts/            运维与归档脚本
 │   ├── scan-inbox.py       飞书未分类 → 分类 → 转 md → 归档 → 建图
-│   ├── reconcile.py        vault 是真相源：md 增删改传播到 Cognee / 飞书 / 台账
+│   ├── reconcile.py        vault md 是索引源（Obsidian 已停用，vault 仅服务 Cognee/飞书/台账）
 │   ├── wx_news_job.py      消费 URL 队列 → 逐条入库（09:10 / 21:10 定时）
 │   ├── wx_news.py          单篇推文 → markdown（桌面 UA 抓取 + 图片 OCR + #tags）
 │   ├── wx_ingest.py        链接 → 入库，供 /api/kb/public/ingest
@@ -121,7 +120,7 @@ social-worker/
 ├── docs/               接口 / 部署 / 架构 / 照片协议 4 份
 ├── deploy.sh           同步到生产并重启（含路由数 + 资产验收两道门禁）
 ├── Dockerfile          Cognee 镜像 + OCR / PDF 依赖（钉 digest）
-├── docker-compose.yml  Cognee + Syncthing
+├── docker-compose.yml  Cognee
 └── requirements.txt    直接依赖（Python 3.14 锁定）
 ```
 
@@ -133,7 +132,7 @@ social-worker/
 | T1 活动前 | 活动信息表单 | 计划书、活动通知、签到表、物资清单、预算表 |
 | T2 活动后 | 现场照片 | 简报、总结报告、满意度汇总表、图注 |
 | T3 报账 | 发票 | 决算表、报销单、发票明细表（含三表校验） |
-| T4 归档 | — | 15 项核对 + 归档目录 + 同步 Obsidian / 飞书 |
+| T4 归档 | — | 15 项核对 + 归档目录 + 飞书备份 |
 | T5 公共知识库 | 共享资料 / 公众号推文（链接或正文） | 只读检索入口（Web + API），每天 09:10 / 21:10 消费队列 |
 | T6 随身备份 | 项目/活动必要文档 | IMA 知识库副本，每天 21:40 兜底一次（只推不删） |
 
@@ -255,7 +254,7 @@ curl -H "Authorization: Bearer sk-sw-xxx" https://<host>/sw-api/api/sw/capabilit
 - Python 3.14
 - PostgreSQL 18
 - LibreOffice（docx 转 PDF 预览）
-- Docker（Cognee + Syncthing）
+- Docker（Cognee）
 - openpyxl / python-docx / psycopg / cryptography
 
 ## 已知限制

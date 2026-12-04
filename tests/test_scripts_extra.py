@@ -279,19 +279,18 @@ def readme_env(tmp_path, monkeypatch):
     """把项目根指到 tmp。
 
     engine.projects 的 PROJECTS_ROOT 是**模块级常量、导入时读一次环境变量**，
-    且被 engine.readme / engine.doc_mirror 共享。所以：
+    且被 engine.readme 共享。所以：
       1) 直接给已在 sys.modules 里的 engine.projects 打补丁（所有引用同一对象）；
-      2) 删掉 engine.readme / doc_mirror 缓存，让它们按新根重新绑定。
+      2) 删掉 engine.readme 缓存，让它按新根重新绑定。
     """
     projects_root = tmp_path / "projects"
     projects_root.mkdir()
     monkeypatch.setattr("engine.projects.PROJECTS_ROOT", projects_root)
     for mod in list(sys.modules):
-        if mod in ("engine.readme", "engine.doc_mirror"):
+        if mod == "engine.readme":
             del sys.modules[mod]
     rr = _load("refresh_readme")
     assert rr.readme.projects.PROJECTS_ROOT == projects_root
-    assert rr.doc_mirror.projects.PROJECTS_ROOT == projects_root
     return rr, projects_root
 
 
@@ -333,15 +332,15 @@ def test_refresh_all_missing_project_root(readme_env, tmp_path):
     assert any("项目根目录不存在" in e for e in result["errors"])
 
 
-def test_cli_main_refreshes_and_mirrors(readme_env, capsys):
-    """CLI 入口：README 索引 + docx 同名 md 骨架一起产出。"""
+def test_cli_main_refreshes_readme(readme_env, capsys):
+    """CLI 入口：只产出 README 索引，不再生成 docx 同名 md 骨架。"""
     rr, root = readme_env
     _seed_project(root)
     assert rr.main([]) == 0
     out = capsys.readouterr().out
     assert "写入 2 个" in out
     act = root / "P" / "活动" / "A"
-    assert (act / "01-x.md").is_file()
+    assert not (act / "01-x.md").exists()
 
 
 def test_cli_main_unknown_project_exit_1(readme_env, capsys):

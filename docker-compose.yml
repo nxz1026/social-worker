@@ -27,33 +27,6 @@ services:
           cpus: "4.0"
           memory: 8G
 
-  # Obsidian 同步：projects/ 双向同步（照片等大文件由 .stignore 排除）
-  syncthing:
-    image: syncthing/syncthing:v2.1.7   # 固定版本（审计 C-12），升级前先验证同步兼容性
-    container_name: social-work-syncthing
-    restart: unless-stopped
-    environment:
-      - PUID=1001
-      - PGID=1001
-    volumes:
-      - syncthing_config:/var/syncthing/config
-      # 项目资料（原件 + README 索引）：挂父目录，覆盖 projects/ 下三个项目子文件夹
-      - /srv/social-work/projects:/var/syncthing/projects
-      # 个人 vault（ND）
-      - /srv/social-work/vault-nd:/var/syncthing/vault-nd
-    ports:
-      - "127.0.0.1:8384:8384"        # Web UI，仅本机
-      - "22000:22000/tcp"            # 同步数据
-      - "22000:22000/udp"
-      - "21027:21027/udp"            # 中继发现
-    healthcheck:
-      test: ["CMD", "/bin/sh", "-c", "curl -fsS http://127.0.0.1:8384/ | grep -q Syncthing"]
-      interval: 30s
-      timeout: 10s
-      retries: 5
-      start_period: 60s
-
 volumes:
   cognee_system:
   cognee_data:
-  syncthing_config:
