@@ -99,7 +99,7 @@ check /app/        200 "工作台前端"
 check /sw/         301 "旧入口跳 /app/"
 check /app/app.css 200 "工作台样式"
 check /dsh/        401 "DSH 控制台（会话门禁，原有行为）"
-check /sync/       404 "Syncthing 残留已移除"
+check /sync/       404 "旧同步台已下线"
 if [ "$CHECK_FAIL" -ne 0 ]; then
   log "自检有 $CHECK_FAIL 项未通过，请按上面 ✗ 排查（配置已写入并 reload，未自动回滚）"
   exit 1
