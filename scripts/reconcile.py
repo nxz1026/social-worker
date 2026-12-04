@@ -111,10 +111,6 @@ def load_manifest(root):
     return _mf.load(Path(root) / MANIFEST_REL)
 
 
-def save_manifest(root, manifest):
-    _mf.save(Path(root) / MANIFEST_REL, manifest)
-
-
 def _merge_manifest(fresh, working):
     """把本轮改过的字段合并回最新台账，避免覆盖并发写入的新条目。"""
     mutable = ("status", "md_sha256", "deleted_at", "delete_mode",

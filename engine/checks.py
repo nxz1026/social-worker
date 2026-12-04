@@ -599,8 +599,6 @@ def merge_review_status(result: dict, reviews: dict) -> dict:
     # 判据必须与 complete 同源：都用 _effective_status。
     # 曾经这里写成 in ("ok","partial")，把未签字的 partial 也算齐备，
     # 于是出现 complete=False 却 deliverable=True 的自相矛盾。
-    covered = sum(1 for it in required
-                  if _effective_status(it) == "ok")
     reviewed_required = sum(1 for it in required if it.get("review"))
     all_ok = all(_effective_status(it) == "ok" for it in required)
     deliverable = len(required) > 0 and all_ok

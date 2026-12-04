@@ -19,6 +19,7 @@ from api.apikey import is_readonly_key
 from api.deps import check_project, current_user, db, scopes_of
 from api.errors import ApiError
 from api.shared.audit import audit
+from api.shared.domain import _manifest_file
 from api.state import REPO_ROOT, ROOT, SCRIPTS
 
 # scripts/ 不在包里；从仓库源码目录加载，避免 dev 根目录（/srv）缺新脚本。
@@ -52,10 +53,6 @@ _HEADING = re.compile(r"^###\s+(.*?)(?:\s+\(score\s+([\d.]+)\))?\s*$")
 
 
 # ---------- 台账 / md ----------
-def _manifest_file() -> Path:
-    return ROOT / "state" / "manifest.yaml"
-
-
 def _load_files() -> dict:
     """读台账 files 映射；文件不存在返回空，解析失败 500。"""
     p = _manifest_file()

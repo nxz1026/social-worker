@@ -116,7 +116,6 @@ MANIFEST_PATH = None
 INBOX = None
 PENDING = None
 COGNEE_CONTAINER = None
-COGNEE_PY = SCRIPT_DIR / "cognee.py"
 RECONCILE_PY = SCRIPT_DIR / "reconcile.py"
 TZ = timezone(timedelta(hours=8))
 
@@ -653,109 +652,92 @@ def image_entry_md(src: Path, name: str, decision: dict, cfg: dict,
     return "\n".join(lines)
 
 
-def archive_one(src: Path, token: str, digest: str, decision: dict, cfg: dict,
-                manifest: dict, conv: dict, dry_run: bool, llm: dict,
-                action: str | None = None, name_info: dict | None = None,
-                project_labels: dict | None = None, no_feishu: bool = False) -> str:
-    projects = cfg["projects"]
-    project = decision["project"]
-    category = decision["category"]
-    if project_labels is None:
-        project_labels = {k: v.get("label", k) for k, v in projects.items()}
-    name_info = name_info or {}
-    # 只归档：日常工作佐证图片，或 M1 判定 archive_only 的图片。
-    # 命名与建索引只吃**文件名**元数据（M10），不依赖 OCR。
-    work_photo = src.suffix.lower() in IMAGE_EXTS and (
+def _is_work_photo(src: Path, action: str | None, category: str, project: str) -> bool:
+    """只归档：日常工作佐证图片，或 M1 判定 archive_only 的图片。"""
+    return src.suffix.lower() in IMAGE_EXTS and (
         action == "archive_only"
         or (bool(project) and category == WORK_PHOTO_CATEGORY)
     )
+
+
+def _archive_name(src: Path, work_photo: bool, decision: dict,
+                  name_info: dict) -> str:
+    """归档文件名：只存档图片按文件名元数据改名，其余保持原名。"""
     if work_photo and name_info and not _np.usable(name_info):
         # 未分类：文件名里既没日期也没单位，不编造日期（否则 mtime 会冒充资料日期），
         # 保持原文件名，人工在 _待确认/ 里一眼能对上
-        name = src.name
-    elif work_photo:
-        name = auto_image_name(src, decision.get("title", ""),
+        return src.name
+    if work_photo:
+        return auto_image_name(src, decision.get("title", ""),
                                name_date=name_info.get("date", ""),
                                unit_label=name_info.get("unit_label", ""),
                                content_hint=name_info.get("content", ""))
-    else:
-        name = src.name
-    label = projects[project]["label"] if project else "待确认"
-    is_local = token.startswith("local-")   # 手工放进 inbox/ 的，飞书侧没有对应文件
-    if is_local:
-        header = f"> 原件：{name}\n>\n> 分类：{label} / {category}\n\n"
-    else:
-        url = cfg["feishu"]["url_template"].format(token=token)
-        header = f"> 原件：[{name}]({url})\n>\n> 分类：{label} / {category}\n\n"
+    return src.name
 
+
+def _archive_header(name: str, token: str, label: str, category: str,
+                    cfg: dict, is_local: bool) -> str:
+    """md 顶部原件行：本地来源写文件名，飞书来源写链接。"""
+    if is_local:
+        return f"> 原件：{name}\n>\n> 分类：{label} / {category}\n\n"
+    url = cfg["feishu"]["url_template"].format(token=token)
+    return f"> 原件：[{name}]({url})\n>\n> 分类：{label} / {category}\n\n"
+
+
+def _archive_targets(project: str, category: str, project_labels: dict,
+                     projects: dict) -> tuple[str, Path | None]:
+    """原件目录与 vault：有项目落 sources/projects/<中文项目名>/<类别>/，否则 _待确认。"""
     if project:
         # 原件按**中文项目名**落目录（= projects/ 下的目录名）：
         # `资料存放说明.md` 写的就是 sources/projects/<项目>/<类别>/。
         # 2026-12-02 前这里用的是 feishu-flow 的 key，把「花都简报」存进了
         # sources/projects/huadu_baozhang/，与 projects/ 目录对不上。
         project_dir = project_labels.get(project) or project
-        original_dir = f"sources/projects/{project_dir}/{category}"
-        vault = ROOT / projects[project]["vault"]
-    else:
-        # 未分类：原件落 sources/_待确认/<类别>/（与 PENDING、fallback.py 保持一致）
-        original_dir = f"sources/_待确认/{category}"
+        return (f"sources/projects/{project_dir}/{category}",
+                ROOT / projects[project]["vault"])
+    # 未分类：原件落 sources/_待确认/<类别>/（与 PENDING、fallback.py 保持一致）
+    return f"sources/_待确认/{category}", None
 
-    if dry_run:
-        log(f"  [dry-run] {name} → {original_dir}/{name}")
-        return "dry-run"
 
-    entry = manifest["files"].setdefault(token, {})
-    entry.update({
-        "name": name, "project": project, "category": category,
-        "original": f"{original_dir}/{name}", "sha256": digest, "size": src.stat().st_size,
-        "status": "pending", "converter": conv["converter"],
-        "seen_at": datetime.now(TZ).isoformat(timespec="seconds"),
-        "detected_project": decision.get("detected_project"),
-        # 上传名与规范化名分开留：图片会被改名（日期-单位-关键词），
-        # 出问题时还要能按原来的文件名对回客户端
-        "original_name": src.name,
-    })
-
-    # 原件落位（只存档图片按日期命名，同一天多张会撞名 → unique_dest 加序号）
+def _archive_place_original(src: Path, name: str, digest: str, original_dir: str,
+                            work_photo: bool) -> Path:
+    """原件落位（只存档图片按日期命名，同一天多张会撞名 → unique_dest 加序号）。"""
     dest_dir = ROOT / original_dir
     dest_dir.mkdir(parents=True, exist_ok=True)
     dest = unique_dest(dest_dir / name, digest) if work_photo else dest_dir / name
     shutil.copy2(src, dest)
     # lark-cli 落地的文件是 600，Cognee 容器 uid=1000 读不到
     os.chmod(dest, 0o644)
-    if dest.name != name:
-        name = dest.name
-        entry["name"] = name
-        entry["original"] = f"{original_dir}/{name}"
+    return dest
 
-    # md 目录/文件名统一用**规范化后**的名字：以前用上传原名建目录、台账写改名后的
-    # 名字，图片一被改名两边就对不上（按名称关联台账与 md 会漏档）
-    md_stem = Path(name).stem
-    if project:
-        md_dir = unique_dir(vault / "md" / category, md_stem, token)
-    else:
-        md_dir = unique_dir(PENDING / "_md" / category, md_stem, token)
-    md_dir.mkdir(parents=True, exist_ok=True)
 
-    if work_photo:
-        # 只归档：有项目才往 vault media 放副本
-        if project:
-            media_dir = vault / "media" / category
-            media_dir.mkdir(parents=True, exist_ok=True)
-            media = unique_dest(media_dir / name, digest)
-            shutil.copy2(src, media)
-            os.chmod(media, 0o644)
-            entry["media"] = _mf.rel_posix(media, ROOT)
-            log(f"     → {entry['media']}")
-            # M10：手写/图片资料按文件名元数据建「档案条目」，喂 Cognee 建日期+单位关系
-            body = image_entry_md(src, name, decision, cfg, name_info,
-                                  entry["original"], ocr_text=conv.get("text", ""))
-            md_file = md_dir / (md_stem + ".md")
-            md_file.write_text(header + body, encoding="utf-8")
-            entry["md"] = _mf.rel_posix(md_file, ROOT)
-            log(f"     → {entry['md']}（文件名元数据条目）")
-    # md 落位
-    elif conv["converter"] == "media":
+def _archive_photo_md(md_dir: Path, md_stem: str, header: str, src: Path, name: str,
+                      digest: str, decision: dict, cfg: dict, name_info: dict,
+                      conv: dict, entry: dict, project: str, vault: Path | None,
+                      category: str) -> None:
+    """只存档图片：有项目才往 vault media 放副本，并按文件名元数据建档案条目。"""
+    if not project:
+        return
+    media_dir = vault / "media" / category
+    media_dir.mkdir(parents=True, exist_ok=True)
+    media = unique_dest(media_dir / name, digest)
+    shutil.copy2(src, media)
+    os.chmod(media, 0o644)
+    entry["media"] = _mf.rel_posix(media, ROOT)
+    log(f"     → {entry['media']}")
+    # M10：手写/图片资料按文件名元数据建「档案条目」，喂 Cognee 建日期+单位关系
+    body = image_entry_md(src, name, decision, cfg, name_info,
+                          entry["original"], ocr_text=conv.get("text", ""))
+    md_file = md_dir / (md_stem + ".md")
+    md_file.write_text(header + body, encoding="utf-8")
+    entry["md"] = _mf.rel_posix(md_file, ROOT)
+    log(f"     → {entry['md']}（文件名元数据条目）")
+
+
+def _archive_text_md(md_dir: Path, md_stem: str, header: str, conv: dict,
+                     project: str, src: Path, name: str, entry: dict) -> str | None:
+    """按转换器写正文 md；不支持的格式返回 "unsupported"。"""
+    if conv["converter"] == "media":
         media_dir = md_dir / "media"
         media_dir.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src, media_dir / name)
@@ -777,8 +759,116 @@ def archive_one(src: Path, token: str, digest: str, decision: dict, cfg: dict,
         entry["status"] = "unsupported"
         log(f"  ! 不支持的格式：{name}")
         return "unsupported"
+    return None
 
-    if not work_photo:
+
+def _archive_feishu(entry: dict, project: str, category: str, decision: dict,
+                    cfg: dict, projects: dict, token: str, is_local: bool,
+                    dest: Path, md_dir: Path, md_stem: str, name: str,
+                    no_feishu: bool) -> None:
+    """飞书归档：飞书来源 +move；本地来源 +upload；未分类只标 pending_review。"""
+    if not project:
+        entry["status"] = "pending_review"
+        if decision.get("pending_reason"):
+            entry["note"] = decision["pending_reason"]
+        why = decision.get("pending_reason") or "置信度不足"
+        log(f"  ! {name} {why}，落 _待确认/{category}/")
+        return
+    # 目标目录：优先用项目根（folder），做到「项目级隔离」即可 ——
+    # 用户 2026-11-21 定：飞书只用来备份源文件，目录不必与类别一一对照，
+    # 只要能从 md 找到源文件。旧配置的 category_folders[类别] 结构
+    # 在 11-18 项目重构后已不存在，退而求其次才用它。
+    _proj = projects[project]
+    dest_folder = (_proj.get("folder")
+                   or (cfg.get("category_folders", {}).get(_proj["label"], {})
+                       .get(category)))
+    if not dest_folder and not no_feishu:
+        raise RuntimeError(f"飞书目标目录未配置：项目 {project}")
+    try:
+        if no_feishu:
+            # --no-feishu：本地与飞书来源都不碰飞书，只做本地归档。
+            # 原实现把本地文件错走 move_to_archive(token=None) → 飞书 1061003 not found。
+            entry["note"] = "已跳过飞书归档（--no-feishu）"
+        elif is_local:
+            ft = upload_to_archive(str(dest.relative_to(ROOT)), dest_folder)
+            if ft:
+                entry["feishu_token"] = ft
+                # md 顶部补原件链接（和飞书来源的 md 保持一致）
+                md_file = md_dir / (md_stem + ".md")
+                if md_file.exists():
+                    url = cfg["feishu"]["url_template"].format(token=ft)
+                    txt = md_file.read_text(encoding="utf-8")
+                    md_file.write_text(
+                        txt.replace(f"> 原件：{name}", f"> 原件：[{name}]({url})", 1),
+                        encoding="utf-8")
+        else:
+            move_to_archive(token, dest_folder)
+        entry["status"] = "done"
+        entry["archived_at"] = datetime.now(TZ).isoformat(timespec="seconds")
+    except Exception as exc:
+        entry["status"] = "pending"
+        entry["error"] = f"归档失败：{exc}"
+        log(f"  ! {name} 归档失败：{exc}")
+
+
+def archive_one(src: Path, token: str, digest: str, decision: dict, cfg: dict,
+                manifest: dict, conv: dict, dry_run: bool, llm: dict,
+                action: str | None = None, name_info: dict | None = None,
+                project_labels: dict | None = None, no_feishu: bool = False) -> str:
+    projects = cfg["projects"]
+    project = decision["project"]
+    category = decision["category"]
+    if project_labels is None:
+        project_labels = {k: v.get("label", k) for k, v in projects.items()}
+    name_info = name_info or {}
+    # 命名与建索引只吃**文件名**元数据（M10），不依赖 OCR。
+    work_photo = _is_work_photo(src, action, category, project)
+    name = _archive_name(src, work_photo, decision, name_info)
+    label = projects[project]["label"] if project else "待确认"
+    is_local = token.startswith("local-")   # 手工放进 inbox/ 的，飞书侧没有对应文件
+    header = _archive_header(name, token, label, category, cfg, is_local)
+    original_dir, vault = _archive_targets(project, category, project_labels, projects)
+
+    if dry_run:
+        log(f"  [dry-run] {name} → {original_dir}/{name}")
+        return "dry-run"
+
+    entry = manifest["files"].setdefault(token, {})
+    entry.update({
+        "name": name, "project": project, "category": category,
+        "original": f"{original_dir}/{name}", "sha256": digest, "size": src.stat().st_size,
+        "status": "pending", "converter": conv["converter"],
+        "seen_at": datetime.now(TZ).isoformat(timespec="seconds"),
+        "detected_project": decision.get("detected_project"),
+        # 上传名与规范化名分开留：图片会被改名（日期-单位-关键词），
+        # 出问题时还要能按原来的文件名对回客户端
+        "original_name": src.name,
+    })
+
+    dest = _archive_place_original(src, name, digest, original_dir, work_photo)
+    if dest.name != name:
+        name = dest.name
+        entry["name"] = name
+        entry["original"] = f"{original_dir}/{name}"
+
+    # md 目录/文件名统一用**规范化后**的名字：以前用上传原名建目录、台账写改名后的
+    # 名字，图片一被改名两边就对不上（按名称关联台账与 md 会漏档）
+    md_stem = Path(name).stem
+    if project:
+        md_dir = unique_dir(vault / "md" / category, md_stem, token)
+    else:
+        md_dir = unique_dir(PENDING / "_md" / category, md_stem, token)
+    md_dir.mkdir(parents=True, exist_ok=True)
+
+    if work_photo:
+        _archive_photo_md(md_dir, md_stem, header, src, name, digest, decision, cfg,
+                          name_info, conv, entry, project, vault, category)
+    else:
+        # md 落位
+        unsupported = _archive_text_md(md_dir, md_stem, header, conv, project, src,
+                                       name, entry)
+        if unsupported:
+            return unsupported
         entry["md"] = (md_dir.relative_to(ROOT) / (md_stem + ".md")).as_posix()
 
     # 未分类图片不产 md：md_dir 是上面刚建的空壳，收掉，别在档案里留空目录
@@ -789,48 +879,8 @@ def archive_one(src: Path, token: str, digest: str, decision: dict, cfg: dict,
             pass
 
     # 飞书归档：飞书来源 +move（原文件搬过去）；本地来源 +upload（飞书侧没有对应条目）
-    if project:
-        # 目标目录：优先用项目根（folder），做到「项目级隔离」即可 ——
-        # 用户 2026-11-21 定：飞书只用来备份源文件，目录不必与类别一一对照，
-        # 只要能从 md 找到源文件。旧配置的 category_folders[类别] 结构
-        # 在 11-18 项目重构后已不存在，退而求其次才用它。
-        _proj = projects[project]
-        dest_folder = (_proj.get("folder")
-                       or (cfg.get("category_folders", {}).get(_proj["label"], {})
-                           .get(category)))
-        if not dest_folder and not no_feishu:
-            raise RuntimeError(f"飞书目标目录未配置：项目 {project}")
-        try:
-            if no_feishu:
-                # --no-feishu：本地与飞书来源都不碰飞书，只做本地归档。
-                # 原实现把本地文件错走 move_to_archive(token=None) → 飞书 1061003 not found。
-                entry["note"] = "已跳过飞书归档（--no-feishu）"
-            elif is_local:
-                ft = upload_to_archive(str(dest.relative_to(ROOT)), dest_folder)
-                if ft:
-                    entry["feishu_token"] = ft
-                    # md 顶部补原件链接（和飞书来源的 md 保持一致）
-                    md_file = md_dir / (md_stem + ".md")
-                    if md_file.exists():
-                        url = cfg["feishu"]["url_template"].format(token=ft)
-                        txt = md_file.read_text(encoding="utf-8")
-                        md_file.write_text(
-                            txt.replace(f"> 原件：{name}", f"> 原件：[{name}]({url})", 1),
-                            encoding="utf-8")
-            else:
-                move_to_archive(token, dest_folder)
-            entry["status"] = "done"
-            entry["archived_at"] = datetime.now(TZ).isoformat(timespec="seconds")
-        except Exception as exc:
-            entry["status"] = "pending"
-            entry["error"] = f"归档失败：{exc}"
-            log(f"  ! {name} 归档失败：{exc}")
-    else:
-        entry["status"] = "pending_review"
-        if decision.get("pending_reason"):
-            entry["note"] = decision["pending_reason"]
-        why = decision.get("pending_reason") or "置信度不足"
-        log(f"  ! {name} {why}，落 _待确认/{category}/")
+    _archive_feishu(entry, project, category, decision, cfg, projects, token, is_local,
+                    dest, md_dir, md_stem, name, no_feishu)
     if entry.get("md"):
         entry["md_sha256"] = sha256_of(ROOT / entry["md"])
     return entry["status"]
@@ -838,7 +888,8 @@ def archive_one(src: Path, token: str, digest: str, decision: dict, cfg: dict,
 
 # ---------- 主流程 ----------
 
-def main() -> int:
+def _parse_args(argv=None):
+    """命令行参数。"""
     ap = argparse.ArgumentParser(description="飞书未分类 → 分类 → md → 归档")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--no-cognify", action="store_true")
@@ -851,26 +902,11 @@ def main() -> int:
                     help="不入飞书云盘，只落本机（时事管线用）")
     ap.add_argument("--lock-timeout", type=float, default=300,
                     help="等全局归档锁的秒数（默认 300）")
-    args = ap.parse_args()
+    return ap.parse_args(argv)
 
-    if args.config:
-        try:
-            _apply_config(args.config)
-        except FileNotFoundError as exc:
-            log(f"  ! {exc}")
-            return 1
 
-    cfg = load_yaml(CONFIG_PATH, {})
-    if not cfg:
-        log(f"缺少配置 {CONFIG_PATH}")
-        return 1
-    projects, categories = cfg["projects"], cfg["categories"]
-    project_labels = {k: v.get("label", k) for k, v in projects.items()}
-    min_conf = float(cfg.get("min_confidence", 0.7))
-    llm = load_llm()
-
-    # M2 规则层：判得了就省一次 LLM 调用；判不了（没命中/并列）才走 LLM
-    # M1 图片策略：按目录决定图片是 OCR / 识图 / 只存档
+def _load_rules_and_policy():
+    """M2 规则层 + M1 图片策略；加载失败只告警，本次全部走 LLM / 不拦图片。"""
     rules = None
     image_policy = None
     rules_dir = CFG.path.parent if getattr(CFG, "path", None) else (ROOT / "config")
@@ -885,12 +921,11 @@ def main() -> int:
             log(f"· 图片策略：默认 {image_policy.get('default')}")
         except Exception as exc:
             log(f"  ! 图片策略加载失败，本次不拦图片：{exc}")
+    return rules, image_policy
 
-    # 整轮归档串行化：并发上传 / 15 分钟定时扫描同时进来时排队，不互相抢飞书目录
-    lock_fd = flock_file(".archive.lock", args.lock_timeout, "归档")
-    if lock_fd is None:
-        return 6
 
+def _collect_items(args, cfg) -> list:
+    """拉飞书未分类 + 扫本地 inbox/，按 --only 过滤。"""
     if args.no_pull:
         log("=== 跳过飞书拉取（--no-pull）===")
         items = []
@@ -925,15 +960,11 @@ def main() -> int:
             log(f"  · 只处理指定文件：{only}")
         else:
             log(f"  ! 指定文件 {only} 不在待处理列表，改为处理全部 {len(items)} 个")
+    return items
 
-    try:
-        manifest = _mf.load(MANIFEST_PATH)
-    except _mf.ManifestCorrupt as exc:
-        log(f"  ! {exc}")
-        log("  ! 台账损坏，本次停止（先修复/恢复 state/manifest.yaml，不要当空台账继续）")
-        return 1
 
-    # 审计流水含文件名（可能含居民姓名），按保留期清理，别无限增长
+def _prune_audit() -> None:
+    """审计流水含文件名（可能含居民姓名），按保留期清理，别无限增长。"""
     try:
         removed = _al.prune(ROOT, CFG.audit_retention_days)
         if removed:
@@ -941,216 +972,253 @@ def main() -> int:
     except Exception as exc:  # noqa: BLE001
         log(f"  ! 审计流水清理失败：{exc}")
 
-    processed = skipped = 0
-    new_errors: list = []  # M4：本次新产生的错误，收尾时一次性告警
-    new_pending: list = []  # C-10：本次新转入待确认的文件，一并提醒
-    # M4：已经报错过的文件不再重复处理（否则坏文件每 15 分钟重试一次，永久刷日志）
+
+def _open_error_files() -> set:
+    """M4：已经报错过的文件不再重复处理（否则坏文件每 15 分钟重试一次，永久刷日志）。"""
     try:
-        open_error_files = {_mf.normalize_rel(e.get("file") or "") for e in _eq.list_open(ROOT)}
+        return {_mf.normalize_rel(e.get("file") or "") for e in _eq.list_open(ROOT)}
     except Exception:
-        open_error_files = set()
+        return set()
 
-    for it in items:
-        rel = it.get("rel_path", "")
-        src = INBOX / rel
-        if not src.is_file():
-            log(f"  ! 拉取后找不到 {rel}")
-            continue
-        # lark-cli 落地的文件是 600，Cognee 容器 uid=1000 读不到，docling 会 PermissionError
-        os.chmod(src, 0o644)
-        digest = sha256_of(src)
-        # 手工放进来的文件没有飞书 token，用内容 hash 当台账 key
-        token = it.get("file_token") or f"local-{digest[:16]}"
-        prev = manifest["files"].get(token)
-        if prev and prev.get("sha256") == digest and prev.get("status") in {"done", "pending_review"}:
-            log(f"  = 跳过（已处理）{rel}")
-            skipped += 1
-            continue
 
-        if _mf.normalize_rel(rel) in open_error_files:
-            log(f"  = 跳过（已有未处理错误）{rel} —— 处理后用 fallback.py --list 查看")
-            skipped += 1
-            continue
+def _record_audit(rel: str, digest: str, size: int, started, action: str | None,
+                  **kw) -> None:
+    """写一条审计记录。失败只告警 —— 审计挂掉不该拖垮归档。"""
+    base = {
+        "file": rel, "display": _mask_rel(rel), "sha256": digest, "size": size,
+        "action": action or "normal", "md_path": None, "data_id": None,
+        "duration_ms": int((datetime.now(TZ) - started).total_seconds() * 1000),
+    }
+    base.update(kw)
+    try:
+        _al.append(ROOT, base)
+    except Exception as exc:
+        log(f"  ! 审计写入失败：{exc}")
 
-        size = src.stat().st_size
-        log(f"\n--- {rel} ({size} B) ---")
-        tmpdir = Path(tempfile.mkdtemp(prefix="scan-"))
-        started = datetime.now(TZ)
-        action = None
-        name_info = None   # M10：图片的文件名解析结果（日期 + 单位）
 
-        def record_audit(**kw) -> None:
-            """写一条审计记录。失败只告警 —— 审计挂掉不该拖垮归档。"""
-            base = {
-                "file": rel, "display": _mask_rel(rel), "sha256": digest, "size": size,
-                "action": action or "normal", "md_path": None, "data_id": None,
-                "duration_ms": int((datetime.now(TZ) - started).total_seconds() * 1000),
-            }
-            base.update(kw)
-            try:
-                _al.append(ROOT, base)
-            except Exception as exc:
-                log(f"  ! 审计写入失败：{exc}")
+def _convert_or_error(rel: str, src: Path, tmpdir: Path, image_policy,
+                      digest: str, size: int, started, new_errors: list):
+    """决定动作并转换；失败时记审计 + 入队，返回 (None, None)。"""
+    action = _ip.decide_action(rel, src.suffix.lower(), image_policy, IMAGE_EXTS)
+    if action == "archive_only":
+        # M1 闸门：不 OCR、不调视觉模型，直接只存档
+        conv = {"converter": "media", "text": "", "outdir": tmpdir / "out"}
+        log("     · 只存档（archive_only）：跳过 OCR / 视觉模型")
+        return action, conv
+    try:
+        conv = extract(src, tmpdir)
+    except Exception as exc:
+        log(f"  ! 转换失败：{exc}")
+        brief = _eq.brief_error(exc)
+        _record_audit(rel, digest, size, started, action,
+                      converter=None, project=None, category=None,
+                      confidence=None, status="error",
+                      error=f"转换失败：{brief}")
+        _enqueue(rel, f"转换失败：{brief}", new_errors, log=log)
+        return None, None
+    return action, conv
 
+
+def _parse_name_info(src: Path, action: str | None, ctx: dict) -> dict | None:
+    """M10：只存档的图片先从**文件名**取日期与单位 —— 手写资料 OCR 不可靠。"""
+    if src.suffix.lower() in IMAGE_EXTS and action == "archive_only":
+        name_info = _np.parse(src.name, (ctx["rules"] or {}).get("projects") or {},
+                              ctx["project_labels"])
+        log(f"     · 文件名解析：{_np.describe(name_info)}")
+        return name_info
+    return None
+
+
+def _read_meta(src: Path, ctx: dict) -> tuple[str | None, str]:
+    """读 archive.py 写的元数据（指定项目时强制，类别仍自动判）。"""
+    projects = ctx["cfg"]["projects"]
+    project_labels = ctx["project_labels"]
+    categories = ctx["cfg"]["categories"]
+    forced_project = None
+    forced_category = ""
+    meta_path = src.with_name(src.name + ".meta.json")
+    if meta_path.is_file():
         try:
-            action = _ip.decide_action(rel, src.suffix.lower(), image_policy, IMAGE_EXTS)
-            if action == "archive_only":
-                # M1 闸门：不 OCR、不调视觉模型，直接只存档
-                conv = {"converter": "media", "text": "", "outdir": tmpdir / "out"}
-                log("     · 只存档（archive_only）：跳过 OCR / 视觉模型")
-            else:
-                try:
-                    conv = extract(src, tmpdir)
-                except Exception as exc:
-                    log(f"  ! 转换失败：{exc}")
-                    brief = _eq.brief_error(exc)
-                    record_audit(converter=None, project=None, category=None,
-                                 confidence=None, status="error",
-                                 error=f"转换失败：{brief}")
-                    _enqueue(rel, f"转换失败：{brief}", new_errors, log=log)
-                    continue
-            # M10：只存档的图片先从**文件名**取日期与单位 —— 手写资料 OCR 不可靠，
-            # 归档与建索引都不依赖识别正文。取不到就落未分类（见下）。
-            if src.suffix.lower() in IMAGE_EXTS and action == "archive_only":
-                name_info = _np.parse(src.name, (rules or {}).get("projects") or {},
-                                      project_labels)
-                log(f"     · 文件名解析：{_np.describe(name_info)}")
-            if conv["converter"] in {"pandoc", "docling"}:
-                log(f"     converter={conv['converter']}  文本 {len(conv['text'])} 字")
-            # 先跑 M2 规则层；判不了才调 LLM
-            # 只存档图片：文件名是唯一可靠信息源（archive_only 不取正文，LLM 也无正文可看），
-            # 规则层只要求判出**项目**；类别没命中就给默认「日常工作佐证」，不再为此调 LLM。
-            is_photo = src.suffix.lower() in IMAGE_EXTS and action == "archive_only"
-            # 读 archive.py 写的元数据（指定项目时强制，类别仍自动判）
-            forced_project = None
-            forced_category = ""
-            meta_path = src.with_name(src.name + ".meta.json")
-            if meta_path.is_file():
-                try:
-                    meta = json.loads(meta_path.read_text(encoding="utf-8"))
-                    forced_project = meta.get("project")
-                    forced_category = str(meta.get("category") or "").strip()
-                    # archive.py 会把「中文项目全名 / 项目根目录名」原样写进 meta
-                    # （API 上传、手工 CLI 都可能这样传）；本脚本只认 feishu-flow.yaml
-                    # 的项目 key，不归一就会在 projects[project] 处 KeyError。
-                    if forced_project and forced_project not in projects:
-                        _key = find_project_key(forced_project, projects, project_labels)
-                        if _key:
-                            log(f"  · 元数据项目名 {forced_project} → {_key}")
-                            forced_project = _key
-                        else:
-                            log(f"  ! 元数据项目「{forced_project}」不在项目清单，忽略")
-                            forced_project = None
-                    if forced_project:
-                        log(f"  · 指定项目（元数据）：{forced_project}")
-                    if forced_category:
-                        log(f"  · 指定类别（元数据）：{forced_category}")
-                except Exception:
-                    pass
-            if forced_category and forced_category not in categories:
-                log(f"  ! 元数据里的类别「{forced_category}」不在配置清单，忽略")
-                forced_category = ""
-            decision = None
-            if forced_project and forced_category:
-                # 项目和类别都由调用方指定：没有要判的东西，不调 LLM（上传链路要快）
-                decision = {"project": forced_project, "detected_project": "",
-                            "category": forced_category, "confidence": 1.0,
-                            "reason": "forced（项目+类别由调用方指定）", "title": ""}
-                log(f"  · 指定项目+类别：{forced_project} / {forced_category}（跳过分类）")
-            elif forced_project:
-                d = classify(rel, conv["text"], llm, projects, categories, args.verbose)
-                d["detected_project"] = d.get("project")   # 覆盖前记录内容识别结果
-                d["project"] = forced_project
-                d["reason"] = f"forced（内容判定：{d.get('reason') or '无'}）"
-                decision = d
-                log(f"  · 指定项目 {forced_project} / {decision['category']}"
-                    f"（内容识别：{d.get('detected_project')}）")
-            elif rules is not None:
-                decision = _cr.classify_rule(rel, conv["text"], rules, projects, categories,
-                                             require_category=not is_photo)
-                if decision and is_photo and not decision.get("category"):
-                    decision["category"] = WORK_PHOTO_CATEGORY
-                if decision:
-                    log(f"  · 规则判定 {decision['project']} / {decision['category']}")
-            if not decision:
-                decision = classify(rel, conv["text"], llm, projects, categories, args.verbose)
-            if forced_category and decision.get("category") != forced_category:
-                decision["category"] = forced_category
-            if decision["confidence"] < min_conf and decision["project"] and not forced_project:
-                log(f"  ! 置信度 {decision['confidence']:.2f} < {min_conf}，转待确认")
-                decision["project"] = ""
-            elif forced_project and decision["confidence"] < min_conf:
-                # 显式指定项目时不因分类置信度否决项目归属：低置信度只影响 category
-                log(f"  ! 置信度 {decision['confidence']:.2f} < {min_conf}，"
-                    f"但已指定项目 {forced_project}，保留入库（类别 {decision['category']}）")
-            if name_info is not None and not _np.usable(name_info):
-                # 连文件名都读不出日期也读不出单位 → 未分类，
-                # 交给每天 22:00 的审计汇总提醒人工处理（不再猜）
-                log("  ! 文件名里既没有日期也没有单位，落未分类（_待确认）")
-                decision["project"] = ""
-                decision["category"] = decision.get("category") or "其他"
-                decision["pending_reason"] = "文件名无日期/单位"
-            try:
-                status = archive_one(src, token, digest, decision, cfg, manifest, conv,
-                                     args.dry_run, llm, action=action, name_info=name_info,
-                                     project_labels=project_labels,
-                                     no_feishu=args.no_feishu)
-            except Exception as exc:  # noqa: BLE001 - 单文件失败不拖垮整轮
-                log(f"  ! 归档失败：{exc}")
-                brief = _eq.brief_error(exc)
-                record_audit(converter=conv.get("converter"),
-                             project=decision.get("project", ""),
-                             category=decision.get("category", ""),
-                             confidence=decision.get("confidence"),
-                             status="error", error=f"归档失败：{brief}")
-                _enqueue(rel, f"归档失败：{brief}", new_errors, log=log)
-                continue
-        finally:
-            shutil.rmtree(tmpdir, ignore_errors=True)
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            forced_project = meta.get("project")
+            forced_category = str(meta.get("category") or "").strip()
+            # archive.py 会把「中文项目全名 / 项目根目录名」原样写进 meta
+            # （API 上传、手工 CLI 都可能这样传）；本脚本只认 feishu-flow.yaml
+            # 的项目 key，不归一就会在 projects[project] 处 KeyError。
+            if forced_project and forced_project not in projects:
+                _key = find_project_key(forced_project, projects, project_labels)
+                if _key:
+                    log(f"  · 元数据项目名 {forced_project} → {_key}")
+                    forced_project = _key
+                else:
+                    log(f"  ! 元数据项目「{forced_project}」不在项目清单，忽略")
+                    forced_project = None
+            if forced_project:
+                log(f"  · 指定项目（元数据）：{forced_project}")
+            if forced_category:
+                log(f"  · 指定类别（元数据）：{forced_category}")
+        except Exception:
+            pass
+    if forced_category and forced_category not in categories:
+        log(f"  ! 元数据里的类别「{forced_category}」不在配置清单，忽略")
+        forced_category = ""
+    return forced_project, forced_category
 
-        if status != "dry-run":
-            processed += 1
-            if status == "done":
-                # 飞书侧已归档，清掉本地副本，下次扫描才干净
-                src.unlink()
-                # 元数据跟着原件一起清：同名文件下次上传不该继承上一次的项目/类别
-                try:
-                    src.with_name(src.name + ".meta.json").unlink()
-                except OSError:
-                    pass
-            if status == "pending_review":
-                new_pending.append({"file": rel, "display": _mask_rel(rel),
-                                    "note": decision.get("pending_reason")})
-            manifest = _save_manifest_entry(manifest, token)
-            # 审计日志：每个处理过的文件一条（dry-run 不写盘）
-            record_audit(converter=conv.get("converter"),
-                         project=decision.get("project", ""),
-                         category=decision.get("category", ""),
-                         confidence=decision.get("confidence"),
-                         token=token,
-                         md_path=manifest["files"].get(token, {}).get("md"),
-                         note=decision.get("pending_reason"),
-                         status=status)
 
-    log(f"\n完成：处理 {processed}，跳过 {skipped}")
+def _decide(rel: str, conv: dict, src: Path, action: str | None,
+            forced_project: str | None, forced_category: str,
+            name_info: dict | None, ctx: dict) -> dict:
+    """分类：指定项目/类别优先，其次规则层，最后 LLM；低置信度转待确认。"""
+    projects = ctx["cfg"]["projects"]
+    categories = ctx["cfg"]["categories"]
+    min_conf = ctx["min_conf"]
+    llm = ctx["llm"]
+    verbose = ctx["args"].verbose
+    rules = ctx["rules"]
+    # 只存档图片：文件名是唯一可靠信息源（archive_only 不取正文，LLM 也无正文可看），
+    # 规则层只要求判出**项目**；类别没命中就给默认「日常工作佐证」，不再为此调 LLM。
+    is_photo = src.suffix.lower() in IMAGE_EXTS and action == "archive_only"
+    decision = None
+    if forced_project and forced_category:
+        # 项目和类别都由调用方指定：没有要判的东西，不调 LLM（上传链路要快）
+        decision = {"project": forced_project, "detected_project": "",
+                    "category": forced_category, "confidence": 1.0,
+                    "reason": "forced（项目+类别由调用方指定）", "title": ""}
+        log(f"  · 指定项目+类别：{forced_project} / {forced_category}（跳过分类）")
+    elif forced_project:
+        d = classify(rel, conv["text"], llm, projects, categories, verbose)
+        d["detected_project"] = d.get("project")   # 覆盖前记录内容识别结果
+        d["project"] = forced_project
+        d["reason"] = f"forced（内容判定：{d.get('reason') or '无'}）"
+        decision = d
+        log(f"  · 指定项目 {forced_project} / {decision['category']}"
+            f"（内容识别：{d.get('detected_project')}）")
+    elif rules is not None:
+        decision = _cr.classify_rule(rel, conv["text"], rules, projects, categories,
+                                     require_category=not is_photo)
+        if decision and is_photo and not decision.get("category"):
+            decision["category"] = WORK_PHOTO_CATEGORY
+        if decision:
+            log(f"  · 规则判定 {decision['project']} / {decision['category']}")
+    if not decision:
+        decision = classify(rel, conv["text"], llm, projects, categories, verbose)
+    if forced_category and decision.get("category") != forced_category:
+        decision["category"] = forced_category
+    if decision["confidence"] < min_conf and decision["project"] and not forced_project:
+        log(f"  ! 置信度 {decision['confidence']:.2f} < {min_conf}，转待确认")
+        decision["project"] = ""
+    elif forced_project and decision["confidence"] < min_conf:
+        # 显式指定项目时不因分类置信度否决项目归属：低置信度只影响 category
+        log(f"  ! 置信度 {decision['confidence']:.2f} < {min_conf}，"
+            f"但已指定项目 {forced_project}，保留入库（类别 {decision['category']}）")
+    if name_info is not None and not _np.usable(name_info):
+        # 连文件名都读不出日期也读不出单位 → 未分类，
+        # 交给每天 22:00 的审计汇总提醒人工处理（不再猜）
+        log("  ! 文件名里既没有日期也没有单位，落未分类（_待确认）")
+        decision["project"] = ""
+        decision["category"] = decision.get("category") or "其他"
+        decision["pending_reason"] = "文件名无日期/单位"
+    return decision
 
-    # M4：有**新**错误就立刻告警；告警发不出去要以非零退出码暴露给 systemd
-    alert_failed = False
-    if new_errors:
-        alert_failed = not _alert_errors(new_errors, log=log)
-    # C-10：转入待确认的文件同样要让人知道（不再只写一行日志）
-    # 提醒发不出去不算本轮失败：文件已安全落到 _待确认，用户查 issues 也能看到
-    if new_pending:
-        _alert_pending(new_pending, log=log)
 
-    if args.no_cognify or args.dry_run:
-        funlock(lock_fd)
-        return 3 if alert_failed else 0
+def _finish_item(src: Path, rel: str, token: str, digest: str, size: int, started,
+                 action: str | None, conv: dict, decision: dict, status: str,
+                 ctx: dict) -> dict | None:
+    """归档成功后的收尾：清本地副本、记待确认、存台账、写审计。"""
+    if status == "done":
+        # 飞书侧已归档，清掉本地副本，下次扫描才干净
+        src.unlink()
+        # 元数据跟着原件一起清：同名文件下次上传不该继承上一次的项目/类别
+        try:
+            src.with_name(src.name + ".meta.json").unlink()
+        except OSError:
+            pass
+    pending = None
+    if status == "pending_review":
+        pending = {"file": rel, "display": _mask_rel(rel),
+                   "note": decision.get("pending_reason")}
+    ctx["manifest"] = _save_manifest_entry(ctx["manifest"], token)
+    # 审计日志：每个处理过的文件一条（dry-run 不写盘）
+    _record_audit(rel, digest, size, started, action,
+                  converter=conv.get("converter"),
+                  project=decision.get("project", ""),
+                  category=decision.get("category", ""),
+                  confidence=decision.get("confidence"),
+                  token=token,
+                  md_path=ctx["manifest"]["files"].get(token, {}).get("md"),
+                  note=decision.get("pending_reason"),
+                  status=status)
+    return pending
 
-    # 归档阶段结束，先放锁再对账：对账可能跑很久，不能把后面的上传全堵在这
-    funlock(lock_fd)
 
-    # 对账：vault 是真相源，用户在 Obsidian 里的增/改/删都从这里传播
+def _process_item(it: dict, ctx: dict) -> tuple[str, dict | None]:
+    """处理单个待归档文件。
+
+    返回 (计数类别, 待确认条目)：skip 跳过 / none 失败或找不到 / processed 已处理。
+    """
+    rel = it.get("rel_path", "")
+    src = INBOX / rel
+    if not src.is_file():
+        log(f"  ! 拉取后找不到 {rel}")
+        return "none", None
+    # lark-cli 落地的文件是 600，Cognee 容器 uid=1000 读不到，docling 会 PermissionError
+    os.chmod(src, 0o644)
+    digest = sha256_of(src)
+    # 手工放进来的文件没有飞书 token，用内容 hash 当台账 key
+    token = it.get("file_token") or f"local-{digest[:16]}"
+    manifest = ctx["manifest"]
+    prev = manifest["files"].get(token)
+    if prev and prev.get("sha256") == digest and prev.get("status") in {"done", "pending_review"}:
+        log(f"  = 跳过（已处理）{rel}")
+        return "skip", None
+
+    if _mf.normalize_rel(rel) in ctx["open_error_files"]:
+        log(f"  = 跳过（已有未处理错误）{rel} —— 处理后用 fallback.py --list 查看")
+        return "skip", None
+
+    size = src.stat().st_size
+    log(f"\n--- {rel} ({size} B) ---")
+    tmpdir = Path(tempfile.mkdtemp(prefix="scan-"))
+    started = datetime.now(TZ)
+    try:
+        action, conv = _convert_or_error(rel, src, tmpdir, ctx["image_policy"],
+                                         digest, size, started, ctx["new_errors"])
+        if conv is None:
+            return "none", None
+        name_info = _parse_name_info(src, action, ctx)
+        if conv["converter"] in {"pandoc", "docling"}:
+            log(f"     converter={conv['converter']}  文本 {len(conv['text'])} 字")
+        forced_project, forced_category = _read_meta(src, ctx)
+        decision = _decide(rel, conv, src, action, forced_project, forced_category,
+                           name_info, ctx)
+        try:
+            status = archive_one(src, token, digest, decision, ctx["cfg"], manifest, conv,
+                                 ctx["args"].dry_run, ctx["llm"], action=action,
+                                 name_info=name_info,
+                                 project_labels=ctx["project_labels"],
+                                 no_feishu=ctx["args"].no_feishu)
+        except Exception as exc:  # noqa: BLE001 - 单文件失败不拖垮整轮
+            log(f"  ! 归档失败：{exc}")
+            brief = _eq.brief_error(exc)
+            _record_audit(rel, digest, size, started, action,
+                          converter=conv.get("converter"),
+                          project=decision.get("project", ""),
+                          category=decision.get("category", ""),
+                          confidence=decision.get("confidence"),
+                          status="error", error=f"归档失败：{brief}")
+            _enqueue(rel, f"归档失败：{brief}", ctx["new_errors"], log=log)
+            return "none", None
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+
+    if status == "dry-run":
+        return "none", None
+    return "processed", _finish_item(src, rel, token, digest, size, started, action,
+                                     conv, decision, status, ctx)
+
+
+def _reconcile_all(projects: dict) -> None:
+    """对账：vault 是真相源，用户在 Obsidian 里的增/改/删都从这里传播。"""
     log("\n=== 对账（vault → Cognee / 飞书 / 台账）===")
     for project, pcfg in projects.items():
         try:
@@ -1165,6 +1233,82 @@ def main() -> int:
             continue
         out = (r.stdout or r.stderr).strip()
         log(f"  {pcfg['dataset']}: {out[-300:]}")
+
+
+def main() -> int:
+    args = _parse_args()
+
+    if args.config:
+        try:
+            _apply_config(args.config)
+        except FileNotFoundError as exc:
+            log(f"  ! {exc}")
+            return 1
+
+    cfg = load_yaml(CONFIG_PATH, {})
+    if not cfg:
+        log(f"缺少配置 {CONFIG_PATH}")
+        return 1
+    projects = cfg["projects"]
+    project_labels = {k: v.get("label", k) for k, v in projects.items()}
+    llm = load_llm()
+    rules, image_policy = _load_rules_and_policy()
+
+    # 整轮归档串行化：并发上传 / 15 分钟定时扫描同时进来时排队，不互相抢飞书目录
+    lock_fd = flock_file(".archive.lock", args.lock_timeout, "归档")
+    if lock_fd is None:
+        return 6
+
+    items = _collect_items(args, cfg)
+
+    try:
+        manifest = _mf.load(MANIFEST_PATH)
+    except _mf.ManifestCorrupt as exc:
+        log(f"  ! {exc}")
+        log("  ! 台账损坏，本次停止（先修复/恢复 state/manifest.yaml，不要当空台账继续）")
+        return 1
+
+    _prune_audit()
+
+    processed = skipped = 0
+    new_pending: list = []  # C-10：本次新转入待确认的文件，一并提醒
+    ctx = {
+        "cfg": cfg, "args": args, "llm": llm, "rules": rules,
+        "image_policy": image_policy, "project_labels": project_labels,
+        "min_conf": float(cfg.get("min_confidence", 0.7)),
+        "manifest": manifest,
+        "new_errors": [],  # M4：本次新产生的错误，收尾时一次性告警
+        "open_error_files": _open_error_files(),
+    }
+
+    for it in items:
+        kind, pending = _process_item(it, ctx)
+        if kind == "skip":
+            skipped += 1
+        elif kind == "processed":
+            processed += 1
+            if pending:
+                new_pending.append(pending)
+
+    log(f"\n完成：处理 {processed}，跳过 {skipped}")
+
+    # M4：有**新**错误就立刻告警；告警发不出去要以非零退出码暴露给 systemd
+    alert_failed = False
+    if ctx["new_errors"]:
+        alert_failed = not _alert_errors(ctx["new_errors"], log=log)
+    # C-10：转入待确认的文件同样要让人知道（不再只写一行日志）
+    # 提醒发不出去不算本轮失败：文件已安全落到 _待确认，用户查 issues 也能看到
+    if new_pending:
+        _alert_pending(new_pending, log=log)
+
+    if args.no_cognify or args.dry_run:
+        funlock(lock_fd)
+        return 3 if alert_failed else 0
+
+    # 归档阶段结束，先放锁再对账：对账可能跑很久，不能把后面的上传全堵在这
+    funlock(lock_fd)
+
+    _reconcile_all(projects)
     return 3 if alert_failed else 0
 
 

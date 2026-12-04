@@ -99,13 +99,6 @@ def _as_bool(value, field: str) -> bool:
         raise HTTPException(400, f"{field} 必须是布尔值")
     return value
 
-def _as_number(value, field: str, lo: float, hi: float, *, integer: bool = False):
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise HTTPException(400, f"{field} 必须是数字")
-    if (integer and int(value) != value) or not lo <= value <= hi:
-        raise HTTPException(400, f"{field} 必须是 {lo}~{hi} 之间的{'整数' if integer else '数字'}")
-    return int(value) if integer else float(value)
-
 def _as_times(value) -> list[str]:
     if not isinstance(value, list) or not value: raise HTTPException(400, "schedule.times 必须是非空列表")
     if len(value) > 4: raise HTTPException(400, "schedule.times 最多 4 个时间点")

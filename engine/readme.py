@@ -313,21 +313,6 @@ def write_activity_readme(project_name: str, dirname: str) -> bool:
     return wrote
 
 
-def write_project_readme(project_name: str) -> bool:
-    """写项目索引 md（文件名 = 项目名-项目资料索引.md），并清掉旧 README.md。"""
-    project_dir = projects._project_dir(project_name)
-    text = render_project_readme(project_name)
-    target = project_dir / readme_filename(project_name=project_name)
-    wrote = _write_if_changed(target, text)
-    legacy = project_dir / README_NAME
-    if legacy.is_file():
-        try:
-            legacy.unlink()
-        except OSError:
-            pass
-    return wrote
-
-
 def refresh_all(*, dry_run: bool = False,
                 project: str | None = None) -> dict:
     """扫全部项目全部活动，按需重写 README。

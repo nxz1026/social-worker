@@ -29,10 +29,6 @@ class ManifestCorrupt(RuntimeError):
     """台账存在但解析不了 —— 调用方应停下并告警，不能当空台账继续。"""
 
 
-def manifest_path(root) -> Path:
-    return Path(root) / MANIFEST_REL
-
-
 def _lock_path(path: Path) -> Path:
     return path.with_name(path.name + ".lock")
 
@@ -156,9 +152,3 @@ def normalize_rel(rel: str) -> str:
     while text.startswith("./") or text.startswith("../"):
         text = text[2:] if text.startswith("./") else text[3:]
     return text
-
-
-def entry_path(root, entry: dict, key: str = "md") -> Path | None:
-    """台账路径 → 绝对路径；空值返回 None。"""
-    rel = normalize_rel(str(entry.get(key) or ""))
-    return (Path(root) / PurePosixPath(rel)) if rel else None

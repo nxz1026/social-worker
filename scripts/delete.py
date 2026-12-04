@@ -154,15 +154,19 @@ def clear_inbox_copy(root, entry):
     return removed
 
 
-def main(argv=None):
+def _parse_args(argv=None):
+    """命令行参数。"""
     ap = argparse.ArgumentParser(description="删除一个已归档的文档")
     ap.add_argument("identifier", help="台账 token / 文件名 / md 路径 / 飞书 file_token")
     ap.add_argument("--mode", choices=["trash", "purge"], default="trash")
     ap.add_argument("--yes", action="store_true", help="确认执行（没有它只预览并拒绝）")
     ap.add_argument("--no-notify", action="store_true")
     ap.add_argument("--config", metavar="PATH")
-    args = ap.parse_args(argv)
+    return ap.parse_args(argv)
 
+
+def _load_context(args):
+    """读配置、feishu-flow 与台账，返回 (root, flow, manifest)。"""
     cfg = load_config(args.config)
     root = Path(cfg.root)
     flow_path = root / "feishu-flow.yaml"
@@ -170,64 +174,70 @@ def main(argv=None):
     if flow_path.is_file():
         flow = yaml.safe_load(flow_path.read_text(encoding="utf-8")) or {}
     manifest = load_manifest(root)
+    return root, flow, manifest
 
-    matches = find_entries(manifest, args.identifier)
+
+def _resolve_target(manifest, ident):
+    """按标识找唯一台账条目；返回 (退出码, token, entry)，退出码 0 表示找到。"""
+    matches = find_entries(manifest, ident)
     if not matches:
-        print(f"找不到匹配的文档：{args.identifier}")
-        return 1
+        print(f"找不到匹配的文档：{ident}")
+        return 1, None, None
     if len(matches) > 1:
         print("匹配到多个，请用更精确的标识：")
         for token, entry in matches:
             print(f"  {token}  {entry.get('name')}  [{entry.get('status')}]")
-        return 2
-
+        return 2, None, None
     token, entry = matches[0]
-    name = entry.get("name") or token
-    project = entry.get("project")
-    md_rel = entry.get("md")
-    orig_rel = entry.get("original")
-    vault = resolve_vault(root, flow, project, md_rel)
+    return 0, token, entry
 
+
+def _print_plan(name, project, entry, token, md_rel, orig_rel, mode) -> None:
+    """打印删除计划。"""
     print(f"删除 {name}")
     print(f"  项目/类别：{project} / {entry.get('category')}")
     print(f"  台账 token：{token}")
     print(f"  md：{md_rel}")
     print(f"  原件：{orig_rel}")
     print(f"  飞书：{entry.get('feishu_token')}")
-    print(f"  模式：{args.mode}")
+    print(f"  模式：{mode}")
 
-    if not args.yes:
-        print("\n拒绝执行：删除会改动 md / 原件 / 台账，确认后加 --yes")
-        return 2
 
-    # 1) md（含同 stem 的孤儿 md：重复上传残留、台账不引用，
-    #    只删台账那份的话孤儿会被 reconcile 重新索引，已删文档在 Cognee 复活）
+def _delete_md(root, vault, md_rel, name, mode) -> None:
+    """删 md（含同 stem 的孤儿 md：重复上传残留、台账不引用）。
+
+    只删台账那份的话孤儿会被 reconcile 重新索引，已删文档在 Cognee 复活。
+    """
     stem = Path(md_rel).stem if md_rel else Path(name).stem
     md_rels = [md_rel] if md_rel else []
     if md_rel:
         md_rels += find_orphan_mds(root, vault, stem, md_rel)
     for rel in md_rels:
-        if args.mode == "trash":
+        if mode == "trash":
             moved = trash_md(root, vault, rel)
             if moved:
                 print(f"  md → {moved}")
         elif purge_path(root, rel):
             print(f"  md 已删除：{rel}")
 
-    # 2) sources 原件
-    if orig_rel:
-        if args.mode == "trash":
-            moved = trash_source(root, orig_rel)
-            if moved:
-                print(f"  原件 → {moved}")
-        elif purge_path(root, orig_rel):
-            print(f"  原件已删除：{orig_rel}")
 
-    # 3) inbox 上传副本
-    for rel in clear_inbox_copy(root, entry):
-        print(f"  inbox 副本已清：{rel}")
+def _delete_source(root, orig_rel, mode) -> None:
+    """删 sources 原件。"""
+    if not orig_rel:
+        return
+    if mode == "trash":
+        moved = trash_source(root, orig_rel)
+        if moved:
+            print(f"  原件 → {moved}")
+    elif purge_path(root, orig_rel):
+        print(f"  原件已删除：{orig_rel}")
 
-    # 4) Cognee（失败不阻断：文件与台账才是真相源，索引可由对账重建）
+
+def _delete_cognee(flow, project, stem):
+    """删 Cognee 条目（失败不阻断：文件与台账才是真相源，索引可由对账重建）。
+
+    返回 (dataset, key)，供后续 cognify 复用。
+    """
     dataset = ((flow.get("projects", {}) or {}).get(project, {}) or {}).get("dataset")
     key = None
     if dataset:
@@ -237,38 +247,90 @@ def main(argv=None):
             print(f"  Cognee 条目已删：{n}")
         except Exception as exc:  # noqa: BLE001 - 外部服务不可用不应阻断删除
             print(f"  ! Cognee 删除失败：{exc}")
+    return dataset, key
+
+
+def _mark_deleted(root, token, mode) -> None:
+    """台账：锁内只改本条目，避免覆盖并发写入。"""
+    _mf.update_entry(Path(root) / "state" / "manifest.yaml", token, {
+        "status": "deleted",
+        "deleted_at": now_iso(),
+        "delete_mode": mode,
+    })
+
+
+def _write_audit(root, name, entry, project, md_rel, mode, ident) -> None:
+    """审计（仓库里没有 audit_log.py 时跳过）。"""
+    if audit_append is None:
+        return
+    try:
+        audit_append(root, {
+            "file": name, "sha256": entry.get("sha256"),
+            "action": "delete", "project": project,
+            "category": entry.get("category"), "md_path": md_rel,
+            "status": "deleted",
+            "note": f"mode={mode} identifier={ident}",
+        })
+    except Exception as exc:  # noqa: BLE001 - 审计不可用不阻断删除
+        print(f"  ! 审计写入失败：{exc}")
+
+
+def _cognify(dataset, key) -> None:
+    """cognify（删完条目后重建图谱）。"""
+    if not (dataset and key):
+        return
+    try:
+        _cg.cognify(dataset, key, log=log)
+    except Exception as exc:  # noqa: BLE001
+        print(f"  ! cognify 失败：{exc}")
+
+
+def main(argv=None):
+    args = _parse_args(argv)
+    root, flow, manifest = _load_context(args)
+
+    code, token, entry = _resolve_target(manifest, args.identifier)
+    if code:
+        return code
+
+    name = entry.get("name") or token
+    project = entry.get("project")
+    md_rel = entry.get("md")
+    orig_rel = entry.get("original")
+    vault = resolve_vault(root, flow, project, md_rel)
+
+    _print_plan(name, project, entry, token, md_rel, orig_rel, args.mode)
+
+    if not args.yes:
+        print("\n拒绝执行：删除会改动 md / 原件 / 台账，确认后加 --yes")
+        return 2
+
+    # 1) md
+    _delete_md(root, vault, md_rel, name, args.mode)
+
+    # 2) sources 原件
+    _delete_source(root, orig_rel, args.mode)
+
+    # 3) inbox 上传副本
+    for rel in clear_inbox_copy(root, entry):
+        print(f"  inbox 副本已清：{rel}")
+
+    # 4) Cognee
+    stem = Path(md_rel).stem if md_rel else Path(name).stem
+    dataset, key = _delete_cognee(flow, project, stem)
 
     # 5) 飞书（删失败只告警，台账仍标 deleted；reconcile 会继续重试）
     if not delete_feishu(entry, root, False):
         print("  ! 飞书删除失败，台账仍标记 deleted")
 
-    # 6) 台账：锁内只改本条目，避免覆盖并发写入
-    deleted_at = now_iso()
-    _mf.update_entry(Path(root) / "state" / "manifest.yaml", token, {
-        "status": "deleted",
-        "deleted_at": deleted_at,
-        "delete_mode": args.mode,
-    })
+    # 6) 台账
+    _mark_deleted(root, token, args.mode)
 
-    # 7) 审计（仓库里没有 audit_log.py 时跳过）
-    if audit_append is not None:
-        try:
-            audit_append(root, {
-                "file": name, "sha256": entry.get("sha256"),
-                "action": "delete", "project": project,
-                "category": entry.get("category"), "md_path": md_rel,
-                "status": "deleted",
-                "note": f"mode={args.mode} identifier={args.identifier}",
-            })
-        except Exception as exc:  # noqa: BLE001 - 审计不可用不阻断删除
-            print(f"  ! 审计写入失败：{exc}")
+    # 7) 审计
+    _write_audit(root, name, entry, project, md_rel, args.mode, args.identifier)
 
-    # 8) cognify（删完条目后重建图谱）
-    if dataset and key:
-        try:
-            _cg.cognify(dataset, key, log=log)
-        except Exception as exc:  # noqa: BLE001
-            print(f"  ! cognify 失败：{exc}")
+    # 8) cognify
+    _cognify(dataset, key)
 
     # 9) 通知
     if not args.no_notify:

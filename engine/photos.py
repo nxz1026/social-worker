@@ -36,7 +36,6 @@ PHOTO_SUBDIR = "11-活动照片资料"
 MAX_EDGE = 1920          # 原件压缩后的最大边
 QUALITY = 80
 PICK_COUNT = 8           # 精选张数
-PICK_EDGE = 1600
 CONTACT_SHEET_COLS = 3
 CONTACT_SHEET_CELL = 400
 CONTACT_SHEET_NAME = "_照片索引.jpg"

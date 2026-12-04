@@ -1,7 +1,6 @@
 """杂项与运维端点：检索、生成、索引刷新、模板、飞书同步、Cognee、仪表盘。"""
 from __future__ import annotations
 
-import importlib.util
 import json
 import os
 import re
@@ -16,9 +15,9 @@ from fastapi import (APIRouter, BackgroundTasks, Depends, HTTPException,
 from api.deps import (current_user, db, project_short, require_admin,
                       scopes_of)
 from api.shared import audit as _audit_mod
-from api.shared.domain import activity_yaml_data, project_allowed, template_library
-from api.state import (REPO_ROOT, ROOT, SCRIPTS, SETTINGS, TEMPLATES_DIR,
-                       TYPE_MAP, TZ)
+from api.shared.domain import (_load_script, activity_yaml_data, project_allowed,
+                               template_library)
+from api.state import (ROOT, SCRIPTS, SETTINGS, TEMPLATES_DIR, TYPE_MAP, TZ)
 from engine import checks as _checks
 from engine import cognee_index as _cognee_index
 from engine import fill as _fill
@@ -205,21 +204,6 @@ def api_refresh_all_readme(user=Depends(require_admin)):
     require_admin(user)
     result = _readme.refresh_all()
     return {"written": len(result["written"]), "skipped": result["skipped"]}
-
-
-def _load_script(name: str):
-    """按仓库 scripts/ 的路径加载脚本模块。
-
-    部署根的 scripts/ 可能还是旧版（例如 sync_feishu 没有 ensure/push），
-    新端点要用仓库里的实现，所以显式按文件路径加载，避免被 sys.path 抢先。
-    """
-    path = REPO_ROOT / "scripts" / f"{name}.py"
-    spec = importlib.util.spec_from_file_location(f"_sw_{name}", path)
-    if spec is None or spec.loader is None:
-        raise RuntimeError(f"无法加载脚本：{path}")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 def _run_feishu_sync(project: str) -> list[dict]:

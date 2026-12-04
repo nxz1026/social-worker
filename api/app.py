@@ -10,34 +10,17 @@
 from __future__ import annotations
 
 import contextlib
-import fcntl
-import hashlib
-import importlib.util
-import io
-import json
 import logging
-import mimetypes
-import os
-import re
-import socket
-import shutil
-import signal
-import subprocess
 import sys
-import time
-import urllib.request
-from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import psycopg
 import yaml
-from fastapi import (BackgroundTasks, Depends, FastAPI, HTTPException, Request)
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
-from PIL import Image
+from fastapi.responses import JSONResponse
 
 # 让脚本模式（python3 api/app.py）与包模式（import api.app）都能定位到
 # 同目录的 apikey/settings，以及仓库根的 engine/scripts 包。
@@ -47,33 +30,18 @@ for _p in (str(_REPO_ROOT), str(_API_DIR)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-import apikey as _apikey  # noqa: E402
 import keysafe as _keysafe  # noqa: E402
 # 必须用包名 api.settings 而非裸名 settings：api/ 在 sys.path 里，
 # 裸名与 api.settings 会被 Python 当成**两个不同模块**各执行一次，
 # 产出两个 SETTINGS 单例（实测 is 判断为 False、dataclass 类型也不同）。
 # 改一份不影响另一份，是隐性故障源。
 from api.settings import SETTINGS  # noqa: E402
-import status as status_mod  # noqa: E402
 
-from api import admin, auth  # noqa: E402
-from api.deps import (can_write, check_project, current_user, db,  # noqa: E402
-                      project_access, project_short, require_admin,
-                      require_project_write, require_write, scopes_of)
+from api.deps import project_short  # noqa: E402
 from api.errors import ApiError  # noqa: E402
 from api.shared.audit import audit  # noqa: E402
-from api.shared.delivery import sw_delivery  # noqa: E402
-from api.shared.parse import as_bool  # noqa: E402
-from api.shared.domain import (  # noqa: E402
-    activity_meta_or_404, activity_require_code, activity_sub_dir,
-    activity_upload_filename, activity_yaml_data, find_template, project_allowed,
-    project_meta_or_404, project_year, script, template_library)
-from api.shared.paths import (  # noqa: E402
-    fill_output, force_flag, normalize_rel, safe_rel_path)
 from api.state import (  # noqa: E402
-    ALL_PROJECTS, API_KEY_BLOCKED_PREFIX, COGNEE_BASE, PG_DSN, REPO_ROOT,
-    ROOT, SCRIPTS, TEMPLATES_DIR, TYPE_MAP, TZ,
-    _ALIAS_CACHE, _API_OCR_EXTS, _COGNEE_CACHE, _COGNEE_TTL, _SUGGEST_CACHE)
+    PG_DSN, REPO_ROOT, ROOT, SCRIPTS, _ALIAS_CACHE, _API_OCR_EXTS, _SUGGEST_CACHE)
 
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
@@ -83,12 +51,10 @@ if str(REPO_ROOT) not in sys.path:
 import name_parse as _np  # noqa: E402
 from engine import activity as _activity  # noqa: E402
 from engine import caption as _caption  # noqa: E402
-from engine import checks as _checks  # noqa: E402
 from engine import projects as _projects  # noqa: E402
 from engine import cognee_index as _cognee_index  # noqa: E402
 from engine import fill as _fill  # noqa: E402
 from engine import llm as _llm  # noqa: E402
-from engine import readme as _readme  # noqa: E402
 
 app = FastAPI(title="社工文档服务", version="0.1")
 
@@ -309,39 +275,6 @@ def _load_manifest() -> dict:
     return data
 
 
-
-
-
-
-
-def _cognee_key() -> str:
-    p = ROOT / ".cognee-key"
-    try:
-        return p.read_text(encoding="utf-8").strip()
-    except OSError:
-        return ""
-
-def _cognee_get(path: str, key: str, timeout: float = 6.0):
-    req = urllib.request.Request(COGNEE_BASE + path, headers={"X-Api-Key": key})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.loads(resp.read().decode("utf-8"))
-
-
-
-
-def _roster(project: str = "") -> dict[str, str]:
-    # 部署根目录是 entities.yaml；仓库里是 config/entities.yaml（模板）
-    roster = status_mod.load_roster(ROOT / "entities.yaml")
-    if not roster:
-        roster = status_mod.load_roster(ROOT / "config" / "entities.yaml")
-    if project:
-        roster.update(status_mod.load_roster(
-            ROOT / "sources" / "projects" / project / "entities.yaml"))
-    return roster
-
-ROSTER_TYPES = ("projects", "orgs", "persons", "places")
-
-
 def _suggest_project(path: Path) -> tuple[str, str]:
     """按文件名推荐项目：命中 project_aliases.yaml 就返回，判不了返回空。"""
     try:
@@ -411,70 +344,6 @@ def _flow() -> dict:
     except Exception:
         return {}
     return data if isinstance(data, dict) else {}
-
-def _lark(args: list[str], timeout: int = 300) -> dict:
-    """调 lark-cli（与 reconcile / scan-inbox 同一套用法）；失败抛 502。"""
-    proc = subprocess.run(
-        ["lark-cli"] + args + ["--as", "user", "--format", "json"],
-        cwd=str(ROOT), capture_output=True, text=True, timeout=timeout)
-    out = proc.stdout or ""
-    starts = [i for i in (out.find("{"), out.find("[")) if i >= 0]
-    if proc.returncode != 0 or not starts:
-        raise HTTPException(502, "飞书接口失败：" + (proc.stderr or out).strip()[:300])
-    try:
-        return json.loads(out[min(starts):])
-    except ValueError:
-        raise HTTPException(502, "飞书返回无法解析")
-
-def _pending_bases() -> list[Path]:
-    return [ROOT / "sources" / "_待确认",
-            ROOT / "vault-huadu" / "md" / "_待确认",
-            ROOT / "vault-huimin" / "md" / "_待确认"]
-
-
-
-
-
-
-
-
-
-
-def _load_script(name: str):
-    """按仓库 scripts/ 的路径加载脚本模块。
-
-    部署根的 scripts/ 可能还是旧版（例如 sync_feishu 没有 ensure/push），
-    新端点要用仓库里的实现，所以显式按文件路径加载，避免被 sys.path 抢先。
-    """
-    path = REPO_ROOT / "scripts" / f"{name}.py"
-    spec = importlib.util.spec_from_file_location(f"_sw_{name}", path)
-    if spec is None or spec.loader is None:
-        raise RuntimeError(f"无法加载脚本：{path}")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-def _run_feishu_sync(project: str) -> list[dict]:
-    """后台任务：飞书同步。单独成函数，测试可 monkeypatch。"""
-    return _load_script("sync_feishu").sync(project)
-
-
-def _run_cognee_index(project: str) -> dict:
-    """后台任务：Cognee 入库。单独成函数，测试可 monkeypatch。"""
-    return _load_script("index_cognee").run(ROOT, project)
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 if __name__ == "__main__":

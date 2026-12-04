@@ -697,7 +697,6 @@ def api_sw_project_file_upload(
 
     root = project_dir
     # 命中清单项 → 落 报告/；否则落 其他/
-    prefix_dirs = {"方案", "协议", "报告", "其他"}
     matched_item = None
     for item in _project_checks.PROJECT_CHECKLIST:
         if any(kw in filename for kw in item["keywords"]):
@@ -822,23 +821,8 @@ def api_sw_photos_upload(
     }
 
 
-@router.post("/api/sw/photos/upload-archive")
-def api_sw_photos_upload_archive(
-        project: str = Form(...), archive: UploadFile = File(...),
-        shot_date: str = Form(""), allow_duplicate: bool = Form(False),
-        user=Depends(current_user), conn=Depends(db)):
-    """zip 上传。一级目录名 = 活动目录名（允许前缀匹配，如 '11' 匹配 '11-共治行动-第一期'）。"""
-    meta = _sw_project_meta(project)
-    ensure_write(user, meta["name"])
-
-    day = _photo_shot_date(shot_date, required=False)
-    fname = str(archive.filename or "")
-    if Path(fname).suffix.lower() != ".zip":
-        raise ApiError(400, "ARCHIVE_UNSUPPORTED",
-                       f"只支持 zip：{fname or '（无文件名）'}",
-                       "7z/rar 请先解压，或改用 /api/sw/photos/upload")
-
-    # 压缩包先落临时文件：边读边累计大小，避免把 1GB 一次性读进内存
+def _archive_stream_to_temp(archive: UploadFile) -> Path:
+    """压缩包先落临时文件：边读边累计大小，避免把 1GB 一次性读进内存。"""
     tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".zip")
     tmp_path = Path(tmp.name)
     try:
@@ -855,83 +839,149 @@ def api_sw_photos_upload_archive(
                     "请拆分后分批上传")
             tmp.write(chunk)
         tmp.close()
-
-        try:
-            zf = zipfile.ZipFile(tmp_path)
-        except (zipfile.BadZipFile, OSError) as exc:
-            raise ApiError(400, "ARCHIVE_UNSUPPORTED", f"压缩包无法读取：{exc}")
-
-        act_root = Path(_projects.PROJECTS_ROOT) / meta["name"] / "活动"
-        names = (sorted(p.name for p in act_root.iterdir() if p.is_dir())
-                 if act_root.is_dir() else [])
-
-        groups: dict[str, list[tuple[str, bytes]]] = {}
-        unmatched: dict[str, int] = {}
-        total_images = 0
-        read_total = 0
-        with zf:
-            infos = zf.infolist()
-            # 预算检查必须挡在任何 zf.read() 之前：中央目录已给出每条的解压后大小
-            if len(infos) > _ARCHIVE_MAX_ENTRIES:
-                raise ApiError(
-                    400, "ARCHIVE_TOO_MANY_ENTRIES",
-                    f"压缩包条目过多：{len(infos)} 个，上限 {_ARCHIVE_MAX_ENTRIES}",
-                    "请按活动拆分压缩包")
-            declared = sum(max(0, info.file_size) for info in infos)
-            if declared > _ARCHIVE_MAX_UNCOMPRESSED:
-                raise ApiError(
-                    400, "ARCHIVE_TOO_LARGE",
-                    f"压缩包解压后约 {declared // 1024 // 1024} MB，"
-                    f"超过 {_ARCHIVE_MAX_UNCOMPRESSED // 1024 // 1024} MB",
-                    "请按活动拆分压缩包")
-            for info in infos:
-                # 单条压缩比异常 + 体积不小 → 典型解压炸弹特征，直接拒绝
-                if (info.file_size > _ARCHIVE_RATIO_MIN_BYTES
-                        and info.compress_size > 0
-                        and info.file_size / info.compress_size > _ARCHIVE_RATIO_LIMIT):
-                    raise ApiError(
-                        400, "ARCHIVE_SUSPICIOUS",
-                        f"压缩包条目异常：{info.filename}"
-                        f"（压缩比 {info.file_size // max(info.compress_size, 1)}:1）",
-                        "疑似压缩炸弹，请检查文件后重新打包")
-
-            for info in infos:
-                if info.is_dir():
-                    continue
-                parts = [p for p in info.filename.replace("\\", "/").split("/") if p]
-                if not parts or parts[0] == "__MACOSX":
-                    continue
-                leaf = parts[-1]
-                if leaf.startswith(".") or Path(leaf).suffix.lower() not in _PHOTO_EXTS:
-                    continue
-                if info.file_size > _PHOTO_MAX_BYTES:
-                    raise ApiError(413, "FILE_TOO_LARGE",
-                                   f"单张超过 50 MB：{info.filename}")
-                total_images += 1
-                dirname = parts[0] if len(parts) > 1 else ""
-                matched = _match_activity_dir(dirname, names)
-                if not matched:
-                    key = dirname or "（根目录）"
-                    unmatched[key] = unmatched.get(key, 0) + 1
-                    continue
-                data = zf.read(info)
-                if len(data) > _PHOTO_MAX_BYTES:      # 声明大小可能造假，读后再核一次
-                    raise ApiError(413, "FILE_TOO_LARGE",
-                                   f"单张超过 50 MB：{info.filename}")
-                # 实际字节也累计一遍：声明大小可能造假，读超预算立刻中止
-                read_total += len(data)
-                if read_total > _ARCHIVE_MAX_UNCOMPRESSED:
-                    raise ApiError(
-                        400, "ARCHIVE_TOO_LARGE",
-                        f"解压累计超过 "
-                        f"{_ARCHIVE_MAX_UNCOMPRESSED // 1024 // 1024} MB，已中止")
-                # 与直接上传走同一套像素闸门：小体积巨图（解压炸弹）必须在这里挡住，
-                # 否则 zip 分支会成为绕过路径。
-                _check_photo_pixels(leaf, data)
-                groups.setdefault(matched, []).append((leaf, data))
-    finally:
+    except Exception:
         with contextlib.suppress(Exception):
             tmp.close()
+        with contextlib.suppress(OSError):
+            tmp_path.unlink()
+        raise
+    return tmp_path
+
+
+def _archive_check_budget(infos: list[zipfile.ZipInfo]) -> None:
+    """预算检查必须挡在任何 zf.read() 之前：中央目录已给出每条的解压后大小。"""
+    if len(infos) > _ARCHIVE_MAX_ENTRIES:
+        raise ApiError(
+            400, "ARCHIVE_TOO_MANY_ENTRIES",
+            f"压缩包条目过多：{len(infos)} 个，上限 {_ARCHIVE_MAX_ENTRIES}",
+            "请按活动拆分压缩包")
+    declared = sum(max(0, info.file_size) for info in infos)
+    if declared > _ARCHIVE_MAX_UNCOMPRESSED:
+        raise ApiError(
+            400, "ARCHIVE_TOO_LARGE",
+            f"压缩包解压后约 {declared // 1024 // 1024} MB，"
+            f"超过 {_ARCHIVE_MAX_UNCOMPRESSED // 1024 // 1024} MB",
+            "请按活动拆分压缩包")
+    for info in infos:
+        # 单条压缩比异常 + 体积不小 → 典型解压炸弹特征，直接拒绝
+        if (info.file_size > _ARCHIVE_RATIO_MIN_BYTES
+                and info.compress_size > 0
+                and info.file_size / info.compress_size > _ARCHIVE_RATIO_LIMIT):
+            raise ApiError(
+                400, "ARCHIVE_SUSPICIOUS",
+                f"压缩包条目异常：{info.filename}"
+                f"（压缩比 {info.file_size // max(info.compress_size, 1)}:1）",
+                "疑似压缩炸弹，请检查文件后重新打包")
+
+
+def _archive_collect(zf: zipfile.ZipFile, infos: list[zipfile.ZipInfo],
+                     names: list[str]) -> tuple[dict, dict, int]:
+    """按一级目录名分组；返回 (groups, unmatched, total_images)。"""
+    groups: dict[str, list[tuple[str, bytes]]] = {}
+    unmatched: dict[str, int] = {}
+    total_images = 0
+    read_total = 0
+    for info in infos:
+        if info.is_dir():
+            continue
+        parts = [p for p in info.filename.replace("\\", "/").split("/") if p]
+        if not parts or parts[0] == "__MACOSX":
+            continue
+        leaf = parts[-1]
+        if leaf.startswith(".") or Path(leaf).suffix.lower() not in _PHOTO_EXTS:
+            continue
+        if info.file_size > _PHOTO_MAX_BYTES:
+            raise ApiError(413, "FILE_TOO_LARGE",
+                           f"单张超过 50 MB：{info.filename}")
+        total_images += 1
+        dirname = parts[0] if len(parts) > 1 else ""
+        matched = _match_activity_dir(dirname, names)
+        if not matched:
+            key = dirname or "（根目录）"
+            unmatched[key] = unmatched.get(key, 0) + 1
+            continue
+        data = zf.read(info)
+        if len(data) > _PHOTO_MAX_BYTES:      # 声明大小可能造假，读后再核一次
+            raise ApiError(413, "FILE_TOO_LARGE",
+                           f"单张超过 50 MB：{info.filename}")
+        # 实际字节也累计一遍：声明大小可能造假，读超预算立刻中止
+        read_total += len(data)
+        if read_total > _ARCHIVE_MAX_UNCOMPRESSED:
+            raise ApiError(
+                400, "ARCHIVE_TOO_LARGE",
+                f"解压累计超过 "
+                f"{_ARCHIVE_MAX_UNCOMPRESSED // 1024 // 1024} MB，已中止")
+        # 与直接上传走同一套像素闸门：小体积巨图（解压炸弹）必须在这里挡住，
+        # 否则 zip 分支会成为绕过路径。
+        _check_photo_pixels(leaf, data)
+        groups.setdefault(matched, []).append((leaf, data))
+    return groups, unmatched, total_images
+
+
+def _archive_read(tmp_path: Path, meta: dict) -> tuple[Path, dict, dict, int]:
+    """读 zip：预算闸门 → 按一级目录分组 → 逐张像素闸门。"""
+    try:
+        zf = zipfile.ZipFile(tmp_path)
+    except (zipfile.BadZipFile, OSError) as exc:
+        raise ApiError(400, "ARCHIVE_UNSUPPORTED", f"压缩包无法读取：{exc}")
+
+    act_root = Path(_projects.PROJECTS_ROOT) / meta["name"] / "活动"
+    names = (sorted(p.name for p in act_root.iterdir() if p.is_dir())
+             if act_root.is_dir() else [])
+
+    with zf:
+        infos = zf.infolist()
+        _archive_check_budget(infos)
+        groups, unmatched, total_images = _archive_collect(zf, infos, names)
+    return act_root, groups, unmatched, total_images
+
+
+def _archive_precheck_duplicates(groups: dict, act_root: Path, day: str) -> None:
+    """先统一做 L3 预检，避免写了一半才报重复。"""
+    for name in groups:
+        prev = _photos.batch_duplicate(
+            _photos.load_meta(act_root / name), day, "")
+        if prev:
+            raise ApiError(409, "DUPLICATE_BATCH",
+                           f"{name} 24 小时内已上传过同日期批次：{prev}",
+                           "确认要再传一遍请带 allow_duplicate=true")
+
+
+def _archive_save_groups(groups: dict, act_root: Path, day: str, user: dict,
+                         allow_duplicate: bool) -> tuple[dict, int]:
+    """逐活动落盘，返回 (每个活动保存数, 总保存数)。"""
+    matched_count: dict[str, int] = {}
+    total_saved = 0
+    for name, items in groups.items():
+        result = _photos.save_photos(
+            act_root / name, items, day,
+            uploaded_by=str(user.get("real_name") or user.get("username") or ""),
+            allow_duplicate=bool(allow_duplicate))
+        matched_count[name] = result["saved"]
+        total_saved += result["saved"]
+    return matched_count, total_saved
+
+
+@router.post("/api/sw/photos/upload-archive")
+def api_sw_photos_upload_archive(
+        project: str = Form(...), archive: UploadFile = File(...),
+        shot_date: str = Form(""), allow_duplicate: bool = Form(False),
+        user=Depends(current_user), conn=Depends(db)):
+    """zip 上传。一级目录名 = 活动目录名（允许前缀匹配，如 '11' 匹配 '11-共治行动-第一期'）。"""
+    meta = _sw_project_meta(project)
+    ensure_write(user, meta["name"])
+
+    day = _photo_shot_date(shot_date, required=False)
+    fname = str(archive.filename or "")
+    if Path(fname).suffix.lower() != ".zip":
+        raise ApiError(400, "ARCHIVE_UNSUPPORTED",
+                       f"只支持 zip：{fname or '（无文件名）'}",
+                       "7z/rar 请先解压，或改用 /api/sw/photos/upload")
+
+    tmp_path = _archive_stream_to_temp(archive)
+    try:
+        act_root, groups, unmatched, total_images = _archive_read(tmp_path, meta)
+    finally:
         with contextlib.suppress(OSError):
             tmp_path.unlink()
 
@@ -944,23 +994,10 @@ def api_sw_photos_upload_archive(
 
     # 先统一做 L3 预检，避免写了一半才报重复
     if not allow_duplicate:
-        for name in groups:
-            prev = _photos.batch_duplicate(
-                _photos.load_meta(act_root / name), day, "")
-            if prev:
-                raise ApiError(409, "DUPLICATE_BATCH",
-                               f"{name} 24 小时内已上传过同日期批次：{prev}",
-                               "确认要再传一遍请带 allow_duplicate=true")
+        _archive_precheck_duplicates(groups, act_root, day)
 
-    matched_count: dict[str, int] = {}
-    total_saved = 0
-    for name, items in groups.items():
-        result = _photos.save_photos(
-            act_root / name, items, day,
-            uploaded_by=str(user.get("real_name") or user.get("username") or ""),
-            allow_duplicate=bool(allow_duplicate))
-        matched_count[name] = result["saved"]
-        total_saved += result["saved"]
+    matched_count, total_saved = _archive_save_groups(
+        groups, act_root, day, user, allow_duplicate)
 
     if total_saved:
         _audit_mod.audit(conn, user["id"], "upload_photos_archive", project=meta["name"],

@@ -306,35 +306,3 @@ def dump_project_yaml(data: dict) -> str:
               "# 手工补全后本文件即可作为项目的唯一主数据来源。\n")
     return header + yaml.safe_dump(ordered, allow_unicode=True, sort_keys=False,
                                    default_flow_style=False)
-
-
-def save_project_code(name: str, code: str) -> None:
-    """只改 project.code 并原子写回（写 .tmp 再 replace），其余行原样保留。"""
-    project_dir = _project_dir(name)
-    yaml_path = _yaml_in(project_dir)
-    if yaml_path is None:
-        raise FileNotFoundError(f"项目没有 yaml：{name}")
-
-    lines = yaml_path.read_text(encoding="utf-8").splitlines(keepends=True)
-    in_project = False
-    replaced = False
-    for i, line in enumerate(lines):
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
-            continue
-        indent = len(line) - len(line.lstrip())
-        if indent == 0:
-            if stripped == "project:" or stripped.startswith("project:"):
-                in_project = True
-                continue
-            if in_project:
-                break                      # project 段结束
-        if in_project and stripped.startswith("code:"):
-            # 用 JSON 字符串字面量写值：空串得到 ""，与文件里现有写法一致
-            lines[i] = " " * indent + "code: " + json.dumps(code, ensure_ascii=False) + "\n"
-            replaced = True
-            break
-    if not replaced:
-        raise ValueError(f"yaml 里没有 project.code：{name}")
-
-    _ylock.atomic_write_text(yaml_path, "".join(lines))

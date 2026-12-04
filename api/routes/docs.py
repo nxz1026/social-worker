@@ -6,10 +6,7 @@ import json
 import mimetypes
 import os
 import shutil
-import shutil
 import signal
-import subprocess
-import sys
 import subprocess
 import tempfile
 import time
@@ -27,12 +24,10 @@ from api.settings import SETTINGS
 from api.deps import (check_project, current_user, db, project_access,
                       require_admin, require_write, scopes_of)
 from api.shared.audit import audit
+from api.shared.domain import _flow, _load_manifest, check_api_upload_name
 from api.shared.paths import normalize_rel
-from api.state import (ALL_PROJECTS, COGNEE_BASE, PG_DSN, REPO_ROOT, ROOT,
-                       SCRIPTS, _API_OCR_EXTS, _COGNEE_CACHE, _COGNEE_TTL)
-if str(SCRIPTS) not in sys.path:
-    sys.path.insert(0, str(SCRIPTS))
-import name_parse as _np  # noqa: E402
+from api.state import (ALL_PROJECTS, COGNEE_BASE, PG_DSN, ROOT, SCRIPTS,
+                       _COGNEE_CACHE, _COGNEE_TTL)
 
 # 以下三个辅助仍留在 app.py（_sw / search 域也在用），这里做函数内延迟 import：
 # api.app 在 import 本模块时还没执行完，模块级 `from api.app import ...` 会循环。
@@ -124,85 +119,6 @@ def _legacy_project_key(project: str) -> str:
     except Exception:
         hits = []
     return hits[0] if len(hits) == 1 else raw
-
-def _flow() -> dict:
-    """读取飞书流程配置。
-
-    注意 sys.modules 里可能同时存在 `app` 和 `api.app` 两个模块对象
-    （脚本模式 `python3 api/app.py` 是前者，测试 `import app` 也是前者，
-    `import api.app` 才是后者）。测试用 monkeypatch 打的是已加载的那个，
-    所以这里优先复用 sys.modules 里现成的模块，保证 patch 能生效。
-    """
-    import sys
-
-    for mod_name in ("app", "api.app"):
-        mod = sys.modules.get(mod_name)
-        fn = getattr(mod, "_flow", None) if mod is not None else None
-        if callable(fn):
-            return fn()
-    return {}
-
-def _project_alias_maps() -> tuple[dict, dict]:
-    """项目别名（config/project_aliases.yaml）+ 项目标签（feishu-flow.yaml）。"""
-    aliases: dict[str, list[str]] = {}
-    p = ROOT / "config" / "project_aliases.yaml"
-    if p.is_file():
-        try:
-            data = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
-            if isinstance(data, dict):
-                aliases = {str(k): [str(w) for w in (v or []) if w]
-                           for k, v in data.items() if isinstance(v, list)}
-        except Exception:
-            aliases = {}
-    labels = {str(k): str(v.get("label"))
-              for k, v in (_flow().get("projects") or {}).items()
-              if isinstance(v, dict) and v.get("label")}
-    return aliases, labels
-
-def check_api_upload_name(filename: str) -> str:
-    """图片/PDF 命名护栏：缺日期 / 项目名称 / 图片描述任一 → 返回拒收原因。
-
-    只从文件名取信息（name_parse），不读正文、不 OCR、不调视觉模型；
-    合规返回空串。文档类（docx/xlsx/md 等）不在此列。
-    """
-    ext = Path(filename or "").suffix.lower()
-    if ext not in _API_OCR_EXTS:
-        return ""
-    aliases, labels = _project_alias_maps()
-    info = _np.parse(filename, aliases, labels)
-    missing = [label for key, label in
-               (("date", "日期"), ("unit", "项目名称"), ("content", "图片描述"))
-               if not info.get(key)]
-    if not missing:
-        return ""
-    return ("文件名不规范（缺少：" + "、".join(missing) + "）。"
-            "图片/PDF 经 API 上传必须按「日期-项目名称-图片描述」规范命名"
-            "（例：2026-11-05-花都-爱邻议事会第一期活动签到表.jpg）；"
-            "请客户端自行 OCR 并规范命名后重新上传，服务端不再对未规范命名的图片/PDF 做 OCR/识图。")
-
-
-class ManifestCorrupt(RuntimeError):
-    """台账内容无法解析。"""
-
-def _manifest_file() -> Path:
-    """台账文件路径：state/manifest.yaml。"""
-    return ROOT / "state" / "manifest.yaml"
-
-
-def _load_manifest() -> dict:
-    """读台账。不存在返回空结构；解析失败抛 ManifestCorrupt。"""
-    p = _manifest_file()
-    if not p.is_file():
-        return {"files": {}}
-    try:
-        data = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
-    except (yaml.YAMLError, OSError) as exc:
-        raise ManifestCorrupt(str(exc))
-    if not isinstance(data, dict):
-        raise ManifestCorrupt("台账根节点不是映射")
-    data.setdefault("files", {})
-    return data
-
 
 def _entry_md_path(e: dict) -> Path | None:
     """台账条目的 md 路径；没有就返回 None。"""
