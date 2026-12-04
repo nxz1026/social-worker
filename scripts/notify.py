@@ -84,5 +84,11 @@ if __name__ == "__main__":
     ap.add_argument("text", nargs="+", help="消息内容")
     ap.add_argument("--root", default="/srv/social-work")
     ap.add_argument("--as", dest="identity", default="bot", choices=["bot", "user"])
+    # systemd OnFailure= 用：%n 展开成单元名传进来，正文里带上去方便定位
+    ap.add_argument("--unit", default="",
+                    help="失败单元名（systemd 展开 %%n 传入）")
     a = ap.parse_args()
-    sys.exit(0 if send(" ".join(a.text), a.root, as_identity=a.identity) else 1)
+    text = " ".join(a.text)
+    if a.unit:
+        text = f"⚠️ 定时任务失败：{a.unit}\n{text}"
+    sys.exit(0 if send(text, a.root, as_identity=a.identity) else 1)

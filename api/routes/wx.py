@@ -224,9 +224,38 @@ def _timer_status() -> dict:
 def _pid_file() -> Path:
     return _state_path("wx-run.pid")
 
-def _log_file() -> Path:
-    """手动触发的运行另写一份：定时器单元也往 state/wx-news.log 追加，共用一个文件会交错。"""
+def _manual_log() -> Path:
+    """手动触发（API 起进程）的日志。
+
+    定时器单元的 StandardOutput 必须写 state/wx-news.log，和这里共用一个文件
+    会交错；两份日志在读取时按时间合并（见 _read_runs）。
+    """
     return _state_path("wx-news.manual.log")
+
+
+def _timer_log() -> Path:
+    """systemd 单元 wx-news.service 的 StandardOutput（见 deploy/systemd/wx-news.service）。"""
+    return _state_path("wx-news.log")
+
+
+def _job_processes() -> list[int]:
+    """本机正在跑的 wx_news_job 进程。
+
+    只看 pid 文件会漏掉定时器（systemd）起的进程：那份 stdout 不经过
+    _start_job，也就不会写 pid 文件，于是定时器在跑时手动触发还能再起一份。
+    """
+    pids = []
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            cmd = (entry / "cmdline").read_bytes().replace(b"\0", b" ").decode("utf-8", "replace")
+        except OSError:
+            continue
+        if "wx_news_job" in cmd:
+            pids.append(int(entry.name))
+    return pids
+
 
 def _running_pid() -> int | None:
     path = _pid_file()
@@ -267,46 +296,86 @@ def _tail(path: Path, size: int) -> str:
         text = fh.read().decode("utf-8", "replace")
     return text.split("\n", 1)[1] if total > size and "\n" in text else text
 
+# 一次运行的开头：手动触发写 "==== 2026-12-04 13:02:11"，定时器单元没有分隔行，
+# 以任务第一条日志 "[2026-12-04 13:02:11] 开始" 开头。按这两种行切块，两份日志
+# 用同一套规则；切完丢掉不含 EXIT= 的残块（日志尾巴、systemd 的 Started/Finished
+# 行），否则「正在运行」和「最近一次」会误判。
+_SEP = re.compile(r"(?m)^(?:==== .*|\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\].*)$")
+
+
 def _blocks(text: str) -> list[str]:
-    if "====" in text:
-        parts = re.split(r"(?m)^====.*$", text)
-    else:                                   # 旧日志没有 ==== 分隔，按 EXIT= 切
-        parts = re.split(r"(?m)(?<=EXIT=\d)\n", text)
-    return [p.strip() for p in parts if p.strip()]
+    """按一次运行的开头切块，保留分隔行本身。
+
+    不用 re.split(pattern, text)：Python 3.14 上「==== 行 | [时间] 行」这种
+    交替分支的 split 会多切一刀（实测同一文本 finditer 给 2 段、split 给 3 段），
+    这里自己按 match 边界切，行为与 finditer 一致。
+    """
+    if not text:
+        return []
+    starts = [m.start() for m in _SEP.finditer(text)]
+    parts = [text[a:b] for a, b in zip(starts, starts[1:] + [len(text)])]
+    return [p.strip() for p in parts if p.strip() and "EXIT=" in p]
 
 
 _SUMMARY = re.compile(
     r"抓到 (\d+) \| 窗口内 (\d+) \| 新增 (\d+) \| 政策文件 (\d+) / 时事资讯 (\d+) \| 失败 (\d+)")
-_QUEUE_SUMMARY = re.compile(r"抓取 (\d+) / 新增 (\d+) / 失败 (\d+)(?: / 超时跳过 (\d+))? / EXIT=(\d)")
+# 审计 P1：正则原来写的是「抓取」，任务实际输出「处理」，于是 处理 7 / 新增 5 / 失败 2
+# 被解析成 0。两个词都认，防止以后再改名就静默失配。
+_QUEUE_SUMMARY = re.compile(r"(?:抓取|处理) (\d+) / 新增 (\d+) / 失败 (\d+) / EXIT=(\d+)")
+
+def _started_at(block: str) -> str:
+    """块里第一条带时间的日志，取不到给空串（排最前）。"""
+    m = re.search(r"\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\]", block)
+    return m.group(1) if m else ""
+
 
 def _parse_block(block: str) -> dict:
-    started = re.search(r"\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\]", block)
-    status = next((n for c, n in (("EXIT=0","ok"),("EXIT=3","failed"),("EXIT=2","error")) if c in block), "running")
-    totals = {"accounts": 0, "grabbed": 0, "new": 0, "failed": 0, "policy": 0, "news": 0}
+    # 退出码约定：0 成功 / 4 部分失败（队列里有 failed 条目）/ 3 失败 / 2 启动错
+    status = next((n for c, n in (("EXIT=0", "ok"), ("EXIT=4", "partial"),
+                                  ("EXIT=3", "failed"), ("EXIT=2", "error"))
+                   if c in block), "running")
+    totals = {"accounts": 0, "processed": 0, "grabbed": 0,
+              "new": 0, "failed": 0, "policy": 0, "news": 0}
     for m in _SUMMARY.finditer(block):
         totals["accounts"] += 1
         for key, idx in (("new", 3), ("policy", 4), ("news", 5), ("failed", 6)):
             totals[key] += int(m.group(idx))
     for m in _QUEUE_SUMMARY.finditer(block):
-        # 队列模式不打「账号 x 新增 y」行：拿 = 总数，不是账号数
-        totals["grabbed"] += int(m.group(2))
-        totals["new"] += int(m.group(3))
-        totals["failed"] += int(m.group(4))
+        # 队列模式不打「账号 x 新增 y」行：第 1 组是这一批处理了几条（不是账号数）
+        index, new, failed = (int(m.group(i)) for i in (1, 2, 3))
+        totals["grabbed"] += new
+        totals["new"] += new
+        totals["failed"] += failed
+        totals["processed"] += index
+    item = {"started_at": _started_at(block) or None, "status": status, "totals": totals}
     if not totals["accounts"]:
-        return {"started_at": started.group(1) if started else None, "status": status,
-                "totals": totals, "raw": block.strip()[:200]}
-    return {"started_at": started.group(1) if started else None, "status": status, "totals": totals}
+        item["raw"] = block.strip()[:200]
+    return item
+
+def _read_text(path: Path) -> str:
+    try:
+        return _tail(path, LOG_TAIL_BYTES) if path.is_file() else ""
+    except OSError:
+        return ""
+
+
+def _all_blocks() -> list[str]:
+    """手动与定时两份日志的块，合在一起按时间升序。
+
+    定时器写 wx-news.log，手动触发写 wx-news.manual.log，只看一份就会把
+    另一次运行漏掉（审计 P1）。两份都是各自以 ==== 或时间戳开头的块，按块首
+    时间排序后就是一条完整的时间线。
+    """
+    blocks = []
+    for path in (_timer_log(), _manual_log()):
+        blocks.extend(_blocks(_read_text(path)))
+    blocks.sort(key=_started_at)
+    return blocks
+
 
 def _last_run() -> tuple[str | None, bool | None]:
-    """wx-news.log 最后一个 ==== 块的开始时间与 EXIT=0 判定。"""
-    log = _log_file()
-    if not log.is_file():
-        return None, None
-    try:
-        text = _tail(log, LOG_TAIL_BYTES)
-    except OSError:
-        return None, None
-    blocks = _blocks(text)
+    """最近一次运行（手动或定时）的开始时间与 EXIT=0 判定。"""
+    blocks = _all_blocks()
     if not blocks:
         return None, None
     block = blocks[-1]
@@ -387,6 +456,9 @@ def _start_job():
     """起一个后台 wx_news_job 进程（查 pid → 写 pid 必须原子）。"""
     with _RUN_LOCK:
         pid = _running_pid()
+        if pid is None:
+            others = _job_processes()
+            pid = others[0] if others else None
         if pid is not None:
             raise HTTPException(409, f"已有任务在跑（pid {pid}）")
         config, script = _config_path(), _root() / "scripts" / "wx_news_job.py"
@@ -394,7 +466,7 @@ def _start_job():
             raise HTTPException(400, f"配置文件不存在：{config}")
         if not script.is_file():
             raise HTTPException(500, f"抓取脚本不存在：{script}")
-        log = _log_file()
+        log = _manual_log()
         log.parent.mkdir(parents=True, exist_ok=True)
         started = datetime.now(TZ)
         with log.open("a", encoding="utf-8") as fh:
@@ -422,12 +494,5 @@ def wx_run(user=Depends(require_write)):
 @router.get("/api/wx/runs")
 def wx_runs(limit: int = Query(20, ge=1, le=100), user=Depends(current_user)):
     _require_shared_read(user)
-    log = _log_file()
-    if not log.is_file():
-        return {"items": []}
-    try:
-        text = _tail(log, LOG_TAIL_BYTES)
-    except OSError as exc:
-        raise HTTPException(500, f"日志读取失败：{exc}") from exc
-    items = [_parse_block(b) for b in _blocks(text)]
+    items = [_parse_block(b) for b in _all_blocks()]
     return {"items": items[-limit:][::-1]}

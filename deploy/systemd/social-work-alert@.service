@@ -1,0 +1,13 @@
+[Unit]
+Description=社工工作台：定时任务失败告警（%i）
+# 由各个 .service 的 OnFailure=social-work-alert@%n.service 触发。
+# 审计 P1：以前单元失败只体现在日志里，没人看日志就等于没告警。
+
+[Service]
+Type=oneshot
+WorkingDirectory=/srv/social-work
+Environment=PATH=/home/ubuntu/bin:/home/ubuntu/.nvm/versions/node/v24.22.3/bin:/usr/local/bin:/usr/bin:/bin
+Environment=HOME=/home/ubuntu
+Environment=SOCIAL_WORK_ROOT=/srv/social-work
+ExecStart=/usr/bin/python3 /srv/social-work/scripts/notify.py --unit %i "请查看 journalctl --user -u %i 与服务日志"
+TimeoutStartSec=120

@@ -3869,11 +3869,17 @@ function kbSettingsRenderRuns(runs) {
   const box = el('#kbRunRows');
   if (!box) return;
   const items = Array.isArray(runs) ? runs : [];
-  box.innerHTML = items.map(r => `<tr>
+  // 状态沿用后端约定：ok 全成 / partial 有条目失败 / failed / error 启动错 / running 未结束
+  const RUN_LABEL = { ok: '成功', partial: '部分失败', failed: '失败', error: '启动失败', running: '运行中' };
+  box.innerHTML = items.map(r => {
+    const t = r.totals || {};
+    const failed = Number(t.failed || 0);
+    return `<tr>
     <td class="nowrap">${esc(fmtTime(r.started_at))}</td>
-    <td>${esc(r.status || '—')}</td>
-    <td>${esc((r.totals && r.totals.new) ?? '—')}</td>
-  </tr>`).join('') || `<tr><td colspan="3">${empty('暂无运行记录')}</td></tr>`;
+    <td>${esc(RUN_LABEL[r.status] || r.status || '—')}${failed ? `（失败 ${failed}）` : ''}</td>
+    <td>${esc(t.new ?? '—')}</td>
+  </tr>`;
+  }).join('') || `<tr><td colspan="3">${empty('暂无运行记录')}</td></tr>`;
 }
 function kbSettingsMarkDirty() {
   kbSetState.dirty = true;

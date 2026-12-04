@@ -27,6 +27,7 @@ systemctl --user enable --now social-work-api.service \
 | `social-work-cognee-prune.timer` | 每天 03:20（`Persistent=true`） | 清 cognee 访问/运行流水账，保留 30 天（`scripts/cognee.py prune --days 30`） |
 | `wx-news.timer` + `.service` | 每天 09:10 / 21:10 | 消费「待抓公众号链接」队列，逐条入库（`scripts/wx_news_job.py`），日志 `state/wx-news.log` |
 | `ima-sync.timer` + `.service` | 每天 21:40 | 必要文档单向备份到 IMA（`scripts/ima_sync.py`），日志 `state/ima-sync.log` |
+| `social-work-alert@.service` | 由失败触发 | 任意定时单元失败时经 `OnFailure=` 调 `scripts/notify.py --unit %i` 发飞书私信 |
 
 ## 注意
 
@@ -35,5 +36,10 @@ systemctl --user enable --now social-work-api.service \
 - 两个公众号/IMA 单元的 `StandardOutput=append:` 都指向 `/srv/social-work/state/*.log`，目录不存在会启动失败
 - 手动跑一轮：`XDG_RUNTIME_DIR=/run/user/1001 systemctl --user start ima-sync.service`
 - `Persistent=true` 的 timer 在机器关机错过触发时间后会补跑；`false` 的不会
+- 所有定时 `.service` 都挂了 `Wants=` / `OnFailure=social-work-alert@%n.service`：单元非 0 退出会发飞书私信，
+  `%n` 原样带进正文当单元名（`Wants=` 是为了让对应实例单元被拉起）。新加定时单元要照抄这两行。
+- 退出码约定（`scripts/wx_news_job.py`）：0 全部成功 / 4 部分条目失败 / 2 启动前出错；`api/routes/wx.py`
+  把 4 解析成 `partial`，不再算成功。
+- 手动触发的运行写 `state/wx-news.manual.log`，定时器写 `state/wx-news.log`，`/api/wx/runs` 两份合并按时间倒序返回
 - `social-work-feishu` 依赖 `lark-cli` 的 user 身份，token 过期需重新授权：
   `lark-cli auth login --domain drive --no-wait --json`，再把 verification_url 交给用户

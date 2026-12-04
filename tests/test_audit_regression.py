@@ -170,3 +170,97 @@ def test_upload_limit_single_source():
     config = _tool("config")
     from api import state
     assert state._ARCHIVE_MAX_BYTES == config.MAX_UPLOAD_BYTES
+
+
+# ---------- 第二轮审计 P1：公众号任务的状态不能失真 ----------
+
+def _wx(tmp_path, timer="", manual=""):
+    from api.routes import wx
+    (tmp_path / "wx-news.log").write_text(timer, encoding="utf-8")
+    (tmp_path / "wx-news.manual.log").write_text(manual, encoding="utf-8")
+    wx._timer_log = lambda: tmp_path / "wx-news.log"
+    wx._manual_log = lambda: tmp_path / "wx-news.manual.log"
+    return wx
+
+
+def test_queue_summary_is_parsed_from_processing_wording(tmp_path):
+    """任务实际输出「处理 7 / 新增 5 / 失败 2」，旧正则只认「抓取」，解析成全 0。"""
+    wx = _wx(tmp_path, manual="==== 2026-12-04 13:02:11\n"
+                              "[2026-12-04 13:02:12] 处理 7 / 新增 5 / 失败 2 / EXIT=4\n")
+    item = wx._parse_block(wx._all_blocks()[0])
+    assert item["totals"]["processed"] == 7
+    assert item["totals"]["new"] == 5
+    assert item["totals"]["failed"] == 2
+    assert item["status"] == "partial", "队列里有失败条目必须是 partial，不能是 ok"
+
+
+def test_manual_and_timer_runs_are_merged_by_time(tmp_path):
+    """定时器写 wx-news.log，手动写 wx-news.manual.log，只看一份会漏掉另一次。"""
+    wx = _wx(tmp_path,
+             timer="[2026-12-04 21:10:01] 开始\n"
+                   "[2026-12-04 21:10:02] 处理 0 / 新增 0 / 失败 0 / EXIT=0\n",
+             manual="==== 2026-12-04 13:02:11\n"
+                    "[2026-12-04 13:02:12] 处理 3 / 新增 3 / 失败 0 / EXIT=0\n")
+    items = [wx._parse_block(b) for b in wx._all_blocks()]
+    assert [i["started_at"][11:16] for i in items] == ["13:02", "21:10"]
+    assert wx._last_run() == ("2026-12-04T21:10:02+08:00", True)
+
+
+def test_running_block_without_exit_is_ignored(tmp_path):
+    """任务刚开始写日志、还没写 EXIT 时，不能把残块当成「最近一次运行」。"""
+    wx = _wx(tmp_path,
+             timer="[2026-12-04 21:10:01] 开始\n"
+                   "[2026-12-04 21:10:02] 处理 0 / 新增 0 / 失败 0 / EXIT=0\n",
+             manual="==== 2026-12-05 10:00:00\n[2026-12-05 10:00:01] 开始\n")
+    assert wx._last_run() == ("2026-12-04T21:10:02+08:00", True)
+
+
+def test_blocks_split_does_not_double_cut(tmp_path):
+    """Python 3.14 上交替分支的 re.split 会多切，_blocks 必须按 finditer 边界切。"""
+    wx = _wx(tmp_path, manual="==== 2026-12-04 13:02:11\n"
+                              "[2026-12-04 13:02:12] 处理 3 / 新增 3 / 失败 0 / EXIT=0\n")
+    blocks = wx._all_blocks()
+    assert len(blocks) == 1
+    assert "处理 3" in blocks[0]
+
+
+# ---------- 第二轮审计 P1：worker 的退出码 ----------
+
+@pytest.fixture()
+def job():
+    """导入 wx_news_job（一次性，之后 sys.modules 里的 wx_ingest 会被别的用例替换）。"""
+    sys.path.insert(0, str(REPO / "scripts"))
+    import wx_news_job
+    return wx_news_job
+
+
+def test_wx_news_job_returns_nonzero_when_an_item_failed(job, monkeypatch, tmp_path, capsys):
+    """队列里有 failed 条目时进程必须返回非 0，否则 systemd 显示成功。"""
+
+    class Boom(Exception):
+        pass
+
+    # run_queue 内部 `import wx_ingest`（局部导入），只能替 sys.modules 里的模块对象
+    import types
+    fake = types.ModuleType("wx_ingest")
+
+    def fake_ingest(url, category, *, root, scripts):
+        if "bad" in url:
+            raise Boom("抓取失败：验证页")
+        return {"ok": True}
+
+    fake.ingest = fake_ingest
+    fake.DuplicateError = type("DuplicateError", (Exception,), {})
+    monkeypatch.setitem(sys.modules, "wx_ingest", fake)
+    monkeypatch.setattr(job, "ROOT", tmp_path)
+    job.queue_save(tmp_path, [
+        {"url": "https://mp.weixin.qq.com/s/ok", "status": "pending", "added_at": 0},
+        {"url": "https://mp.weixin.qq.com/s/bad", "status": "pending", "added_at": 0},
+    ])
+    cfg = {"categories": ["时事资讯"], "queue": {"max_per_run": 20}}
+    code = job.run_queue(cfg)
+    err = capsys.readouterr().err
+    assert "处理 2 / 新增 1 / 失败 1 / EXIT=4" in err
+    assert code == job.EXIT_PARTIAL == 4
+    saved = {i["url"]: i for i in job.queue_load(tmp_path)}
+    assert saved["https://mp.weixin.qq.com/s/bad"]["status"] == "failed"

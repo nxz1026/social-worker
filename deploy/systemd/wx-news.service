@@ -1,11 +1,14 @@
 [Unit]
 Description=公众号时事：消费 URL 队列 → 入库
 After=network-online.target
+# 审计 P1：失败要有告警，不能只体现在日志里
+Wants=social-work-alert@%n.service
+OnFailure=social-work-alert@%n.service
 
 [Service]
 Type=oneshot
 WorkingDirectory=/srv/social-work
-Environment=PATH=/home/ubuntu/bin:/usr/local/bin:/usr/bin:/bin
+Environment=PATH=/home/ubuntu/bin:/home/ubuntu/.nvm/versions/node/v24.22.3/bin:/usr/local/bin:/usr/bin:/bin
 Environment=PYTHONUNBUFFERED=1
 ExecStart=/usr/bin/python3 /srv/social-work/scripts/wx_news_job.py --config /srv/social-work/config/wechat-news.yaml
 StandardOutput=append:/srv/social-work/state/wx-news.log

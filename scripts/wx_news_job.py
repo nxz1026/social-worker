@@ -1,33 +1,17 @@
 #!/usr/bin/env python3
 """公众号时事任务：消费 URL 队列 → wx_news.py → 入库。"""
-import argparse, contextlib, fcntl, json, os, shutil, subprocess, sys
+import argparse, contextlib, fcntl, json, os, sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 TZ = timezone(timedelta(hours=8))
 SCRIPT_DIR = Path(__file__).resolve().parent
 ROOT = Path(os.environ.get("SOCIAL_WORK_ROOT") or "/srv/social-work")
-WX_NEWS = SCRIPT_DIR / "wx_news.py"
-STATE = Path("/home/ubuntu/DSH/sw-wechat-bridge/state")
-INBOX = ROOT / "inbox"
-SCAN = ROOT / "scripts" / "scan-inbox.py"
 DEFAULTS = {"queue": {"max_per_run": 20}}
+# 退出码：0 全部成功（含无待处理）/ 2 启动前就出错（配置缺失等）/ 4 部分条目失败
+EXIT_PARTIAL = 4
 
 def log(msg):
     print(f"[{datetime.now(TZ):%Y-%m-%d %H:%M:%S}] {msg}", file=sys.stderr, flush=True)
-# ---------- 极简 YAML（只覆盖本配置的 map/list/标量，不新增依赖） ----------
-
-def _scalar(s):
-    s = s.strip()
-    if s == "[]": return []
-    if s == "{}": return {}
-    if len(s) >= 2 and s[0] == s[-1] and s[0] in "\"'": return s[1:-1]
-    if s in ("", "~", "null", "Null", "NULL"): return None
-    if s.lower() in ("true", "false"): return s.lower() == "true"
-    for cast in (int, float):
-        try: return cast(s)
-        except ValueError: pass
-    return s
-
 def load_yaml(path):
     """读 YAML（审计 P4：原来手写了个简化解析器，同文件 167 行其实已经在 import yaml）。
 
@@ -114,67 +98,11 @@ def run_queue(cfg, dry_run=False):
                 if str(it.get("url") or "") == url:
                     it["status"], it["message"] = status, message
             queue_save(ROOT, items)
-    log(f"处理 {len(pending)} / 新增 {done} / 失败 {failed} / EXIT=0")
-    return 0
-
-# ---------- 生成 / 入库 ----------
-
-def generate(urls, out_dir, model=""):
-    cmd = [sys.executable, str(WX_NEWS)]
-    for u in urls: cmd += ["--url", u]
-    cmd += ["--out-dir", str(out_dir), "--summary-model", model, "--json"]
-    r = subprocess.run(cmd, capture_output=True, text=True, timeout=900)
-    try: gen = json.loads(r.stdout)
-    except json.JSONDecodeError: gen = []
-    return {g.get("url"): g for g in gen if isinstance(g, dict)}, r
-
-def ingest(md, project, category):
-    INBOX.mkdir(parents=True, exist_ok=True)
-    dest = INBOX / md.name
-    shutil.copyfile(md, dest)
-    dest.with_name(dest.name + ".meta.json").write_text(
-        json.dumps({"project": project, "category": category}, ensure_ascii=False), encoding="utf-8")
-    # scan-inbox 的 --only 匹配相对 inbox/ 的路径；传 "inbox/x.md" 会匹配不到并改为处理全部
-    r = subprocess.run(["python3", str(SCAN), "--only", md.name, "--no-pull", "--no-feishu",
-                        "--no-cognify", "--verbose"], cwd="/srv/social-work",
-                       capture_output=True, text=True, timeout=900)
-    if r.returncode != 0:
-        raise RuntimeError(f"scan-inbox rc={r.returncode}: {(r.stderr or r.stdout)[-300:]}")
-
-def manifest_md(name: str) -> str | None:
-    """从台账里找刚入库那条的 vault md 相对路径。"""
-    try:
-        import yaml
-        data = yaml.safe_load((ROOT / "state/manifest.yaml").read_text(encoding="utf-8")) or {}
-    except Exception:  # noqa: BLE001
-        return None
-    for ent in (data.get("files") or {}).values():
-        if isinstance(ent, dict) and ent.get("name") == name and ent.get("md"):
-            return ent["md"]
-    return None
-
-def cognee_index(md_name: str, dataset: str) -> None:
-    """把刚入库的 md 立刻镜像进 Cognee，不等 15 分钟的全库对账。
-
-    失败只告警不抛出：文章已在台账/vault 里，下一次 reconcile 兜底。
-    """
-    rel = manifest_md(md_name)
-    if not rel:
-        log(f"  ! 台账里没找到 {md_name} 的 md，跳过 Cognee 建图")
-        return
-    add = subprocess.run([sys.executable, str(SCRIPT_DIR / "cognee.py"), "add",
-                          "--dataset", dataset, rel], cwd=str(ROOT),
-                         capture_output=True, text=True, timeout=600)
-    if add.returncode != 0:
-        log(f"  ! Cognee add 失败：{(add.stderr or add.stdout)[-200:]}")
-        return
-    cog = subprocess.run([sys.executable, str(SCRIPT_DIR / "cognee.py"), "cognify",
-                          "--dataset", dataset], cwd=str(ROOT),
-                         capture_output=True, text=True, timeout=1800)
-    if cog.returncode != 0:
-        log(f"  ! Cognee cognify 失败：{(cog.stderr or cog.stdout)[-200:]}")
-    else:
-        log(f"  · 已建图：{dataset} ← {rel}")
+    # 审计 P1：原先进程固定返回 0，队列里明明有 failed 条目 systemd 仍显示成功。
+    # 退出码约定与 wx.py 的解析、systemd 判定共用：0 全成 / 4 部分失败 / 2 启动错。
+    code = 0 if failed == 0 else EXIT_PARTIAL
+    log(f"处理 {len(pending)} / 新增 {done} / 失败 {failed} / EXIT={code}")
+    return code
 
 def main():
     ap = argparse.ArgumentParser(description="公众号时事任务：消费 URL 队列 → 生成 md → 入库")

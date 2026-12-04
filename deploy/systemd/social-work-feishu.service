@@ -1,6 +1,9 @@
 [Unit]
 Description=社工工作台：本地 projects 镜像到飞书云文档
 After=network-online.target
+# 审计 P1：失败要有告警，不能只体现在日志里
+Wants=social-work-alert@%n.service
+OnFailure=social-work-alert@%n.service
 
 [Service]
 Type=oneshot
