@@ -1,24 +1,23 @@
 #!/usr/bin/env python3
 """公众号时事任务：列表 → 12h 窗口 → 去重 → wx_news.py → 入库。"""
-import argparse, json, shutil, subprocess, sys, urllib.error, urllib.parse, urllib.request
+import argparse, contextlib, fcntl, json, os, shutil, subprocess, sys
+import urllib.error, urllib.parse, urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 TZ = timezone(timedelta(hours=8))
 CODEBUDDY = "/home/ubuntu/.nvm/versions/node/v24.22.3/bin/codebuddy"
 SCRIPT_DIR = Path(__file__).resolve().parent
-ROOT = Path("/srv/social-work")
+ROOT = Path(os.environ.get("SOCIAL_WORK_ROOT") or "/srv/social-work")
 WX_NEWS = SCRIPT_DIR / "wx_news.py"
 STATE = Path("/home/ubuntu/DSH/sw-wechat-bridge/state")
 SEEN, FAKEID = STATE / "seen.json", STATE / "fakeid.json"
-INBOX = Path("/srv/social-work/inbox")
-SCAN = Path("/srv/social-work/scripts/scan-inbox.py")
+INBOX = ROOT / "inbox"
+SCAN = ROOT / "scripts" / "scan-inbox.py"
 OUT_ROOT = Path("/tmp/wx-news-job")
 CATS = ("政策文件", "时事资讯")
-DEFAULTS = {"exporter": {"base_url": "http://127.0.0.1:3100",
-                         "authkey_file": "/home/ubuntu/DSH/sw-wechat-bridge/authkey.txt", "list_size": 20},
+DEFAULTS = {"exporter": {"base_url": "http://127.0.0.1:3100", "list_size": 20},
             "window": {"since_hours": 12},
-            "accounts": [{"name": "成都社工", "fakeid": "", "project": "共享参考资料",
-                          "categories": "政策文件|时事资讯"}]}
+            "queue": {"max_per_run": 20}}
 
 def log(msg):
     print(f"[{datetime.now(TZ):%Y-%m-%d %H:%M:%S}] {msg}", file=sys.stderr, flush=True)
@@ -84,7 +83,7 @@ def load_config(path):
 def norm_accounts(cfg):
     out = []
     accounts = cfg.get("accounts")
-    if accounts is None: accounts = DEFAULTS["accounts"]
+    if not isinstance(accounts, list): return out
     for a in accounts:
         if not isinstance(a, dict) or not str(a.get("name") or "").strip(): continue
         if a.get("enabled", True) is False: continue
@@ -94,6 +93,100 @@ def norm_accounts(cfg):
         out.append({"name": str(a["name"]).strip(), "fakeid": str(a.get("fakeid") or "").strip(),
                     "project": str(a.get("project") or "共享参考资料").strip(), "categories": cats})
     return out
+
+def has_login_key(cfg):
+    """配置里是否真的给了可用的 authkey 文件——没给就当“未登录”，直接走队列。"""
+    path = str(((cfg.get("exporter") or {}).get("authkey_file")) or "").strip()
+    try:
+        return bool(path) and Path(path).is_file() and Path(path).read_text(encoding="utf-8").strip() != ""
+    except OSError:
+        return False
+
+# ---------- URL 队列（未登录公众号后台时） ----------
+
+@contextlib.contextmanager
+def queue_locked(root):
+    state = Path(root) / "state"
+    state.mkdir(parents=True, exist_ok=True)
+    fd = os.open(state / ".queue.lock", os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        try: fcntl.flock(fd, fcntl.LOCK_UN)
+        finally: os.close(fd)
+
+def queue_load(root):
+    try:
+        data = json.loads((Path(root) / "state" / "ingest_queue.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    items = data.get("items") if isinstance(data, dict) else None
+    return [x for x in items if isinstance(x, dict)] if isinstance(items, list) else []
+
+def queue_save(root, items):
+    path = Path(root) / "state" / "ingest_queue.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps({"items": items}, ensure_ascii=False, indent=1), encoding="utf-8")
+    tmp.replace(path)
+
+def run_queue(cfg, dry_run=False):
+    """消费 state/ingest_queue.json 的 pending 项；返回进程退出码。"""
+    with queue_locked(ROOT):
+        pending = [x for x in queue_load(ROOT) if x.get("status") == "pending"]
+    limit = int((cfg.get("queue") or {}).get("max_per_run") or 20)
+    pending = pending[:limit]
+    if dry_run:
+        for item in pending:
+            print(str(item.get("url") or ""), flush=True)
+        return 0
+    import wx_ingest
+    done = failed = 0
+    for item in pending:
+        url = str(item.get("url") or "")
+        category = str(item.get("category") or "时事资讯")
+        try:
+            wx_ingest.ingest(url, category, root=ROOT, scripts=SCRIPT_DIR)
+            status, message = "done", ""
+            done += 1
+        except wx_ingest.DuplicateError:
+            # 链接早已入库：算成功跳过，不污染失败计数
+            status, message = "done", "已入库（跳过）"
+            done += 1
+        except Exception as exc:  # noqa: BLE001 - 单条失败不中断整批
+            status, message = "failed", str(exc)[-300:]
+            failed += 1
+        with queue_locked(ROOT):
+            items = queue_load(ROOT)
+            for it in items:
+                if str(it.get("url") or "") == url:
+                    it["status"], it["message"] = status, message
+            queue_save(ROOT, items)
+    log(f"抓取 {len(pending)} / 新增 {done} / 失败 {failed} / EXIT=0")
+    return 0
+
+def exporter_ready(cfg):
+    """有账号 + authkey 且 exporter 可连时返回 (True, key)，否则 (False, "")。"""
+    if not norm_accounts(cfg):
+        return False, ""
+    exporter = cfg.get("exporter") or {}
+    try:
+        key = Path(str(exporter.get("authkey_file") or "")).read_text(encoding="utf-8").strip()
+    except OSError:
+        return False, ""
+    if not key:
+        return False, ""
+    base = str(exporter.get("base_url") or "").strip()
+    if not base:
+        return False, ""
+    try:
+        urllib.request.urlopen(base.rstrip("/") + "/", timeout=3).close()
+    except urllib.error.HTTPError:
+        pass                    # 有 HTTP 响应就说明 exporter 在
+    except (urllib.error.URLError, OSError):
+        return False, ""
+    return True, key
 # ---------- 时间 / 网络 ----------
 
 def parse_time(v):
@@ -276,16 +369,15 @@ def main():
     if args.account:
         accs = [a for a in accs if a["name"] == args.account]
         if not accs: log(f"  ! 配置里没有账号「{args.account}」"); log("EXIT=2"); return 2
-    if not accs:
-        log("  ! 没有启用的账号（config/wechat-news.yaml 的 accounts）"); log("EXIT=2"); return 2
     model = str(cfg.get("summary_model") or "hy3").strip() or "hy3"
-    key = ""
-    if not args.items_json:
-        kp = Path(cfg["exporter"]["authkey_file"])
-        if not kp.is_file() or not kp.read_text(encoding="utf-8").strip():
-            log("未登录 exporter：请先在 Web 界面扫码（见 README）")
-            log(f"  ! 缺少或为空的鉴权文件 {kp}"); log("EXIT=2"); return 2
-        key = kp.read_text(encoding="utf-8").strip()
+    if args.items_json:
+        ready, key = bool(accs), ""
+    else:
+        # 没有账号或 exporter 不可用时不再报错，改为消费 URL 队列。
+        ready, key = exporter_ready(cfg)
+    # 没有可用的公众号后台登录态时只消费 URL 队列；库里的账号条目仅作名单保留。
+    if not accs or not ready or not has_login_key(cfg):
+        return run_queue(cfg, dry_run=args.dry_run)
     since = args.since_hours if args.since_hours is not None else float(cfg["window"]["since_hours"])
     now = datetime.now(TZ)
     cutoff, future = now - timedelta(hours=since), now + timedelta(minutes=5)

@@ -1,21 +1,50 @@
-"""公共知识库（共享参考资料）只读 API。
+"""公共知识库（共享参考资料）API。
 
-数据源是 state/manifest.yaml；md 正文从 vault 读取。本模块不写台账、
-不触发归档/索引，只做读与检索。
+读接口的数据源是 state/manifest.yaml；md 正文从 vault 读取。POST /ingest 会
+写 inbox、触发归档与 Cognee，其余端点只读。
 """
 from __future__ import annotations
 
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 import yaml
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Body, Depends, HTTPException, Query
+from fastapi.responses import JSONResponse
+from fastapi.routing import APIRoute
 
-from api.deps import current_user, scopes_of
-from api.state import ROOT, SCRIPTS
+from api.apikey import is_readonly_key
+from api.deps import check_project, current_user, db, scopes_of
+from api.errors import ApiError
+from api.shared.audit import audit
+from api.state import REPO_ROOT, ROOT, SCRIPTS
+
+# scripts/ 不在包里；从仓库源码目录加载，避免 dev 根目录（/srv）缺新脚本。
+_REPO_SCRIPTS = REPO_ROOT / "scripts"
+if str(_REPO_SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(_REPO_SCRIPTS))
+import wx_ingest as _wx_ingest  # noqa: E402
 
 router = APIRouter()
+
+
+class _IngestRoute(APIRoute):
+    """本端点契约要求 {"ok":false,"error":{...}}；全局 handler 只对 /api/sw 这样回。"""
+
+    def get_route_handler(self):
+        original = super().get_route_handler()
+
+        async def handler(request):
+            try:
+                return await original(request)
+            except ApiError as exc:
+                return JSONResponse(status_code=exc.status_code, content={
+                    "ok": False,
+                    "error": {"code": exc.code, "message": exc.message}})
+        return handler
+
 
 SHARED = "共享参考资料"
 _HTTP_LINK = re.compile(r"https?://[^\s)\]>\"']+")
@@ -229,3 +258,90 @@ def kb_search(q: str, limit: int = Query(10, ge=1, le=50),
     except subprocess.TimeoutExpired:
         return {"items": []}
     return {"items": _parse_search(proc.stdout or "", limit)}
+
+
+def kb_ingest(payload: dict | None = Body(default=None),
+              user=Depends(current_user), conn=Depends(db)):
+    """按公众号 URL 同步入库：抓正文/OCR/摘要 → inbox → 归档 → Cognee。"""
+    if is_readonly_key(user):
+        raise ApiError(403, "FORBIDDEN", "该 API Key 为只读权限，不能执行写操作")
+    if user.get("role") not in ("admin", "editor"):
+        raise ApiError(403, "FORBIDDEN", "无写权限（需 editor/admin）")
+    check_project(user, SHARED, write=True)
+
+    data = payload if isinstance(payload, dict) else {}
+    url = str(data.get("url") or "").strip()
+    category = str(data.get("category") or "时事资讯").strip()
+    if not _wx_ingest.valid_url(url):
+        raise ApiError(400, "INVALID_URL", "仅支持 http(s)://mp.weixin.qq.com/ 链接")
+    if category not in ("时事资讯", "政策文件", "其他"):
+        raise ApiError(400, "INVALID_CATEGORY",
+                       "category 只接受：时事资讯|政策文件|其他")
+
+    try:
+        result = _wx_ingest.ingest(url, category, root=ROOT, scripts=SCRIPTS)
+    except _wx_ingest.DuplicateError as exc:
+        raise ApiError(409, "DUPLICATE", "该链接已入库") from exc
+    except _wx_ingest.BusyError as exc:
+        raise ApiError(409, "BUSY", str(exc) or "已有入库任务在处理") from exc
+    except _wx_ingest.InvalidError as exc:
+        raise ApiError(400, "INVALID", str(exc)) from exc
+    except _wx_ingest.FetchError as exc:
+        raise ApiError(502, "FETCH_FAILED", str(exc)) from exc
+    except _wx_ingest.ArchiveError as exc:
+        raise ApiError(503, "ARCHIVE_FAILED", str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001 - 端点不留裸异常
+        raise ApiError(500, "INGEST_FAILED", f"入库失败：{exc}") from exc
+
+    try:
+        if conn is not None:
+            audit(conn, user.get("id"), "kb_ingest", project=SHARED, target=url,
+                  detail={"title": result.get("title") or ""})
+    except Exception:  # noqa: BLE001 - 审计失败不影响主流程
+        pass
+    return result
+
+
+router.add_api_route("/api/kb/public/ingest", kb_ingest, methods=["POST"],
+                     route_class_override=_IngestRoute)
+
+
+def kb_text_ingest(payload: dict | None = Body(default=None),
+                   user=Depends(current_user), conn=Depends(db)):
+    """外部工具直接推送标题+正文入库：写 inbox → 归档 → Cognee。
+
+    端点必须是普通 def：Starlette 会把它丢线程池，subprocess.run 不会堵住事件循环。
+    """
+    if is_readonly_key(user):
+        raise ApiError(403, "FORBIDDEN", "该 API Key 为只读权限，不能执行写操作")
+    if user.get("role") not in ("admin", "editor"):
+        raise ApiError(403, "FORBIDDEN", "无写权限（需 editor/admin）")
+    check_project(user, SHARED, write=True)
+
+    data = payload if isinstance(payload, dict) else {}
+    from text_ingest import ArchiveError, DuplicateError, InvalidError, ingest
+
+    try:
+        result = ingest(data, root=ROOT, scripts=SCRIPTS)
+    except DuplicateError as exc:
+        raise ApiError(409, "DUPLICATE", str(exc) or "该文章已入库") from exc
+    except InvalidError as exc:
+        raise ApiError(400, "INVALID", str(exc)) from exc
+    except ArchiveError as exc:
+        raise ApiError(503, "ARCHIVE_FAILED", str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001 - 端点不留裸异常
+        raise ApiError(500, "INGEST_FAILED", f"入库失败：{exc}") from exc
+
+    try:
+        if conn is not None:
+            audit(conn, user.get("id"), "kb_text_ingest", project=SHARED,
+                  target=result.get("title"),
+                  detail={"title": result.get("title") or "",
+                          "chars": len(str(data.get("content") or "").strip())})
+    except Exception:  # noqa: BLE001 - 审计失败不影响主流程
+        pass
+    return result
+
+
+router.add_api_route("/api/kb/public/text-ingest", kb_text_ingest, methods=["POST"],
+                     route_class_override=_IngestRoute)

@@ -1,25 +1,24 @@
-"""微信公众号抓取后台 API：exporter 登录、账号配置、任务触发与运行记录。
+"""微信公众号抓取后台 API：任务触发、运行记录与 URL 队列。
 
-exporter 只监听 127.0.0.1:3100，浏览器不能直连，这里做代理。
-配置与状态都落在 ROOT（生产 /srv/social-work，dev 回退仓库根）下。
+不再登录公众号后台，也不维护账号列表；文章链接由外部提交到 URL 队列，
+本机只按 URL 抓取入库。配置与状态都落在 ROOT（生产 /srv/social-work，
+dev 回退仓库根）下。
 """
 from __future__ import annotations
 
-import json, math, os, re, shutil, subprocess, sys, threading
-from datetime import datetime, timedelta
+import json, os, re, shutil, subprocess, sys, threading
+from datetime import datetime
 from pathlib import Path
 
 import yaml
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from api.deps import current_user, require_admin
+from api.routes.queue import queue_stats
 from api.state import REPO_ROOT, ROOT, TZ
-from engine import wx_client
 
 router = APIRouter()
 _RUN_LOCK = threading.Lock()   # /wx/run 的「查 pid → 写 pid」必须原子，否则并发会双启动
-DEFAULT_BASE = "http://127.0.0.1:3100"
-DEFAULT_AUTHKEY = "/home/ubuntu/DSH/sw-wechat-bridge/authkey.txt"
 DEFAULT_CATEGORIES = ["政策文件", "时事资讯"]
 DEFAULT_TIMES = ["09:10", "19:10"]
 LOG_TAIL_BYTES = 256 * 1024
@@ -29,6 +28,11 @@ def _root() -> Path:
     return ROOT if ROOT.is_dir() else REPO_ROOT
 
 def _config_path() -> Path:
+    """dev 仓不一定有实例配置，优先用生产路径。"""
+    for base in (_root(), ROOT):
+        path = base / "config" / "wechat-news.yaml"
+        if path.is_file():
+            return path
     return _root() / "config" / "wechat-news.yaml"
 
 def _state_path(name: str) -> Path:
@@ -70,74 +74,14 @@ def _save_cfg(raw: dict) -> None:
                    encoding="utf-8")
     tmp.replace(path)
 
-def _base_url(raw: dict | None = None) -> str:
-    cfg = raw if raw is not None else _load_cfg()
-    return str((cfg.get("exporter") or {}).get("base_url") or DEFAULT_BASE)
-
-def _authkey_path(raw: dict | None = None) -> Path:
-    cfg = raw if raw is not None else _load_cfg()
-    return Path(str((cfg.get("exporter") or {}).get("authkey_file") or DEFAULT_AUTHKEY))
-
-def _read_state() -> dict:
-    path = _state_path("wx-login.json")
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return data if isinstance(data, dict) else {}
-
-def _write_state(data: dict) -> None:
-    path = _state_path("wx-login.json")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
-    tmp.replace(path)
-    os.chmod(path, 0o600)
-
-def _write_authkey(key: str) -> None:
-    path = _authkey_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(key.strip() + "\n", encoding="utf-8")
-    os.chmod(path, 0o600)
-
-def _parse_dt(value) -> datetime | None:
-    if not value: return None
-    try:
-        dt = datetime.fromisoformat(str(value))
-    except ValueError:
-        return None
-    return dt if dt.tzinfo else dt.replace(tzinfo=TZ)
-
-def _login_payload(nickname, avatar, now: datetime) -> dict:
-    expires = now + timedelta(days=4)
-    _write_state({"login_at": now.isoformat(), "expires_at": expires.isoformat(),
-                  "nickname": nickname, "avatar": avatar})
-    return {"ok": True, "nickname": nickname, "expires_at": expires.isoformat()}
-
 def _norm_categories(value) -> list[str]:
     if isinstance(value, str):
         value = value.replace("|", ",").split(",")
     return [str(c).strip() for c in value if str(c).strip()] if isinstance(value, list) else []
 
-def _accounts(raw: dict) -> list[dict]:
-    out = []
-    for item in raw.get("accounts") or []:
-        name = str(item.get("name") or "").strip() if isinstance(item, dict) else ""
-        if name:
-            out.append({"name": name, "fakeid": str(item.get("fakeid") or "").strip(),
-                        "enabled": bool(item.get("enabled", True)),
-                        "project": str(item.get("project") or "共享参考资料").strip(),
-                        "categories": _norm_categories(item.get("categories")) or list(DEFAULT_CATEGORIES)})
-    return out
-
-def _find_account(raw: dict, name: str) -> dict | None:
-    return next((i for i in raw.get("accounts") or [] if isinstance(i, dict)
-                 and str(i.get("name") or "").strip() == name), None)
-
 def _settings(raw: dict) -> dict:
-    exporter, window, schedule = raw.get("exporter") or {}, raw.get("window") or {}, raw.get("schedule") or {}
+    window, schedule = raw.get("window") or {}, raw.get("schedule") or {}
     return {"window": {"since_hours": float(window.get("since_hours", 12))},
-            "exporter": {"list_size": int(exporter.get("list_size", 20))},
             "summary_model": str(raw.get("summary_model") or ""),
             "categories": _norm_categories(raw.get("categories")) or list(DEFAULT_CATEGORIES),
             "push_feishu": bool(raw.get("push_feishu", False)),
@@ -281,7 +225,8 @@ def _pid_file() -> Path:
     return _state_path("wx-run.pid")
 
 def _log_file() -> Path:
-    return _state_path("wx-news.log")
+    """手动触发的运行另写一份：定时器单元也往 state/wx-news.log 追加，共用一个文件会交错。"""
+    return _state_path("wx-news.manual.log")
 
 def _running_pid() -> int | None:
     path = _pid_file()
@@ -332,134 +277,64 @@ def _blocks(text: str) -> list[str]:
 
 _SUMMARY = re.compile(
     r"抓到 (\d+) \| 窗口内 (\d+) \| 新增 (\d+) \| 政策文件 (\d+) / 时事资讯 (\d+) \| 失败 (\d+)")
+_QUEUE_SUMMARY = re.compile(r"抓取 (\d+) / 新增 (\d+) / 失败 (\d+) / EXIT=(\d)")
 
 def _parse_block(block: str) -> dict:
     started = re.search(r"\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\]", block)
     status = next((n for c, n in (("EXIT=0","ok"),("EXIT=3","failed"),("EXIT=2","error")) if c in block), "running")
-    totals = {"accounts": 0, "new": 0, "failed": 0, "policy": 0, "news": 0}
+    totals = {"accounts": 0, "grabbed": 0, "new": 0, "failed": 0, "policy": 0, "news": 0}
     for m in _SUMMARY.finditer(block):
         totals["accounts"] += 1
         for key, idx in (("new", 3), ("policy", 4), ("news", 5), ("failed", 6)):
             totals[key] += int(m.group(idx))
+    for m in _QUEUE_SUMMARY.finditer(block):
+        # 队列模式不打「账号 x 新增 y」行：拿 = 总数，不是账号数
+        totals["grabbed"] += int(m.group(2))
+        totals["new"] += int(m.group(3))
+        totals["failed"] += int(m.group(4))
     if not totals["accounts"]:
         return {"started_at": started.group(1) if started else None, "status": status,
                 "totals": totals, "raw": block.strip()[:200]}
     return {"started_at": started.group(1) if started else None, "status": status, "totals": totals}
 
+def _last_run() -> tuple[str | None, bool | None]:
+    """wx-news.log 最后一个 ==== 块的开始时间与 EXIT=0 判定。"""
+    log = _log_file()
+    if not log.is_file():
+        return None, None
+    try:
+        text = _tail(log, LOG_TAIL_BYTES)
+    except OSError:
+        return None, None
+    blocks = _blocks(text)
+    if not blocks:
+        return None, None
+    block = blocks[-1]
+    # 定时器起的运行没有 ==== 分隔行，退而取块内第一条日志的时间
+    started = re.search(r"\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\]", block)
+    at = None
+    if started:
+        try:
+            at = datetime.strptime(started.group(1), "%Y-%m-%d %H:%M:%S").replace(
+                tzinfo=TZ).isoformat()
+        except ValueError:
+            at = None
+    exit_code = re.search(r"\bEXIT=(\d+)\b", block)
+    return at, (exit_code.group(1) == "0") if exit_code else None
+
+
 @router.get("/api/wx/status")
 def wx_status(user=Depends(current_user)):
     raw = _load_cfg()
-    key_path = _authkey_path(raw)
-    try:
-        authkey_set = key_path.is_file() and bool(key_path.read_text(encoding="utf-8").strip())
-    except OSError:
-        authkey_set = False
-    state, now = _read_state(), datetime.now(TZ)
-    expires = _parse_dt(state.get("expires_at"))
-    logged_in = authkey_set and (expires is None or expires > now)
-    days_left = max(0, math.ceil((expires - now).total_seconds() / 86400)) if expires else None
-    return {"exporter_up": wx_client.ping(_base_url(raw)), "logged_in": logged_in,
-            "nickname": state.get("nickname"), "avatar": state.get("avatar"),
-            "authkey_set": authkey_set, "login_at": state.get("login_at"),
-            "expires_at": state.get("expires_at"), "days_left": days_left,
-            "login_in_progress": wx_client.login_in_progress(), **_timer_status()}
-
-
-@router.get("/api/wx/login/qrcode")
-def wx_qrcode(user=Depends(current_user)):
-    try:
-        data = wx_client.qrcode(_base_url())
-    except wx_client.ExporterError as exc:
-        raise HTTPException(502, "exporter 不可用") from exc
-    return Response(content=data, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
-
-
-@router.get("/api/wx/login/scan")
-def wx_scan(user=Depends(current_user)):
-    try:
-        data = wx_client.scan(_base_url())
-    except wx_client.ExporterError as exc:
-        raise HTTPException(502, "exporter 不可用") from exc
-    base = data.get("base_resp") or {}
-    return {"ret": int(base.get("ret", -1)), "status": int(data.get("status", -1))}
-
-
-@router.post("/api/wx/login/bizlogin")
-def wx_bizlogin(user=Depends(require_admin)):
-    try:
-        data = wx_client.bizlogin(_base_url())
-    except wx_client.ExporterError as exc:
-        raise HTTPException(400, str(exc)) from exc
-    _write_authkey(data["authkey"])
-    return _login_payload(data.get("nickname"), data.get("avatar"), datetime.now(TZ))
-
-
-@router.post("/api/wx/login/manual")
-def wx_manual(body: dict, user=Depends(require_admin)):
-    key = str(body.get("authkey") or "").strip()
-    if len(key) <= 8:
-        raise HTTPException(400, "authkey 不能为空且长度需大于 8")
-    _write_authkey(key)
-    state = _read_state()
-    return _login_payload(state.get("nickname"), state.get("avatar"), datetime.now(TZ))
-
-
-@router.post("/api/wx/logout")
-def wx_logout(user=Depends(require_admin)):
-    path = _authkey_path()
-    if path.is_file():
-        path.unlink()
-    _state_path("wx-login.json").unlink(missing_ok=True)
-    wx_client.logout()
-    return {"ok": True}
-
-
-@router.get("/api/wx/accounts")
-def wx_accounts(user=Depends(current_user)):
-    return {"items": _accounts(_load_cfg())}
-
-
-@router.post("/api/wx/accounts")
-def wx_account_add(body: dict, user=Depends(require_admin)):
-    name = str(body.get("name") or "").strip()
-    if not name:
-        raise HTTPException(400, "name 不能为空")
-    raw = _load_cfg()
-    if _find_account(raw, name) is not None:
-        raise HTTPException(409, f"账号已存在：{name}")
-    cats = _norm_categories(body.get("categories")) or list(DEFAULT_CATEGORIES)
-    raw.setdefault("accounts", []).append({
-        "name": name, "fakeid": str(body.get("fakeid") or "").strip(),
-        "enabled": bool(body.get("enabled", True)),
-        "project": str(body.get("project") or "共享参考资料").strip(),
-        "categories": "|".join(cats)})
-    _save_cfg(raw)
-    return {"ok": True, "item": _accounts(raw)[-1]}
-
-
-@router.patch("/api/wx/accounts/{name}")
-def wx_account_patch(name: str, body: dict, user=Depends(require_admin)):
-    if "enabled" not in body:
-        raise HTTPException(400, "缺少 enabled")
-    enabled = _as_bool(body["enabled"], "enabled")
-    raw = _load_cfg()
-    item = _find_account(raw, name)
-    if item is None:
-        raise HTTPException(404, f"账号不存在：{name}")
-    item["enabled"] = enabled
-    _save_cfg(raw)
-    return {"ok": True, "item": next(a for a in _accounts(raw) if a["name"] == name)}
-
-
-@router.delete("/api/wx/accounts/{name}")
-def wx_account_delete(name: str, user=Depends(require_admin)):
-    raw = _load_cfg()
-    if _find_account(raw, name) is None:
-        raise HTTPException(404, f"账号不存在：{name}")
-    raw["accounts"] = [a for a in raw.get("accounts") or []
-                       if not (isinstance(a, dict) and str(a.get("name") or "").strip() == name)]
-    _save_cfg(raw)
-    return {"ok": True}
+    timer = _timer_status()
+    last_run_at, last_run_ok = _last_run()
+    queue_urls, queue_pending = queue_stats()
+    return {"exporter_up": False, "running": _running_pid() is not None,
+            "last_run_at": last_run_at, "last_run_ok": last_run_ok,
+            "timer_enabled": bool(timer.get("timer_enabled")),
+            "timer_next": timer.get("timer_next"),
+            "timer_times": _settings(raw)["schedule"]["times"],
+            "queue_urls": queue_urls, "queue_pending": queue_pending}
 
 
 @router.get("/api/wx/settings")
@@ -471,16 +346,13 @@ def wx_settings(user=Depends(current_user)):
 def wx_settings_put(body: dict, user=Depends(require_admin)):
     raw = _load_cfg()
     old_schedule = _settings(raw)["schedule"]
-    window, exporter, schedule = body.get("window"), body.get("exporter"), body.get("schedule")
-    for name, value in (("window", window), ("exporter", exporter), ("schedule", schedule)):
+    window, schedule = body.get("window"), body.get("schedule")
+    for name, value in (("window", window), ("schedule", schedule)):
         if value is not None and not isinstance(value, dict):
             raise HTTPException(400, f"{name} 必须是对象")
     if window and "since_hours" in window:
         _section(raw, "window")["since_hours"] = _as_number(
             window["since_hours"], "window.since_hours", 0.1, 720)
-    if exporter and "list_size" in exporter:
-        _section(raw, "exporter")["list_size"] = _as_number(
-            exporter["list_size"], "exporter.list_size", 1, 100, integer=True)
     if "summary_model" in body:
         raw["summary_model"] = str(body["summary_model"] or "").strip()
     if "categories" in body:
@@ -508,8 +380,8 @@ def wx_settings_put(body: dict, user=Depends(require_admin)):
     return _settings(raw)
 
 
-@router.post("/api/wx/run")
-def wx_run(user=Depends(require_admin)):
+def _start_job():
+    """起一个后台 wx_news_job 进程（查 pid → 写 pid 必须原子）。"""
     with _RUN_LOCK:
         pid = _running_pid()
         if pid is not None:
@@ -525,13 +397,22 @@ def wx_run(user=Depends(require_admin)):
         with log.open("a", encoding="utf-8") as fh:
             fh.write(f"==== {started:%Y-%m-%d %H:%M:%S}\n")
             fh.flush()
+            env = os.environ.copy()
+            env.setdefault("PYTHONUNBUFFERED", "1")
+            env.setdefault("HOME", "/home/ubuntu")
+            env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
             proc = subprocess.Popen([sys.executable, str(script), "--config", str(config)],
-                                    stdout=fh, stderr=subprocess.STDOUT, cwd=str(_root()),
-                                    start_new_session=True)
+                                    stdout=fh, stderr=subprocess.STDOUT, cwd=str(ROOT),
+                                    env=env, start_new_session=True)
         pid_path = _pid_file()
         pid_path.write_text(str(proc.pid), encoding="utf-8")
         threading.Thread(target=_reap, args=(proc, pid_path), daemon=True).start()
         return {"ok": True, "started_at": started.isoformat()}
+
+
+@router.post("/api/wx/run")
+def wx_run(user=Depends(require_admin)):
+    return _start_job()
 
 
 @router.get("/api/wx/runs")

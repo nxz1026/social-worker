@@ -537,7 +537,6 @@ function parseHash() {
 
 async function route() {
   if (!me) return;
-  kbSrcCleanup();
   const seq = ++routeSeq;
   const { parts, params } = parseHash();
   actCtx = null;
@@ -3325,12 +3324,9 @@ document.addEventListener('click', async e => {
         : t === 'settings' ? '#/kb/settings' : '#/kb';
       return;
     }
-    if (act === 'kb-src-qr') { await kbSrcQr(); return; }
-    if (act === 'kb-src-cancel') { kbSrcCancel(); return; }
-    if (act === 'kb-src-manual') { await kbSrcManual(); return; }
     if (act === 'kb-src-add') { await kbSrcAdd(); return; }
-    if (act === 'kb-src-toggle') { await kbSrcToggle(node); return; }
-    if (act === 'kb-src-del') { await kbSrcDel(node.dataset.name); return; }
+    if (act === 'kb-src-del') { await kbSrcDel(node.dataset.url); return; }
+    if (act === 'kb-src-run') { await kbSrcRun(node); return; }
     if (act === 'kb-settings-save') { await kbSettingsSave(); return; }
     if (act === 'kb-settings-run') { await kbSettingsRun(); return; }
     if (act === 'kb-search') {
@@ -3690,57 +3686,38 @@ document.addEventListener('change', e => {
 
 /* ============================================================
  * 9.1 抓取源 / 参数与运行（#/kb/src、#/kb/settings）
- * 后端契约见 W7：/wx/status、/wx/login/*、/wx/accounts、/wx/settings、/wx/run(s)
+ * 后端契约：/wx/status、/wx/queue、/wx/settings、/wx/run(s)
  * ============================================================ */
-const kbSrcState = { status: null, accounts: [], qrUrl: '' };
+const kbSrcState = { status: null, queue: [], busy: false };
 const kbSetState = { data: null, dirty: false };
-const KB_PROJECTS = ['惠民', '花都保障', '花都激励', '共享参考资料'];
 const KB_CATS = ['政策文件', '时事资讯'];
 const KB_MODELS = ['hy3', 'deepseek-v4.1-flash'];
-function kbSrcStopScan() {
-  if (window.__kbScanTimer) { clearInterval(window.__kbScanTimer); window.__kbScanTimer = null; }
-}
-function kbSrcCleanup() {
-  kbSrcStopScan();
-  if (kbSrcState.qrUrl) { URL.revokeObjectURL(kbSrcState.qrUrl); kbSrcState.qrUrl = ''; }
-}
-function kbSrcSetScanMsg(msg) {
-  const n = el('#kbScanMsg');
-  if (n) n.textContent = msg || '';
-}
-/* 二进制接口（二维码）不能用 api()：它按文本解析响应体 */
-async function kbRaw(path, opts = {}) {
-  const headers = Object.assign({}, opts.headers || {});
-  if (token) headers['x-token'] = token;
-  const r = await fetch(API + path, { method: opts.method || 'GET', headers, body: opts.body });
-  if (r.status === 401) { logoutLocal(); throw new Error('登录已失效'); }
-  if (!r.ok) {
-    let msg = String(r.status);
-    try { const d = await r.json(); msg = d.detail || d.message || msg; } catch { /* 非 JSON */ }
-    throw new Error(typeof msg === 'string' ? msg : JSON.stringify(msg));
-  }
-  return r;
-}
 function kbSrcStatusHtml() {
   const s = kbSrcState.status || {};
-  const days = s.days_left;
-  const danger = !!s.logged_in && days != null && Number(days) <= 1;
-  const cardStyle = danger ? ' style="border-color:#f3c6c1;background:#fdf3f2"' : '';
-  const exp = s.exporter_up ? '<span class="badge ok">在线</span>' : '<span class="badge err">离线</span>';
-  const login = s.logged_in
-    ? `<span class="badge ok">已登录</span> ${esc(s.nickname || '未知')}`
-    : '<span class="badge muted">未登录</span>';
-  const daysTxt = days == null ? '—' : `${Number(days)} 天`;
-  const notices = [];
-  if (!s.logged_in) notices.push('<div class="notice">未登录，抓取任务会被跳过</div>');
-  else if (danger) notices.push('<div class="notice">登录态即将过期，请重新扫码</div>');
+  const timer = s.timer_enabled
+    ? '<span class="badge ok">已启用</span>'
+    : '<span class="badge muted">未启用</span>';
+  const running = s.running
+    ? '<span class="badge ok">运行中</span>'
+    : '<span class="badge muted">空闲</span>';
+  const last = s.last_run_at
+    ? `${esc(fmtTime(s.last_run_at))} ${s.last_run_ok === true
+        ? '<span class="badge ok">成功</span>'
+        : s.last_run_ok === false
+          ? '<span class="badge err">失败</span>' : ''}`
+    : '<span class="muted">—</span>';
+  const times = (Array.isArray(s.timer_times) ? s.timer_times : []).join('、') || '—';
+  const next = s.timer_next ? fmtTime(s.timer_next) : '—';
+  const pending = Number(s.queue_pending || 0);
+  const total = Number(s.queue_urls || 0);
   return `
     <div class="stats">
-      <div class="stat"${cardStyle}><div class="k">exporter</div><div class="v" style="font-size:18px">${exp}</div></div>
-      <div class="stat"${cardStyle}><div class="k">登录状态</div><div class="v" style="font-size:18px">${login}</div></div>
-      <div class="stat"${cardStyle}><div class="k">剩余天数</div><div class="v">${esc(daysTxt)}</div></div>
-    </div>
-    ${notices.join('')}`;
+      <div class="stat"><div class="k">定时</div><div class="v" style="font-size:16px">${timer}</div><div class="muted">${esc(times)}</div></div>
+      <div class="stat"><div class="k">下次运行</div><div class="v" style="font-size:14px">${esc(next)}</div></div>
+      <div class="stat"><div class="k">上次运行</div><div class="v" style="font-size:14px">${last}</div></div>
+      <div class="stat"><div class="k">队列待处理</div><div class="v">${pending}</div><div class="muted">共 ${total} 条</div></div>
+      <div class="stat"><div class="k">状态</div><div class="v" style="font-size:16px">${running}</div></div>
+    </div>`;
 }
 function kbSrcShell() {
   return `
@@ -3748,39 +3725,19 @@ function kbSrcShell() {
     <div class="card">
       ${kbTabs('src')}
       <div id="kbSrcStatus"></div>
-      <div class="card-head" style="margin-top:14px"><h3>扫码登录</h3>
-        <div class="actions">
-          <button class="btn primary sm" data-act="kb-src-qr">获取二维码</button>
-          <button class="btn sm" data-act="kb-src-cancel">取消</button>
-        </div>
-      </div>
-      <div id="kbQrBox" class="hidden">
-        <div style="display:flex;gap:14px;align-items:flex-start;flex-wrap:wrap">
-          <img id="kbQrImg" alt="登录二维码" style="width:200px;height:200px;border:1px solid var(--line);border-radius:8px;background:#fff">
-          <div id="kbScanMsg" class="muted"></div>
-        </div>
-      </div>
-      <details style="margin-top:12px">
-        <summary class="muted" style="cursor:pointer">手动粘贴 auth-key</summary>
-        <div class="row" style="margin-top:8px">
-          <input id="kbAuthkey" class="grow" placeholder="粘贴 auth-key">
-          <button class="btn sm" data-act="kb-src-manual">保存</button>
-        </div>
-      </details>
     </div>
     <div class="card">
-      <div class="card-head"><h3>添加公众号</h3></div>
-      <div class="form-grid">
-        <label class="field"><span>名称</span><input id="kbAccName" placeholder="公众号名称"></label>
-        <label class="field"><span>fakeid</span><input id="kbAccFakeid" placeholder="留空自动查询"></label>
-        <label class="field"><span>项目</span><select id="kbAccProject">${KB_PROJECTS.map(p => `<option value="${esc(p)}">${esc(p)}</option>`).join('')}</select></label>
-        <div class="field"><span>类别</span><div class="row">${KB_CATS.map(c => `<label class="row" style="gap:4px"><input type="checkbox" name="kbAccCat" value="${esc(c)}">${esc(c)}</label>`).join('')}</div></div>
-      </div>
+      <div class="card-head"><h3>添加链接</h3><span class="muted">一行一个公众号文章 URL，单次最多 50 条</span></div>
+      <textarea id="kbQueueUrls" class="grow" rows="4" placeholder="https://mp.weixin.qq.com/s/..."></textarea>
       <div class="row" style="margin-top:10px"><button class="btn primary" data-act="kb-src-add">添加</button></div>
-      <div class="card-head" style="margin-top:16px"><h3>公众号</h3><span class="muted">共 ${kbSrcState.accounts.length} 个</span></div>
+    </div>
+    <div class="card">
+      <div class="card-head"><h3>URL 队列</h3><span class="muted">最近 100 条</span>
+        <div class="actions"><button class="btn primary sm" data-act="kb-src-run">立即抓取待处理</button></div>
+      </div>
       <div class="table-wrap"><table class="tbl">
-        <thead><tr><th>名称</th><th>fakeid</th><th>项目</th><th>类别</th><th>启停</th><th>操作</th></tr></thead>
-        <tbody id="kbAccRows"></tbody>
+        <thead><tr><th>URL</th><th>类别</th><th>状态</th><th>时间</th><th>操作</th></tr></thead>
+        <tbody id="kbQueueRows"></tbody>
       </table></div>
     </div>`;
 }
@@ -3788,144 +3745,87 @@ function kbSrcRenderStatus() {
   const box = el('#kbSrcStatus');
   if (box) box.innerHTML = kbSrcStatusHtml();
 }
-function kbSrcRenderAccounts() {
-  const box = el('#kbAccRows');
+function kbSrcRenderQueue() {
+  const box = el('#kbQueueRows');
   if (!box) return;
-  const items = kbSrcState.accounts;
-  box.innerHTML = items.map(a => `<tr>
-    <td>${esc(a.name)}</td>
-    <td class="nowrap">${esc(a.fakeid || '—')}</td>
-    <td>${esc(a.project || '—')}</td>
-    <td>${esc((a.categories || []).join('、') || '—')}</td>
-    <td><label class="row" style="gap:6px"><input type="checkbox" data-act="kb-src-toggle" data-name="${esc(a.name)}"${a.enabled ? ' checked' : ''}>${a.enabled ? '启用' : '停用'}</label></td>
-    <td><button class="btn sm danger" data-act="kb-src-del" data-name="${esc(a.name)}">删除</button></td>
-  </tr>`).join('') || `<tr><td colspan="6">${empty('暂无公众号')}</td></tr>`;
+  box.innerHTML = kbSrcState.queue.map(it => {
+    const url = String(it.url || '');
+    const short = url.length > 72 ? url.slice(0, 72) + '…' : url;
+    const st = String(it.status || 'pending');
+    const badge = st === 'done' ? 'ok' : st === 'failed' ? 'err' : 'muted';
+    const msg = it.message ? `<div class="muted">${esc(it.message)}</div>` : '';
+    return `<tr>
+      <td title="${esc(url)}">${esc(short)}</td>
+      <td>${esc(it.category || '—')}</td>
+      <td><span class="badge ${badge}">${esc(st)}</span>${msg}</td>
+      <td class="nowrap">${esc(fmtTime(it.added_at))}</td>
+      <td class="nowrap"><button class="btn sm danger" data-act="kb-src-del" data-url="${esc(url)}">删除</button></td>
+    </tr>`;
+  }).join('') || `<tr><td colspan="5">${empty('队列为空')}</td></tr>`;
 }
 async function pageKbSrc() {
   setTitle('公共知识库 · 抓取源');
   $('view').innerHTML = loading();
   try {
-    const [st, acc] = await Promise.all([api('/wx/status'), api('/wx/accounts')]);
+    const [st, q] = await Promise.all([api('/wx/status'), api('/wx/queue')]);
     kbSrcState.status = st;
-    kbSrcState.accounts = (acc && acc.items) || [];
+    kbSrcState.queue = (q && q.items) || [];
   } catch (e) {
     $('view').innerHTML = errorState(e);
     return;
   }
   $('view').innerHTML = kbSrcShell();
   kbSrcRenderStatus();
-  kbSrcRenderAccounts();
+  kbSrcRenderQueue();
 }
 async function kbSrcRefresh() {
   try {
-    const [st, acc] = await Promise.all([api('/wx/status'), api('/wx/accounts')]);
+    const [st, q] = await Promise.all([api('/wx/status'), api('/wx/queue')]);
     kbSrcState.status = st;
-    kbSrcState.accounts = (acc && acc.items) || [];
+    kbSrcState.queue = (q && q.items) || [];
     kbSrcRenderStatus();
-    kbSrcRenderAccounts();
+    kbSrcRenderQueue();
   } catch (e) {
     toast('刷新失败：' + e.message, 'err');
   }
 }
-async function kbSrcQr() {
-  kbSrcStopScan();
-  try {
-    const r = await kbRaw('/wx/login/qrcode');
-    const blob = await r.blob();
-    if (kbSrcState.qrUrl) URL.revokeObjectURL(kbSrcState.qrUrl);
-    kbSrcState.qrUrl = URL.createObjectURL(blob);
-    const img = el('#kbQrImg');
-    if (img) img.src = kbSrcState.qrUrl;
-    const box = el('#kbQrBox');
-    if (box) box.classList.remove('hidden');
-    kbSrcSetScanMsg('等待扫码…');
-    window.__kbScanTimer = setInterval(kbSrcPollScan, 2000);
-  } catch (e) {
-    toast('获取二维码失败：' + e.message, 'err');
-  }
-}
-async function kbSrcPollScan() {
-  let d;
-  try {
-    d = await api('/wx/login/scan');
-  } catch (e) {
-    kbSrcSetScanMsg('查询扫码状态失败：' + e.message);
-    return;
-  }
-  const st = Number(d && d.status);
-  if (st === 4 || st === 6) {
-    kbSrcSetScanMsg('已扫码，请在手机上确认');
-  } else if (st === 1) {
-    kbSrcStopScan();
-    kbSrcSetScanMsg('已确认，正在完成登录…');
-    try {
-      const r = await api('/wx/login/bizlogin', { method: 'POST' });
-      toast('登录成功' + (r && r.nickname ? '：' + r.nickname : ''), 'ok');
-      await kbSrcRefresh();
-    } catch (e) {
-      kbSrcSetScanMsg('登录失败：' + e.message);
-      toast('登录失败：' + e.message, 'err');
-    }
-  } else if (st === 2 || st === 3) {
-    kbSrcStopScan();
-    kbSrcSetScanMsg('二维码已过期，点击刷新');
-  } else if (st === 5) {
-    kbSrcStopScan();
-    kbSrcSetScanMsg('该微信未绑定，请手动粘贴 auth-key');
-  } else {
-    kbSrcSetScanMsg('等待扫码…');
-  }
-}
-function kbSrcCancel() {
-  kbSrcCleanup();
-  const box = el('#kbQrBox');
-  if (box) box.classList.add('hidden');
-  kbSrcSetScanMsg('');
-}
-async function kbSrcManual() {
-  const input = el('#kbAuthkey');
-  const key = input ? input.value.trim() : '';
-  if (!key) { toast('请先粘贴 auth-key', 'warn'); return; }
-  try {
-    const r = await api('/wx/login/manual', { method: 'POST', body: { authkey: key } });
-    toast('登录成功' + (r && r.nickname ? '：' + r.nickname : ''), 'ok');
-    if (input) input.value = '';
-    await kbSrcRefresh();
-  } catch (e) {
-    toast('登录失败：' + e.message, 'err');
-  }
-}
 async function kbSrcAdd() {
-  const name = (el('#kbAccName') || {}).value?.trim() || '';
-  const fakeid = (el('#kbAccFakeid') || {}).value?.trim() || '';
-  const project = (el('#kbAccProject') || {}).value || '';
-  const categories = els('input[name="kbAccCat"]:checked').map(x => x.value);
-  if (!name) { toast('请填写公众号名称', 'warn'); return; }
+  const box = el('#kbQueueUrls');
+  const urls = String(box ? box.value : '').split(/\s+/).map(s => s.trim()).filter(Boolean);
+  if (!urls.length) { toast('请先填写链接', 'warn'); return; }
+  if (urls.length > 50) { toast('单次最多 50 条链接', 'warn'); return; }
   try {
-    await api('/wx/accounts', { method: 'POST', body: { name, fakeid, project, categories } });
-    toast('已添加', 'ok');
+    const r = await api('/wx/queue', { method: 'POST', body: { urls } });
+    const skipped = Array.isArray(r.skipped) ? r.skipped.length : 0;
+    toast(`已添加 ${r.added || 0} 条，跳过 ${skipped} 条`, r.added ? 'ok' : 'warn');
+    if (box) box.value = '';
     await kbSrcRefresh();
   } catch (e) {
     toast('添加失败：' + e.message, 'err');
   }
 }
-async function kbSrcToggle(node) {
+async function kbSrcDel(url) {
+  if (!confirm('确认从队列删除该链接？')) return;
   try {
-    await api('/wx/accounts/' + enc(node.dataset.name), { method: 'PATCH', body: { enabled: !!node.checked } });
-    await kbSrcRefresh();
-  } catch (e) {
-    toast('更新失败：' + e.message, 'err');
-    await kbSrcRefresh();
-  }
-}
-async function kbSrcDel(name) {
-  if (!confirm('确认删除公众号「' + name + '」？')) return;
-  try {
-    await api('/wx/accounts/' + enc(name), { method: 'DELETE' });
+    await api('/wx/queue', { method: 'DELETE', body: { urls: [url] } });
     toast('已删除', 'ok');
     await kbSrcRefresh();
   } catch (e) {
     toast('删除失败：' + e.message, 'err');
+  }
+}
+async function kbSrcRun(node) {
+  if (kbSrcState.busy) return;
+  kbSrcState.busy = true;
+  if (node) node.disabled = true;
+  try {
+    const r = await api('/wx/queue/run', { method: 'POST' });
+    toast(`抓取完成：成功 ${r.done || 0}，失败 ${r.failed || 0}`, 'ok');
+  } catch (e) {
+    toast('抓取失败：' + e.message, 'err');
+  } finally {
+    kbSrcState.busy = false;
+    await kbSrcRefresh();
   }
 }
 /* ---------------- 参数与运行 ---------------- */
@@ -3933,7 +3833,7 @@ function kbSettingsShell(d, runs) {
   const cats = Array.isArray(d.categories) ? d.categories : [];
   const sched = d.schedule || {};
   const times = Array.isArray(sched.times) ? sched.times : [];
-  const win = d.window || {}, exp = d.exporter || {};
+  const win = d.window || {};
   const catBox = KB_CATS.map(c => `<label class="row" style="gap:4px"><input type="checkbox" name="kbSetCat" value="${esc(c)}"${cats.includes(c) ? ' checked' : ''}>${esc(c)}</label>`).join('');
   const modelOpts = KB_MODELS.map(m => `<option value="${esc(m)}"${d.summary_model === m ? ' selected' : ''}>${esc(m)}</option>`).join('');
   const slots = Math.max(2, Math.min(4, times.length || 0));
@@ -3948,7 +3848,6 @@ function kbSettingsShell(d, runs) {
       <form id="kbSetForm">
         <div class="form-grid">
           <label class="field"><span>窗口小时数</span><input id="kbSetHours" type="number" min="1" value="${esc(win.since_hours ?? 12)}"></label>
-          <label class="field"><span>每次条数</span><input id="kbSetSize" type="number" min="1" value="${esc(exp.list_size ?? 20)}"></label>
           <label class="field"><span>摘要模型</span><select id="kbSetModel">${modelOpts}</select></label>
           <div class="field"><span>类别</span><div class="row">${catBox}</div></div>
           <label class="field"><span>推送飞书</span><input id="kbSetPush" type="checkbox"${d.push_feishu ? ' checked' : ''}></label>
@@ -3991,7 +3890,6 @@ function kbSettingsCollect() {
   const times = els('.kb-set-time').map(x => x.value).filter(Boolean);
   return {
     window: { since_hours: Number(el('#kbSetHours').value) || 0 },
-    exporter: { list_size: Number(el('#kbSetSize').value) || 0 },
     summary_model: el('#kbSetModel').value,
     categories: cats,
     push_feishu: el('#kbSetPush').checked,

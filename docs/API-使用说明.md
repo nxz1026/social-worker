@@ -325,9 +325,9 @@ curl -H "Authorization: Bearer sk-sw-xxx" \
 
 ### 4.5 公共知识库（`/api/kb/public/*`）
 
-「共享参考资料」知识库的只读接口：数据来自台账 `state/manifest.yaml` 中
-`project=共享参考资料` 的条目，正文从 vault 的 md 读取。**只读**，不写台账、
-不触发归档或 Cognee 建图。
+「共享参考资料」知识库的接口：读接口数据来自台账 `state/manifest.yaml` 中
+`project=共享参考资料` 的条目，正文从 vault 的 md 读取；另有一个按 URL 入库的
+写接口（见 §4.5.1）。
 
 > 这组是 Web 管理端 `/api/*` 接口，也接受 API Key（不必用 Web 登录态）。
 
@@ -388,66 +388,144 @@ curl -H "x-token: $TOK" \
            "score":0.386,"text":"阶段 课程名称 内容要点 学时 …"}]}
 ```
 
+#### 4.5.1 按 URL 入库（`POST /api/kb/public/ingest`）
+
+外部工具只给一个公众号文章链接，服务端同步完成抓正文 + 图片 OCR + 摘要 →
+落 `inbox/` 与 `meta.json` → `scan-inbox.py` 归档 → Cognee 建图。**不需要
+微信登录态**，也不要求调用方在 Windows 上装 OCR / 抓取环境。
+
+**权限**：认证方式同其它 `/api/kb/public/*`；账号需是 editor/admin，且对
+「共享参考资料」有 write 权限。
+
+**请求体**（`category` 省略时默认 `时事资讯`，只接受 `时事资讯|政策文件|其他`）：
+
+```json
+{"url": "https://mp.weixin.qq.com/s/xxxxxxxx", "category": "时事资讯"}
+```
+
+**成功 200**：
+
+```json
+{"ok": true, "token": "local-0123456789abcdef", "title": "文章标题",
+ "url": "https://mp.weixin.qq.com/s/xxxxxxxx", "category": "时事资讯",
+ "ocr_chars": 0, "words": 1280, "cognee": "ok"}
+```
+
+`cognee` 为 `ok` 表示已 `add` + `cognify` 到数据集「共享参考资料」；`skip`
+表示文件不存在或建图失败（归档本身已成功，不回滚）。
+
+**错误**：
+
+| 状态码 | `error.code` | 场景 |
+|---|---|---|
+| 400 | `INVALID_URL` / `INVALID_CATEGORY` | 非 http(s)、域名不是 `mp.weixin.qq.com`、category 不在白名单 |
+| 409 | `DUPLICATE` | manifest 已有同 URL，或 inbox 已有同源文件（`该链接已入库`） |
+| 409 | `BUSY` | 已有一个 ingest 正在执行 |
+| 502 | `FETCH_FAILED` | 抓取/OCR/摘要失败，`message` 保留原始异常 |
+| 503 | `ARCHIVE_FAILED` | `scan-inbox.py` 返回非 0 或超时（整体 180 秒） |
+
+```bash
+curl -X POST -H "Authorization: Bearer sk-sw-xxx" \
+  -H "Content-Type: application/json" \
+  -d '{"url":"https://mp.weixin.qq.com/s/xxxxxxxx","category":"时事资讯"}' \
+  "https://<host>/sw-api/api/kb/public/ingest"
+```
+
+#### 4.5.2 文本资料入库（`POST /api/kb/public/text-ingest`）
+
+外部工具（如 Windows 上的 workbuddy）从本机微信拿到公众号正文后，可直接把
+「标题 + 正文 + 原文链接」推给服务端入库，服务端不再抓取。成功后会写
+`inbox/`、触发 `scan-inbox.py` 归档，并尝试 `cognee.py add` + `cognify` 到
+数据集「共享参考资料」。
+
+**权限**：同其它 `/api/kb/public/*`；账号需是 editor/admin，且对
+「共享参考资料」有 write 权限。
+
+**请求体**：
+
+```json
+{"title": "文章标题", "content": "正文（纯文本或 markdown，10~60000 字）",
+ "source_url": "https://mp.weixin.qq.com/s/xxxxxxxx",
+ "account": "成都社工", "publish_date": "2026-12-03",
+ "category": "时事资讯"}
+```
+
+`source_url` / `account` / `publish_date` 可选；给了 `source_url` 就必须是
+`mp.weixin.qq.com` 链接。`category` 可选，取值 `时事资讯|政策文件|其他`，
+默认 `时事资讯`。文件按「标题-YYYYMMDD.md」写入 `inbox/`（有
+`publish_date` 用其日期，否则用当天）。
+
+**成功 200**：
+
+```json
+{"ok": true, "token": "local-0123456789abcdef", "title": "文章标题",
+ "category": "时事资讯",
+ "file": "vault-shared/md/时事资讯/文章标题-20261203/文章标题-20261203.md",
+ "cognee": "ok"}
+```
+
+`cognee` 为 `ok` / `skip`；`skip` 表示建图失败或文件不存在，归档本身已成功。
+
+**错误**：
+
+| 状态码 | `error.code` | 场景 |
+|---|---|---|
+| 400 | `INVALID` | title 为空、content 少于 10 字或多于 60000、source_url 非 mp.weixin、category 非法、publish_date 格式错 |
+| 409 | `DUPLICATE` | `source_url` 已入库；无 url 时同名标题已入库 |
+| 503 | `ARCHIVE_FAILED` | `scan-inbox.py` 返回非 0 或超时（180 秒） |
+
+```bash
+curl -X POST -H "Authorization: Bearer sk-sw-xxx" \
+  -H "Content-Type: application/json" \
+  -d '{"title":"文章标题","content":"正文……","source_url":"https://mp.weixin.qq.com/s/xxxxxxxx","category":"时事资讯"}' \
+  "https://<host>/sw-api/api/kb/public/text-ingest"
+```
+
 ### 4.6 微信公众号抓取（`/api/wx/*`）
 
-公众号抓取由 exporter 容器（`127.0.0.1:3100`，浏览器不能直连）完成，这组接口
-做代理并管理配置、登录态与运行记录。配置在 `config/wechat-news.yaml`，
-运行日志在 `state/wx-news.log`，登录态（authkey）全局共享：**扫码一次，所有
-客户端共用**，任务脚本也读同一个 authkey 文件。
+不再登录公众号后台，也不再同步账号列表。公众号文章链接由外部（Windows 上的
+workbuddy）通过 `POST /api/kb/public/ingest` 直接提交，或先放进本机的 URL 队列，
+再由本机按 URL 抓取入库。配置在 `config/wechat-news.yaml`，运行日志在
+`state/wx-news.log`，队列存储在 `state/ingest_queue.json`。
 
 **权限**：以下「读」接口需认证（Web 登录态 `x-token` 或 API Key）；
-「写」接口仅 admin。
+「写」接口需 editor/admin（可用 API Key），且对「共享参考资料」有 write 权限。
+注意 `require_admin` 里的管理接口白名单：如果给队列端点改用 `require_admin`，
+API Key 会直接 403「API Key 不能访问管理接口」，所以队列写端点用的是
+`require_write` + `check_project(..., write=True)`。
 
 | 端点 | 方法/权限 | 说明 |
 |---|---|---|
-| `/api/wx/status` | GET / 读 | exporter 连通性、登录态、定时器状态 |
-| `/api/wx/login/qrcode` | GET / 读 | exporter 返回的二维码，`image/jpeg` 二进制 |
-| `/api/wx/login/scan` | GET / 读 | 轮询扫码状态 `{"ret":0,"status":0}` |
-| `/api/wx/login/bizlogin` | POST / admin | 扫码确认后换取 authkey 并落盘 |
-| `/api/wx/login/manual` | POST / admin | body `{"authkey":"…"}` 手工写入 |
-| `/api/wx/logout` | POST / admin | 删除 authkey 与登录态 |
-| `/api/wx/accounts` | GET / 读 | 账号配置列表 |
-| `/api/wx/accounts` | POST / admin | 新增账号 |
-| `/api/wx/accounts/{name}` | PATCH / admin | 只改 `{"enabled":true|false}` |
-| `/api/wx/accounts/{name}` | DELETE / admin | 删除账号（按 name） |
+| `/api/wx/status` | GET / 读 | 运行状态、定时器、队列计数 |
 | `/api/wx/settings` | GET / 读 | 运行参数 |
 | `/api/wx/settings` | PUT / admin | 改运行参数（见下） |
-| `/api/wx/run` | POST / admin | 立即启动一次抓取任务 |
+| `/api/wx/run` | POST / admin | 立即启动一次定时抓取任务 |
 | `/api/wx/runs` | GET / 读 | 运行记录，`limit`(1–100，默认 20) |
+| `/api/wx/queue` | GET / 读 | 最近的 URL 队列（最多 100 条，倒序） |
+| `/api/wx/queue` | POST / 写 | 添加 URL（单次 ≤50 条） |
+| `/api/wx/queue` | DELETE / 写 | 删除指定 URL；不传 `urls` 则清空 done/failed |
+| `/api/wx/queue/run` | POST / 写 | 起一个后台任务抓取全部 pending 项，立即返回 `started_at` |
 
-`status` 实际返回（未登录时）：
+`status` 实际返回：
 
 ```json
-{"exporter_up":true,"logged_in":false,"nickname":null,"avatar":null,
- "authkey_set":false,"login_at":null,"expires_at":null,"days_left":null,
- "login_in_progress":false,"timer_enabled":true,
- "timer_next":"2026-12-03T19:10:00+08:00"}
+{"exporter_up":false,"running":false,
+ "last_run_at":"2026-12-04T09:10:51+08:00","last_run_ok":true,
+ "timer_enabled":true,"timer_next":"2026-12-04T21:10:00+08:00",
+ "timer_times":["09:10","21:10"],"queue_urls":3,"queue_pending":2}
 ```
 
-扫码流程：`GET /login/qrcode` 拿图 → 手机扫码确认 → 轮询
-`GET /login/scan`，`ret=0` 且 `status` 表示已确认 → `POST /login/bizlogin`
-换取 authkey（返回 `{"ok":true,"nickname":…,"expires_at":…}`）。
-exporter 不可用时二维码/扫码接口返回 **502**。
+`last_run_*` 取自 `state/wx-news.manual.log`（手动触发）/ `state/wx-news.log`（定时器）
+最后一段，`EXIT=0` 记为成功。两者分开写，避免定时器与手动运行交错。
+`exporter_up` 仅为兼容旧前端保留，恒为 `false`。
 
-账号项（`accounts.items[]`）：
-
-```json
-{"name":"成都社工","fakeid":"","enabled":true,"project":"共享参考资料",
- "categories":["政策文件","时事资讯"]}
-```
-
-`fakeid` 留空表示按昵称搜索；`categories` 决定该账号入库类别；
-`enabled=false` 的账号**不参与抓取**。
-
-`settings` 是**分区对象**，`since_hours` 在 `window` 里、`list_size` 在
-`exporter` 里，顶层另放 `summary_model` / `categories` / `push_feishu` /
-`cognee_now` / `schedule`：
+`settings` 是**分区对象**，`since_hours` 在 `window` 里，顶层另放
+`summary_model` / `categories` / `push_feishu` / `cognee_now` / `schedule`：
 
 ```json
-{"window":{"since_hours":12.0},"exporter":{"list_size":20},
- "summary_model":"","categories":["政策文件","时事资讯"],
- "push_feishu":false,"cognee_now":true,
- "schedule":{"enabled":true,"times":["09:10","19:10"]}}
+{"window":{"since_hours":12.0},"summary_model":"",
+ "categories":["政策文件","时事资讯"],"push_feishu":false,
+ "cognee_now":true,"schedule":{"enabled":true,"times":["09:10","21:10"]}}
 ```
 
 PUT 用同样的结构，**整对象替换**该分区里传了的字段；`schedule.times` 最多 4
@@ -456,8 +534,7 @@ PUT 用同样的结构，**整对象替换**该分区里传了的字段；`sched
 
 ```bash
 curl -X PUT -H "x-token: $TOK" -H "Content-Type: application/json" \
-  -d '{"window":{"since_hours":6},"exporter":{"list_size":30},
-       "schedule":{"enabled":true,"times":["09:10","19:10"]}}' \
+  -d '{"window":{"since_hours":6},"schedule":{"enabled":true,"times":["09:10","21:10"]}}' \
   https://<host>/sw-api/api/wx/settings
 ```
 
@@ -465,18 +542,54 @@ curl -X PUT -H "x-token: $TOK" -H "Content-Type: application/json" \
 （`{"detail":"已有任务在跑（pid …）"}`）：
 
 ```json
-{"ok":true,"started_at":"2026-12-03T19:10:51+08:00"}
+{"ok":true,"started_at":"2026-12-04T19:10:51+08:00"}
 ```
 
 `runs.items[]` 的 `status`：`running`（无 EXIT 行）/ `ok`（EXIT=0）/
-`failed`（EXIT=3，有入库失败）/ `error`（EXIT=2，未登录或拉取失败）；
-`totals` 从摘要行累加，`raw` 只在解析不出摘要时出现：
+`failed`（EXIT=3，有入库失败）/ `error`（EXIT=2，拉取失败）。
+
+#### URL 队列
+
+队列项：
 
 ```json
-{"items":[{"started_at":"2026-12-03 09:10:51","status":"error",
-           "totals":{"accounts":0,"new":0,"failed":0,"policy":0,"news":0},
-           "raw":"[2026-12-03 09:10:51] 未登录 exporter：…\n… EXIT=2"}]}
+{"url":"https://mp.weixin.qq.com/s/xxxxxxxx","category":"时事资讯",
+ "added_at":"2026-12-04T10:00:00+08:00","added_by":"admin",
+ "status":"pending","message":""}
 ```
+
+`status` 为 `pending` / `done` / `failed`。最多保存 500 条；同一 URL 不论状态
+只保留一条。非同域（`mp.weixin.qq.com`）或非 http(s) 链接会在添加时跳过。
+
+添加（也支持 `{"url":"…"}` 单条）：
+
+```bash
+curl -X POST -H "x-token: $TOK" -H "Content-Type: application/json" \
+  -d '{"urls":["https://mp.weixin.qq.com/s/aaaaaaaa"]}' \
+  https://<host>/sw-api/api/wx/queue
+# {"ok":true,"added":1,"skipped":[]}
+```
+
+删除指定 URL；不传 `urls` 时清空 `done`/`failed`，保留 `pending`：
+
+```bash
+curl -X DELETE -H "x-token: $TOK" -H "Content-Type: application/json" \
+  -d '{"urls":["https://mp.weixin.qq.com/s/aaaaaaaa"]}' \
+  https://<host>/sw-api/api/wx/queue
+```
+
+抓取 pending 项。单条失败不中断；整体超过 10 分钟仍未开始的项保持 `pending`
+并写 `message="超时跳过"`：
+
+```bash
+curl -X POST -H "x-token: $TOK" \
+  https://<host>/sw-api/api/wx/queue/run
+# {"ok":true,"done":1,"failed":0,"items":[...]}
+```
+
+定时任务（`scripts/wx_news_job.py`）在未配置 `accounts` 或 exporter 不可用时，
+也只消费队列 pending 项；每轮条数由 `config/wechat-news.yaml` 的
+`queue.max_per_run`（默认 20）控制。
 
 ## 5. 写操作：一步生成
 
