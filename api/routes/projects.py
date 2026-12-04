@@ -337,6 +337,170 @@ def _bootstrap_activities(name: str, yaml_data: dict, user,
     return out
 
 
+def _docx_receive(file: Optional[UploadFile]) -> tuple[str, Path, int]:
+    """校验并收下项目书文件，返回 (扩展名, 临时路径, 字节数)。"""
+    if file is None or not str(file.filename or "").strip():
+        raise HTTPException(400, "必须上传项目书文件（.docx / .pdf / .md），字段名 file")
+    suffix = Path(str(file.filename)).suffix.lower()
+    if suffix not in _DOC_EXTS:
+        raise HTTPException(400, f"项目书只支持 .docx / .pdf / .md，收到 {suffix or '（无扩展名）'}")
+    tmp_path, size = _read_upload_to_tmp(file, suffix)
+    return suffix, tmp_path, size
+
+
+def _docx_parse(tmp_path: Path, suffix: str,
+                project_name: str) -> tuple[dict, list, dict, str]:
+    """转 Markdown → 抽字段 → 校验关键字段，返回 (data, warnings, parsed, orig_name)。"""
+    try:
+        md = _DOC_EXTS[suffix](tmp_path)
+    except RuntimeError as exc:
+        raise HTTPException(400, f"项目书转换失败：{exc}")
+    try:
+        data, warnings = _project_parse.markdown_to_project(md)
+    except Exception as exc:                 # 解析器自身异常也要给可读原因
+        raise HTTPException(400, f"项目书解析失败：{exc}")
+
+    parsed = dict(data.pop("_parsed", {}) or {})
+    orig_name = str(parsed.get("project_name") or "").strip()
+
+    # 关键字段：一个都不能少，缺了就列出来让调用方补参数重试
+    missing: list[str] = []
+    if not orig_name and not str(project_name or "").strip():
+        missing.append("project_name")
+    if not parsed.get("funder"):
+        missing.append("funder")
+    if not parsed.get("executer"):
+        missing.append("executer")
+    if missing:
+        raise HTTPException(400, {
+            "message": "项目书里没解析到关键字段，补上后重试："
+                       "、".join(missing),
+            "missing": missing,
+            "parsed": parsed,
+            "warnings": warnings,
+            "hint": {
+                "project_name": "项目全名（会成为目录名）：?project_name=xxx",
+                "funder": "立项单位缺失：换一份带「立项单位 / 立项社区」栏目的申报书",
+                "executer": "申报单位缺失：换一份带「申报单位」栏目的申报书",
+            },
+        })
+    return data, warnings, parsed, orig_name
+
+
+def _docx_resolve_names(project_name: str, short: str,
+                        orig_name: str) -> tuple[str, str]:
+    """定目录名与 short：显式参数优先，校验合法性 / 唯一性。"""
+    # 项目目录名：显式参数优先，否则取项目书名字，重名自动加序号
+    name = str(project_name or "").strip() or _unique_project_name(orig_name)
+    try:
+        name = _projects._safe_name(name)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+    # short：显式参数优先，否则用项目名；必须合法且全局唯一
+    raw_short = str(short or "").strip() or name
+    try:
+        short_value = _projects.validate_short(raw_short)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    conflict = _projects.find_short_conflict(short_value)
+    if conflict:
+        raise HTTPException(409, {
+            "message": f"项目简称 {short_value} 已被项目「{conflict['name']}」占用"
+                       f"（其 short={conflict['short']}）。简称会用作目录名、"
+                       f"Cognee 数据集名和 API 路径参数，必须唯一",
+            "short": short_value,
+            "conflict": conflict,
+            "hint": "换一个简称重试：?short=新简称（≤40 字，不含 / \\ : * ? \" < > |）",
+        })
+    return name, short_value
+
+
+def _docx_preview_response(name: str, short_value: str, data: dict, parsed: dict,
+                           warnings: list, file: UploadFile) -> dict:
+    """预演：把最终要写的 yaml 序列化出来返回，磁盘一个字节都不动。"""
+    # 复用 engine 的同一个序列化函数：预览所见 = 确认后所写，不会两套格式。
+    preview = _projects.dump_project_yaml(
+        {**data, "project": {**data["project"], "short": short_value}})
+    return {
+        "ok": True, "dry_run": True, "project": name, "short": short_value,
+        "dir": str(Path(_projects.PROJECTS_ROOT) / name),
+        "yaml": str(Path(_projects.PROJECTS_ROOT) / name / f"{name}.yaml"),
+        "doc": str(Path(_projects.PROJECTS_ROOT) / name / "方案" / Path(str(file.filename)).name),
+        "parsed": parsed, "warnings": warnings, "yaml_preview": preview,
+        "hint": "预演结果，未写盘；确认后再次调用（不带 dry_run）才会建项目",
+    }
+
+
+def _docx_create_skeleton(name: str, short_value: str,
+                          data: dict) -> tuple[Path, Path]:
+    """建项目目录骨架 + 写 yaml，返回 (项目目录, yaml 路径)。"""
+    try:
+        return _projects.create_project_skeleton(name, short_value, yaml_data=data)
+    except FileExistsError as exc:
+        raise HTTPException(409, f"{exc}（可传 ?project_name=其他名字）")
+
+
+def _docx_bootstrap(name: str, data: dict, user: dict,
+                    warnings: list) -> list[dict]:
+    """顺手建活动目录（每个指标先建 1 期）；失败只记 warning。"""
+    try:
+        return _bootstrap_activities(name, data, user)
+    except Exception as exc:          # 建活动失败不该让整个建项目回滚
+        warnings.append(f"活动目录未能自动创建：{exc}")
+        return []
+
+
+def _docx_place_source(target: Path, tmp_path: Path, file: UploadFile) -> Path:
+    """项目书原件进 方案/：文件名保持原样，重名不覆盖。"""
+    doc_dir = target / "方案"
+    dest = doc_dir / Path(str(file.filename)).name
+    if dest.exists():
+        raise HTTPException(409, f"方案/ 下已有同名文件：{dest.name}")
+    shutil.move(str(tmp_path), str(dest))
+    return dest
+
+
+def _docx_audit(conn, user: dict, request: Request, name: str, short_value: str,
+                dest: Path, size: int, warnings: list) -> None:
+    """建项目成功后写审计。"""
+    if conn is not None:
+        _audit_mod.audit(conn, user["id"], "create_project_from_docx", target=name,
+                         detail={"short": short_value, "source_doc": dest.name,
+                                 "size": size, "warnings": len(warnings)},
+                         ip=request.client.host)
+
+
+def _docx_result(name: str, short_value: str, target: Path, yaml_path: Path,
+                 dest: Path, parsed: dict, warnings: list,
+                 bootstrapped: list[dict], result: dict) -> dict:
+    """组装建项目成功响应。"""
+    hint = ""
+    if not result.get("indicators"):
+        hint = ("项目书里没有可识别的量化指标表，indicators 为空："
+                "「按指标建目录」会返回空清单，活动目录请手工建，"
+                "建完用 PATCH /api/projects/{name}/activities/{a}/code 补编号")
+    return {
+        "ok": True,
+        "project": name,
+        "short": short_value,
+        "dir": str(target),
+        "yaml": str(yaml_path),
+        "doc": str(dest),
+        "parsed": parsed,
+        "warnings": warnings,
+        "yaml_preview": yaml_path.read_text(encoding="utf-8"),
+        # 建项目时顺手建的活动目录（每个指标 1 期）
+        "activities": bootstrapped,
+        "activity_count": len(bootstrapped),
+        "hint": hint,
+        "permissions": {
+            "note": "新项目默认没有任何账号有权限，需在 用户管理（#/admin/users）里授权",
+            "audit_url": f"/api/projects/{quote(name)}/permissions-audit",
+        },
+    }
+
+
 @router.post("/api/projects/from-docx")
 def api_create_project_from_docx(
     request: Request,
@@ -374,141 +538,26 @@ def api_create_project_from_docx(
     # 强制归一成 bool：只有字面 true 才算预演。
     preview_only = preview_only is True
 
-    if file is None or not str(file.filename or "").strip():
-        raise HTTPException(400, "必须上传项目书文件（.docx / .pdf / .md），字段名 file")
-    suffix = Path(str(file.filename)).suffix.lower()
-    if suffix not in _DOC_EXTS:
-        raise HTTPException(400, f"项目书只支持 .docx / .pdf / .md，收到 {suffix or '（无扩展名）'}")
-
-    tmp_path, size = _read_upload_to_tmp(file, suffix)
-    dest: Path | None = None
+    suffix, tmp_path, size = _docx_receive(file)
     try:
-        try:
-            md = _DOC_EXTS[suffix](tmp_path)
-        except RuntimeError as exc:
-            raise HTTPException(400, f"项目书转换失败：{exc}")
-        try:
-            data, warnings = _project_parse.markdown_to_project(md)
-        except Exception as exc:                 # 解析器自身异常也要给可读原因
-            raise HTTPException(400, f"项目书解析失败：{exc}")
-
-        parsed = dict(data.pop("_parsed", {}) or {})
-        orig_name = str(parsed.get("project_name") or "").strip()
-
-        # 关键字段：一个都不能少，缺了就列出来让调用方补参数重试
-        missing: list[str] = []
-        if not orig_name and not str(project_name or "").strip():
-            missing.append("project_name")
-        if not parsed.get("funder"):
-            missing.append("funder")
-        if not parsed.get("executer"):
-            missing.append("executer")
-        if missing:
-            raise HTTPException(400, {
-                "message": "项目书里没解析到关键字段，补上后重试："
-                           "、".join(missing),
-                "missing": missing,
-                "parsed": parsed,
-                "warnings": warnings,
-                "hint": {
-                    "project_name": "项目全名（会成为目录名）：?project_name=xxx",
-                    "funder": "立项单位缺失：换一份带「立项单位 / 立项社区」栏目的申报书",
-                    "executer": "申报单位缺失：换一份带「申报单位」栏目的申报书",
-                },
-            })
-
-        # 项目目录名：显式参数优先，否则取项目书名字，重名自动加序号
-        name = str(project_name or "").strip() or _unique_project_name(orig_name)
-        try:
-            name = _projects._safe_name(name)
-        except ValueError as exc:
-            raise HTTPException(400, str(exc))
-
-        # short：显式参数优先，否则用项目名；必须合法且全局唯一
-        raw_short = str(short or "").strip() or name
-        try:
-            short_value = _projects.validate_short(raw_short)
-        except ValueError as exc:
-            raise HTTPException(400, str(exc))
-        conflict = _projects.find_short_conflict(short_value)
-        if conflict:
-            raise HTTPException(409, {
-                "message": f"项目简称 {short_value} 已被项目「{conflict['name']}」占用"
-                           f"（其 short={conflict['short']}）。简称会用作目录名、"
-                           f"Cognee 数据集名和 API 路径参数，必须唯一",
-                "short": short_value,
-                "conflict": conflict,
-                "hint": "换一个简称重试：?short=新简称（≤40 字，不含 / \\ : * ? \" < > |）",
-            })
+        data, warnings, parsed, orig_name = _docx_parse(tmp_path, suffix, project_name)
+        name, short_value = _docx_resolve_names(project_name, short, orig_name)
 
         if preview_only:
-            # 预演：把最终要写的 yaml 序列化出来返回，磁盘一个字节都不动。
-            # 复用 engine 的同一个序列化函数：预览所见 = 确认后所写，不会两套格式。
-            preview = _projects.dump_project_yaml(
-                {**data, "project": {**data["project"], "short": short_value}})
-            return {
-                "ok": True, "dry_run": True, "project": name, "short": short_value,
-                "dir": str(Path(_projects.PROJECTS_ROOT) / name),
-                "yaml": str(Path(_projects.PROJECTS_ROOT) / name / f"{name}.yaml"),
-                "doc": str(Path(_projects.PROJECTS_ROOT) / name / "方案" / Path(str(file.filename)).name),
-                "parsed": parsed, "warnings": warnings, "yaml_preview": preview,
-                "hint": "预演结果，未写盘；确认后再次调用（不带 dry_run）才会建项目",
-            }
+            return _docx_preview_response(name, short_value, data, parsed, warnings, file)
 
-        try:
-            target, yaml_path = _projects.create_project_skeleton(
-                name, short_value, yaml_data=data)
-        except FileExistsError as exc:
-            raise HTTPException(409, f"{exc}（可传 ?project_name=其他名字）")
-
-        # 顺手建活动目录（每个指标先建 1 期）
-        bootstrapped: list[dict] = []
-        try:
-            bootstrapped = _bootstrap_activities(name, data, user)
-        except Exception as exc:          # 建活动失败不该让整个建项目回滚
-            warnings.append(f"活动目录未能自动创建：{exc}")
-
-        # 项目书原件进 方案/：文件名保持原样，重名不覆盖
-        doc_dir = target / "方案"
-        dest = doc_dir / Path(str(file.filename)).name
-        if dest.exists():
-            raise HTTPException(409, f"方案/ 下已有同名文件：{dest.name}")
-        shutil.move(str(tmp_path), str(dest))
+        target, yaml_path = _docx_create_skeleton(name, short_value, data)
+        bootstrapped = _docx_bootstrap(name, data, user, warnings)
+        dest = _docx_place_source(target, tmp_path, file)
 
         result = _projects.load_project(name)
-        if conn is not None:
-            _audit_mod.audit(conn, user["id"], "create_project_from_docx", target=name,
-                             detail={"short": short_value, "source_doc": dest.name,
-                                     "size": size, "warnings": len(warnings)},
-                             ip=request.client.host)
+        _docx_audit(conn, user, request, name, short_value, dest, size, warnings)
     finally:
         # 临时目录必然清理：成功时文件已 move 走，失败时残留一并删掉
         shutil.rmtree(tmp_path.parent, ignore_errors=True)
 
-    hint = ""
-    if not result.get("indicators"):
-        hint = ("项目书里没有可识别的量化指标表，indicators 为空："
-                "「按指标建目录」会返回空清单，活动目录请手工建，"
-                "建完用 PATCH /api/projects/{name}/activities/{a}/code 补编号")
-    return {
-        "ok": True,
-        "project": name,
-        "short": short_value,
-        "dir": str(target),
-        "yaml": str(yaml_path),
-        "doc": str(dest),
-        "parsed": parsed,
-        "warnings": warnings,
-        "yaml_preview": yaml_path.read_text(encoding="utf-8"),
-        # 建项目时顺手建的活动目录（每个指标 1 期）
-        "activities": bootstrapped,
-        "activity_count": len(bootstrapped),
-        "hint": hint,
-        "permissions": {
-            "note": "新项目默认没有任何账号有权限，需在 用户管理（#/admin/users）里授权",
-            "audit_url": f"/api/projects/{quote(name)}/permissions-audit",
-        },
-    }
+    return _docx_result(name, short_value, target, yaml_path, dest, parsed, warnings,
+                        bootstrapped, result)
 
 
 @router.get("/api/projects/{name}/permissions-audit")

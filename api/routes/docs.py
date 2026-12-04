@@ -433,6 +433,134 @@ def download_source(token: str, request: Request,
     media = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
     return FileResponse(path, media_type=media, filename=e.get("name") or path.name)
 
+def _upload_check_project(user: dict, project: str) -> None:
+    """上传的写权限判定：显式项目走 check_project，自动归属要求全项目可写。"""
+    if project:
+        # 上传属于写操作：readonly 项目必须拒绝
+        check_project(user, project, write=True)
+    else:
+        # 2026-12-05 审计 P1-B：只比「项目名集合是否等于全部项目」不够——
+        # 账号项目全都在、但其中一个是 readonly 时集合相等照样放行，自动归属
+        # 会把文件写进只读项目。现在追加一条：存在只读项目就必须显式指定。
+        _mixed = [n for n, a in (user.get("projects") or {}).items() if a != "write"]
+        if set(user["projects"]) != set(ALL_PROJECTS) or _mixed:
+            raise HTTPException(
+                400, "请指定项目（project）：当前账号没有全部项目写权限，不能自动判定归属")
+
+
+def _upload_check_category(category: str) -> str:
+    """归一化并校验类别，返回去空白后的类别。"""
+    category = (category or "").strip()
+    categories = [str(c) for c in (_flow().get("categories") or [])]
+    if category and categories and category not in categories:
+        raise HTTPException(400, f"未知类别 {category}（可选：{'、'.join(categories)}）")
+    return category
+
+
+def _upload_check_filename(file: UploadFile) -> str:
+    """取文件名并过命名护栏，返回文件名。"""
+    filename = Path(file.filename or "upload.bin").name
+    name_error = check_api_upload_name(filename)
+    if name_error:
+        raise HTTPException(400, name_error)
+    return filename
+
+
+def _upload_write_tmp(file: UploadFile, tmp_path: str, max_mb: int) -> tuple[int, str]:
+    """流式落临时文件，返回 (字节数, sha256)。超限 413、空文件 400。"""
+    max_bytes = max_mb * 1024 * 1024
+    size = 0
+    digest = hashlib.sha256()
+    with open(tmp_path, "wb") as f:
+        while True:
+            chunk = file.file.read(1 << 20)
+            if not chunk:
+                break
+            size += len(chunk)
+            if size > max_bytes:
+                raise HTTPException(413, f"文件超过 {max_mb} MB 限制")
+            digest.update(chunk)
+            f.write(chunk)
+    if size == 0:
+        raise HTTPException(400, "空文件")
+    return size, digest.hexdigest()
+
+
+def _upload_duplicate(user: dict, conn, request: Request, sha: str,
+                      size: int) -> dict | None:
+    """同内容已归档且调用方有权限 → 返回复用响应；否则 None。"""
+    # 幂等：同一份内容已经归档过 → 直接回同一个 token，不产生第二份档案。
+    # 但只能复用【调用方有权限的项目】里的记录：全台账按 sha256 找会命中
+    # 其他项目的同名内容，原实现直接返回那条记录的 token/文件名/md 路径，
+    # 等于跨项目元数据泄露（审计 I-04）。无权限就当作没命中，走正常归档。
+    dup = _find_by_sha256(sha)
+    if not dup:
+        return None
+    dup_token, rec = dup
+    dup_project = str(rec.get("project") or "")
+    if not (dup_project and dup_project in scopes_of(user, "")):
+        return None
+    audit(conn, user["id"], "upload_duplicate", dup_project,
+          rec.get("name"),
+          {"sha256": sha, "token": dup_token, "size": size},
+          request.client.host)
+    return {"ok": True, "token": dup_token, "duplicate": True,
+            "project": rec.get("project"), "category": rec.get("category"),
+            "name": rec.get("name"), "status": rec.get("status"),
+            "md": rec.get("md")}
+
+
+def _upload_archive_cmd(tmp_path: str, project: str, category: str) -> list[str]:
+    """拼 archive.py 命令行。"""
+    cmd = ["python3", str(SCRIPTS / "archive.py"), "--file", tmp_path, "--json",
+           "--no-cognify", "--only-self", "--scan-timeout", str(_scan_timeout())]
+    if project:
+        # 归档脚本只认 feishu-flow.yaml 的 key（huimin/huadu），传中文名会 KeyError
+        cmd += ["--project", _legacy_project_key(project)]
+    if category:
+        cmd += ["--category", category]
+    return cmd
+
+
+def _upload_timeout_response(conn, user: dict, request: Request, project: str,
+                             receipt: dict, token_hint: str, sha: str, size: int,
+                             category: str) -> JSONResponse:
+    """归档超时：写审计并返回 202 + 可查询 token。"""
+    audit(conn, user["id"], "create", project or receipt.get("project"), token_hint,
+          {"returncode": None, "timeout": True, "sha256": sha, "size": size,
+           "category": category}, request.client.host)
+    return JSONResponse(status_code=202, content={
+        "ok": False, "accepted": True, "token": token_hint, "status": "unknown",
+        "message": ("归档超时，已终止整个进程组。用该 token 查 "
+                    "/api/docs/{token}/status；同一内容重复提交不会重复建档"),
+    })
+
+
+def _upload_audit_create(conn, user: dict, request: Request, project: str,
+                         receipt: dict, filename: str, rc: int, size: int,
+                         sha: str) -> None:
+    """归档返回后写 create 审计。"""
+    audit(conn, user["id"], "create", project or receipt.get("project"),
+          receipt.get("token") or filename,
+          {"returncode": rc, "size": size, "sha256": sha,
+           "token": receipt.get("token"), "archived_project": receipt.get("project"),
+           "category": receipt.get("category")},
+          request.client.host)
+
+
+def _upload_check_archived_project(user: dict, receipt: dict) -> None:
+    """归档实际落到的项目必须可写，否则 403。"""
+    archived_project = _legacy_project_name(str(receipt.get("project") or ""))
+    # 2026-12-05 审计 P1-B：只拒「完全无权限」会放过 readonly 项目，
+    # 归档完成后才发现权限不足。现在按写权限判定。
+    if archived_project and user.get("role") != "admin":
+        try:
+            check_project(user, archived_project, write=True)
+        except HTTPException:
+            raise HTTPException(
+                403, f"归档到只读或无权限项目 {archived_project}，请联系管理员处理") from None
+
+
 @router.post("/api/docs")
 def upload_doc(
     request: Request,
@@ -453,115 +581,43 @@ def upload_doc(
     图片 / PDF 先过命名护栏（check_api_upload_name）：缺日期 / 项目名称 / 图片描述
     一律 400 拒收，让客户端自行 OCR + 规范命名，服务端不再替它 OCR/识图。
     """
-    if project:
-        # 上传属于写操作：readonly 项目必须拒绝
-        check_project(user, project, write=True)
-    else:
-        # 2026-12-05 审计 P1-B：只比「项目名集合是否等于全部项目」不够——
-        # 账号项目全都在、但其中一个是 readonly 时集合相等照样放行，自动归属
-        # 会把文件写进只读项目。现在追加一条：存在只读项目就必须显式指定。
-        _mixed = [n for n, a in (user.get("projects") or {}).items() if a != "write"]
-        if set(user["projects"]) != set(ALL_PROJECTS) or _mixed:
-            raise HTTPException(
-                400, "请指定项目（project）：当前账号没有全部项目写权限，不能自动判定归属")
-
-    category = (category or "").strip()
-    categories = [str(c) for c in (_flow().get("categories") or [])]
-    if category and categories and category not in categories:
-        raise HTTPException(400, f"未知类别 {category}（可选：{'、'.join(categories)}）")
-
-    filename = Path(file.filename or "upload.bin").name
-    name_error = check_api_upload_name(filename)
-    if name_error:
-        raise HTTPException(400, name_error)
+    _upload_check_project(user, project)
+    category = _upload_check_category(category)
+    filename = _upload_check_filename(file)
     max_mb = int(SETTINGS.upload.get("max_mb", 50))
-    max_bytes = max_mb * 1024 * 1024
     tmpdir = tempfile.mkdtemp()
     tmp_path = os.path.join(tmpdir, filename)
-    size = 0
-    digest = hashlib.sha256()
     try:
-        with open(tmp_path, "wb") as f:
-            while True:
-                chunk = file.file.read(1 << 20)
-                if not chunk:
-                    break
-                size += len(chunk)
-                if size > max_bytes:
-                    raise HTTPException(413, f"文件超过 {max_mb} MB 限制")
-                digest.update(chunk)
-                f.write(chunk)
-        if size == 0:
-            raise HTTPException(400, "空文件")
-        sha = digest.hexdigest()
+        size, sha = _upload_write_tmp(file, tmp_path, max_mb)
         # 本地来源的台账 key 由内容 hash 决定，归档前就能算出来，超时也能给客户端一个可查的 token
         token_hint = f"local-{sha[:16]}"
 
-        # 幂等：同一份内容已经归档过 → 直接回同一个 token，不产生第二份档案。
-        # 但只能复用【调用方有权限的项目】里的记录：全台账按 sha256 找会命中
-        # 其他项目的同名内容，原实现直接返回那条记录的 token/文件名/md 路径，
-        # 等于跨项目元数据泄露（审计 I-04）。无权限就当作没命中，走正常归档。
-        dup = _find_by_sha256(sha)
-        if dup:
-            dup_token, rec = dup
-            dup_project = str(rec.get("project") or "")
-            if dup_project and dup_project in scopes_of(user, ""):
-                audit(conn, user["id"], "upload_duplicate", dup_project,
-                      rec.get("name"),
-                      {"sha256": sha, "token": dup_token, "size": size},
-                      request.client.host)
-                return {"ok": True, "token": dup_token, "duplicate": True,
-                        "project": rec.get("project"), "category": rec.get("category"),
-                        "name": rec.get("name"), "status": rec.get("status"),
-                        "md": rec.get("md")}
+        dup = _upload_duplicate(user, conn, request, sha, size)
+        if dup is not None:
+            return dup
 
         # 受理即写审计：之后无论超时、断连还是服务重启，都能查到「谁在什么时候传了什么」
         audit(conn, user["id"], "upload_accepted", project, filename,
               {"sha256": sha, "size": size, "token": token_hint, "category": category},
               request.client.host)
 
-        cmd = ["python3", str(SCRIPTS / "archive.py"), "--file", tmp_path, "--json",
-               "--no-cognify", "--only-self", "--scan-timeout", str(_scan_timeout())]
-        if project:
-            # 归档脚本只认 feishu-flow.yaml 的 key（huimin/huadu），传中文名会 KeyError
-            cmd += ["--project", _legacy_project_key(project)]
-        if category:
-            cmd += ["--category", category]
-        rc, out, err, timed_out = run_archive(cmd, _archive_timeout())
+        rc, out, err, timed_out = run_archive(
+            _upload_archive_cmd(tmp_path, project, category), _archive_timeout())
         receipt = _parse_archive_receipt(out)
 
         # rc=6 是 archive.py 自己等 scan-inbox 超时（它杀完进程组后返回），
         # 和外层超时是同一件事，都给 202 + 可查询的 token
         if timed_out or rc == 6:
-            audit(conn, user["id"], "create", project or receipt.get("project"), token_hint,
-                  {"returncode": None, "timeout": True, "sha256": sha, "size": size,
-                   "category": category}, request.client.host)
-            return JSONResponse(status_code=202, content={
-                "ok": False, "accepted": True, "token": token_hint, "status": "unknown",
-                "message": ("归档超时，已终止整个进程组。用该 token 查 "
-                            "/api/docs/{token}/status；同一内容重复提交不会重复建档"),
-            })
+            return _upload_timeout_response(conn, user, request, project, receipt,
+                                            token_hint, sha, size, category)
 
-        audit(conn, user["id"], "create", project or receipt.get("project"),
-              receipt.get("token") or filename,
-              {"returncode": rc, "size": size, "sha256": sha,
-               "token": receipt.get("token"), "archived_project": receipt.get("project"),
-               "category": receipt.get("category")},
-              request.client.host)
+        _upload_audit_create(conn, user, request, project, receipt, filename, rc, size, sha)
         if rc != 0:
             raise HTTPException(500, f"归档失败：{(out or err)[-300:]}")
         if not receipt.get("ok"):
             raise HTTPException(500, f"归档结果未通过校验：{(out or err)[-300:]}")
 
-        archived_project = _legacy_project_name(str(receipt.get("project") or ""))
-        # 2026-12-05 审计 P1-B：只拒「完全无权限」会放过 readonly 项目，
-        # 归档完成后才发现权限不足。现在按写权限判定。
-        if archived_project and user.get("role") != "admin":
-            try:
-                check_project(user, archived_project, write=True)
-            except HTTPException:
-                raise HTTPException(
-                    403, f"归档到只读或无权限项目 {archived_project}，请联系管理员处理") from None
+        _upload_check_archived_project(user, receipt)
         return {"ok": True, **receipt, "output": (out or "")[-800:]}
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
