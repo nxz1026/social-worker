@@ -31,7 +31,11 @@ UAS = [
     "Mozilla/5.0 (iPhone; CPU iPhone OS 16_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.6 Mobile/15E148 Safari/604.1",
 ]
 COGNEE_CONTAINER = "social-work-cognee"
-CODEBUDDY = "/home/ubuntu/.nvm/versions/node/v24.22.3/bin/codebuddy"
+
+# md 里只留一行 #tags，供 Cognee / IMA 检索用；要读的要点交给 IMA 自带 Agent 按需总结
+TAG_WORDS = ("政策", "通知", "办法", "规定", "标准", "申报", "资金", "项目",
+             "招募", "培训", "报名", "截止", "案例", "经验", "议事", "社工",
+             "社区", "治理", "家庭", "未成年人", "养老", "残障", "救助")
 
 # 复制自 scripts/scan-inbox.py
 OCR_SCRIPT = r"""
@@ -154,25 +158,15 @@ def download(url, dest: Path) -> bool:
 
 
 def summarize(title, body, model):
-    prompt = (
-        "请阅读下面这篇公众号文章，用中文输出 3-5 条要点，每条以「- 」开头，"
-        "每条不超过 40 字，只讲事实，不要评论，不要复述标题。\n\n"
-        f"标题：{title}\n\n正文：\n{body[:3000]}"
-    )
-    try:
-        run = subprocess.run(
-            [CODEBUDDY, "-p", prompt, "--model", model, "--permission-mode", "auto",
-             "-y", "--output-format", "text"],
-            capture_output=True, text=True, timeout=120,
-        )
-    except Exception as e:
-        print(f"  ! 摘要异常：{e}", file=sys.stderr)
-        return "（摘要生成失败）"
-    if run.returncode != 0:
-        print(f"  ! 摘要失败 rc={run.returncode}: {(run.stderr or '')[:200]}", file=sys.stderr)
-        return "（摘要生成失败）"
-    lines = [ln.strip() for ln in (run.stdout or "").splitlines() if ln.strip().startswith("- ")]
-    return "\n".join(lines) if lines else "（摘要生成失败）"
+    """要点 → 规则打 #tags：纯本地，0 成本，不会 401。
+
+    2026-12-04 起不再调 codebuddy（`-p` 返回 401 Authentication required，
+    且失败是静默的：md 照写，只留一行「摘要生成失败」）。
+    人要看的要点交给 IMA 自带 Agent 按需总结，md 里只留机器和检索用的标签。
+    """
+    text = f"{title}\n{body}"
+    tags = [t for t in TAG_WORDS if t in text]
+    return ("#tags " + " ".join(tags)) if tags else "#tags —"
 
 
 def safe_name(title):

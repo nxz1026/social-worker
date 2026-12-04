@@ -5,7 +5,6 @@ import urllib.error, urllib.parse, urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 TZ = timezone(timedelta(hours=8))
-CODEBUDDY = "/home/ubuntu/.nvm/versions/node/v24.22.3/bin/codebuddy"
 SCRIPT_DIR = Path(__file__).resolve().parent
 ROOT = Path(os.environ.get("SOCIAL_WORK_ROOT") or "/srv/social-work")
 WX_NEWS = SCRIPT_DIR / "wx_news.py"
@@ -261,27 +260,24 @@ def fetch_articles(acc, cfg, key, write_cache):
     return data.get("articles") or []
 # ---------- 分类 / 去重 / 生成 / 入库 ----------
 
-def classify(title, digest, allowed, model="hy3"):
-    prompt = ("只回一个词：政策文件 或 时事资讯。\n"
-              "政策文件＝上级政策原文、通知、办法、标准、官方法规解读；"
-              "时事资讯＝行业动态、外地/本地项目案例报道、培训学习机会、招聘与活动通知。"
-              "拿不准回 时事资讯。\n"
-              f"标题：{title}\n摘要：{digest}")
-    try:
-        r = subprocess.run([CODEBUDDY, "-p", prompt, "--model", model, "--permission-mode", "auto",
-                            "-y", "--output-format", "text"], capture_output=True, text=True, timeout=90)
-    except (subprocess.TimeoutExpired, OSError) as e:
-        log(f"  ! 分类失败（{e}），(分类降级) 时事资讯"); return "时事资讯", "fallback"
-    out = (r.stdout or "").strip()
-    hits = [c for c in CATS if c in out]
-    if r.returncode != 0 or len(hits) != 1:
-        log(f"  ! 分类返回不可判定（rc={r.returncode}，输出「{out[:40]}」），(分类降级) 时事资讯")
-        return "时事资讯", "fallback"
-    cat = hits[0]
+def classify(title, digest, allowed, model=""):
+    """标题+摘要 → 政策文件 / 时事资讯。纯本地规则，不调任何模型。
+
+    2026-12-04 起去掉 codebuddy：`-p` 返 401，且每次要起一个 node 进程。
+    判据：标题或摘要里出现「政策/法规/办法/规定/标准/通知/意见/条例/实施细则」
+    任一词，且不出现「案例/动态/报道/培训/招募」这类明显是资讯的词 → 政策文件。
+    拿不准一律时事资讯（与旧 LLM 兜底一致）。
+    """
+    text = f"{title}\n{digest}"
+    policy = ("政策", "法规", "办法", "规定", "标准", "通知", "意见", "条例",
+              "细则", "实施意见", "批复", "决定")
+    news = ("案例", "动态", "报道", "培训", "招募", "招聘", "论坛", "分享会")
+    hit_p, hit_n = [w for w in policy if w in text], [w for w in news if w in text]
+    cat = "政策文件" if hit_p and not hit_n else "时事资讯"
     if cat not in allowed:
-        log(f"  ! 分类 {cat} 不在账号允许类别 {allowed}，(分类降级) {allowed[0]}")
+        log(f"  ! 规则判为 {cat}，不在账号允许类别 {allowed}，(降级) {allowed[0]}")
         return allowed[0], "fallback"
-    return cat, "codebuddy"
+    return cat, "rule"
 
 def load_seen():
     if not SEEN.is_file(): return {}
