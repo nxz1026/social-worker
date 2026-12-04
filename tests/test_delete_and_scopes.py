@@ -72,8 +72,8 @@ def test_viewer_cannot_delete():
 
 
 def test_read_scopes_handles_none_and_error():
-    """读库失败不该让请求挂掉，按空处理（继承 owner）。"""
+    """读库失败不该让请求挂掉，且必须 fail closed（2026-12-05 审计 P2）。"""
     class BadConn:
         def cursor(self):
             raise RuntimeError("db down")
-    assert apikey._read_scopes(1, BadConn()) == []
+    assert apikey._read_scopes(1, BadConn()) == [apikey.KEY_SCOPE_READONLY]

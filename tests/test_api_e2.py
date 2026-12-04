@@ -284,8 +284,8 @@ def test_sw_keys_include_real_name():
     assert out["items"][0]["secret"] is None
 
 
-def test_sw_keys_return_decrypted_secret(tmp_path, monkeypatch):
-    """新 Key 的 secret_enc 能解出完整明文。"""
+def test_sw_keys_never_return_secret(tmp_path, monkeypatch):
+    """2026-12-05 审计 P0：列表接口永不返回明文，即使库里有 secret_enc。"""
     monkeypatch.setattr(app, "ROOT", tmp_path)
     monkeypatch.setattr("api.state.ROOT", tmp_path)
     plain = "sk-sw-pnPzabcdefghijklmnopqrstuvwxyz0123456789"
@@ -296,7 +296,7 @@ def test_sw_keys_return_decrypted_secret(tmp_path, monkeypatch):
 
     out = api_list_keys(FakeConn(key_rows=[row]), ADMIN)
 
-    assert out["items"][0]["secret"] == plain
+    assert out["items"][0]["secret"] is None
 
 
 # ---------------- 历史数据兼容（只读旧台账） ----------------

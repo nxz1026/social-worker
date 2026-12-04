@@ -81,6 +81,16 @@ def test_upload_requires_explicit_project_without_all_projects(monkeypatch):
     assert "请指定项目" in ei.value.detail
 
 
+def test_upload_auto_project_rejects_when_any_project_readonly(monkeypatch):
+    """2026-12-05 审计 P1-B：全部项目都在，但有一个只读 → 不允许自动归属。"""
+    user = _prep(monkeypatch, projects=(HUADU, HUIMIN))
+    user["projects"][HUADU] = "readonly"
+    with pytest.raises(app.HTTPException) as ei:
+        docs_routes.upload_doc(FakeRequest(), FakeUpload(b"x"), "", "", user, None)
+    assert ei.value.status_code == 400
+    assert "没有全部项目写权限" in ei.value.detail
+
+
 def test_upload_rejects_empty_file(monkeypatch):
     user = _prep(monkeypatch)
     with pytest.raises(app.HTTPException) as ei:

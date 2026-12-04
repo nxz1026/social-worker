@@ -194,11 +194,16 @@ def scopes_of(user, project: str = "") -> list[str]:
 
 
 def require_project_write(user, meta: dict) -> None:
-    """写权限：admin/editor；非 admin 还要求该项目 access=write。"""
-    if user["role"] not in ("admin", "editor"):
-        raise HTTPException(403, "无写权限（需 editor/admin）")
-    # 同时认目录名与 short，历史授权数据两种写法都能命中
-    check_project(user, meta["name"], write=True)
+    """写权限：只读 Key 一律 403；其余同 ensure_write（admin/editor + 项目 write）。
+
+    2026-12-05 审计 P1-A：此前只判 role + 项目 access，漏了 API Key 的 readonly
+    标记，只读 Key 能创建/拆分/重命名活动。现在统一委托 ensure_write，
+    只把 ApiError 翻译成 Web 端习惯的 HTTPException。
+    """
+    try:
+        ensure_write(user, meta["name"])
+    except ApiError as exc:
+        raise HTTPException(exc.status_code, exc.message) from None
 
 
 def ensure_write(user, project: str) -> None:

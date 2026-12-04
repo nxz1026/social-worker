@@ -12,8 +12,9 @@ from pathlib import Path
 
 from fastapi import (APIRouter, BackgroundTasks, Depends, HTTPException,
                      Request)
-from api.deps import (current_user, db, project_short, require_admin,
-                      scopes_of)
+from api.deps import (current_user, db, ensure_write, project_short,
+                      require_admin, scopes_of)
+from api.errors import ApiError
 from api.shared import audit as _audit_mod
 from api.shared.domain import (_load_script, activity_yaml_data, project_allowed,
                                template_library)
@@ -152,6 +153,14 @@ def generate(body: dict, request: Request, user=Depends(current_user),
     datasets = scopes_of(user, project)
     if not datasets:
         raise HTTPException(403, "当前账号没有可用的项目")
+    # 2026-12-05 审计 P2：生成会消耗外部 LLM 额度并提交项目上下文，
+    # 与其它生成端点同口径——只读 Key / viewer 一律拒绝。
+    if not project:
+        raise HTTPException(400, "生成文书必须指定 project")
+    try:
+        ensure_write(user, project)
+    except ApiError as exc:
+        raise HTTPException(exc.status_code, exc.message) from None
 
     tpl_path = TEMPLATES_DIR / f"{tpl_key}.md"
     if not tpl_path.is_file():

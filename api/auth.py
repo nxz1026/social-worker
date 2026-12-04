@@ -237,26 +237,36 @@ def api_create_key(body: dict, request: Request, conn=Depends(db),
     }
 
 
+def _require_web_session(user) -> None:
+    """Key 管理类端点只认 Web 会话（2026-12-05 审计 P0）。"""
+    if user.get("auth_type") == "api_key":
+        raise HTTPException(
+            403, "API Key 不能访问凭据管理接口（只允许 Web 登录会话）")
+
 @router.get("/api/sw/keys")
 def api_list_keys(conn=Depends(db), user=Depends(current_user)):
-    """admin 看全部；普通账号只看自己的。
+    """admin 看全部；普通账号只看自己的。**只允许 Web 会话**。
 
-    ``secret`` 是解密后的完整明文；旧 Key（secret_enc 为 NULL）或密钥文件丢失时为
-    null，前端提示「旧 Key，无法查看明文，请重新签发」。完整哈希永不返回。
+    2026-12-05 审计 P0：此前只依赖 current_user，admin 所属的 API Key 会让
+    admin 分支全量枚举并解密所有用户的 secret，普通账号的只读 Key 也能读到
+    同账号其它 Key 的明文从而提权。现在：
+      1) auth_type=api_key 一律 403（Key 管理只认 Web 登录会话）；
+      2) 默认不再返回明文，``secret`` 恒为 null（明文只在签发时展示一次）。
     """
+    _require_web_session(user)
     with conn.cursor() as cur:
         if user["role"] == "admin":
             cur.execute(
                 """SELECT k.id, k.user_id, u.username, u.real_name, k.name,
                           k.key_prefix, k.scopes, k.expires_at, k.created_at,
-                          k.last_used_at, k.revoked_at, k.secret_enc
+                          k.last_used_at, k.revoked_at
                    FROM api_keys k JOIN users u ON u.id = k.user_id
                    ORDER BY k.id DESC""")
         else:
             cur.execute(
                 """SELECT k.id, k.user_id, u.username, u.real_name, k.name,
                           k.key_prefix, k.scopes, k.expires_at, k.created_at,
-                          k.last_used_at, k.revoked_at, k.secret_enc
+                          k.last_used_at, k.revoked_at
                    FROM api_keys k JOIN users u ON u.id = k.user_id
                    WHERE k.user_id = %s ORDER BY k.id DESC""", (user["id"],))
         rows = cur.fetchall()
@@ -265,13 +275,8 @@ def api_list_keys(conn=Depends(db), user=Depends(current_user)):
     for r in rows:
         exp = r[7]
         expired = bool(exp and (exp if exp.tzinfo else exp.replace(tzinfo=timezone.utc)) <= now)
+        # 明文只在签发时展示一次，列表接口永不返回（2026-12-05 审计 P0）
         secret = None
-        # 兼容单测里的旧 11 列假行；真实查询固定有第 12 列 secret_enc
-        if len(r) > 11 and r[11]:
-            try:
-                secret = _keysafe.decrypt(r[11], _state.ROOT)
-            except Exception:
-                secret = None
         items.append({
             "id": r[0], "user_id": r[1], "user": r[2],
             "real_name": r[3] or "", "name": r[4],
@@ -290,7 +295,11 @@ def api_list_keys(conn=Depends(db), user=Depends(current_user)):
 @router.delete("/api/sw/keys/{key_id}")
 def api_revoke_key(key_id: int, request: Request, conn=Depends(db),
                    user=Depends(current_user)):
-    """吊销（软删，写 revoked_at）。只能吊销自己的；admin 可吊销任何。"""
+    """吊销（软删，写 revoked_at）。只能吊销自己的；admin 可吊销任何。
+
+    2026-12-05 审计 P0：同样只允许 Web 会话——否则 admin 的 Key 能吊销任何人的 Key。
+    """
+    _require_web_session(user)
     with conn.cursor() as cur:
         cur.execute("SELECT user_id, name, revoked_at FROM api_keys WHERE id = %s",
                     (key_id,))

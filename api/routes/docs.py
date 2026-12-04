@@ -456,9 +456,14 @@ def upload_doc(
     if project:
         # 上传属于写操作：readonly 项目必须拒绝
         check_project(user, project, write=True)
-    elif set(user["projects"]) != set(ALL_PROJECTS):
-        # 自动判项目会把文件写进用户没权限的项目；没有全部项目权限时必须显式指定
-        raise HTTPException(400, "请指定项目（project）：当前账号没有全部项目权限，不能自动判定归属")
+    else:
+        # 2026-12-05 审计 P1-B：只比「项目名集合是否等于全部项目」不够——
+        # 账号项目全都在、但其中一个是 readonly 时集合相等照样放行，自动归属
+        # 会把文件写进只读项目。现在追加一条：存在只读项目就必须显式指定。
+        _mixed = [n for n, a in (user.get("projects") or {}).items() if a != "write"]
+        if set(user["projects"]) != set(ALL_PROJECTS) or _mixed:
+            raise HTTPException(
+                400, "请指定项目（project）：当前账号没有全部项目写权限，不能自动判定归属")
 
     category = (category or "").strip()
     categories = [str(c) for c in (_flow().get("categories") or [])]
@@ -549,9 +554,14 @@ def upload_doc(
             raise HTTPException(500, f"归档结果未通过校验：{(out or err)[-300:]}")
 
         archived_project = _legacy_project_name(str(receipt.get("project") or ""))
-        if archived_project and user.get("role") != "admin" \
-                and project_access(user, archived_project) is None:
-            raise HTTPException(403, f"归档到无权限项目 {archived_project}，请联系管理员处理")
+        # 2026-12-05 审计 P1-B：只拒「完全无权限」会放过 readonly 项目，
+        # 归档完成后才发现权限不足。现在按写权限判定。
+        if archived_project and user.get("role") != "admin":
+            try:
+                check_project(user, archived_project, write=True)
+            except HTTPException:
+                raise HTTPException(
+                    403, f"归档到只读或无权限项目 {archived_project}，请联系管理员处理") from None
         return {"ok": True, **receipt, "output": (out or "")[-800:]}
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)

@@ -77,7 +77,11 @@ KEY_SCOPE_READONLY = "readonly"
 
 
 def _read_scopes(key_id, conn) -> list[str]:
-    """读 api_keys.scopes。读不到就当空（继承 owner），不因查库失败拒绝请求。"""
+    """读 api_keys.scopes。空列 = 继承 owner；**查库失败 fail closed**。
+
+    2026-12-05 审计 P2：此前异常时返回 []（等同「继承 owner 全部权限」），
+    安全状态查询失败反而放大权限。现在失败返回 [readonly]，调用方按只读处理。
+    """
     try:
         with conn.cursor() as cur:
             cur.execute("SELECT scopes FROM api_keys WHERE id = %s", (key_id,))
@@ -87,7 +91,7 @@ def _read_scopes(key_id, conn) -> list[str]:
         value = row[0]
         return [str(x) for x in value] if isinstance(value, (list, tuple)) else [str(value)]
     except Exception:
-        return []
+        return [KEY_SCOPE_READONLY]
 
 
 def is_readonly_key(user) -> bool:
