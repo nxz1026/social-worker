@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """外部工具推送的「标题+正文+原文链接」→ inbox → 归档 → Cognee（只用标准库）。"""
 from __future__ import annotations
-import contextlib, fcntl, hashlib, json, os, re, subprocess, sys
+import fcntl, hashlib, json, os, re, subprocess, sys
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlsplit

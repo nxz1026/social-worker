@@ -8,7 +8,6 @@ from __future__ import annotations
 
 from . import ylock as _ylock
 
-import json
 import os
 from pathlib import Path
 

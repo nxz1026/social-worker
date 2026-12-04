@@ -16,7 +16,6 @@ sync() 串起两者；main() 只负责解析命令行参数，行为与旧版一
 from __future__ import annotations
 
 import json
-import os
 import shutil
 import subprocess
 import sys

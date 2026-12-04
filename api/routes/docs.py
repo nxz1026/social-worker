@@ -21,7 +21,7 @@ import status as status_mod
 
 from api.settings import SETTINGS
 
-from api.deps import (check_project, current_user, db, project_access,
+from api.deps import (check_project, current_user, db,
                       require_admin, require_write, scopes_of)
 from api.shared.audit import audit
 from api.shared.domain import _flow, _load_manifest, check_api_upload_name

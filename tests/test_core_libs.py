@@ -21,7 +21,6 @@ import io
 import json
 import os
 import sys
-import types
 import urllib.error
 import urllib.request
 import zipfile

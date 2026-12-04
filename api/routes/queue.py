@@ -7,7 +7,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from api.deps import (check_project, current_user, db, ensure_write,
+from api.deps import (check_project, current_user, db,
                       project_access, require_write)
 from api.state import REPO_ROOT, ROOT, TZ
 
