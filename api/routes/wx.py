@@ -277,7 +277,7 @@ def _blocks(text: str) -> list[str]:
 
 _SUMMARY = re.compile(
     r"抓到 (\d+) \| 窗口内 (\d+) \| 新增 (\d+) \| 政策文件 (\d+) / 时事资讯 (\d+) \| 失败 (\d+)")
-_QUEUE_SUMMARY = re.compile(r"抓取 (\d+) / 新增 (\d+) / 失败 (\d+) / EXIT=(\d)")
+_QUEUE_SUMMARY = re.compile(r"抓取 (\d+) / 新增 (\d+) / 失败 (\d+)(?: / 超时跳过 (\d+))? / EXIT=(\d)")
 
 def _parse_block(block: str) -> dict:
     started = re.search(r"\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\]", block)

@@ -142,10 +142,24 @@ def run_queue(cfg, dry_run=False):
             print(str(item.get("url") or ""), flush=True)
         return 0
     import wx_ingest
-    done = failed = 0
+    hours = float((cfg.get("window") or {}).get("since_hours") or 12)
+    cutoff = datetime.now(TZ) - timedelta(hours=hours)
+    done = failed = skipped_old = 0
     for item in pending:
         url = str(item.get("url") or "")
         category = str(item.get("category") or "时事资讯")
+        # 12h 窗口：队列里放了很久的老链接不再抓，直接标 done 并写明原因
+        added = parse_time(item.get("added_at"))
+        if added is not None and added < cutoff:
+            skipped_old += 1
+            with queue_locked(ROOT):
+                items = queue_load(ROOT)
+                for it in items:
+                    if str(it.get("url") or "") == url:
+                        it["status"] = "done"
+                        it["message"] = f"超出 {hours:g}h 窗口，跳过"
+                queue_save(ROOT, items)
+            continue
         try:
             wx_ingest.ingest(url, category, root=ROOT, scripts=SCRIPT_DIR)
             status, message = "done", ""
@@ -163,7 +177,7 @@ def run_queue(cfg, dry_run=False):
                 if str(it.get("url") or "") == url:
                     it["status"], it["message"] = status, message
             queue_save(ROOT, items)
-    log(f"抓取 {len(pending)} / 新增 {done} / 失败 {failed} / EXIT=0")
+    log(f"抓取 {len(pending) - skipped_old} / 新增 {done} / 失败 {failed} / 超时跳过 {skipped_old} / EXIT=0")
     return 0
 
 def exporter_ready(cfg):
