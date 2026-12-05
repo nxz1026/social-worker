@@ -68,6 +68,39 @@ curl -H "Authorization: Bearer sk-sw-xxx" https://<host>/sw-api/api/sw/capabilit
 
 也可以直接用仓库里的 [`skill/SKILL.md`](skill/SKILL.md) 把整套能力交给任意支持 skill 的 Agent。
 
+## 代码结构
+
+```
+api/                 FastAPI 服务（唯一写入仲裁）
+  app.py             应用装配、中间件、启动迁移
+  auth.py/admin.py   登录、会话、API Key；用户与审计
+  routes/            端点按业务域拆分（projects / activities / materials /
+                     assets / agent / docs / kb / queue / wx / misc）
+  shared/            跨路由复用的业务逻辑
+    photos.py        照片校验、三层去重预检、多文件与 zip 上传落盘
+    agent_ops.py     一步生成、批量执行、统一检索、资料上传与软删除
+    domain.py        活动/项目领域对象与权限判定
+    paths.py         路径归一、越界防护、生成件覆盖保护
+engine/              纯逻辑引擎（不依赖 FastAPI）
+  llm.py             LLM 统一出口（门面）
+  llm_client.py      模型配置、HTTP 请求、重试、JSON 解析与归一化
+  llm_prompts.py     TASKS 注册表、文风解析、Prompt 组装、规则自检
+  checks.py          核对报告门面
+  checks_scan.py     15 项清单常量、磁盘扫描与内容校验
+  project_parse.py   项目书解析门面（向后兼容 re-export）
+  project_docx.py    .docx 转换、表格/段落/标签抽取
+  project_fields.py  项目书字段解析、活动清单/指标拆分
+  photos.py          照片压缩、去重、索引（纯逻辑）
+web/                 原生 JS 单页应用（app.js / util.js / app.css）
+scripts/             运维脚本（archive / cognee / reconcile / stats 等）
+tests/               pytest 回归
+config/              api.yaml / llm_style.yaml（含凭据，不入库）
+```
+
+关键模块的分工：`api/shared/*` 承载 HTTP 层的校验、编排与审计，个别函数为打破循环依赖才延迟 import `app.py`；`engine/*` 是纯逻辑，不依赖 FastAPI。`engine/llm.py`、`engine/checks.py`、`engine/project_parse.py` 是门面，分别从 `llm_client`/`llm_prompts`、`checks_scan`、`project_docx`/`project_fields` 重新导出，旧导入路径保持可用。
+
+前端公共知识库已接入 `GET /api/kb/public/search`，语义检索页在 `#/kb/search`；侧边栏「管理」分组仅管理员可见，非管理员看不到用户/审计入口。
+
 ## 适合谁、不适合谁
 
 **适合**：用固定模板、按项目批量出材料的社会服务机构；材料要经得起检查、有追溯链的团队。
@@ -81,7 +114,7 @@ curl -H "Authorization: Bearer sk-sw-xxx" https://<host>/sw-api/api/sw/capabilit
 - [服务器部署](docs/服务器部署.md) — 服务清单、部署流程、数据库、排障、测试凭据隔离
 - [架构设计](docs/架构设计-v2.md) — 数据模型、权限矩阵、为什么这样拆
 - [Agent Skill](skill/SKILL.md) — 让 Agent 学会调用这套接口
-- [在线主页](https://xn--fiqs8ksf6c.me/)
+- [在线主页](https://shegong.me/)
 
 ## 已知限制
 

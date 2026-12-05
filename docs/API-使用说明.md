@@ -2,6 +2,7 @@
 
 > 面向客户端 Agent 的接口说明。Web 管理界面用另一套 `/api/*`，本文只讲 Agent 用的 `/api/sw/*`。
 > 所有示例均为实跑验证过的输出。
+> **2026-12-05 实测同步**：全站 84 个唯一端点已实跑验证；`require_admin` 接口（`/api/admin/*`、`/api/projects/{name}/permissions-audit`、`DELETE /api/docs/{token}`）显式拒绝 `api_key` 通道（返回 403），仅允许 Web 登录会话（`x-token`）。
 
 ## 1. 网络接入
 
@@ -10,7 +11,7 @@
 | 项 | 值 |
 |---|---|
 | 协议 | **HTTPS**（TLS 1.2/1.3） |
-| 主机 | `<host>`（公网 IP，无域名） |
+| 主机 | `shegong.me`（2026-12-05 域名上线；旧公网 IP 直连已 301 退场） |
 | HTTPS 端口 | **443** |
 | HTTP 端口 | **80**（仅做重定向，不建议 Agent 使用） |
 | API Base URL | `https://<host>/sw-api` |
@@ -19,43 +20,35 @@
 
 **链路**：`客户端 → nginx :443 → 反代 127.0.0.1:8001`
 
-**`<host>` 是什么**：本文档用占位符代替真实地址（仓库有密钥扫描规则，禁止提交真实 IP）。
-实际部署时查一下当前地址：
-
-```bash
-# 在服务器上查公网 IP
-curl -s ifconfig.me
-# 或查 nginx 监听
-ss -ltnp | grep ':443'
-# 或直接看服务端本地配置
-cat /srv/social-work/config/server_endpoint.txt
-```
+**`<host>` 是什么**：部署地址已固化为域名 **`shegong.me`**（2026-12-05 上线；旧公网 IP 直连已 301 到本域名，nginx server 级 `if ($host != "shegong.me")`）。
+本文档示例仍写 `<host>` 占位符（仓库有密钥扫描规则，禁止提交真实地址），实际调用一律替换为 `shegong.me`。
+服务端本地可核对当前地址：`cat /srv/social-work/config/server_endpoint.txt`。
 
 ### 1.2 证书（重要）
 
-服务器用的是**自签证书**，不是公共 CA 签发：
+服务器用的是 **Let's Encrypt 签发的证书**（域名 `shegong.me`），在系统信任链内，默认校验即可通过：
 
 ```
-subject = CN=<host>
-issuer  = CN=<host>   （自签，无中间 CA）
-有效期  = 2026-09-14 ~ 2036-09-11
+subject = CN=shegong.me
+SAN     = DNS:shegong.me
+issuer  = Let's Encrypt（公共 CA，有中间 CA）
 ```
 
-**客户端必须处理证书校验**，否则所有请求报 `SSL: CERTIFICATE_VERIFY_FAILED`。三种处理方式：
-
-| 方式 | 适用 | 命令 |
-|---|---|---|
-| 信任自签证书 | **推荐** | 把服务器证书导出后加入客户端信任库 |
-| 跳过校验 | 仅内网/自用 | `curl -k`、Python `verify=False`、Node `rejectUnauthorized: false` |
-| 指定证书文件 | 最稳 | `curl --cacert <证书路径>` |
-
-导出服务器证书：
+**一般客户端无需任何特殊处理**。实测（2026-12-05，无任何 TLS 参数）：
 
 ```bash
-openssl s_client -connect <host>:443 </dev/null 2>/dev/null \
-  | openssl x509 > sw.crt
-curl --cacert sw.crt https://<host>/sw-api/api/sw/capabilities
+curl https://shegong.me/sw-api/api/sw/capabilities   # 200，正常 JSON
 ```
+
+只在以下情况才需要额外动作：
+
+| 情况 | 处理 |
+|---|---|
+| 以前按旧文档导出过 `sw.crt`、用了 `--cacert` / `-k` | 删掉该文件，改回默认校验 |
+| 精简镜像缺公共 CA 根证书 | `update-ca-certificates`（Debian/Ubuntu）后重试 |
+
+> 历史：2026-12-05 之前服务器用自签证书（SAN 仅公网 IP），当时「导出证书 + `--cacert`」的用法已作废；
+> 原自签证书原件备份在 `/etc/nginx/ssl/dsh.crt.selfsigned.bak`。
 
 ### 1.3 通用请求头
 

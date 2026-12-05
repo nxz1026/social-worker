@@ -1,0 +1,560 @@
+"""Agent 接口业务逻辑：一步生成、批量执行、统一检索编排、项目资料与文件删除。"""
+from __future__ import annotations
+
+import base64
+import binascii
+import logging
+import os
+import shutil
+import sys
+import tempfile
+from datetime import datetime
+from pathlib import Path
+
+from fastapi import HTTPException, Request, UploadFile
+
+from api.deps import check_project, ensure_write, project_access, scopes_of
+from api.errors import ApiError
+from api.shared import audit as _audit_mod
+from api.shared.audit import audit as _audit
+from api.shared.delivery import sw_delivery
+from api.shared.domain import (activity_meta_or_404, activity_require_code,
+                               activity_sub_dir, activity_upload_filename,
+                               find_template, project_allowed,
+                               project_meta_or_404)
+from api.shared.paths import fill_output, safe_rel_path
+from api.state import ROOT, SETTINGS, TZ, _ARCHIVE_MAX_BYTES
+from engine import activities as _activities
+from engine import activity as _activity
+from engine import checks as _checks
+from engine import fill as _fill
+from engine import llm as _llm
+from engine import project_checks as _project_checks
+from engine import projects as _projects
+
+log = logging.getLogger(__name__)
+
+SW_VERSION = "1.0"
+# task 走 LLM 时默认落到哪个模板（与模板库文件名一致）
+_SW_TASK_TEMPLATE = {
+    "brief": "简报",
+    "plan": "计划书",
+    "summary": "总结报告",
+    "supervision": "监督记录",
+    # 活动通知只生成「活动简介」一句正文（engine/llm.py 的 notice task）
+    "notice": "活动通知",
+}
+
+
+def _sw_project_meta(project: str) -> dict:
+    """取项目元数据；项目不存在统一成机器可读错误。"""
+    try:
+        return project_meta_or_404(project)
+    except HTTPException as exc:
+        if exc.status_code == 404:
+            raise ApiError(404, "PROJECT_NOT_FOUND", f"项目不存在：{project}",
+                           "先调 GET /api/sw/projects 确认项目名")
+        raise ApiError(400, "VALIDATION", str(exc.detail))
+
+
+def _sw_activity_dir(project: str, activity: str, user, *, write: bool) -> tuple[Path, dict]:
+    """定位活动目录并做项目级授权；错误转成 ApiError。"""
+    meta = _sw_project_meta(project)
+    if write:
+        # 三道门（Key readonly → 角色 → 项目写权限）统一在 ensure_write 里做。
+        ensure_write(user, meta["name"])
+    else:
+        check_project(user, meta["name"])
+    try:
+        act_dir = _projects.activity_dir(project, activity)
+    except (ValueError, FileNotFoundError) as exc:
+        raise ApiError(400, "VALIDATION", str(exc))
+    if not act_dir.is_dir():
+        raise ApiError(404, "ACTIVITY_NOT_FOUND", f"活动目录不存在：{activity}")
+    return act_dir, meta
+
+
+def _sw_template(name: str) -> Path:
+    from api.shared.paths import NO_GENERATE
+
+    try:
+        tpl = find_template(name)
+    except HTTPException as exc:
+        if exc.status_code == 404:
+            raise ApiError(404, "TEMPLATE_NOT_FOUND", str(exc.detail),
+                           "调 GET /api/templates 查看可用模板")
+        raise ApiError(400, "VALIDATION", str(exc.detail))
+    # 决算表/报销单必须人工按实际票据填，生成出来是空壳
+    reason = NO_GENERATE.get(tpl.stem)
+    if reason:
+        raise ApiError(400, "TEMPLATE_NOT_GENERATABLE",
+                       f"该模板不支持生成：{tpl.stem}", reason)
+    return tpl
+
+
+def _sw_preview(path: Path, limit: int = 500) -> str:
+    """从生成好的 docx/xlsx 里抽前 limit 个字符，供 Agent 确认内容。"""
+    try:
+        suffix = path.suffix.lower()
+        if suffix == ".docx":
+            from docx import Document
+            doc = Document(str(path))
+            parts = [p.text for p in doc.paragraphs if p.text.strip()]
+            for table in doc.tables:
+                for row in table.rows:
+                    cells = [cell.text.strip() for cell in row.cells]
+                    line = " | ".join(c for c in cells if c)
+                    if line:
+                        parts.append(line)
+            text = "\n".join(parts)
+        elif suffix == ".xlsx":
+            import openpyxl
+            wb = openpyxl.load_workbook(str(path), data_only=True)
+            parts = []
+            for sheet in wb.worksheets:
+                for row in sheet.iter_rows(values_only=True):
+                    line = " | ".join(str(v) for v in row if v not in (None, ""))
+                    if line:
+                        parts.append(line)
+            wb.close()
+            text = "\n".join(parts)
+        else:
+            return ""
+        return text[:limit]
+    except Exception as exc:
+        log.debug("读取文件文本预览失败: %s", exc)
+        return ""
+
+
+def _sw_run_impl(body: dict, request: Request, conn, user) -> dict:
+    """一步生成的核心实现，/run 与 /batch generate 共用。"""
+    project = str(body.get("project") or "").strip()
+    activity = str(body.get("activity") or "").strip()
+    if not project or not activity:
+        raise ApiError(400, "VALIDATION", "project 与 activity 必填")
+
+    act_dir, meta = _sw_activity_dir(project, activity, user, write=True)
+
+    template = str(body.get("template") or "").strip()
+    task = str(body.get("task") or "").strip()
+    if not template and not task:
+        raise ApiError(400, "VALIDATION", "template 与 task 至少给一个")
+
+    extra = body.get("data") or {}
+    if not isinstance(extra, dict):
+        raise ApiError(400, "VALIDATION", "data 必须是对象")
+    style = str(body.get("style") or "")
+
+    # 生成材料的前置条件：活动必须有编号
+    try:
+        activity_require_code(act_dir)
+    except HTTPException as exc:
+        raise ApiError(400, "CODE_MISSING", str(exc.detail),
+                       "调 PATCH /api/projects/{p}/activities/{a}/code 补编号"
+                       "（传 code 显式指定，或传 auto=true 按项目规则自动生成）")
+
+    if task:
+        # task 走 LLM 时仍要落到某个模板；不传 template 就按任务给默认模板
+        tpl_name = template or _SW_TASK_TEMPLATE.get(task, "")
+        if not tpl_name:
+            raise ApiError(400, "VALIDATION", f"未知 task：{task}",
+                           "可选：" + "、".join(_SW_TASK_TEMPLATE))
+        tpl = _sw_template(tpl_name)
+    else:
+        tpl = _sw_template(template)
+    # dry_run 写到临时目录、不碰原文件，因此不参与覆盖检查
+    dry_run = bool(body.get("dry_run", False))
+    dst_rel = fill_output(act_dir, body, tpl, check_overwrite=not dry_run)
+    generated: dict = {}
+    self_check = None
+
+    try:
+        if task:
+            facts = _activity.build_data(project, activity, user=user)
+            generated = _llm.write(task, facts, style=style)
+            self_check = (generated or {}).get("_check")
+            merged = _activity.build_data(
+                project, activity, extra={**generated, **extra}, user=user)
+        else:
+            merged = _activity.build_data(project, activity, extra=extra, user=user)
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise ApiError(400, "VALIDATION", str(exc))
+    except _llm.LLMError as exc:
+        raise ApiError(502, "LLM_FAILED", f"LLM 生成失败：{exc}")
+    except FileNotFoundError as exc:
+        raise ApiError(404, "PROJECT_NOT_FOUND", str(exc))
+
+    tmpdir: Path | None = None
+    target = dst_rel
+    if dry_run:
+        # 预演：写到临时目录，拿到真实的 filled/missing 和预览后即删
+        tmpdir = Path(tempfile.mkdtemp())
+        target = tmpdir / dst_rel.name
+    try:
+        try:
+            result = _fill.render(tpl, target, merged)
+        except ValueError as exc:
+            raise ApiError(400, "VALIDATION", str(exc))
+        preview = _sw_preview(target)
+    finally:
+        if tmpdir is not None:
+            shutil.rmtree(tmpdir, ignore_errors=True)
+
+    rel = (Path("活动") / act_dir.name / dst_rel.name).as_posix()
+    detail = {"activity": activity, "filled": result["filled"], "dry_run": dry_run}
+    if template:
+        detail["template"] = tpl.stem
+    if task:
+        detail["task"] = task
+    _audit_mod.audit(conn, user["id"], "sw_run", project=meta["name"], target=rel,
+                     detail=detail, ip=request.client.host)
+
+    out = {
+        "ok": True,
+        "path": rel,
+        "filled": result["filled"],
+        "missing": result["missing"],
+        "preview": preview,
+        "dry_run": dry_run,
+    }
+    if task:
+        out["self_check"] = self_check
+        out["generated"] = {k: v for k, v in generated.items()
+                            if not str(k).startswith("_")}
+        # 交付完整性：本 task 该填的字段有没有真的落进模板。
+        # self_check 只查文风用词与字数，查不出「生成了但没填进模板」这种丢内容问题。
+        out["delivery"] = sw_delivery(result["missing"], task)
+    return out
+
+
+def _sw_decode_upload(item):
+    """把批量上传的一项（name + content_base64）解成 (文件名, 字节)。
+
+    审计 P2 修复点：
+      1) base64.b64decode 默认 validate=False，会把 `%%%%` 之类静默解成 0 字节；
+         这里先做严格解码，失败再试一次去掉空白的宽松解码，仍失败就 400。
+      2) 正常解码但内容为空 → 一律 400，绝不落 0 字节文件。
+      3) 单文件超过 _ARCHIVE_MAX_BYTES → 413，避免一个请求占满磁盘。
+    """
+    if not isinstance(item, dict):
+        raise ApiError(400, "VALIDATION", "files 的每一项必须是对象")
+    filename = activity_upload_filename(item.get("name"))
+    raw = str(item.get("content_base64") or "")
+    try:
+        content = base64.b64decode(raw, validate=True)
+    except (binascii.Error, ValueError):
+        try:
+            content = base64.b64decode("".join(raw.split()), validate=True)
+        except (binascii.Error, ValueError):
+            raise ApiError(400, "INVALID_BASE64",
+                           f"{filename} 的 content_base64 不是合法 Base64")
+    if not content:
+        raise ApiError(400, "EMPTY_CONTENT", f"{filename} 解码后为空（0 字节）")
+    max_bytes = getattr(sys.modules.get("api.routes.agent"), "_ARCHIVE_MAX_BYTES", _ARCHIVE_MAX_BYTES)
+    if len(content) > max_bytes:
+        raise ApiError(413, "FILE_TOO_LARGE",
+                       f"{filename} 超过单文件上限 {max_bytes // (1024 * 1024)} MB")
+    return filename, content
+
+
+def _atomic_write(dest: Path, content: bytes) -> None:
+    """同目录临时文件 + fsync + os.replace，崩溃不会留下截断文件（审计 P2）。"""
+    tmp = dest.with_name(f".{dest.name}.part")
+    try:
+        with open(tmp, "wb") as fh:
+            fh.write(content)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, dest)
+    finally:
+        if tmp.exists():
+            tmp.unlink(missing_ok=True)
+
+
+def _sw_batch_projects(body: dict, user) -> list[dict]:
+    """批量操作的项目范围：指定项目或全部授权项目。"""
+    project = str(body.get("project") or "").strip()
+    items = _projects.list_projects()
+    if project:
+        meta = _sw_project_meta(project)
+        check_project(user, meta["name"])
+        return [meta]
+    return [it for it in items if project_allowed(user, it)]
+
+
+def execute_batch(action: str, params: dict, picked: list, body: dict,
+                  request: Request, conn, user) -> dict:
+    """批量核对 / 生成 / 上传。每项独立执行，单项失败不影响其余项。"""
+    results: list[dict] = []
+    for meta in _sw_batch_projects(body, user):
+        name = str(meta["name"])
+        try:
+            act_dirs = _activities.list_existing_activities(
+                Path(_projects.PROJECTS_ROOT) / name)
+        except Exception as exc:
+            log.warning("列出项目 %s 活动失败: %s", name, exc)
+            act_dirs = []
+        targets = [str(x) for x in picked] if picked else act_dirs
+        for activity in targets:
+            row = {"activity": activity, "project": name}
+            try:
+                if action == "check":
+                    act_dir, _meta = _sw_activity_dir(name, activity, user, write=False)
+                    check = _checks.check(act_dir)
+                    # 补生成前置条件（审计 P1-7）：核对清单不含「有没有编号」，
+                    # 但缺编号时 generate 必然失败，调用方据 check 无法预判。
+                    issues = list(check.get("issues") or [])
+                    try:
+                        activity_require_code(act_dir)
+                    except HTTPException:
+                        issues.append({
+                            "code": "CODE_MISSING",
+                            "message": "activity.yaml 缺 code，无法生成材料",
+                        })
+                    row.update(status="ok", detail={
+                        "complete": check.get("complete") and not issues,
+                        "issues": issues,
+                        "generatable": not any(
+                            i.get("code") == "CODE_MISSING" for i in issues),
+                    })
+                elif action == "generate":
+                    payload = {**params, "project": name, "activity": activity}
+                    out = _sw_run_impl(payload, request, conn, user)
+                    row.update(status="ok", detail={
+                        "path": out["path"], "filled": out["filled"],
+                        "missing": out["missing"]})
+                else:  # upload
+                    act_dir, _meta = _sw_activity_dir(name, activity, user, write=True)
+                    files = params.get("files") or []
+                    if not isinstance(files, list) or not files:
+                        raise ApiError(400, "VALIDATION", "upload 需要 params.files")
+                    sub = activity_sub_dir(act_dir, str(params.get("sub") or ""))
+                    # 先全部解码校验，再落盘：避免前几个文件写成功、后面一个
+                    # Base64 不合法时留下半批文件（审计 P2）。
+                    decoded = [_sw_decode_upload(it) for it in files]
+                    for filename, _content in decoded:
+                        if (sub / filename).exists():
+                            raise ApiError(409, "FILE_EXISTS",
+                                           f"同名文件已存在：{filename}")
+                    written = []
+                    for filename, content in decoded:
+                        _atomic_write(sub / filename, content)
+                        written.append(filename)
+                    try:
+                        _audit(conn, user.get("id"), "sw_batch_upload",
+                               target=f"活动/{activity}",
+                               detail={"project": name, "uploaded": written})
+                    except Exception as exc:  # noqa: BLE001 - 审计失败不影响上传
+                        log.warning("记录 sw_batch_upload 审计日志失败 (%s/%s): %s", name, activity, exc)
+                    row.update(status="ok", detail={"uploaded": written})
+            except ApiError as exc:
+                row.update(status="failed", detail={
+                    "code": exc.code, "message": exc.message})
+            except HTTPException as exc:
+                row.update(status="failed", detail={
+                    "code": "VALIDATION", "message": str(exc.detail)})
+            except Exception as exc:
+                row.update(status="failed", detail={
+                    "code": "INTERNAL", "message": str(exc)})
+            results.append(row)
+
+    ok = sum(1 for r in results if r["status"] == "ok")
+    return {"action": action, "total": len(results), "ok": ok,
+            "failed": len(results) - ok, "results": results}
+
+
+def unified_search(query: str, project: str, limit: int, user: dict) -> dict:
+    """统一检索：文档台账 + Cognee 图谱。"""
+    # _load_manifest / search_datasets / _legacy_project_name 留在 app.py（有外部引用），
+    # 这里函数内延迟 import：api.app 在 import 本模块时还没执行完，模块级会循环。
+    from api.app import _legacy_project_name, _load_manifest
+    from api.routes.misc import search_datasets
+
+    scopes = scopes_of(user, project)
+    if not scopes:
+        raise ApiError(403, "FORBIDDEN", "当前账号没有可检索的项目")
+
+    results: list[dict] = []
+    # 1) 文档台账：按文件名 / 分类 / 项目名做包含匹配，取 md 前 500 字做摘要
+    manifest = _load_manifest()
+    needle = query.lower()
+    for token, entry in (manifest.get("files") or {}).items():
+        if not isinstance(entry, dict) or entry.get("status") == "deleted":
+            continue
+        entry_project = _legacy_project_name(str(entry.get("project") or ""))
+        if user.get("role") != "admin" and project_access(user, entry_project) is None:
+            continue
+        haystack = " ".join(str(entry.get(k) or "") for k in
+                            ("name", "category", "project", "original_name"))
+        if needle not in haystack.lower():
+            continue
+        snippet = ""
+        md = entry.get("md")
+        if md:
+            try:
+                md_path = (ROOT / md).resolve()
+                if md_path.is_file():
+                    snippet = md_path.read_text(encoding="utf-8", errors="ignore")[:500]
+            except Exception as exc:
+                log.debug("读取文档摘要失败 (%s): %s", md_path, exc)
+                snippet = ""
+        results.append({
+            "source": "document",
+            "path": str(entry.get("original") or entry.get("md") or token),
+            "snippet": snippet or str(entry.get("name") or ""),
+            "score": 1.0 if needle in str(entry.get("name") or "").lower() else 0.6,
+        })
+
+    # 2) Cognee 图谱：检索失败不阻断文档结果
+    try:
+        ok, output, _timeout = search_datasets(query, scopes, qtype="CHUNKS")
+        if ok and output:
+            results.append({
+                "source": "cognee",
+                "path": ",".join(scopes),
+                "snippet": output[:500],
+                "score": 0.8,
+            })
+    except Exception as exc:
+        log.warning("Cognee 检索失败 (%s): %s", query, exc)
+
+    results.sort(key=lambda item: item.get("score") or 0, reverse=True)
+    return {"query": query, "results": results[:limit]}
+
+
+def _project_level_suggestion(filename: str, project_dir: Path) -> dict | None:
+    """不命中任何清单项时给一条改名建议。
+
+    只做粗猜：把关键词逐个往文件名上试，命中最多关键词的那项优先；
+    一个都猜不中就给通用格式，让调用方自己填清单项名。
+    """
+    name = str(filename or "")
+    best, best_hits = None, 0
+    for item in _project_checks.PROJECT_CHECKLIST:
+        hits = sum(1 for kw in item["keywords"] if kw in name)
+        if hits > best_hits:
+            best, best_hits = item, hits
+    stem = Path(name).stem
+    suffix = Path(name).suffix or ".docx"
+    stamp = datetime.now().strftime("%Y%m%d")
+    if best:
+        # 建议名 = {清单项关键词}-{原标题}-{日期}，关键词放最前便于自动匹配
+        head = best["keywords"][0]
+        return {
+            "item": best["no"],
+            "item_name": best["name"],
+            "rename_to": f"{head}-{stem}-{stamp}{suffix}",
+            "keywords": list(best["keywords"]),
+        }
+    return {
+        "item": None,
+        "item_name": None,
+        "rename_to": f"清单项名称-{stem}-{stamp}{suffix}",
+        "keywords": [],
+        "hint": "文件名未命中任何清单项关键词，请按「清单项关键词-内容-日期」命名",
+    }
+
+
+def upload_project_file(project: str, file: UploadFile, user: dict, conn) -> dict:
+    """上传项目级文件（不属于任何活动的资料）。"""
+    meta = _sw_project_meta(project)
+    ensure_write(user, meta["name"])          # 审计 P1-A：此前连角色都不查
+    name = _sw_project_meta(meta["name"])  # 归一后重取，拿真实目录名
+    project_dir = _projects._project_dir(name["name"])
+    filename = activity_upload_filename(file.filename or "")
+
+    root = project_dir
+    # 命中清单项 → 落 报告/；否则落 其他/
+    matched_item = None
+    for item in _project_checks.PROJECT_CHECKLIST:
+        if any(kw in filename for kw in item["keywords"]):
+            matched_item = item
+            break
+    target_leaf = "报告" if matched_item else "其他"
+    target_dir = root / target_leaf
+    target_dir.mkdir(parents=True, exist_ok=True)
+
+    dest = target_dir / filename
+    if dest.exists():
+        raise ApiError(409, "DUPLICATE_NAME", f"同名文件已存在：{filename}")
+
+    max_mb = int(SETTINGS.upload.get("max_mb", 50))
+    max_bytes = max_mb * 1024 * 1024
+    size = 0
+    try:
+        with open(dest, "xb") as fh:
+            while True:
+                chunk = file.file.read(1 << 20)
+                if not chunk:
+                    break
+                size += len(chunk)
+                if size > max_bytes:
+                    dest.unlink(missing_ok=True)
+                    raise ApiError(413, "FILE_TOO_LARGE", f"文件超过 {max_mb} MB")
+                fh.write(chunk)
+    except FileExistsError:
+        raise ApiError(409, "DUPLICATE_NAME", f"同名文件已存在：{filename}")
+
+    rel = dest.relative_to(root).as_posix()
+    out = {
+        "stored": rel,
+        "size": size,
+        "matched": None,
+    }
+    if matched_item:
+        out["matched"] = {"item": matched_item["no"], "name": matched_item["name"]}
+    else:
+        out["suggestion"] = _project_level_suggestion(filename, project_dir)
+
+    _audit_mod.audit(conn, user["id"], "upload_project_file", project=meta["name"],
+                     target=rel, detail={"size": size, "matched": bool(matched_item)},
+                     ip="api")
+    return out
+
+
+def delete_activity_file(p: str, a: str, rel_in: str, request: Request,
+                         user: dict, conn) -> dict:
+    """删除活动内单个文件（软删除到 .trash/，可恢复）。"""
+    act_dir, _meta = activity_meta_or_404(p, a, user, write=True)
+    target = safe_rel_path(act_dir, rel_in)
+    if not target.is_file():
+        raise ApiError(404, "NOT_FOUND", f"文件不存在：{rel_in}")
+
+    rel = target.relative_to(act_dir.resolve())
+    if rel.parts and rel.parts[0] == ".trash":
+        raise ApiError(400, "VALIDATION", "不能删除回收站里的文件")
+
+    stamp = datetime.now(TZ).strftime("%Y%m%d-%H%M%S")
+    dest = act_dir / ".trash" / stamp / rel
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    n = 1
+    while dest.exists():
+        dest = dest.with_name(f"{dest.stem}-{n}{dest.suffix}")
+        n += 1
+    shutil.move(str(target), str(dest))
+
+    _audit_mod.audit(conn, user["id"], "delete_activity_file", project=p,
+                     target=rel.as_posix(),
+                     detail={"activity": a, "via": "agent_api",
+                             "trash": dest.relative_to(act_dir).as_posix()},
+                     ip=request.client.host)
+    return {"ok": True, "path": rel.as_posix(),
+            "trash": dest.relative_to(act_dir).as_posix(),
+            "recover": "在活动页「回收站」可恢复；或调 POST .../trash/restore"}
+
+
+def list_activity_trash(p: str, a: str, user: dict) -> dict:
+    """列出活动回收站内容。"""
+    act_dir, _meta = activity_meta_or_404(p, a, user)
+    root = act_dir / ".trash"
+    items: list[dict] = []
+    if root.is_dir():
+        for f in sorted(root.rglob("*")):
+            if f.is_file():
+                rel = f.relative_to(act_dir).as_posix()
+                items.append({"trash_path": rel,
+                              "deleted_at": f.parts[-3] if len(f.parts) >= 3 else "",
+                              "size": f.stat().st_size})
+    return {"total": len(items), "items": items}

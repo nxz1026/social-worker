@@ -12,11 +12,14 @@
 """
 from __future__ import annotations
 
+import logging
 import re
 import shutil
 import subprocess
 import tempfile
 from pathlib import Path
+
+log = logging.getLogger(__name__)
 
 # docx 正文里需要按顺序处理的节点
 _W_P = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}p"
@@ -240,12 +243,14 @@ def _pdf_with_pypdf(path: Path) -> str | None:
     """pypdf 兜底（纯 Python，无需系统包）。"""
     try:
         from pypdf import PdfReader
-    except Exception:
+    except Exception as exc:
+        log.debug("导入 pypdf 失败: %s", exc)
         return None
     try:
         reader = PdfReader(str(path))
         return "\n\n".join((page.extract_text() or "") for page in reader.pages)
-    except Exception:
+    except Exception as exc:
+        log.debug("pypdf 解析 PDF 失败 (%s): %s", path, exc)
         return None
 
 
@@ -270,7 +275,8 @@ def _pdf_with_soffice(path: Path) -> str | None:
             if not texts:
                 return None
             return texts[0].read_text(encoding="utf-8", errors="replace")
-    except Exception:
+    except Exception as exc:
+        log.debug("soffice 转换 PDF 失败 (%s): %s", path, exc)
         return None
 
 
@@ -342,7 +348,8 @@ def txt_to_md(path: Path) -> str:
     path = Path(path)
     try:
         text = path.read_text(encoding="utf-8", errors="replace")
-    except Exception:
+    except Exception as exc:
+        log.warning("读取文本文件失败 (%s): %s", path, exc)
         return ""
     return f"# {path.stem}\n\n{text.strip()}\n"
 

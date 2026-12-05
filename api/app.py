@@ -217,7 +217,8 @@ def _cached_project_aliases() -> dict[str, list[str]]:
     if key not in _ALIAS_CACHE:
         try:
             _ALIAS_CACHE[key] = _project_alias_maps()[0]
-        except Exception:
+        except Exception as exc:
+            log.warning("加载项目别名缓存失败: %s", exc)
             _ALIAS_CACHE[key] = {}
     return _ALIAS_CACHE[key]
 
@@ -237,8 +238,8 @@ def _legacy_project_name(value: str) -> str:
             name = str(item.get("name") or "")
             if raw in (name, project_short(item)):
                 return name
-    except Exception:
-        pass
+    except Exception as exc:
+        log.debug("按项目列表归一旧项目名失败 (%s): %s", raw, exc)
     # 旧别名：config/project_aliases.yaml 里 huimin → 惠民、huadu → 花都
     group = _cached_project_aliases().get(raw) or []
     if group:
@@ -248,8 +249,8 @@ def _legacy_project_name(value: str) -> str:
                 short = project_short(item)
                 if any(word in name or word in short for word in group):
                     return name
-        except Exception:
-            pass
+        except Exception as exc:
+            log.debug("按旧别名匹配项目名失败 (%s): %s", raw, exc)
     return raw
 
 
@@ -289,7 +290,8 @@ def _suggest_project(path: Path) -> tuple[str, str]:
             _SUGGEST_CACHE.clear()
         _SUGGEST_CACHE[key] = out
         return out
-    except Exception:
+    except Exception as exc:
+        log.debug("解析文件名建议失败 (%s): %s", path.name, exc)
         return "", ""
 
 
@@ -303,7 +305,8 @@ def _project_alias_maps() -> tuple[dict, dict]:
             if isinstance(data, dict):
                 aliases = {str(k): [str(w) for w in (v or []) if w]
                            for k, v in data.items() if isinstance(v, list)}
-        except Exception:
+        except Exception as exc:
+            log.warning("读取 project_aliases.yaml 失败 (%s): %s", p, exc)
             aliases = {}
     labels = {str(k): str(v.get("label"))
               for k, v in (_flow().get("projects") or {}).items()
@@ -341,7 +344,8 @@ def _flow() -> dict:
         return {}
     try:
         data = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
-    except Exception:
+    except Exception as exc:
+        log.warning("读取 feishu-flow.yaml 失败 (%s): %s", p, exc)
         return {}
     return data if isinstance(data, dict) else {}
 

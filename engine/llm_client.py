@@ -1,0 +1,221 @@
+#!/usr/bin/env python3
+"""LLM 客户端调用、重试、底层 HTTP 请求与 JSON 解析归一化。"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import socket
+import sys
+from typing import Callable
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+import yaml
+
+from .llm_prompts import (
+    REPO_ROOT,
+    _STRIP_LEADING_PUNCT,
+    _char_count,
+    _collect_text,
+    _task_spec,
+)
+
+API_CONFIG_FALLBACK = Path("/srv/social-work/config/api.yaml")
+
+
+class LLMError(RuntimeError):
+    """LLM 调用失败或返回内容不可用（已含上游返回体，便于排查）。"""
+
+
+# --------------------------------------------------------------------------
+# 上游调用
+# --------------------------------------------------------------------------
+
+def _api_config() -> dict:
+    """读 config/api.yaml；找不到就返回空 dict（后面按未配置处理）。"""
+    env = os.environ.get("SOCIALWORK_API_CONFIG")
+    candidates = [Path(env).expanduser()] if env else [
+        REPO_ROOT / "config" / "api.yaml", API_CONFIG_FALLBACK]
+    for path in candidates:
+        if path.is_file():
+            data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+            return data if isinstance(data, dict) else {}
+    return {}
+
+
+def _llm_settings() -> dict:
+    """llm 段 + 环境变量覆盖。环境变量优先，与 api/app.py 一致。"""
+    llm = _api_config().get("llm")
+    if not isinstance(llm, dict):
+        llm = {}
+
+    def pick(key: str, *env_names: str) -> str:
+        for name in env_names:
+            value = os.environ.get(name)
+            if value:
+                return value
+        return str(llm.get(key) or "")
+
+    return {
+        "base_url": pick("base_url", "LLM_BASE_URL", "LLM_ENDPOINT"),
+        "api_key": pick("api_key", "LLM_API_KEY"),
+        "model_id": pick("model_id", "LLM_MODEL_ID", "LLM_MODEL").split("/")[-1],
+        "max_tokens": int(llm.get("max_tokens") or 16000),
+        "timeout_seconds": int(llm.get("timeout_seconds") or 240),
+        "temperature": float(llm.get("temperature") if llm.get("temperature") is not None else 0.3),
+    }
+
+
+def _chat(prompt: str, max_tokens: int | None = None) -> str:
+    """调上游 /chat/completions，返回正文。
+
+    与 api/app.py 的 llm_chat 同一套参数来源，但去掉 FastAPI 依赖。
+    失败一律抛 LLMError，并把上游返回体带进异常消息。
+    """
+    settings = _llm_settings()
+    if not (settings["base_url"] and settings["api_key"] and settings["model_id"]):
+        raise LLMError(
+            "LLM 未配置：在 config/api.yaml 的 llm 段填 base_url / api_key / model_id，"
+            "或设置环境变量 LLM_BASE_URL / LLM_API_KEY / LLM_MODEL_ID")
+
+    body = {
+        "model": settings["model_id"],
+        "messages": [{"role": "user", "content": prompt}],
+        "temperature": settings["temperature"],
+        "max_tokens": max_tokens or settings["max_tokens"],
+    }
+    request = urllib.request.Request(
+        settings["base_url"].rstrip("/") + "/chat/completions",
+        data=json.dumps(body).encode(),
+        headers={"Authorization": f"Bearer {settings['api_key']}",
+                 "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(
+                request, timeout=settings["timeout_seconds"]) as response:
+            raw = response.read().decode("utf-8", errors="replace")
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="replace")
+        raise LLMError(f"上游返回 HTTP {exc.code}：{detail[:2000]}") from exc
+    except Exception as exc:                      # 含 socket.timeout / URLError
+        reason = getattr(exc, "reason", exc)
+        if isinstance(reason, socket.timeout) or isinstance(exc, TimeoutError):
+            raise LLMError(f"上游超时：{exc}") from exc
+        raise LLMError(f"调用上游失败：{exc}") from exc
+
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise LLMError(f"上游返回不是 JSON：{raw[:2000]}") from exc
+
+    choice = (data.get("choices") or [{}])[0]
+    content = (choice.get("message") or {}).get("content") or ""
+    if not content.strip():
+        raise LLMError(f"上游没有返回正文（finish_reason="
+                       f"{choice.get('finish_reason')}）：{raw[:2000]}")
+    return content
+
+
+def _parse_json(text: str) -> dict:
+    """从模型输出里取出 JSON 对象：容忍 ```json 围栏和前后多余说明。"""
+    cleaned = (text or "").strip()
+    fence = re.match(r"^```(?:json)?\s*(.*?)\s*```$", cleaned, re.S)
+    if fence:
+        cleaned = fence.group(1).strip()
+    start, end = cleaned.find("{"), cleaned.rfind("}")
+    if start == -1 or end <= start:
+        raise LLMError(f"模型输出里找不到 JSON：{text[:500]}")
+    try:
+        data = json.loads(cleaned[start:end + 1])
+    except json.JSONDecodeError as exc:
+        raise LLMError(f"JSON 解析失败：{exc}；原文：{text[:500]}") from exc
+    if not isinstance(data, dict):
+        raise LLMError(f"模型输出的 JSON 不是对象：{text[:500]}")
+    return data
+
+
+def _normalize_rows(field: str, value, spec: dict) -> list[dict]:
+    """校验结构化字段（环节 / 预计困难）：必须是对象数组，每条子字段非空。
+
+    条数只校验下限，上限交给模板展开阶段截断——模型多给一条不该整份重写。
+    """
+    if not isinstance(value, list):
+        raise LLMError(f"字段「{field}」应为数组，实际是 {type(value).__name__}")
+    if len(value) < spec["min"]:
+        raise LLMError(f"字段「{field}」至少 {spec['min']} 条，实际 {len(value)} 条")
+
+    rows: list[dict] = []
+    for seq, item in enumerate(value, start=1):
+        if not isinstance(item, dict):
+            raise LLMError(f"「{field}」第 {seq} 条应为对象，实际是 {type(item).__name__}")
+        row: dict[str, str] = {}
+        optional = set(spec.get("optional") or ())
+        for key in spec["item"]:
+            raw = item.get(key)
+            text = str(raw).strip() if raw is not None else ""
+            if not text and key not in optional:
+                raise LLMError(f"「{field}」第 {seq} 条缺「{key}」")
+            row[key] = text
+        rows.append(row)
+    return rows
+
+
+def _normalize(task: str, data: dict) -> dict:
+    """只保留任务骨架里的字段，按骨架顺序返回；缺字段抛 LLMError 触发重试。
+
+    结构化字段（spec["lists"] 里声明的）返回对象数组，其余字段返回去空白后的字符串。
+    """
+    spec = _task_spec(task)
+    lists = spec.get("lists") or {}
+    out: dict = {}
+    missing: list[str] = []
+    for field in spec["fields"]:
+        if field in lists:
+            out[field] = _normalize_rows(field, data.get(field), lists[field])
+            continue
+        value = data.get(field)
+        text = str(value).strip() if value is not None else ""
+        if field in _STRIP_LEADING_PUNCT:
+            # build_data 会自己补「，」再接进正文段，模型再带一个就成「，，」
+            # （2026-11-24 实测：模型照 prompt 加了行首逗号）
+            text = text.lstrip("，,、；; ").strip()
+        if not text:
+            missing.append(field)
+        out[field] = text
+    if missing:
+        raise LLMError(f"模型输出缺字段：{'、'.join(missing)}")
+    _enforce_max_chars(task, out)
+    return out
+
+
+def _enforce_max_chars(task: str, out: dict) -> None:
+    """任务声明了 max_chars 时，归一化后超限直接判不合格（抛 LLMError 触发重试）。
+
+    超字数是最常见的「废话多」形态（活动通知尤其明显），不值得先落盘再靠重写救；
+    这里当场打回，与 self_check 同一口径（_char_count，标点也算）。
+    min_chars 不在这里卡：写短了还能靠 self_check 重写一次，直接打回会白费一次调用。
+    """
+    limit = _task_spec(task).get("max_chars")
+    if limit is None:
+        return
+    text = _collect_text(out)
+    chars = _char_count(text)
+    if chars > int(limit):
+        raise LLMError(f"字数 {chars}，超过上限 {limit} 字（含标点）：{text[:120]}")
+
+
+def _generate(task: str, prompt: str,
+              chat_fn: Callable[[str], str] | None = None) -> dict:
+    """调一次 LLM 并归一化；网络 / 解析失败重试 2 次（共 3 次），仍失败抛 LLMError。"""
+    caller = chat_fn or _chat
+    attempts = 3                           # 首次 + 2 次重试
+    last_error: Exception | None = None
+    for attempt in range(1, attempts + 1):
+        try:
+            content = caller(prompt)
+            return _normalize(task, _parse_json(content))
+        except LLMError as exc:
+            last_error = exc
+            print(f"LLM 第 {attempt}/{attempts} 次失败：{exc}", file=sys.stderr)
+    raise LLMError(f"{task} 生成失败，已重试 {attempts - 1} 次：{last_error}")

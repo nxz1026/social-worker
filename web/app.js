@@ -242,10 +242,10 @@ async function renderSidebar() {
        <a class="nav-link" data-nav="docs" href="#/docs"><span>文档库</span></a>`,
       '#/search')}
     <a class="nav-link" data-nav="kb" href="#/kb">${icon('docs')}<span>公共知识库</span></a>
-    ${group('admin', 'users', '管理',
+    ${me && me.role === 'admin' ? group('admin', 'users', '管理',
       `<a class="nav-link" data-nav="users" href="#/admin/users"><span>用户</span></a>
        <a class="nav-link" data-nav="audit" href="#/admin/audit"><span>审计</span></a>`,
-      '#/admin/users')}`;
+      '#/admin/users') : ''}`;
   // 这里原来无条件调用 showApp()，后果是：只要在登录页可见时有任何路径碰到
   // renderSidebar（遗留的异步回调、失败的登录请求收尾等），主界面就被强行
   // 打开——用户输错密码却"进来了"（2026-11-24 实测复现）。
@@ -3307,6 +3307,7 @@ document.addEventListener('click', async e => {
     if (act === 'kb-tab') {
       const t = node.dataset.tab;
       location.hash = t === 'docs' ? '#/kb/docs'
+        : t === 'search' ? '#/kb/search'
         : t === 'src' ? '#/kb/src'
         : t === 'settings' ? '#/kb/settings' : '#/kb';
       return;
@@ -3321,6 +3322,10 @@ document.addEventListener('click', async e => {
       kbState.q = q ? q.value.trim() : '';
       kbState.offset = 0;
       await pageKb('docs');
+      return;
+    }
+    if (act === 'kb-semantic-search') {
+      await runKbSearch();
       return;
     }
     if (act === 'kb-page') {
@@ -3513,13 +3518,14 @@ const kbState = { category: '', q: '', offset: 0 };
 const KB_PAGE_SIZE = 20;
 
 function kbTabs(active) {
-  const tabs = [['overview', '概览'], ['docs', '文档'], ['src', '抓取源'], ['settings', '参数']];
+  const tabs = [['overview', '概览'], ['docs', '文档'], ['search', '语义检索'], ['src', '抓取源'], ['settings', '参数']];
   return `<div class="tabs">${tabs.map(([k, label]) =>
     `<button data-act="kb-tab" data-tab="${k}" class="${active === k ? 'active' : ''}">${label}</button>`).join('')}</div>`;
 }
 
 async function pageKb(tab, sub) {
   if (tab === 'doc' && sub) return pageKbDoc(sub);
+  if (tab === 'search') return pageKbSearch();
   if (tab === 'src') return pageKbSrc();
   if (tab === 'settings') return pageKbSettings();
   const which = tab === 'docs' ? 'docs' : 'overview';
@@ -3624,6 +3630,56 @@ async function loadKbDocs() {
     <button class="btn sm" data-act="kb-page" data-offset="${nextOff}" ${nextOff >= total ? 'disabled' : ''}>下一页</button>`;
 }
 
+async function pageKbSearch() {
+  setTitle('公共知识库 · 语义检索');
+  $('view').innerHTML = `
+    ${pageHead('公共知识库', '公众号时事管线归档的公共文档，只读浏览')}
+    <div class="card">
+      ${kbTabs('search')}
+      <div class="row">
+        <input id="kbSearchQ" class="grow" placeholder="输入关键词或问题，回车检索公共知识库" value="${esc(kbState.searchQ || '')}">
+        <button class="btn primary" data-act="kb-semantic-search">检索</button>
+      </div>
+      <div id="kbSearchResults" style="margin-top:12px">${kbState.searchQ ? loading() : empty('输入关键词开始语义检索')}</div>
+    </div>`;
+  if (kbState.searchQ) await runKbSearch();
+}
+
+async function runKbSearch() {
+  const input = el('#kbSearchQ');
+  const box = el('#kbSearchResults');
+  if (!box) return;
+  const q = input ? input.value.trim() : (kbState.searchQ || '');
+  kbState.searchQ = q;
+  if (!q) {
+    box.innerHTML = empty('请输入检索关键词');
+    return;
+  }
+  box.innerHTML = loading();
+  let d;
+  try {
+    d = await api('/kb/public/search?q=' + enc(q));
+  } catch (e) {
+    box.innerHTML = `<div class="error-box">检索失败：${esc(e.message)}</div>`;
+    return;
+  }
+  const items = Array.isArray(d.items) ? d.items : [];
+  if (!items.length) {
+    box.innerHTML = empty('未找到相关内容');
+    return;
+  }
+  box.innerHTML = items.map(it => {
+    const title = it.name || it.title || it.token || '未命名文档';
+    const text = it.snippet || it.text || it.content || it.summary || '';
+    const link = it.token ? `<a href="#/kb/doc/${enc(it.token)}">${esc(title)}</a>` : esc(title);
+    const meta = [it.category, it.score != null ? `相关度 ${Number(it.score).toFixed(2)}` : ''].filter(Boolean).join(' · ');
+    return `<div class="recent-item" style="display:block">
+      <div class="t"><b>${link}</b>${meta ? `<span>${esc(meta)}</span>` : ''}</div>
+      ${text ? `<div class="muted" style="margin-top:4px;white-space:pre-wrap">${esc(String(text))}</div>` : ''}
+    </div>`;
+  }).join('');
+}
+
 async function pageKbDoc(tok) {
   setTitle('公共知识库 · 文档');
   $('view').innerHTML = loading();
@@ -3661,6 +3717,9 @@ document.addEventListener('keydown', e => {
     kbState.q = e.target.value.trim();
     kbState.offset = 0;
     pageKb('docs');
+  } else if (e.key === 'Enter' && e.target && e.target.id === 'kbSearchQ') {
+    e.preventDefault();
+    runKbSearch();
   }
 });
 document.addEventListener('change', e => {

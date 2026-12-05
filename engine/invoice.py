@@ -12,10 +12,13 @@
 """
 from __future__ import annotations
 
+import logging
 import re
 
 from . import calc as _calc
 from pathlib import Path
+
+log = logging.getLogger(__name__)
 
 # 发票所在的活动子目录
 INVOICE_SUBDIR = "12-发票"
@@ -123,7 +126,8 @@ def _pdf_text(path: Path) -> str:
     try:
         reader = PdfReader(str(path))
         pages = [page.extract_text() or "" for page in reader.pages[:2]]
-    except Exception:                          # 损坏 / 加密 / 空文件都不该中断扫描
+    except Exception as exc:                   # 损坏 / 加密 / 空文件都不该中断扫描
+        log.debug("读取 PDF 发票失败 (%s): %s", path, exc)
         return ""
     return "\n".join(pages).strip()
 
@@ -260,7 +264,8 @@ def _docx_text(path: Path) -> str:
     try:
         from docx import Document
         doc = Document(str(path))
-    except Exception:
+    except Exception as exc:
+        log.debug("读取 docx 失败 (%s): %s", path, exc)
         return ""
 
     parts = [para.text for para in doc.paragraphs]
@@ -282,7 +287,8 @@ def _doc_text(path: Path) -> str:
     try:
         from . import markdown as _markdown
         return _markdown.doc_to_md(path)
-    except Exception:
+    except Exception as exc:
+        log.debug("转换 doc 失败 (%s): %s", path, exc)
         return ""
 
 
@@ -334,7 +340,8 @@ def _reimburse_total(act_dir: Path) -> tuple[float | None, str]:
     try:
         import openpyxl
         workbook = openpyxl.load_workbook(str(path), data_only=True)
-    except Exception:
+    except Exception as exc:
+        log.debug("读取报销单 xlsx 失败 (%s): %s", path, exc)
         return None, path.name
 
     try:
@@ -389,7 +396,8 @@ def _reimburse_upper(act_dir: Path) -> tuple[str | None, str]:
                             wb.close()
                             return m.group(0), matches[0].name
         wb.close()
-    except Exception:
+    except Exception as exc:
+        log.warning("读取报销单大写金额失败 (%s): %s", act_dir, exc)
         return None, "读取失败"
     return None, "未找到大写栏"
 
@@ -417,7 +425,8 @@ def cross_check(act_dir: Path) -> dict:
         if upper:
             try:
                 expected = _calc.rmb_upper(reimburse)
-            except Exception:
+            except Exception as exc:
+                log.debug("转换人民币大写失败 (%s): %s", reimburse, exc)
                 expected = ""
             if expected and _norm_upper(upper) != _norm_upper(expected):
                 issues.append(

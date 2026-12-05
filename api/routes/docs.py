@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import mimetypes
 import os
 import shutil
@@ -29,6 +30,8 @@ from api.shared.paths import normalize_rel
 from api.state import (ALL_PROJECTS, COGNEE_BASE, PG_DSN, ROOT, SCRIPTS,
                        _COGNEE_CACHE, _COGNEE_TTL)
 
+log = logging.getLogger(__name__)
+
 # 以下三个辅助仍留在 app.py（_sw / search 域也在用），这里做函数内延迟 import：
 # api.app 在 import 本模块时还没执行完，模块级 `from api.app import ...` 会循环。
 def _legacy_project_name(value: str) -> str:
@@ -50,7 +53,8 @@ def _legacy_project_key(project: str) -> str:
     from api.app import _cached_project_aliases as _aliases
     try:
         aliases = _aliases() or {}
-    except Exception:
+    except Exception as exc:
+        log.debug("读取项目别名缓存失败: %s", exc)
         return raw
 
     # 先按项目全名前缀精确匹配：两个花都项目的**全名**本身就能区分
@@ -62,7 +66,8 @@ def _legacy_project_key(project: str) -> str:
         flow = (yaml.safe_load(_cfgp.read_text(encoding="utf-8"))
                 if _cfgp.is_file() else {}) or {}
         projs = (flow.get("projects") or {})
-    except Exception:
+    except Exception as exc:
+        log.warning("读取 feishu-flow.yaml 失败 (%s): %s", _cfgp, exc)
         projs = {}
     # label 形如「花都激励」「花都保障」「惠民」，项目全名形如
     # 「花都社区激励资金项目」。共同汉字前缀去掉后，剩下的特征词
@@ -81,8 +86,8 @@ def _legacy_project_key(project: str) -> str:
                     if pname.endswith(str((m or {}).get("label") or ""))]
             if len(hits) == 1:
                 return hits[0]
-    except Exception:
-        pass
+    except Exception as exc:
+        log.debug("按项目全名匹配 key 失败 (%s): %s", raw, exc)
     for key, meta in projs.items():
         label = str((meta or {}).get("label") or "")
         if not label:
@@ -116,7 +121,8 @@ def _legacy_project_key(project: str) -> str:
     try:
         hits = [k for k, m in projs.items()
                 if str((m or {}).get("label") or "") and raw.endswith(str(m.get("label")))]
-    except Exception:
+    except Exception as exc:
+        log.debug("按 label 兜底匹配项目失败 (%s): %s", raw, exc)
         hits = []
     return hits[0] if len(hits) == 1 else raw
 
@@ -168,7 +174,8 @@ def _project_labels() -> dict:
         return _LABELS_CACHE["labels"]
     try:
         data = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
-    except Exception:
+    except Exception as exc:
+        log.warning("读取 feishu-flow.yaml 失败 (%s): %s", p, exc)
         data = {}
     labels = {str(k): str((v or {}).get("label") or "")
               for k, v in (data.get("projects") or {}).items()}
@@ -233,7 +240,8 @@ def _dataset_for(project: str) -> str:
     try:
         cfg = yaml.safe_load((ROOT / "config" / "config.yaml").read_text(encoding="utf-8")) or {}
         return str((cfg.get("datasets") or {}).get(project, project))
-    except Exception:
+    except Exception as exc:
+        log.debug("读取 config.yaml datasets 失败 (%s): %s", project, exc)
         return project
 
 def _dataset_entries(dataset: str) -> list[dict] | None:
@@ -260,7 +268,8 @@ def _dataset_entries(dataset: str) -> list[dict] | None:
             return None
         _COGNEE_CACHE[dataset] = (now, data)
         return data
-    except Exception:
+    except Exception as exc:
+        log.debug("查询 Cognee 数据集 %s 失败: %s", dataset, exc)
         return None
 
 def _feishu_template() -> str:
