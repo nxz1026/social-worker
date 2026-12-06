@@ -1,0 +1,42 @@
+# 应用镜像（多租户 / pgvector 后端）
+#
+# 注意：仓库根目录的 Dockerfile 是 **Cognee 服务端镜像**（FROM cognee/cognee:main），
+# 线上 8001 进程与 social-work-cognee 容器都依赖它，不能挪作他用。
+# 本文件只打包 API 服务本身，供 docker-compose.tenant.yml 构建 app 服务。
+FROM python:3.12-slim
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PYTHONPATH=/app:/app/scripts
+
+WORKDIR /app
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends curl libpq5 poppler-utils \
+ && rm -rf /var/lib/apt/lists/*
+
+COPY requirements.tenant.txt /app/requirements.tenant.txt
+RUN pip install --no-cache-dir -r /app/requirements.tenant.txt
+
+# 运行所需代码。state/projects/inbox/templates 是租户数据，由 compose 挂载，
+# 不打进镜像，避免把生产资料带进镜像层。
+COPY api ./api
+COPY engine ./engine
+COPY scripts ./scripts
+COPY web ./web
+COPY docs ./docs
+COPY config/config.yaml ./config/config.yaml
+
+RUN mkdir -p /app/data/state /app/data/projects /app/data/inbox /app/data/templates
+
+ENV SOCIAL_WORK_ROOT=/app/data \
+    SOCIALWORK_TEMPLATES=/app/data/templates \
+    SOCIAL_WORK_CONFIG=/app/config/config.yaml \
+    PORT=8011
+
+EXPOSE 8011
+
+# 必须绑 0.0.0.0：api/app.py 的默认 host 是 127.0.0.1（本机反代场景），
+# 在容器里那样绑会导致宿主机端口映射不通。
+CMD ["sh", "-c", "exec uvicorn api.app:app --host 0.0.0.0 --port \"${PORT:-8011}\""]

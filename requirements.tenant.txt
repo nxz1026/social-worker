@@ -1,0 +1,16 @@
+# API 服务运行依赖（pgvector 轻量租户镜像）
+#
+# 只包含 api/ engine/ scripts/ 启动与知识库检索/入库所需的核心包。
+# 文档格式转换（docx/xlsx/pdf）所需的 docling / rapidocr 体积很大，且只在
+# 归档流程里用到；租户镜像默认不装，需要时再自行追加。
+fastapi>=0.115,<1
+uvicorn[standard]>=0.30,<1
+psycopg[binary]>=3.2,<4
+PyYAML>=6,<7
+python-docx>=1.1,<2
+openpyxl>=3.1,<4
+Pillow>=10,<12
+bcrypt>=4,<5
+lxml>=5,<7
+python-multipart>=0.0.9,<1
+pypdf>=4,<7

@@ -37,7 +37,10 @@ def _api_config() -> dict:
     """读 config/api.yaml；找不到就返回空 dict（后面按未配置处理）。"""
     env = os.environ.get("SOCIALWORK_API_CONFIG")
     candidates = [Path(env).expanduser()] if env else [
-        REPO_ROOT / "config" / "api.yaml", API_CONFIG_FALLBACK]
+        REPO_ROOT / "config" / "tenant.yaml",
+        REPO_ROOT / "config" / "api.yaml",
+        API_CONFIG_FALLBACK,
+    ]
     for path in candidates:
         if path.is_file():
             data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}

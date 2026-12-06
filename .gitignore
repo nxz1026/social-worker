@@ -31,8 +31,10 @@ config/feishu-flow.yaml
 # 通知收件人含个人 open_id，只提交 .example
 config/notify.yaml
 
-# API 部署配置（本地值）：模板是 config/api.simple.yaml
+# API 部署配置（本地值）：模板是 config/api.simple.yaml / config/tenant.yaml.sample
 config/api.yaml
+config/tenant.yaml
+.env.tenant
 
 # ---------- Python ----------
 __pycache__/

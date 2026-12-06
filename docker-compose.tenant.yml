@@ -1,0 +1,80 @@
+# 多租户轻量部署：app（FastAPI）+ db（pgvector/pgvector:pg16）
+#
+# 用法：
+#   cp .env.tenant.example .env.tenant
+#   # 改 .env.tenant 里的 APP_PORT / POSTGRES_PASSWORD / EMBEDDING_* 等
+#   docker compose --env-file .env.tenant -p social-work-tenant1 \
+#       -f docker-compose.tenant.yml up -d --build
+#
+# 同一台机器部署第二个租户：换一个 TENANT_NAME、APP_PORT、TENANT_DATA_DIR 即可，
+# 两个租户各自独立数据库与数据目录，互不可见。
+#
+# 该文件不影响现有 docker-compose.yml（Cognee 服务端）与线上 8001 进程。
+
+name: ${TENANT_NAME:-social-work-tenant}
+
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    container_name: ${TENANT_NAME:-social-work-tenant}-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-socialwork}
+      POSTGRES_USER: ${POSTGRES_USER:-socialwork}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me}
+      TZ: ${TZ:-Asia/Shanghai}
+    volumes:
+      # 独立数据目录：一个租户一套 PG 数据，不能与其它租户共用
+      - ${TENANT_DATA_DIR:-./tenant-data}/pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-socialwork} -d ${POSTGRES_DB:-socialwork}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile.tenant
+    container_name: ${TENANT_NAME:-social-work-tenant}-app
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      KB_BACKEND: pgvector
+      TENANT_NAME: ${TENANT_NAME:-}
+      TENANT_DOMAIN: ${TENANT_DOMAIN:-}
+      API_ROOT_PATH: ${API_ROOT_PATH:-/sw-api}
+      # 业务库连接：SOCIALWORK_DB_DSN 是 api.settings 读取的正式变量，
+      # PG_DSN 供 kb_backend 直接使用，两者指向同一个 db。
+      SOCIALWORK_DB_DSN: postgresql://${POSTGRES_USER:-socialwork}:${POSTGRES_PASSWORD:-change-me}@db:5432/${POSTGRES_DB:-socialwork}
+      PG_DSN: postgresql://${POSTGRES_USER:-socialwork}:${POSTGRES_PASSWORD:-change-me}@db:5432/${POSTGRES_DB:-socialwork}
+      # 数据根目录（state/projects/inbox/templates 都在其下）
+      SOCIAL_WORK_ROOT: /app/data
+      SOCIALWORK_TEMPLATES: /app/data/templates
+      SOCIAL_WORK_CONFIG: /app/config/config.yaml
+      PORT: ${APP_PORT:-8011}
+      # OpenAI 兼容 Embedding 接口（pgvector 后端必填）
+      # 用 TENANT_ 前缀做 compose 插值，避免误读仓库根 .env 里的 Cognee 嵌入配置；
+      # 传进容器时仍是 kb_backend 约定的 EMBEDDING_* 变量名。
+      EMBEDDING_BASE_URL: ${TENANT_EMBEDDING_BASE_URL:-}
+      EMBEDDING_API_KEY: ${TENANT_EMBEDDING_API_KEY:-}
+      EMBEDDING_MODEL: ${TENANT_EMBEDDING_MODEL:-}
+      EMBEDDING_DIMENSIONS: ${TENANT_EMBEDDING_DIMENSIONS:-1024}
+      TZ: ${TZ:-Asia/Shanghai}
+    ports:
+      - "${APP_PORT:-8011}:${APP_PORT:-8011}"
+    volumes:
+      # 租户数据目录：每个租户一套，宿主机路径由 TENANT_DATA_DIR 控制
+      - ${TENANT_DATA_DIR:-./tenant-data}/state:/app/data/state
+      - ${TENANT_DATA_DIR:-./tenant-data}/projects:/app/data/projects
+      - ${TENANT_DATA_DIR:-./tenant-data}/inbox:/app/data/inbox
+      - ${TENANT_TEMPLATES_DIR:-./tenant-data/templates}:/app/data/templates
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import os,urllib.request; urllib.request.urlopen('http://127.0.0.1:%s/docs' % os.environ.get('PORT','8011'), timeout=5)\""]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s

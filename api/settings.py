@@ -79,7 +79,11 @@ def find_config_path(path: str | Path | None = None) -> Path | None:
     env = os.environ.get("SOCIALWORK_API_CONFIG")
     if env:
         return Path(env).expanduser()
-    for candidate in (REPO_ROOT / "config" / "api.yaml", FALLBACK_CONFIG):
+    for candidate in (
+        REPO_ROOT / "config" / "tenant.yaml",
+        REPO_ROOT / "config" / "api.yaml",
+        FALLBACK_CONFIG,
+    ):
         if candidate.is_file():
             return candidate
     return None

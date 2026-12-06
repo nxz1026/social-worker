@@ -1,0 +1,44 @@
+# 社工工作台租户总配置文件模板（复制为 config/tenant.yaml 后填入真实凭据）
+# 注意：config/tenant.yaml 已被 .gitignore 忽略，绝不进 Git 仓库。
+
+server:
+  host: "0.0.0.0"
+  port: 8011
+  root: "/app/data"
+  templates_dir: "/app/data/templates"
+
+db:
+  # Docker 内部默认连接 ty-db，宿主机或外部库请按需修改
+  dsn: "postgresql://socialwork:change-me@db:5432/socialwork"
+
+# LLM 三件套（文书生成、字段提取、摘要）
+llm:
+  base_url: "https://api.openai.com/v1"
+  api_key: "sk-your-llm-api-key"
+  model_id: "deepseek-chat"
+  max_tokens: 16000
+  timeout_seconds: 240
+  temperature: 0.3
+
+# Embedding 接口（pgvector 知识库向量化必填，维度需与模型输出一致）
+embedding:
+  base_url: "https://api.openai.com/v1"
+  api_key: "sk-your-embedding-api-key"
+  model: "BAAI/bge-m3"
+  dimensions: 1024
+
+# IMA 知识库凭据（可选）
+ima:
+  client_id: ""
+  api_key: ""
+
+# 飞书云盘归档同步凭据（可选）
+feishu:
+  app_id: ""
+  app_secret: ""
+  folder_token: ""
+
+# Google Drive 备份配置（可选，配合 rclone）
+backup:
+  rclone_remote: "gdrive"
+  gdrive_path: "social-work-backups/tenant1"
