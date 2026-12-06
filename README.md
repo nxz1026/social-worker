@@ -129,3 +129,16 @@ config/              api.yaml / llm_style.yaml（含凭据，不入库）
 ## 许可
 
 仓库未附开源许可证，当前仅供内部研究和业务试用；商用请联系作者。
+
+## 多租户 Docker 部署（对外交付）
+
+对外交付给其他机构时，不共用宿主机的 Cognee（保留给主站与日常使用），而是按机构起独立的 `app + pgvector/pgvector:pg16` Compose 栈，实现进程、数据库、向量库、文件卷、飞书/IMA 凭据全隔离：
+
+- **模板文件**：`Dockerfile.tenant`、`requirements.tenant.txt`、`docker-compose.tenant.yml`、`.env.tenant.example`。
+- **知识库后端**：通过 `KB_BACKEND=pgvector` 切换为轻量向量检索（500 字/50 字重叠切片 + `kb_chunks` 余弦相似度），默认推荐 `nvidia/nemotron-3.5-embed-1b`（512 维）。
+- **启动示例（如 `ty.shegong.me` 监听 `8011`）**：
+  ```bash
+  docker compose --env-file /home/ubuntu/social-work-ty/.env.tenant -p social-work-ty -f docker-compose.tenant.yml up -d --build
+  ```
+- **Web 入口与域名分流**：Nginx 按 `server_name` 反代（`/app/` 托管 `web/` 静态前端，`/sw-api/` 转发到对应租户端口如 `127.0.0.1:8011/`），管理界面无需带端口号，与主站 `8001` 互不冲突。
+- **Google Drive 终极备份**：使用 `scripts/backup_tenant_gdrive.sh <compose_project_name> <tenant_dir>` 导出 `pg_dump -Fc`（含 `pgvector` 向量）并打包挂载卷，通过 `/home/ubuntu/bin/rclone` 推送到 `shegong-drive:social-work-backups/`。
