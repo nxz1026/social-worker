@@ -4004,3 +4004,55 @@ async function kbSettingsRun() {
     logoutLocal();
   }
 })();
+
+// ── 去 AI 味检测与改写对比助手（计划书 / 简报 / 总结） ──
+window.aiToneHelper = {
+  async detect(text, docType = 'summary', project = null, activity = null) {
+    return api('/materials/ai-tone/detect', {
+      method: 'POST',
+      body: JSON.stringify({ text, doc_type: docType, project, activity }),
+    });
+  },
+  async openRewriteModal(text, docType = 'summary', onAdopt = null, project = null, activity = null) {
+    const res = await api('/materials/ai-tone/rewrite', {
+      method: 'POST',
+      body: JSON.stringify({ text, doc_type: docType, project, activity }),
+    });
+    const overlay = document.createElement('div');
+    overlay.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,.55);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px;';
+    overlay.innerHTML = `
+      <div style="background:#fff;border-radius:10px;max-width:960px;width:100%;max-height:88vh;display:flex;flex-direction:column;padding:18px;box-shadow:0 20px 50px rgba(0,0,0,.25);">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+          <h3 style="margin:0;font-size:16px;">去 AI 味改写对比</h3>
+          <span class="muted" style="font-size:12px;">命中项：${res.before_report.issue_count} → ${res.after_report.issue_count}</span>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;overflow:auto;flex:1;">
+          <div>
+            <div style="font-weight:600;font-size:13px;margin-bottom:6px;">原稿（${res.before_report.issue_count} 处提示）</div>
+            <pre style="white-space:pre-wrap;font-size:13px;background:#f8fafc;padding:10px;border-radius:6px;border:1px solid #e2e8f0;margin:0;">${esc(res.original)}</pre>
+          </div>
+          <div>
+            <div style="font-weight:600;font-size:13px;margin-bottom:6px;color:#0f766e;">改写稿（${res.after_report.issue_count} 处提示）</div>
+            <pre style="white-space:pre-wrap;font-size:13px;background:#f0fdf4;padding:10px;border-radius:6px;border:1px solid #bbf7d0;margin:0;">${esc(res.rewritten)}</pre>
+          </div>
+        </div>
+        <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:14px;">
+          <button type="button" class="btn" data-adopt="original">采纳原稿</button>
+          <button type="button" class="btn primary" data-adopt="rewritten">采纳改写稿</button>
+        </div>
+      </div>`;
+    document.body.appendChild(overlay);
+    overlay.querySelectorAll('button[data-adopt]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const choice = btn.getAttribute('data-adopt');
+        const chosenText = choice === 'rewritten' ? res.rewritten : res.original;
+        await api('/materials/ai-tone/adopt', {
+          method: 'POST',
+          body: JSON.stringify({ choice, text: chosenText, doc_type: docType, project, activity }),
+        });
+        overlay.remove();
+        if (typeof onAdopt === 'function') onAdopt(chosenText, choice);
+      });
+    });
+  },
+};

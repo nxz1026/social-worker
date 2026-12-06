@@ -147,3 +147,8 @@ config/              api.yaml / llm_style.yaml（含凭据，不入库）
   2. 一条命令拉起：`docker compose --env-file /home/ubuntu/social-work-b/.env.tenant -p social-work-b -f docker-compose.tenant.yml up -d --build`。
   3. Nginx 新增 `b.shegong.me` 反代到 `127.0.0.1:8012` 并执行 `sudo certbot --nginx -d b.shegong.me`。
 - **Google Drive 终极备份**：使用 `scripts/backup_tenant_gdrive.sh <compose_project_name> <tenant_dir>` 导出 `pg_dump -Fc`（含 `pgvector` 向量）并打包挂载卷，通过 `/home/ubuntu/bin/rclone` 推送到 `shegong-drive:social-work-backups/`。
+
+## 去 AI 味检测与改写（计划书 / 简报 / 总结）
+
+- **引擎实现**：[`engine/ai_tone.py`](engine/ai_tone.py) 通过 `AI_TONE_DIR`（默认 `/home/ubuntu/DSH/lieflat-less-ai-tone`）直接引用上游 `scripts/detect.py`，并做社工公文白名单过滤。
+- **双层接口**：[`api/routes/ai_tone.py`](api/routes/ai_tone.py) 提供单点 API（`/api/ai-tone/*`）与工作台封装 API（`/api/materials/ai-tone/*`），支持“只检测、点击才改写、对比后选择采纳”。

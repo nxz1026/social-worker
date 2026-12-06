@@ -1780,3 +1780,13 @@ POST /api/projects/{name}/activities/{dirname}/trash/restore  # 恢复（Web 端
 > ⚠️ **代码提示与实际路由不一致**：`POST /api/docs` 超时响应里提示
 > 「用该 token 查 `/api/docs/{token}/status`」，但代码中并没有 `/status` 路由；
 > 实际应查 `GET /api/docs/{token}`。这是代码提示文案的问题，文档按实际路由写。
+
+### 去 AI 味检测与改写（计划书 / 简报 / 总结）
+
+| 方法 | 路径 | 权限 | 用途 | 入参 |
+|---|---|---|---|---|
+| POST | `/api/ai-tone/detect` | 登录 | 单点检测（管理界面用） | `{text, doc_type}`（`plan\|brief\|summary`） |
+| POST | `/api/ai-tone/rewrite` | 写 | 单点最小改写并复测 | `{text, doc_type, findings?}` |
+| POST | `/api/materials/ai-tone/detect` | 登录 | 工作台封装检测（客户端用） | `{text, doc_type, project?, activity?}` |
+| POST | `/api/materials/ai-tone/rewrite` | 写 | 工作台封装改写对比 | `{text, doc_type, findings?, project?, activity?}` |
+| POST | `/api/materials/ai-tone/adopt` | 写 | 确认采纳原稿或改写稿 | `{choice, text, doc_type, project?, activity?}` |

@@ -88,6 +88,7 @@ from api.routes import kb as _r_kb  # noqa: E402
 from api.routes import queue as _r_queue  # noqa: E402
 from api.routes import wx as _r_wx  # noqa: E402
 from api.routes import backup as _r_backup  # noqa: E402
+from api.routes import ai_tone as _r_ai_tone  # noqa: E402
 # 测试直接按名字调端点函数（tests/test_api_web.py），这里保留同名入口。
 from api.routes.projects import (api_check_project, api_create_project,  # noqa: E402,F401
                                  api_create_project_from_docx,
@@ -103,6 +104,7 @@ app.include_router(_r_kb.router)
 app.include_router(_r_queue.router)
 app.include_router(_r_wx.router)
 app.include_router(_r_backup.router)
+app.include_router(_r_ai_tone.router)
 # 测试的 autouse fixture 只 patch app.audit（7 个测试文件都这么做）。routes 里的
 # 端点从 shared.audit 模块全局名取 audit，所以让 shared.audit.audit 与 app.audit
 # 指向同一个对象：patch app.audit 后两处同时变成空操作，审计不会落库。
