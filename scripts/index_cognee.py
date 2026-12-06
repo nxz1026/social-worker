@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -61,6 +62,9 @@ class Item:
     activity: str = ""
     activity_code: str = ""
     images: list[str] = field(default_factory=list)
+    # 图片文件名 → 上传时的 OCR 原名（配合桥接端「日期_识别文字.jpg」的改名：
+    # 服务端落盘又把名字改成 20261207_001.jpg，只靠文件清单搜不到内容）
+    origins: dict[str, str] = field(default_factory=dict)
 
     @property
     def is_image_list(self) -> bool:
@@ -214,6 +218,7 @@ def scan_project(project_dir: Path) -> list[Item]:
                     project=project, kind="活动图片清单",
                     rel=f"{ACTIVITY_DIR}/{act_dir.name}",
                     activity=act_dir.name, activity_code=code, images=images,
+                    origins=_photo_origins(act_dir),
                 ))
     return items
 
@@ -252,10 +257,43 @@ def metadata_block(item: Item) -> str:
     return f"---\n{body}\n---\n\n"
 
 
+def _photo_origins(activity_dir: Path) -> dict[str, str]:
+    """读活动目录 `_photos.json` 的 name → original（OCR 改名后的原文件名）。
+
+    读不到/坏了解析不了都返回空字典，别让索引整体挂掉。
+    """
+    meta = activity_dir / "_photos.json"
+    if not meta.is_file():
+        return {}
+    try:
+        data = json.loads(meta.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    out: dict[str, str] = {}
+    for row in data.get("photos") or []:
+        if not isinstance(row, dict):
+            continue
+        name = str(row.get("name") or "").strip()
+        original = str(row.get("original") or "").strip()
+        if name and original and original != name:
+            out[name] = original
+    return out
+
+
 def image_list_md(item: Item) -> str:
-    """活动照片清单正文。"""
+    """活动照片清单正文。
+
+    文件名按服务端落盘名（``20261207_001.jpg``）列，但会补上桥接端 OCR 出的
+    原名，否则「这张照片拍的是什么」在向量库里完全搜不到。
+    """
     lines = [f"# 活动照片清单：{item.activity}", ""]
-    lines.extend(f"- {name}" for name in item.images)
+    for name in item.images:
+        base = Path(name).name
+        original = item.origins.get(base) or item.origins.get(name)
+        if original:
+            lines.append(f"- {name}（原名：{original}）")
+        else:
+            lines.append(f"- {name}")
     lines.extend(["", f"共 {len(item.images)} 张"])
     return "\n".join(lines)
 
