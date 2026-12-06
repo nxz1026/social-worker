@@ -141,4 +141,9 @@ config/              api.yaml / llm_style.yaml（含凭据，不入库）
   docker compose --env-file /home/ubuntu/social-work-ty/.env.tenant -p social-work-ty -f docker-compose.tenant.yml up -d --build
   ```
 - **Web 入口与域名分流**：Nginx 按 `server_name` 反代（`/app/` 托管 `web/` 静态前端，`/sw-api/` 转发到对应租户端口如 `127.0.0.1:8011/`），管理界面无需带端口号，与主站 `8001` 互不冲突。
+- **API 文档自动同步与租户适配**：`Dockerfile.tenant` 会把 `docs/API-使用说明.md` 打包进镜像；当配置了 `TENANT_DOMAIN` 时，`GET /sw-api/docs` 自动返回该文档并将域名替换为当前租户域名。源码仓库更新文档后，重建容器即可同步。
+- **如何复用 Docker 新增下一家公司（如公司 B，端口 `8012`）**：
+  1. 新建数据目录与配置：`mkdir -p /home/ubuntu/social-work-b/{state,projects,inbox,templates,credentials,pgdata}`，复制 `.env.tenant.example` 为 `.env.tenant`，修改 `APP_PORT=8012`、`TENANT_NAME=b`、`TENANT_DOMAIN=b.shegong.me`、`TENANT_DATA_DIR=/home/ubuntu/social-work-b` 及独立密钥/飞书/IMA 凭据。
+  2. 一条命令拉起：`docker compose --env-file /home/ubuntu/social-work-b/.env.tenant -p social-work-b -f docker-compose.tenant.yml up -d --build`。
+  3. Nginx 新增 `b.shegong.me` 反代到 `127.0.0.1:8012` 并执行 `sudo certbot --nginx -d b.shegong.me`。
 - **Google Drive 终极备份**：使用 `scripts/backup_tenant_gdrive.sh <compose_project_name> <tenant_dir>` 导出 `pg_dump -Fc`（含 `pgvector` 向量）并打包挂载卷，通过 `/home/ubuntu/bin/rclone` 推送到 `shegong-drive:social-work-backups/`。
