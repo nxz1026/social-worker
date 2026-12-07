@@ -6,6 +6,7 @@ from engine import ylock as _ylock
 import re
 import shutil
 import tempfile
+import time
 from pathlib import Path
 from typing import Optional
 from urllib.parse import quote
@@ -195,6 +196,37 @@ def api_update_project(name: str, body: dict, request: Request,
     _audit_mod.audit(conn, user["id"], "update_project", target=name,
           detail={"keys": sorted(body)}, ip=request.client.host)
     return {"ok": True, "name": name, "yaml": str(yaml_path)}
+
+
+@router.delete("/api/projects/{name}")
+def api_delete_project(name: str, request: Request, confirm: str = Query(""),
+                       user=Depends(require_admin), conn=Depends(db)):
+    """删除项目：整目录移到 <root>/.trash/projects/<项目名>-<时间戳>/。
+
+    2026-12-07：Web 项目管理页需要删除入口。项目目录里是原件（计划书、
+    协议、票据），不物理删除；`confirm` 必须等于项目名，防误删。
+    恢复方式：把目录从 .trash 移回 projects/ 即可（yaml 一起搬走）。
+    """
+    require_admin(user)
+    if confirm != name:
+        raise HTTPException(400, "confirm 必须等于项目名（防误删）")
+    try:
+        target = _projects._project_dir(name)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    if not target.is_dir():
+        raise HTTPException(404, f"项目不存在：{name}")
+
+    trash = Path(_projects.PROJECTS_ROOT).parent / ".trash" / "projects"
+    trash.mkdir(parents=True, exist_ok=True)
+    dest = trash / f"{name}-{time.strftime('%Y%m%d-%H%M%S')}"
+    shutil.move(str(target), str(dest))
+
+    # 项目名不再出现在磁盘上：同名项目的授权记录留着无害（恢复后继续生效），
+    # 但会话里的项目缓存由下次 /api/me 刷新。
+    _audit_mod.audit(conn, user["id"], "delete_project", target=name,
+                     detail={"moved_to": str(dest)}, ip=request.client.host)
+    return {"ok": True, "name": name, "moved_to": str(dest)}
 
 
 # ---------- 从项目书建项目 ----------

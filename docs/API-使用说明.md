@@ -1685,6 +1685,7 @@ POST /api/projects/{name}/activities/{dirname}/trash/restore  # 恢复（Web 端
 | POST | `/api/projects` | **admin** | 建空项目骨架 | `{name,short?,code_rules?}` |
 | PUT | `/api/projects/{name}` | **admin** | 整体覆盖项目 yaml | 完整 yaml 对象 |
 | POST | `/api/projects/from-docx` | **admin** | 按项目书建项目 | multipart `file`；query `project_name?`,`short?`,`dry_run?` |
+| DELETE | `/api/projects/{name}` | **admin** | 删除项目：整目录移到 `<root>/.trash/projects/<项目名>-<时间戳>/` | query `confirm` 必须等于项目名 |
 | GET | `/api/projects/{name}/permissions-audit` | **admin** | 授权缺口清单 | — |
 | GET | `/api/projects/{name}/check` | 登录 | 项目级 19 项核对 | — |
 | GET | `/api/projects/{name}/code` | 登录 | 生成项目编号 | query `act_month,act_day,serial?` |

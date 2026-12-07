@@ -243,7 +243,8 @@ async function renderSidebar() {
       '#/search')}
     <a class="nav-link" data-nav="kb" href="#/kb">${icon('docs')}<span>公共知识库</span></a>
     ${me && me.role === 'admin' ? group('admin', 'users', '管理',
-      `<a class="nav-link" data-nav="users" href="#/admin/users"><span>用户</span></a>
+      `<a class="nav-link" data-nav="admin-projects" href="#/admin/projects"><span>项目</span></a>
+       <a class="nav-link" data-nav="users" href="#/admin/users"><span>用户</span></a>
        <a class="nav-link" data-nav="audit" href="#/admin/audit"><span>审计</span></a>`,
       '#/admin/users') : ''}`;
   // 这里原来无条件调用 showApp()，后果是：只要在登录页可见时有任何路径碰到
@@ -266,6 +267,7 @@ function updateActiveNav(parts) {
   else if (parts[0] === 'kb') key = 'kb';
   else if (parts[0] === 'admin' && parts[1] === 'users') key = 'users';
   else if (parts[0] === 'admin' && parts[1] === 'audit') key = 'audit';
+  else if (parts[0] === 'admin' && parts[1] === 'projects') key = 'admin-projects';
   els('#sidebarNav [data-nav]').forEach(a => {
     a.classList.toggle('active', a.dataset.nav === key);
   });
@@ -562,6 +564,7 @@ async function route() {
     if (parts[0] === 'docs') { await pageSearch(new URLSearchParams('tab=docs')); return; }
     if (parts[0] === 'doc' && parts[1]) { await pageDoc(parts[1]); return; }
     if (parts[0] === 'kb') { await pageKb(parts[1], parts[2]); return; }
+    if (parts[0] === 'admin' && parts[1] === 'projects') { await pageAdminProjects(params); return; }
     if (parts[0] === 'admin' && parts[1] === 'users') { await pageUsers(params); return; }
     if (parts[0] === 'admin' && parts[1] === 'audit') { await pageAudit(); return; }
     history.replaceState(null, '', '#/dashboard');

@@ -326,6 +326,7 @@ td.nowrap, th.nowrap { white-space: nowrap; }
   border-radius: 999px; padding: 2px 9px; font-size: 12px;
   font-family: ui-monospace, monospace;
 }
+.chip.on { background: #2456a6; color: #fff; border-color: #2456a6; }
 .kv { border: 1px solid var(--line); border-radius: 9px; overflow: hidden; }
 .kv-row { display: flex; gap: 12px; padding: 8px 12px; border-bottom: 1px solid #f0f3f8; }
 .kv-row:last-child { border-bottom: 0; }
