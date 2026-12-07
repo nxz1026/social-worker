@@ -365,8 +365,11 @@ def index_photo_ledger(root: Path, items: list[Item], *, wait: bool = True) -> i
     state = _load_ledger_state(state_file)
     todo = {k: v for k, v in entries.items()
             if state.get(k) != hashlib.sha1(v.encode("utf-8")).hexdigest()}
-    # 目录里已经没有的照片，从 state 里清掉（不删库里旧条目，检索命中也无害）
-    for stale in [k for k in state if k not in entries]:
+    # 目录里已经没有的照片，从 state 里清掉（不删库里旧条目，检索命中也无害）。
+    # 只清本次扫到的项目：--project 单项目跑时，别的项目的键不在 entries 里，
+    # 之前一律清空过，把几十条台账记录误删了。
+    scanned = {item.project for item in items if item.is_image_list}
+    for stale in [k for k in state if k.split("__")[0] in scanned and k not in entries]:
         state.pop(stale, None)
     if not todo:
         return 0
@@ -401,7 +404,8 @@ def upload_name(item: Item) -> str:
     return item.rel.replace("/", "__") + ".md"
 
 
-def run(root: Path, project: str = "", *, wait: bool = True) -> dict:
+def run(root: Path, project: str = "", *, wait: bool = True,
+        ledger_only: bool = False) -> dict:
     """入库并建图（供 API 后台任务复用，行为与 CLI 非 dry-run 一致）。
 
     返回 {"projects": [项目名], "added": 入库条数, "errors": [转换失败的文件],
@@ -411,6 +415,13 @@ def run(root: Path, project: str = "", *, wait: bool = True) -> dict:
     if not items:
         print("没有找到可入图的文档")
         return {"projects": [], "added": 0, "errors": [], "empty": True}
+
+    if ledger_only:
+        # 只刷照片台账：项目数据集不动（大项目整体 cognify 会 OOM），
+        # 用于补/修台账而不重灌文档
+        led = index_photo_ledger(root, items, wait=True)
+        return {"projects": [], "added": 0, "ledger": led, "errors": [],
+                "empty": False, "cognify_errors": []}
 
     by_project: dict[str, list[Item]] = defaultdict(list)
     for item in items:
@@ -436,9 +447,11 @@ def run(root: Path, project: str = "", *, wait: bool = True) -> dict:
             print(f"  + {item.rel} -> {data_id}", flush=True)
 
     # 照片文件名单独进「照片台账」数据集（纯文本、建图几秒），
-    # 让「按文件名/日期/活动名找图」在向量库里真的能命中
+    # 让「按文件名/日期/活动名找图」在向量库里真的能命中。
+    # 这里固定 wait=True：定时任务跑的是 --no-wait，但台账只有几秒，
+    # 不建图就等于进库查不到。
     try:
-        led = index_photo_ledger(root, items, wait=wait)
+        led = index_photo_ledger(root, items, wait=True)
     except Exception as exc:  # noqa: BLE001
         print(f"[warn] 照片台账入库失败：{exc}", flush=True)
         led = 0
@@ -481,6 +494,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="文档转 Markdown 后送入 Cognee 建图")
     parser.add_argument("--dry-run", action="store_true", help="只列出将入图的文件")
     parser.add_argument("--project", help="只处理指定项目（目录名）")
+    parser.add_argument("--ledger-only", action="store_true",
+                        help="只刷新「照片台账」数据集，不重灌项目文档、不建项目图")
     parser.add_argument("--no-wait", action="store_true",
                         help="只提交建图不等待（给定时器用：cognify 一次可能跑几小时）")
     args = parser.parse_args()
@@ -508,7 +523,8 @@ def main() -> int:
         print(f"\n共 {len(by_project)} 个项目 / {docs} 个文档 / {lists} 条照片清单")
         return 0
 
-    result = run(root, args.project or "", wait=not args.no_wait)
+    result = run(root, args.project or "", wait=not args.no_wait,
+                 ledger_only=args.ledger_only)
     if result["empty"]:
         return 0
 
