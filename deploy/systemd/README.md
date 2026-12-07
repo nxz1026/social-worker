@@ -26,7 +26,7 @@ systemctl --user enable --now social-work-api.service \
 | `social-work-index-cognee.timer` | 每天 03:00（`Persistent=true`） | `projects/` 业务材料提交 Cognee 建图（`--no-wait`，`TimeoutStartSec=2h`） |
 | `social-work-cognee-prune.timer` | 每天 03:20（`Persistent=true`） | 清 cognee 访问/运行流水账，保留 30 天（`scripts/cognee.py prune --days 30`） |
 | `wx-news.timer` + `.service` | 每天 09:10 / 21:10 | 消费「待抓公众号链接」队列，逐条入库（`scripts/wx_news_job.py`），日志 `state/wx-news.log` |
-| `ima-sync.timer` + `.service` | 每天 21:40 | 必要文档单向备份到 IMA（`scripts/ima_sync.py`），日志 `state/ima-sync.log` |
+| `ima-sync.timer` + `.service` | 每天 21:40 | 必要文档单向备份到 IMA（`scripts/ima_sync.py`，只推有写权限的项目），日志 `state/ima-sync.log` |
 | `social-work-alert@.service` | 由失败触发 | 任意定时单元失败时经 `OnFailure=` 调 `scripts/notify.py --unit %i` 发飞书私信 |
 
 ## 注意

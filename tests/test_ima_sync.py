@@ -40,6 +40,12 @@ DISTRACTORS = [
 ]
 
 
+@pytest.fixture(autouse=True)
+def _grant_all(monkeypatch):
+    """默认给测试项目写权限，避免每个用例都连 PG 查授权。"""
+    monkeypatch.setattr(ima_sync, "write_projects", lambda root=None: {PROJECT})
+
+
 def _make_tree(root: Path) -> Path:
     base = root / "projects" / PROJECT
     for rel in PUSHABLE + DISTRACTORS:
@@ -259,3 +265,39 @@ def test_cos_upload_keeps_secrets_out_of_argv(tmp_path, monkeypatch):
     assert "TOKEN_VALUE" not in argv_text
     assert any(k.startswith("secret-key-") for k in seen["files"])
     assert any(k.startswith("token-") for k in seen["files"])
+
+
+def test_collect_filters_projects_without_write(tmp_path):
+    """2026-12-07：没有写权限授权的项目整目录不推，并留下跳过原因。"""
+    _make_tree(tmp_path)
+    other = tmp_path / "projects" / "同事项目"
+    (other / "协议").mkdir(parents=True)
+    (other / "协议" / "某协议.docx").write_bytes(b"x" * 10)
+
+    items, skipped = ima_sync.collect(tmp_path, allowed={PROJECT})
+    assert sorted(i["key"] for i in items) == sorted(f"{PROJECT}/{r}" for r in PUSHABLE)
+    reasons = {s["key"]: s["reason"] for s in skipped}
+    assert "写权限" in reasons["同事项目"]
+    assert not any("同事项目/" in i["key"] for i in items)
+
+
+def test_load_dsn_prefers_env_then_env_service(tmp_path, monkeypatch):
+    monkeypatch.delenv("SOCIALWORK_DB_DSN", raising=False)
+    (tmp_path / ".env.service").write_text(
+        "OTHER=1\nSOCIALWORK_DB_DSN=host=h dbname=d\n", encoding="utf-8")
+    assert ima_sync._load_dsn(tmp_path) == "host=h dbname=d"
+    monkeypatch.setenv("SOCIALWORK_DB_DSN", "host=env dbname=d")
+    assert ima_sync._load_dsn(tmp_path) == "host=env dbname=d"
+
+
+def test_main_fails_closed_when_grant_check_unavailable(tmp_path, monkeypatch):
+    """查不到写权限时整轮不同步、返回 2，且不落账本。"""
+    _make_tree(tmp_path)
+
+    def _boom(_root):
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr(ima_sync, "write_projects", _boom)
+    ledger = tmp_path / "state" / "ima_sync_ledger.json"
+    assert ima_sync.main(["--root", str(tmp_path), "--ledger", str(ledger)]) == 2
+    assert not ledger.exists()

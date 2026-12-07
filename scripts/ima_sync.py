@@ -4,11 +4,15 @@
 只推不读、不删、不覆盖；对账靠「相对路径 + 文件名 + 字节数」，不依赖时间戳。
 IMA 侧目录严格镜像工作台：项目/协议|方案|报告|其他、项目/活动/活动目录。
 
+只同步「有写权限」的项目：user_projects 里至少有一个账号对该项目 access='write'。
+没授权给任何人的项目（新建未分配、纯只读共享）不进 IMA；写权限查不到时
+本轮整体不同步（fail closed），交给 OnFailure 告警。
+
 用法:
   python3 scripts/ima_sync.py --list
   python3 scripts/ima_sync.py --dry-run
   python3 scripts/ima_sync.py [--project 项目名] [--force]
-                             [--ledger PATH] [--root PATH] [--kb-id ID]
+                             [--ledger PATH] [--root PATH] [--kb-id ID] [--all]
 """
 import argparse
 import hashlib
@@ -100,8 +104,12 @@ def _sha256(path, chunk=1 << 20):
     return h.hexdigest()
 
 
-def collect(root, project=None):
-    """返回 (应推 items, 跳过 skipped)；只扫白名单层级，不递归子目录。"""
+def collect(root, project=None, allowed=None):
+    """返回 (应推 items, 跳过 skipped)；只扫白名单层级，不递归子目录。
+
+    allowed: 允许同步的项目名集合（None = 不过滤）。不在集合里的项目
+    整目录跳过，并在 skipped 里留一条原因，方便 --list 对账。
+    """
     items, skipped = [], []
     projects_dir = Path(root) / "projects"
     if not projects_dir.is_dir():
@@ -110,6 +118,9 @@ def collect(root, project=None):
         if not pdir.is_dir() or pdir.name.startswith("."):
             continue
         if project and pdir.name != project:
+            continue
+        if allowed is not None and pdir.name not in allowed:
+            skipped.append({"key": pdir.name, "reason": "项目无写权限授权，整项目不同步"})
             continue
         for sub in PROJECT_DIRS:
             d = pdir / sub
@@ -123,6 +134,40 @@ def collect(root, project=None):
                 _scan_dir(ad, [pdir.name, ACTIVITY_DIR, ad.name], items, skipped,
                           prefixes=ACTIVITY_PREFIXES)
     return items, skipped
+
+
+# ---------- 写权限过滤 ----------
+
+def _load_dsn(root=DEFAULT_ROOT):
+    """取 PG 连接串：环境变量 > <root>/.env.service > <root>/.env > config 的 db.dsn。"""
+    dsn = os.environ.get("SOCIALWORK_DB_DSN", "").strip()
+    if dsn:
+        return dsn
+    for name in (".env.service", ".env"):
+        p = Path(root) / name
+        try:
+            for line in p.read_text(encoding="utf-8").splitlines():
+                line = line.strip()
+                if line.startswith("SOCIALWORK_DB_DSN="):
+                    return line.split("=", 1)[1].strip()
+        except OSError:
+            continue
+    return ""
+
+
+def write_projects(root=DEFAULT_ROOT):
+    """有写权限的项目名集合：user_projects 里至少一个账号 access='write'。
+
+    2026-12-07 需求：同事加入后项目按账号隔离，只有「有人能写」的项目才
+    单向备份进 IMA；新建未分配、只授了 readonly 的项目不推。
+    """
+    dsn = _load_dsn(root)
+    if not dsn:
+        raise RuntimeError("未配置 SOCIALWORK_DB_DSN，无法校验项目写权限")
+    import psycopg
+    with psycopg.connect(dsn) as conn, conn.cursor() as cur:
+        cur.execute("SELECT DISTINCT project FROM user_projects WHERE access = 'write'")
+        return {str(row[0]) for row in cur.fetchall()}
 
 
 # ---------- 账本 ----------
@@ -392,11 +437,21 @@ def main(argv=None):
     ap.add_argument("--ledger", help="账本路径（默认 <root>/state/ima_sync_ledger.json）")
     ap.add_argument("--root", default=str(DEFAULT_ROOT), help="工作台根（含 projects/）")
     ap.add_argument("--kb-id", default=DEFAULT_KB, help="IMA 知识库 ID")
+    ap.add_argument("--all", action="store_true",
+                    help="跳过写权限过滤，同步全部项目（应急用）")
     args = ap.parse_args(argv)
 
     root = Path(args.root)
     ledger_path = Path(args.ledger) if args.ledger else root / "state" / "ima_sync_ledger.json"
-    items, skipped = collect(root, args.project)
+    allowed = None
+    if not args.all:
+        try:
+            allowed = write_projects(root)
+        except Exception as e:      # 查不到写权限就整轮不同步（fail closed）
+            log(f"✗ 写权限校验失败，本轮不同步：{e}")
+            return 2
+        log(f"有写权限项目 {len(allowed)} 个：{'、'.join(sorted(allowed)) or '（无）'}")
+    items, skipped = collect(root, args.project, allowed=allowed)
 
     if args.list:
         for it in items:

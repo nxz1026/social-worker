@@ -632,6 +632,7 @@ md 里只有一个规则词表生成的 `#tags` 行（`scripts/wx_news.py:TAG_WO
 
 `scripts/ima_sync.py` 把工作台必要文档推到 IMA「社工」知识库，由 `ima-sync.timer`
 每天 21:40 触发；**只推不删、不覆盖**，对账键为「路径 + 文件名 + 字节数」。
+只推有写权限的项目（`user_projects` 里至少一个 `write`），权限查不到时整轮跳过。
 推哪些见 `docs/服务器部署.md` §5.5。
 
 ## 5. 写操作：一步生成
