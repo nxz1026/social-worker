@@ -2,7 +2,6 @@
 Description=社工知识库：对账（vault → Cognee/飞书/台账/PG审计）
 After=network-online.target
 # 审计 P1：失败要有告警，不能只体现在日志里
-Wants=social-work-alert@%n.service
 OnFailure=social-work-alert@%n.service
 
 [Service]

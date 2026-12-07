@@ -36,8 +36,10 @@ systemctl --user enable --now social-work-api.service \
 - 两个公众号/IMA 单元的 `StandardOutput=append:` 都指向 `/srv/social-work/state/*.log`，目录不存在会启动失败
 - 手动跑一轮：`XDG_RUNTIME_DIR=/run/user/1001 systemctl --user start ima-sync.service`
 - `Persistent=true` 的 timer 在机器关机错过触发时间后会补跑；`false` 的不会
-- 所有定时 `.service` 都挂了 `Wants=` / `OnFailure=social-work-alert@%n.service`：单元非 0 退出会发飞书私信，
-  `%n` 原样带进正文当单元名（`Wants=` 是为了让对应实例单元被拉起）。新加定时单元要照抄这两行。
+- 所有定时 `.service` 只挂 `OnFailure=social-work-alert@%n.service`：单元非 0 退出才发飞书私信，
+  `%n` 原样带进正文当单元名。**不要加 `Wants=`**——`OnFailure=` 本身就会拉起告警实例，
+  再加 `Wants=` 会让告警每轮启动都跑一次，`notify.py` 不校验结果、无条件发信，变成每 15 分钟一条误报
+  （2026-12-07 事故：scan 成功仍告警 14 次）。新加定时单元只抄 `OnFailure=` 这一行。
 - 退出码约定（`scripts/wx_news_job.py`）：0 全部成功 / 4 部分条目失败 / 2 启动前出错；`api/routes/wx.py`
   把 4 解析成 `partial`，不再算成功。
 - 手动触发的运行写 `state/wx-news.manual.log`，定时器写 `state/wx-news.log`，`/api/wx/runs` 两份合并按时间倒序返回

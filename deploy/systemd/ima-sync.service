@@ -2,7 +2,6 @@
 Description=工作台必要文档单向备份到 IMA（只推不删）
 After=network-online.target
 # 审计 P1：失败要有告警，不能只体现在日志里
-Wants=social-work-alert@%n.service
 OnFailure=social-work-alert@%n.service
 
 [Service]
