@@ -158,6 +158,19 @@ def test_activity_detail(projects_root):
     assert len(out["check"]["items"]) == 15
 
 
+def test_activity_detail_带活动日期(projects_root):
+    """生成材料弹窗靠「活动时间_cn」把满意度表单的日期栏预填成活动日期。"""
+    d = _activity(projects_root, "惠民项目", "02-爱邻议事会-第三期")
+    (d / "activity.yaml").write_text(
+        yaml.safe_dump({"活动时间": "2026-11-10"}, allow_unicode=True,
+                       sort_keys=False),
+        encoding="utf-8")
+
+    out = api_activity_detail("惠民项目", "02-爱邻议事会-第三期", ADMIN)
+    assert out["活动时间"] == "2026-11-10"
+    assert out["活动时间_cn"] == "2026年11月10日"
+
+
 def test_activity_files_sub(projects_root):
     _activity(projects_root, "惠民项目", "01-走访调研-第一期")
     out = api_activity_files("惠民项目", "01-走访调研-第一期", "11-活动照片", ADMIN)

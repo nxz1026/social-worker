@@ -186,7 +186,9 @@ def _facts(act_dir: Path) -> dict:
     project_name = brief._project_name(act_dir)
     if project_name:
         try:
-            base = activity_engine.build_data(project_name, str(act_dir))
+            # 传模板名：汇总表的「年月日」是测评（活动）日期，不是打印日期
+            base = activity_engine.build_data(project_name, str(act_dir),
+                                              template="满意度测评汇总表")
         except (FileNotFoundError, ValueError):
             base = {}
         for key in ("项目名称", "活动名称", "活动时间", "活动地点",

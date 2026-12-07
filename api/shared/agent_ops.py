@@ -170,13 +170,16 @@ def _sw_run_impl(body: dict, request: Request, conn, user) -> dict:
 
     try:
         if task:
-            facts = _activity.build_data(project, activity, user=user)
+            facts = _activity.build_data(project, activity, user=user,
+                                         template=tpl.stem)
             generated = _llm.write(task, facts, style=style)
             self_check = (generated or {}).get("_check")
             merged = _activity.build_data(
-                project, activity, extra={**generated, **extra}, user=user)
+                project, activity, extra={**generated, **extra}, user=user,
+                template=tpl.stem)
         else:
-            merged = _activity.build_data(project, activity, extra=extra, user=user)
+            merged = _activity.build_data(project, activity, extra=extra, user=user,
+                                          template=tpl.stem)
     except HTTPException:
         raise
     except ValueError as exc:

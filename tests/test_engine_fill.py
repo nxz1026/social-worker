@@ -241,6 +241,38 @@ def test_build_data_expands_list_extra(tmp_path):
     assert "内容摘要_3" not in data
 
 
+def _write_activity(tmp_path, *, time="2026-11-10"):
+    (tmp_path / "activity.yaml").write_text(
+        f"活动名称: 爱邻议事会\n活动时间: '{time}'\n", encoding="utf-8")
+    return tmp_path
+
+
+def test_build_data_满意度类模板取活动日期(tmp_path):
+    """满意度调查表/测评汇总表的「年月日」是活动举办日，不是打印日。
+
+    用户 2026-12-07 反馈：之前打出来的是打印文件当天；归档件日期栏必须是活动日期。
+    """
+    act = _write_activity(tmp_path)
+    for tpl in ("服务对象满意度调查表", "满意度测评汇总表.docx"):
+        data = activity.build_data("不存在的项目", str(act), template=tpl)
+        assert data["年月日"] == "2026年11月10日", tpl
+        # 「填表日期」是签表当天，不受影响
+        assert data["填表日期"] == activity._today_text()
+
+
+def test_build_data_其它模板仍用当天(tmp_path):
+    """简报、项目管理目录等按当天算，别被满意度规则带偏。"""
+    act = _write_activity(tmp_path)
+    data = activity.build_data("不存在的项目", str(act), template="简报")
+    assert data["年月日"] == activity._today_text()
+
+    # 显式传了值（用户在弹窗改过）仍以显式值为准
+    data = activity.build_data(
+        "不存在的项目", str(act), extra={"年月日": "2026年11月12日"},
+        template="服务对象满意度调查表")
+    assert data["年月日"] == "2026年11月12日"
+
+
 def test_render_rejects_unknown_suffix(tmp_path):
     bad = tmp_path / "模板.txt"
     bad.write_text("{{项目名称}}", encoding="utf-8")

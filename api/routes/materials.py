@@ -297,7 +297,9 @@ def api_activity_fill(name: str, dirname: str, body: dict, request: Request,
         raise HTTPException(400, "data 必须是对象")
     dst = fill_output(act_dir, body, tpl)
 
-    merged = _activity.build_data(name, dirname, extra=extra, user=user)
+    # 传模板名：满意度调查表/汇总表的「年月日」取活动日期，不取打印日
+    merged = _activity.build_data(name, dirname, extra=extra, user=user,
+                                  template=tpl.stem)
     try:
         result = _fill.render(tpl, dst, merged)
     except ValueError as exc:
@@ -460,7 +462,8 @@ def api_activity_llm_fill(name: str, dirname: str, body: dict, request: Request,
     except _llm.LLMError as exc:
         raise HTTPException(502, f"LLM 生成失败：{exc}")
 
-    merged = _activity.build_data(name, dirname, extra=generated, user=user)
+    merged = _activity.build_data(name, dirname, extra=generated, user=user,
+                                  template=tpl.stem)
     try:
         result = _fill.render(tpl, dst, merged)
     except ValueError as exc:

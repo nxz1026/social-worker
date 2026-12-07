@@ -1717,6 +1717,10 @@ async function openFillModal() {
   const tpls = allTpls.filter(t => t.fillable !== false);
   if (!tpls.length) { toast('模板库为空，请检查 templates/library', 'warn'); return; }
   const defaults = prefillData(project, detail, dirname);
+  // 满意度调查表/测评汇总表的「年 月 日」是活动举办日：后端按模板名取活动时间，
+  // 弹窗这里同步显示，免得「页面上看到打印日、文件里却是活动日」对不上。
+  const ACTIVITY_DATED_TPLS = ['服务对象满意度调查表', '满意度测评汇总表'];
+  const activityDateCn = (detail && detail['活动时间_cn']) || '';
   const options = tpls.map(t => `<option value="${esc(t.name)}">${esc(t.name)}（${esc(t.kind)}）</option>`).join('');
   openModal('生成材料 · 模板填充', `
     <div class="form-grid">
@@ -1763,7 +1767,11 @@ async function openFillModal() {
     }
     el('#fillForm').innerHTML = phs.map(p => {
       const key = phKey(p);
-      const val = defaults[key] != null ? defaults[key] : '';
+      const fromActivity = key === '年月日' && activityDateCn
+        && ACTIVITY_DATED_TPLS.includes(String(t.name).replace(/\.(docx|xlsx)$/i, ''));
+      const val = fromActivity
+        ? activityDateCn
+        : (defaults[key] != null ? defaults[key] : '');
       return `<label class="field"><span>${esc(key)}</span>
         <input data-fill-key="${esc(key)}" data-def="${esc(val)}" value="${esc(val)}" placeholder="留空则用系统数据">
       </label>`;

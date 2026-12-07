@@ -13,6 +13,7 @@ from api.deps import current_user, require_project_write
 from api.shared.domain import (activity_meta_or_404, activity_yaml_data,
                                project_meta_or_404)
 from engine import activities as _activities
+from engine import activity as _activity
 from engine import checks as _checks
 from engine import projects as _projects
 
@@ -211,6 +212,9 @@ def api_activity_detail(name: str, dirname: str, user=Depends(current_user)):
         "dirname": dirname,
         "code": str(act.get("code") or ""),
         "status": str(act.get("status") or ""),
+        # 生成材料弹窗要拿它预填「年月日」：满意度类表单的日期栏是活动日期
+        "活动时间": str(act.get("活动时间") or ""),
+        "活动时间_cn": _activity.cn_date(act.get("活动时间")) or "",
         "files": files,
         "dirs": dirs,
         "check": _checks.merge_review_status(_checks.check(act_dir),

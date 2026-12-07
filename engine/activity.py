@@ -19,6 +19,9 @@ from .ingest import read_activity_yaml
 # 中国标准时间（UTC+8），服务器时区不可靠时也能拿到当天日期
 CST = timezone(timedelta(hours=8))
 
+# 「年 月 日」写活动举办日、不写打印日的表单（对外归档件，日期即活动日期）
+ACTIVITY_DATED_FORMS = frozenset({"服务对象满意度调查表", "满意度测评汇总表"})
+
 # 必须出现在返回结果里的 key；顺序即文档顺序
 REQUIRED_KEYS = (
     "项目名称", "活动名称", "活动时间", "活动地点", "服务对象", "预计人数",
@@ -74,6 +77,11 @@ def _cn_date(text) -> str | None:
     y, mo, d, rest = m.groups()
     out = f"{int(y)}年{int(mo)}月{int(d)}日"
     return f"{out}{rest.strip()}" if rest.strip() else out
+
+
+def cn_date(text) -> str | None:
+    """只读接口用的中文日期（如活动详情给前端预填「年月日」）。"""
+    return _cn_date(text)
 
 
 _ADMIN_PREFIX = re.compile(r"^(?:四川省|\d{2}省)?(?:成都市)?(?:[\u4e00-\u9fa5]{2,4}区)?(?:[\u4e00-\u9fa5]{2,4}(?:街道|镇))?")
@@ -359,12 +367,14 @@ def backfill_from_materials(act_dir: Path) -> dict:
 
 def build_data(project_name: str, activity_dir: str,
                extra: dict | None = None, notes: list[str] | None = None,
-               user: dict | None = None) -> dict:
+               user: dict | None = None, template: str | None = None) -> dict:
     """合成填充数据，返回的 key 即占位符名字（不带 {{}}）。
 
     来源优先级：extra > activity.yaml > 项目 yaml > 目录名推断 > None。
     extra 里的「环节」「预计困难」按 PLAN_ROW_SPECS 展开；截断说明追加到 notes。
     user 传入时，用其 real_name 填「归档人」；脚本调用没有 user 就留空。
+    template 传模板名（如「服务对象满意度调查表」）时，该类表单的「年月日」
+    取活动举办日期而不是当天 —— 归档件上的日期是活动日期，不是打印日。
     """
     project = _load_project(project_name)
     act_dir = _resolve_activity_dir(project_name, activity_dir)
@@ -387,6 +397,11 @@ def build_data(project_name: str, activity_dir: str,
              or _text((staff.get("social_worker") or {}).get("phone")))
 
     today = _today_text()
+    # 满意度调查表/测评汇总表的日期栏是活动举办日（对外归档件），其余模板用当天
+    form_date = today
+    if template and Path(template).stem in ACTIVITY_DATED_FORMS:
+        form_date = (_cn_date(activity.get("活动时间") or activity.get("time")
+                              or activity.get("date")) or today)
     data = {
         # 项目 yaml
         "项目名称": _text(proj.get("name")) or project_name,
@@ -438,8 +453,8 @@ def build_data(project_name: str, activity_dir: str,
         "满意率": _text(activity.get("满意率")),
         "平均分": _text(activity.get("平均分")),
         "评定等级": _text(activity.get("评定等级")),
-        # 日期：当天
-        "年月日": today,
+        # 日期：默认当天；满意度类表单取活动日期（见上面 form_date）
+        "年月日": form_date,
         "填表日期": today,
         # 归档人：调用方传了登录用户就取真实姓名，脚本调用没有就留空
         "归档人": _text((user or {}).get("real_name")),
