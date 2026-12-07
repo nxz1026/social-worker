@@ -115,14 +115,16 @@ def api_list_activities(name: str, user=Depends(current_user)):
 
     planned = _activities.plan_activities(data)
     existing = _activities.list_existing_activities(Path(_projects.PROJECTS_ROOT) / name)
-    planned_names = [a["dirname"] for a in planned]
-    existing_set = set(existing)
-    planned_set = set(planned_names)
+    # 2026-12-07：按活动名（忽略序号）配对，与 split 的 match_existing 同口径。
+    # 之前用全名比对，指标顺序一变（如安全隐患专项排查改成 6 期后）历史目录
+    # 13-爱邻… 与计划 18-爱邻… 被当成两个活动：页面同时出现「18 未建目录」
+    # 和「— 13 已入库」两行，其实只有一个活动。
+    planned, missing, extra = _activities.pair_planned(planned, existing)
     return {
         "planned": planned,
         "existing": existing,
-        "missing": [d for d in planned_names if d not in existing_set],
-        "extra": [d for d in existing if d not in planned_set],
+        "missing": missing,
+        "extra": extra,
     }
 
 

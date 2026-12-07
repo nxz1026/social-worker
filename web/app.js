@@ -7,82 +7,7 @@
  *       #/search #/docs #/doc/<token> #/admin/users #/admin/audit
  * ============================================================ */
 
-const API = '/sw-api/api';
-const CATS = ['发票票据', '项目计划', '项目执行', '日常工作佐证', '政策文件', '其他', '时事资讯'];
-// 15 项核对 → 文件前缀（仅用于点清单项时过滤右侧文件，判定仍以后端 check 为准）
-const CHECK_PREFIX = {
-  1: ['01-'], 2: ['02-'], 3: ['03-'], 4: ['05-'], 5: ['06-'],
-  6: ['07-'], 7: ['08-'], 8: ['09-'], 9: ['09-', '21-'], 10: ['10-'],
-  11: ['11-'], 12: ['12-'], 13: ['13-'], 14: ['04-'], 15: [],
-};
-const TASKS = [
-  { v: 'brief', label: '简报（brief）' },
-  { v: 'plan', label: '计划书（plan）' },
-  { v: 'summary', label: '总结报告（summary）' },
-];
-const STYLES = ['务实', '平实', '党建'];
-
-let token = localStorage.getItem('sw_token') || '';
-let me = null;
-let projectsCache = null;
-let projectsPromise = null;
-let tplCache = null;
-let usersCache = null;      // 用户管理页当前列表（编辑弹窗用）
-let keysCache = {};         // API Key 明文缓存：{keyId: secret}，只在当前页面内存里
-let routeSeq = 0;
-let actCtx = null;          // 当前活动页上下文（文件操作 / 弹窗用）
-let previewUrl = '';        // 预览弹窗当前占用的 blob URL（关闭时 revoke）
-
-/* ---------------- 基础工具 ---------------- */
-const $ = id => document.getElementById(id);
-const el = (sel, root = document) => root.querySelector(sel);
-const els = (sel, root = document) => Array.from(root.querySelectorAll(sel));
-const enc = encodeURIComponent;
-
-const loading = () => '<div class="loading">加载中…</div>';
-const empty = text => `<div class="empty">${esc(text || '暂无数据')}</div>`;
-
-function toast(msg, kind = 'info') {
-  const box = document.createElement('div');
-  box.className = 'toast ' + kind;
-  box.textContent = String(msg ?? '');
-  $('toasts').appendChild(box);
-  setTimeout(() => {
-    box.classList.add('out');
-    setTimeout(() => box.remove(), 320);
-  }, 3600);
-}
-
-async function api(path, opts = {}) {
-  const headers = Object.assign({}, opts.headers || {});
-  if (token) headers['x-token'] = token;
-  let body = opts.body;
-  if (body && typeof body === 'object' && !(body instanceof FormData)) {
-    headers['Content-Type'] = 'application/json';
-    body = JSON.stringify(body);
-  }
-  const r = await fetch(API + path, { method: opts.method || 'GET', headers, body });
-  const text = await r.text();
-  let data;
-  try { data = text ? JSON.parse(text) : null; } catch { data = text; }
-  if (!r.ok) {
-    let msg = r.status + '';
-    if (data && typeof data === 'object') {
-      const d = data.detail ?? data.message ?? data.error;
-      msg = typeof d === 'string' ? d : JSON.stringify(d ?? data);
-    } else if (typeof data === 'string' && data.trim()) {
-      msg = data.slice(0, 300);
-    }
-    const err = new Error(msg);
-    err.status = r.status;
-    if (r.status === 401 && path !== '/login') logoutLocal();
-    throw err;
-  }
-  return data;
-}
-
-function canWrite() { return me && (me.role === 'admin' || me.role === 'editor'); }
-function isAdmin() { return me && me.role === 'admin'; }
+// 核心运行时（state / $ / api / isAdmin 等）已抽至 web/core.js
 
 /* ---------------- 登录 / 框架 ---------------- */
 function showLogin() {
@@ -730,19 +655,28 @@ async function pageActivities(name, params) {
 
   let body = '';
   if (view === 'plan') {
+    const seqOf = d => { const m = /^(\d{2,3})-/.exec(d || ''); return m ? m[1] : ''; };
     const rows = planned.map(item => {
-      const dir = item.dirname;
-      const det = details[dir];
-      const exists = existing.includes(dir);
+      // 后端按活动名配对后给出磁盘实际目录（序号可能与计划序号不同）
+      const real = item.existing || (existing.includes(item.dirname) ? item.dirname : null);
+      const det = details[real || item.dirname];
+      const exists = !!real;
+      const planSeq = String(item.seq).padStart(2, '0');
+      const diskSeq = real ? seqOf(real) : '';
+      const shownSeq = diskSeq || planSeq;
+      const driftTip = exists && diskSeq !== planSeq
+        ? `计划序号 ${planSeq}，磁盘沿用历史序号 ${diskSeq}` : '';
+      const href = `#/project/${enc(name)}/activity/${enc(real || item.dirname)}`;
       return `<tr>
-        <td class="num">${String(item.seq).padStart(2, '0')}</td>
-        <td>${exists ? `<a href="#/project/${enc(name)}/activity/${enc(dir)}">${esc(dir)}</a>` : esc(dir)}</td>
+        <td class="num"${driftTip ? ` title="${esc(driftTip)}"` : ''}>${esc(shownSeq)}</td>
+        <td>${exists ? `<a href="${href}">${esc(real)}</a>` : esc(item.dirname)}</td>
         <td class="mono">${det && det.code ? esc(det.code) : '—'}</td>
         <td>${det ? statusBadge(det.status) : '<span class="badge muted">未建目录</span>'}</td>
         <td>${det ? checkBadge(det.check) : '<span class="badge muted">—</span>'}</td>
-        <td class="nowrap">${exists ? `<a class="btn sm" href="#/project/${enc(name)}/activity/${enc(dir)}">打开</a>` : '<span class="muted">未建目录</span>'}</td>
+        <td class="nowrap">${exists ? `<a class="btn sm" href="${href}">打开</a>` : '<span class="muted">未建目录</span>'}</td>
       </tr>`;
     }).join('');
+    const drift = planned.filter(i => i.existing && seqOf(i.existing) !== String(i.seq).padStart(2, '0')).length;
     const extraRows = extra.map(dir => {
       const det = details[dir];
       return `<tr>
@@ -758,6 +692,7 @@ async function pageActivities(name, params) {
       <thead><tr><th class="num">序号</th><th>目录名</th><th>编号</th><th>状态</th><th>核对状态</th><th>操作</th></tr></thead>
       <tbody>${rows || `<tr><td colspan="6">${empty('项目 yaml 没有 indicators，无法生成计划')}</td></tr>`}${extraRows}</tbody>
     </table></div>
+    ${drift ? `<div class="hint" style="padding:10px 12px">${drift} 项沿用了历史目录序号（与指标顺序不一致），已按活动名对齐；序号列显示磁盘实际编号。</div>` : ''}
     ${extraRows ? '<div class="hint" style="padding:10px 12px">末尾灰色序号为磁盘上多出的目录（计划里没有）。</div>' : ''}`;
   } else if (view === 'disk') {
     const rows = existing.map((dir, i) => {
@@ -2906,7 +2841,6 @@ async function pageUsers(params) {
   keysCache = {};
   const latestKey = {};
   for (const k of keys) {
-    if (k.secret) keysCache[k.id] = k.secret;
     if (k.active && !latestKey[k.user_id]) latestKey[k.user_id] = k;
   }
 
@@ -2953,7 +2887,7 @@ async function pageUsers(params) {
       <div class="row" style="flex-wrap:wrap;gap:8px">${permSummary || '<span class="muted">暂无项目</span>'}</div>
       <div class="hint" style="margin-top:8px">admin 按角色恒有全部项目权限，不占 user_projects 记录。点下面的「项目权限」可直接批准某用户。</div>
     </div>
-    <div class="muted" style="margin:-4px 0 12px">API Key 明文以加密形式存储，可随时查看。分享请走安全渠道。</div>
+    <div class="muted" style="margin:-4px 0 12px">API Key 明文加密存储；点「显示 / 复制」时按需解密，每次查看记审计。加密改造前签发的老 Key 无明文，需重新签发。</div>
     <div class="card">
       <div class="card-head"><h3>新建用户</h3></div>
       <div class="row">
@@ -2985,13 +2919,26 @@ function keyCell(u, k) {
   if (!k) {
     return `<button class="btn sm" data-act="user-key-issue" data-uid="${u.id}">签发</button>`;
   }
-  if (!k.secret) {
-    return `<span class="muted">（旧 Key，无法查看明文，请重新签发）</span>
-      <button class="btn sm" data-act="user-key-issue" data-uid="${u.id}">重新签发</button>`;
-  }
-  return `<span class="mono key-secret" id="keysec-${k.id}">${esc(maskSecret(k.secret))}</span>
-    <button class="btn sm" data-act="key-show" data-keyid="${k.id}">显示</button>
-    <button class="btn sm" data-act="key-copy" data-keyid="${k.id}">复制</button>`;
+  return `<span class="mono key-secret" id="keysec-${k.id}" title="点「显示」解密">${esc(k.prefix)}…</span>
+    <button class="btn sm" data-act="key-show" data-keyid="${k.id}" data-uid="${u.id}">显示</button>
+    <button class="btn sm" data-act="key-copy" data-keyid="${k.id}" data-uid="${u.id}">复制</button>`;
+}
+
+/* 单把 Key 按需解密：明文只留在当前页面内存，列表接口不返回明文 */
+async function revealKey(keyid) {
+  if (keysCache[keyid]) return keysCache[keyid];
+  const r = await api('/sw/keys/' + enc(keyid) + '/reveal', { method: 'POST' });
+  keysCache[keyid] = r.key;
+  return r.key;
+}
+
+/* 无明文可解（加密改造前签发，或密钥文件已更换）：原地换成重签按钮 */
+function keyLegacy(keyid, uid, msg) {
+  const span = $('keysec-' + keyid);
+  const td = span && span.closest('td');
+  if (!td) return;
+  td.innerHTML = `<span class="muted">（${esc(msg || '该 Key 无明文可查看，请重新签发')}）</span>
+    <button class="btn sm" data-act="user-key-issue" data-uid="${uid}">重新签发</button>`;
 }
 
 async function copyText(text) {
@@ -3377,18 +3324,28 @@ document.addEventListener('click', async e => {
       return;
     }
     if (act === 'key-show') {
-      const secret = keysCache[node.dataset.keyid];
-      const span = $('keysec-' + node.dataset.keyid);
-      if (!secret || !span) return;
-      const shown = node.dataset.shown === '1';
-      span.textContent = shown ? maskSecret(secret) : secret;
-      node.dataset.shown = shown ? '0' : '1';
-      node.textContent = shown ? '显示' : '隐藏';
+      const id = node.dataset.keyid, uid = node.dataset.uid;
+      try {
+        const secret = await revealKey(id);
+        const span = $('keysec-' + id);
+        const shown = node.dataset.shown === '1';
+        if (span) span.textContent = shown ? maskSecret(secret) : secret;
+        node.dataset.shown = shown ? '0' : '1';
+        node.textContent = shown ? '显示' : '隐藏';
+      } catch (e) {
+        if (e.status === 409) keyLegacy(id, uid, e.message);
+        else toast('显示失败：' + e.message, 'err');
+      }
       return;
     }
     if (act === 'key-copy') {
-      const secret = keysCache[node.dataset.keyid];
-      if (secret) await copyText(secret);
+      const id = node.dataset.keyid, uid = node.dataset.uid;
+      try {
+        await copyText(await revealKey(id));
+      } catch (e) {
+        if (e.status === 409) keyLegacy(id, uid, e.message);
+        else toast('复制失败：' + e.message, 'err');
+      }
       return;
     }
     if (act === 'user-key-issue') { await issueUserKey(node.dataset.uid); return; }

@@ -13,6 +13,7 @@ from pathlib import Path
 
 from fastapi import HTTPException, Request, UploadFile
 
+from engine.cognee_consts import PHOTO_LEDGER_BASE_SCORE, PHOTO_LEDGER_EXACT_SCORE
 from api.deps import check_project, ensure_write, ledger_scopes, project_access, scopes_of
 from api.errors import ApiError
 from api.shared import audit as _audit_mod
@@ -436,7 +437,7 @@ def unified_search(query: str, project: str, limit: int, user: dict) -> dict:
                     "snippet": output[:500],
                     # 台账正文里直接出现问句原文（多半是落盘文件名）就是精确命中，
                     # 压过项目数据集的近似块
-                    "score": 0.95 if query.lower() in output.lower() else 0.85,
+                    "score": PHOTO_LEDGER_EXACT_SCORE if query.lower() in output.lower() else PHOTO_LEDGER_BASE_SCORE,
                 })
         except Exception as exc:
             log.warning("照片台账检索失败 (%s): %s", query, exc)

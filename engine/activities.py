@@ -142,6 +142,35 @@ def match_existing(planned_names: list[str],
     return to_create, to_skip
 
 
+def pair_planned(planned: list[dict], existing: list[str],
+                 ) -> tuple[list[dict], list[str], list[str]]:
+    """按活动名（忽略序号）把计划与磁盘目录配对。
+
+    返回 (计划项[新增 existing=磁盘实际目录名|None], 缺目录, 多出目录)。
+    口径与 split 的 match_existing 一致：历史目录序号（如 13-）与按指标
+    顺序算出的序号（18-）不同时是同一个活动，直接比全名会把「已存在」
+    报成「缺目录」、又把老目录报成「多出」。
+    """
+    by_key: dict[str, str] = {}
+    for d in existing:
+        by_key.setdefault(activity_key(d), d)
+    planned_out: list[dict] = []
+    missing: list[str] = []
+    planned_keys: set[str] = set()
+    for item in planned:
+        item = dict(item)
+        dirname = str(item.get("dirname") or "")
+        key = activity_key(dirname)
+        planned_keys.add(key)
+        actual = by_key.get(key)
+        item["existing"] = actual
+        if not actual:
+            missing.append(dirname)
+        planned_out.append(item)
+    extra = [d for d in existing if activity_key(d) not in planned_keys]
+    return planned_out, missing, extra
+
+
 def no_extras(code: str) -> str:
     """项目编号校验占位：返回去空白后的 code；是否为空由调用方判断。"""
     return str(code if code is not None else "").strip()

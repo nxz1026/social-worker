@@ -138,36 +138,17 @@ def collect(root, project=None, allowed=None):
 
 # ---------- 写权限过滤 ----------
 
+from engine.db_helpers import list_write_projects as _list_write_projects, load_dsn as _load_dsn_impl
+
+
 def _load_dsn(root=DEFAULT_ROOT):
-    """取 PG 连接串：环境变量 > <root>/.env.service > <root>/.env > config 的 db.dsn。"""
-    dsn = os.environ.get("SOCIALWORK_DB_DSN", "").strip()
-    if dsn:
-        return dsn
-    for name in (".env.service", ".env"):
-        p = Path(root) / name
-        try:
-            for line in p.read_text(encoding="utf-8").splitlines():
-                line = line.strip()
-                if line.startswith("SOCIALWORK_DB_DSN="):
-                    return line.split("=", 1)[1].strip()
-        except OSError:
-            continue
-    return ""
+    """取 PG 连接串（委托 engine.db_helpers.load_dsn）。"""
+    return _load_dsn_impl(root)
 
 
 def write_projects(root=DEFAULT_ROOT):
-    """有写权限的项目名集合：user_projects 里至少一个账号 access='write'。
-
-    2026-12-07 需求：同事加入后项目按账号隔离，只有「有人能写」的项目才
-    单向备份进 IMA；新建未分配、只授了 readonly 的项目不推。
-    """
-    dsn = _load_dsn(root)
-    if not dsn:
-        raise RuntimeError("未配置 SOCIALWORK_DB_DSN，无法校验项目写权限")
-    import psycopg
-    with psycopg.connect(dsn) as conn, conn.cursor() as cur:
-        cur.execute("SELECT DISTINCT project FROM user_projects WHERE access = 'write'")
-        return {str(row[0]) for row in cur.fetchall()}
+    """有写权限的项目名集合：user_projects 里至少一个账号 access='write'。"""
+    return _list_write_projects(root)
 
 
 # ---------- 账本 ----------

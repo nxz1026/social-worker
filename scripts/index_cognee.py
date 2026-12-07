@@ -47,7 +47,7 @@ PHOTO_DIR_MARKERS = ("物资照片", "活动照片", "发票")
 # 照片台账：每张照片一条纯文本（日期/项目/活动/文件名/原名），单独一个小数据集。
 # 项目数据集里混着几十 MB 的 PDF，对它整体 cognify 会把 cognee 打爆（实测 8G、14G 都被 OOM 杀），
 # 但纯文本数据集建图只要几秒，所以照片「名字」单独入这里，检索时两个数据集一起查。
-LEDGER_DATASET = "照片台账"
+from engine.cognee_consts import PHOTO_LEDGER_DATASET as LEDGER_DATASET
 # `.md` 是 docx 转出的骨架（如 01-计划书.docx + 01-计划书.md 成对存在）。
 # 用户 2026-11-24 要求 `.md` 也要能搜到，但成对入图会让同一内容重复建边 ——
 # 所以只在**没有同名原件**时才索引 .md（见 drop_md_with_twin）。

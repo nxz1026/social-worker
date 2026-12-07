@@ -185,7 +185,7 @@ def check_project(user, project: str, *, write: bool = False):
 # 照片台账：脚本把每张照片的文件名/日期/活动写成一条纯文本，单独放一个小数据集
 # （项目数据集混着大 PDF，无法整体建图，见 scripts/index_cognee.py 的说明）。
 # 台账存在与否看索引脚本写的 state 文件，免得每次检索都去问一次 cognee。
-LEDGER_DATASET = "照片台账"
+from engine.cognee_consts import PHOTO_LEDGER_DATASET as LEDGER_DATASET
 _LEDGER_STATE = Path(__file__).resolve().parents[1] / "state" / "photo_ledger.json"
 
 

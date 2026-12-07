@@ -243,6 +243,38 @@ def _require_web_session(user) -> None:
         raise HTTPException(
             403, "API Key 不能访问凭据管理接口（只允许 Web 登录会话）")
 
+
+@router.post("/api/sw/keys/{key_id}/reveal")
+def api_reveal_key(key_id: int, request: Request, conn=Depends(db),
+                   user=Depends(current_user)):
+    """解密并返回单把 Key 的明文（仅 Web 会话；admin 或本人）。
+
+    2026-12-05 审计要求列表接口永不返回明文；这里恢复「管理员按需查看」
+    的原有用法，但一次只解密一把 Key，且每次查看写审计（只记前缀）。
+    签发于加密改造前的老 Key 没有 secret_enc，返回 409 让前端提示重签。
+    """
+    _require_web_session(user)
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT user_id, key_prefix, secret_enc FROM api_keys WHERE id = %s",
+            (key_id,))
+        row = cur.fetchone()
+    if not row:
+        raise ApiError(404, "KEY_NOT_FOUND", f"API Key 不存在：{key_id}")
+    if user["role"] != "admin" and row[0] != user["id"]:
+        raise ApiError(403, "FORBIDDEN", "只能查看自己的 API Key")
+    if not row[2]:
+        raise ApiError(409, "LEGACY_KEY",
+                       "该 Key 签发于加密改造前，库里没有可解密的明文，请重新签发")
+    plain = _keysafe.decrypt(row[2], _state.ROOT)
+    if not plain:
+        raise ApiError(409, "SECRET_UNREADABLE",
+                       "该 Key 的加密明文无法解密（密钥文件已更换），请重新签发")
+    audit(conn, user["id"], "reveal_api_key", target=f"api_key:{key_id}",
+          detail={"prefix": row[1]}, ip=request.client.host)
+    return {"id": key_id, "key": plain, "prefix": row[1]}
+
+
 @router.get("/api/sw/keys")
 def api_list_keys(conn=Depends(db), user=Depends(current_user)):
     """admin 看全部；普通账号只看自己的。**只允许 Web 会话**。
