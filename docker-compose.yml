@@ -25,7 +25,7 @@ services:
       resources:
         limits:
           cpus: "4.0"
-          memory: 8G
+          memory: 14G
 
 volumes:
   cognee_system:

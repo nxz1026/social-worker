@@ -13,7 +13,7 @@ from pathlib import Path
 
 from fastapi import HTTPException, Request, UploadFile
 
-from api.deps import check_project, ensure_write, project_access, scopes_of
+from api.deps import check_project, ensure_write, ledger_scopes, project_access, scopes_of
 from api.errors import ApiError
 from api.shared import audit as _audit_mod
 from api.shared.audit import audit as _audit
@@ -419,6 +419,22 @@ def unified_search(query: str, project: str, limit: int, user: dict) -> dict:
             })
     except Exception as exc:
         log.warning("Cognee 检索失败 (%s): %s", query, exc)
+
+    # 3) 照片台账：项目数据集里一张照片只是清单里的一行，按文件名查命中很弱；
+    # 台账里每张照片一条，单独检索才查得准。失败同样不阻断。
+    ledger = ledger_scopes()
+    if ledger:
+        try:
+            ok, output, _timeout = search_datasets(query, ledger, qtype="CHUNKS")
+            if ok and output:
+                results.append({
+                    "source": "photo",
+                    "path": ",".join(ledger),
+                    "snippet": output[:500],
+                    "score": 0.85,
+                })
+        except Exception as exc:
+            log.warning("照片台账检索失败 (%s): %s", query, exc)
 
     results.sort(key=lambda item: item.get("score") or 0, reverse=True)
     return {"query": query, "results": results[:limit]}

@@ -12,7 +12,7 @@ from pathlib import Path
 
 from fastapi import (APIRouter, BackgroundTasks, Depends, HTTPException,
                      Request)
-from api.deps import (current_user, db, ensure_write, project_short,
+from api.deps import (current_user, db, ensure_write, ledger_scopes, project_short,
                       require_admin, scopes_of)
 from api.errors import ApiError
 from api.shared import audit as _audit_mod
@@ -129,7 +129,7 @@ def search_datasets(query: str, datasets: list[str],
 
 @router.get("/api/search")
 def search(q: str, project: str = "", user=Depends(current_user)):
-    datasets = scopes_of(user, project)
+    datasets = scopes_of(user, project) + ledger_scopes()
     if not datasets:
         raise HTTPException(403, "当前账号没有可检索的项目")
     ok, out, all_timeout = search_datasets(q, datasets)

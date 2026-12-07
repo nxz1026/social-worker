@@ -15,7 +15,9 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import re
 import sys
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -41,6 +43,11 @@ IMAGE_EXTS = {".jpg", ".jpeg", ".png"}
 ASSET_EXTS = {".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".txt"}
 # 这些目录名里的图片交给「照片清单」聚合，不单独建条目
 PHOTO_DIR_MARKERS = ("物资照片", "活动照片", "发票")
+
+# 照片台账：每张照片一条纯文本（日期/项目/活动/文件名/原名），单独一个小数据集。
+# 项目数据集里混着几十 MB 的 PDF，对它整体 cognify 会把 cognee 打爆（实测 8G、14G 都被 OOM 杀），
+# 但纯文本数据集建图只要几秒，所以照片「名字」单独入这里，检索时两个数据集一起查。
+LEDGER_DATASET = "照片台账"
 # `.md` 是 docx 转出的骨架（如 01-计划书.docx + 01-计划书.md 成对存在）。
 # 用户 2026-11-24 要求 `.md` 也要能搜到，但成对入图会让同一内容重复建边 ——
 # 所以只在**没有同名原件**时才索引 .md（见 drop_md_with_twin）。
@@ -298,6 +305,89 @@ def image_list_md(item: Item) -> str:
     return "\n".join(lines)
 
 
+def ledger_text(item: Item, name: str) -> str:
+    """单张照片的台账正文（一行一个事实，方便按文件名/日期/活动检索）。"""
+    base = Path(name).name
+    original = item.origins.get(base) or item.origins.get(name) or ""
+    date = _date_of(base)
+    scene = Path(name).parts[0] if len(Path(name).parts) > 1 else ""
+    parts = [
+        f"照片 {base}",
+        f"日期 {date}" if date else "日期 未知",
+        f"项目 {item.project}",
+        f"活动 {item.activity}",
+        f"位置 {name}",
+    ]
+    if scene:
+        parts.append(f"场景 {scene}")
+    if original:
+        parts.append(f"原名 {original}")
+    if item.activity_code:
+        parts.append(f"活动编号 {item.activity_code}")
+    return " | ".join(parts) + "\n"
+
+
+def _date_of(name: str) -> str:
+    """从服务端落盘名 ``20261207_001.jpg`` 推出 2026-12-07。"""
+    m = re.match(r"(\d{4})(\d{2})(\d{2})_", name)
+    return f"{m.group(1)}-{m.group(2)}-{m.group(3)}" if m else ""
+
+
+def _ledger_state_path(root: Path) -> Path:
+    return root / "state" / "photo_ledger.json"
+
+
+def _load_ledger_state(path: Path) -> dict[str, str]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def index_photo_ledger(root: Path, items: list[Item], *, wait: bool = True) -> int:
+    """把照片文件名写进「照片台账」数据集，并只对新增/变更的条目建图。
+
+    免得每天把上千张照片重新灌一遍：用 state/photo_ledger.json 记内容指纹，
+    内容没变就不再 add。返回新增条数。
+    """
+    entries: dict[str, str] = {}
+    for item in items:
+        if not item.is_image_list:
+            continue
+        for name in item.images:
+            text = ledger_text(item, name)
+            entries[f"{item.project}__{Path(name).name}"] = text
+    if not entries:
+        return 0
+
+    state_file = _ledger_state_path(root)
+    state = _load_ledger_state(state_file)
+    todo = {k: v for k, v in entries.items()
+            if state.get(k) != hashlib.sha1(v.encode("utf-8")).hexdigest()}
+    # 目录里已经没有的照片，从 state 里清掉（不删库里旧条目，检索命中也无害）
+    for stale in [k for k in state if k not in entries]:
+        state.pop(stale, None)
+    if not todo:
+        return 0
+
+    cognee_index.ensure_dataset(root, LEDGER_DATASET)
+    for key, text in todo.items():
+        cognee_index.add_text(root, LEDGER_DATASET, text, f"{key}.md")
+        state[key] = hashlib.sha1(text.encode("utf-8")).hexdigest()
+    state_file.parent.mkdir(parents=True, exist_ok=True)
+    state_file.write_text(json.dumps(state, ensure_ascii=False, indent=0, sort_keys=True),
+                          encoding="utf-8")
+    print(f"  + 照片台账 {len(todo)} 条 -> {LEDGER_DATASET}", flush=True)
+    if wait:
+        try:
+            cognee_index.cognify(root, LEDGER_DATASET, timeout=1800, wait=True)
+            print(f"  + 照片台账建图完成", flush=True)
+        except Exception as exc:  # noqa: BLE001
+            print(f"  ! 照片台账建图失败（数据已入库）：{exc}", flush=True)
+    return len(todo)
+
+
 def item_text(item: Item) -> str:
     """条目 → 带元数据的 Markdown 正文。"""
     body = image_list_md(item) if item.is_image_list else file_to_md(item.path)
@@ -345,6 +435,14 @@ def run(root: Path, project: str = "", *, wait: bool = True) -> dict:
             added += 1
             print(f"  + {item.rel} -> {data_id}", flush=True)
 
+    # 照片文件名单独进「照片台账」数据集（纯文本、建图几秒），
+    # 让「按文件名/日期/活动名找图」在向量库里真的能命中
+    try:
+        led = index_photo_ledger(root, items, wait=wait)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[warn] 照片台账入库失败：{exc}", flush=True)
+        led = 0
+
     # 全部送完后，按项目统一 cognify（cognify_enabled: false 时整段跳过）
     # 建图逐个做。**单个项目失败不能中断后面项目**：cognify 很慢（约 2 条/分钟），
     # 大项目超时是常态，但那不该让其它项目一条都建不了
@@ -373,7 +471,7 @@ def run(root: Path, project: str = "", *, wait: bool = True) -> dict:
         for e in cognify_errors:
             print(f"  - {e}", flush=True)
 
-    return {"projects": list(by_project), "added": added, "errors": errors,
+    return {"projects": list(by_project), "added": added, "ledger": led, "errors": errors,
             "empty": False,
             # 建图失败是「数据已入库、图谱关系没建」的状态，调用方要能看到
             "cognify_errors": cognify_errors}
