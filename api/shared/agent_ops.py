@@ -431,7 +431,9 @@ def unified_search(query: str, project: str, limit: int, user: dict) -> dict:
                     "source": "photo",
                     "path": ",".join(ledger),
                     "snippet": output[:500],
-                    "score": 0.85,
+                    # 台账正文里直接出现问句原文（多半是落盘文件名）就是精确命中，
+                    # 压过项目数据集的近似块
+                    "score": 0.95 if query.lower() in output.lower() else 0.85,
                 })
         except Exception as exc:
             log.warning("照片台账检索失败 (%s): %s", query, exc)
