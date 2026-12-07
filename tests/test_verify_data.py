@@ -126,51 +126,49 @@ def test_cross_check_injected_unparsed_invoice_breaks_amount_consistency():
 # --------------------------------------------------------------------------
 
 def test_make_code_format_length_and_value():
-    """格式 CDYJR{年4}{月3:03d}-C-{类型1}{活动年1}{月2}{流水4}，总长 23。"""
-    code = coding.make_code(year=2026, establish_month=8, act_type=1,
-                            act_year=2026, act_month=11, serial=1)
+    """格式 CDYJR{年4}{月3:03d}-C-{活动月2}{活动日2}{流水3}，总长 22。"""
+    code = coding.make_code(year=2026, establish_month=8,
+                            act_month=11, act_day=23, serial=1)
 
-    assert code == "CDYJR2026008-C-16110001"
-    assert len(code) == 23
-    assert re.fullmatch(r"CDYJR\d{4}\d{3}-C-\d{8}", code)
+    assert code == "CDYJR2026008-C-1123001"
+    assert len(code) == 22
+    assert re.fullmatch(r"CDYJR\d{7}-C-\d{7}", code)
     # 生成的编号要能被自己解析回原字段
     parsed = coding.parse_code(code)
     assert parsed["year"] == 2026
     assert parsed["establish_month"] == 8
-    assert parsed["act_type"] == 1
-    assert parsed["act_year"] == 6
     assert parsed["act_month"] == 11
+    assert parsed["act_day"] == 23
     assert parsed["serial"] == 1
 
 
 def test_make_code_different_serial_changes_code():
     """不同 serial 生成不同编号，且只有流水段变化。"""
-    base = dict(year=2026, establish_month=8, act_type=1,
-                act_year=2026, act_month=11)
+    base = dict(year=2026, establish_month=8, act_month=11, act_day=23)
     first = coding.make_code(serial=1, **base)
     second = coding.make_code(serial=2, **base)
 
     assert first != second
     assert first[:19] == second[:19]                 # 前 19 位相同
-    assert first[19:] == "0001" and second[19:] == "0002"
+    assert first[19:] == "001" and second[19:] == "002"
 
 
 def test_make_code_is_deterministic():
     """同一组参数重复生成，编号完全相同。"""
-    kwargs = dict(year=2026, establish_month=8, act_type=1,
-                  act_year=2026, act_month=11, serial=42)
+    kwargs = dict(year=2026, establish_month=8, act_month=11,
+                  act_day=23, serial=42)
     assert coding.make_code(**kwargs) == coding.make_code(**kwargs)
 
 
-def test_make_code_act_year_wraps_and_differs():
-    """活动年只取个位：2026 与 2027 的同月同流水必须撞不开。"""
-    base = dict(year=2026, establish_month=8, act_type=1, act_month=5, serial=1)
-    code_2026 = coding.make_code(act_year=2026, **base)
-    code_2027 = coding.make_code(act_year=2027, **base)
+def test_make_code_activity_day_differs_by_design():
+    """活动日进编号：同月同流水、日不同必须撞不开。"""
+    base = dict(year=2026, establish_month=8, act_month=11, serial=1)
+    code_23 = coding.make_code(act_day=23, **base)
+    code_24 = coding.make_code(act_day=24, **base)
 
-    assert code_2026 != code_2027
-    assert coding.parse_code(code_2026)["act_year"] == 6
-    assert coding.parse_code(code_2027)["act_year"] == 7
+    assert code_23 != code_24
+    assert coding.parse_code(code_23)["act_day"] == 23
+    assert coding.parse_code(code_24)["act_day"] == 24
 
 
 # --------------------------------------------------------------------------

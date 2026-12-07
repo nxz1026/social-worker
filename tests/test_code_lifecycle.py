@@ -27,7 +27,7 @@ from engine import activities  # noqa: E402
 def test_split_writes_activity_yaml_with_code(tmp_path):
     """split 建目录时必须写 activity.yaml，否则产出无编号活动。"""
     planned = [{"dirname": "01-测试-第一期"}, {"dirname": "02-测试-第二期"}]
-    seq = iter(["CDYJR2026008-C-1111001", "CDYJR2026008-C-1111002"])
+    seq = iter(["CDYJR2026005-C-1208001", "CDYJR2026005-C-1208002"])
 
     def maker(item, used):
         return next(seq)
@@ -59,20 +59,21 @@ def test_code_maker_failure_does_not_block_dir(tmp_path):
     assert created == ["01-y-第一期"]
 
 
-def test_parse_code_act_year_is_single_digit_by_design():
-    """编号格式只存活动年个位；这是格式约束，不是 bug。"""
+def test_parse_code_keeps_activity_day():
+    """编号里带活动月日：CDYJR{立项年}{立项月}-C-{月}{日}{流水}。"""
     from engine import coding
-    code = coding.make_code(year=2026, establish_month=8, act_type=1,
-                            act_month=11, serial=1, act_year=2026)
+    code = coding.make_code(year=2026, establish_month=5, act_month=12,
+                            act_day=8, serial=1)
+    assert code == "CDYJR2026005-C-1208001"
     parsed = coding.parse_code(code)
-    assert parsed["act_year"] == 6, "编号里存的是个位"
+    assert (parsed["act_month"], parsed["act_day"], parsed["serial"]) == (12, 8, 1)
 
 
-def test_api_code_endpoint_exposes_full_year():
-    """API 返回值要能给完整年份，避免调用方以为 2026 被截断。"""
+def test_api_code_endpoint_takes_activity_date():
+    """API 必须收活动月/日（不能再找 act_type / act_year）。"""
     src = (REPO / "api" / "routes" / "projects.py").read_text(encoding="utf-8")
-    assert "act_year_full" in src
-    assert "act_year_note" in src
+    assert "act_day" in src
+    assert "act_year" not in src
 
 
 def test_code_missing_hint_points_to_real_endpoint():

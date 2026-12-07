@@ -6,7 +6,6 @@ from engine import ylock as _ylock
 import re
 import shutil
 import tempfile
-from datetime import datetime
 from pathlib import Path
 from typing import Optional
 from urllib.parse import quote
@@ -18,7 +17,6 @@ from fastapi import (APIRouter, Depends, File, HTTPException, Query, Request,
 from api.deps import current_user, db, project_access, require_admin, scopes_of
 from api.shared import audit as _audit_mod
 from api.shared.domain import project_allowed, project_meta_or_404, project_year
-from api.state import TZ
 from engine import activities as _activities
 from engine import coding as _coding
 from engine import markdown as _markdown_mod
@@ -59,16 +57,6 @@ def _existing_codes(meta: dict) -> list[str]:
         if code:
             codes.append(code)
     return codes
-
-
-def _act_year(act_month: int, act_year: int | None = None) -> int:
-    """活动年：显式传了就用，否则按活动月与项目周期推断当前年。
-
-    简单规则：不传时取当前年份。跨年活动由调用方显式传 act_year。
-    """
-    if act_year:
-        return int(act_year)
-    return datetime.now(TZ).year
 
 
 # ---------- 项目 ----------
@@ -280,8 +268,11 @@ def _bootstrap_activities(name: str, yaml_data: dict, user,
     max_per_indicator > 1 时按最少期数建，仅供将来扩用。
     编号写进每个活动的 activity.yaml（走 api_project_code）。
     """
-    from api.routes.activities import _bump_serial
+    from datetime import datetime
+
+    from api.state import TZ
     from engine import activities as _acts
+    from engine import coding as _coding
     from engine import ylock as _ylock
 
     project_dir = Path(_projects.PROJECTS_ROOT) / name
@@ -305,19 +296,18 @@ def _bootstrap_activities(name: str, yaml_data: dict, user,
     used_codes: set[str] = set()
 
     def _code_maker(item: dict, _used: set[str]) -> str | None:
-        dirname = str(item.get("dirname") or "")
-        act_month = 1
-        m = re.search(r"-(\d{2})-", dirname)
-        if m:
-            act_month = int(m.group(1))
+        month_day = _coding.activity_date(item.get("活动时间") or "")
+        if not month_day:
+            now = datetime.now(TZ)
+            month_day = (now.month, now.day)
         try:
-            generated = api_project_code(name, act_type=1, act_month=act_month,
-                                         user=user)
+            generated = api_project_code(name, act_month=month_day[0],
+                                         act_day=month_day[1], user=user)
         except Exception:
             return None
         code = str((generated or {}).get("code") or "").strip()
         while code and code in used_codes:
-            code = _bump_serial(code)
+            code = _coding.bump_serial(code)
         return code or None
 
     created = _acts.create_activity_dirs(project_dir, keep, code_maker=_code_maker)
@@ -628,37 +618,29 @@ def api_check_project(name: str, user=Depends(current_user)):
 
 
 @router.get("/api/projects/{name}/code")
-def api_project_code(name: str, act_type: int, act_month: int,
-                     act_year: int = 0, serial: int = 0,
-                     user=Depends(current_user)):
-    """生成一个项目编号。act_year=0 表示取当前年；serial=0 表示自动取下一个流水号。"""
+def api_project_code(name: str, act_month: int, act_day: int,
+                     serial: int = 0, user=Depends(current_user)):
+    """生成一个项目编号。
+
+    格式：CDYJR{立项年}{立项月:03d}-C-{活动月:02d}{活动日:02d}{流水:03d}。
+    serial=0 表示按「同一天已有编号」自动取当天第几场。
+    """
     meta = project_meta_or_404(name)
     if user["role"] != "admin" and meta["short"] not in scopes_of(user):
         raise HTTPException(403, f"无项目 {name} 权限")
     establish_month = meta["establish_month"]
     if not establish_month:
         raise HTTPException(400, "项目没有配置 code_rules.establish_month")
-    act_types = meta["act_types"]
-    if act_types and act_type not in set(act_types.values()):
-        raise HTTPException(400, f"活动类型号 {act_type} 不在项目配置里")
     year = project_year(name)
-    # act_year 传 0/不传 → 取当前年；传完整年份（2026）或两位年份（26）都接受。
-    # 编号里只存活动年的**个位**（格式约束），所以 parsed.act_year 是个位数；
-    # 为免调用方误以为「2026 被截断」，返回时另给 act_year_full。
-    if act_year and act_year < 100:
-        act_year = 2000 + int(act_year)
-    act_year = _act_year(act_month, act_year or None)
     if not serial:
-        serial = _coding.next_serial(_existing_codes(meta), act_type=act_type,
-                                     year=year, act_year=act_year)
+        serial = _coding.next_serial(_existing_codes(meta), year=year,
+                                     establish_month=establish_month,
+                                     act_month=act_month, act_day=act_day)
     try:
         code = _coding.make_code(year=year, establish_month=establish_month,
-                                 act_type=act_type, act_month=act_month,
-                                 serial=serial, act_year=act_year)
+                                 act_month=act_month, act_day=act_day,
+                                 serial=serial)
         parsed = _coding.parse_code(code)
     except ValueError as exc:
         raise HTTPException(400, str(exc))
-    # parsed.act_year 是编号里的个位；补一个完整年份，避免「2026→6」被当成 bug
-    result = {"code": code, "parsed": {**parsed, "act_year_full": act_year,
-                                       "act_year_note": "编号只存活动年个位，act_year_full 为完整年份"}}
-    return result
+    return {"code": code, "parsed": parsed}

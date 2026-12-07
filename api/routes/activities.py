@@ -5,7 +5,6 @@ from pathlib import Path
 
 import yaml
 
-import re
 
 from fastapi import APIRouter, Depends, HTTPException
 
@@ -15,6 +14,7 @@ from api.shared.domain import (activity_meta_or_404, activity_yaml_data,
 from engine import activities as _activities
 from engine import activity as _activity
 from engine import checks as _checks
+from engine import coding as _coding
 from engine import projects as _projects
 
 router = APIRouter()
@@ -23,12 +23,17 @@ router = APIRouter()
 # api.app 在 import 本模块时还没执行完，模块级 `from api.app import ...`
 # 会循环 import，所以这里做函数内延迟 import。
 
-def _bump_serial(code: str) -> str:
-    """把编号末尾 4 位流水号 +1，用于同批去重。"""
-    head, tail = code[:-4], code[-4:]
-    if tail.isdigit():
-        return f"{head}{int(tail) + 1:04d}"
-    return code
+def _activity_month_day(raw) -> tuple[int, int]:
+    """从活动时间文本取 (月, 日)；取不到时退回今天（编号按创建当天排序）。"""
+    from datetime import datetime
+
+    from api.state import TZ
+
+    got = _coding.activity_date(raw)
+    if got:
+        return got
+    now = datetime.now(TZ)
+    return now.month, now.day
 
 
 @router.post("/api/projects/{name}/activities")
@@ -67,12 +72,11 @@ def api_create_activity(name: str, body: dict, user=Depends(current_user)):
     code = str((body or {}).get("code") or "").strip()
     if not code:
         from api.routes.projects import api_project_code
-        act_month = 1
-        m = re.search(r"-(\d{2})-", str((body or {}).get("fields", {}).get("活动时间") or ""))
-        if m:
-            act_month = int(m.group(1))
+        act_month, act_day = _activity_month_day(
+            str((body or {}).get("fields", {}).get("活动时间") or ""))
         try:
-            code = str((api_project_code(name, act_type=1, act_month=act_month,
+            code = str((api_project_code(name, act_month=act_month,
+                                         act_day=act_day,
                                          user=user) or {}).get("code") or "")
         except Exception:
             code = ""
@@ -133,20 +137,17 @@ def api_split_activities(name: str, body: dict, user=Depends(current_user)):
 
     def _code_maker(item: dict, used: set[str]) -> str | None:
         dirname = str(item.get("dirname") or "")
-        act_type = 1
-        act_month = data.get("_default_month") or 1
-        m = re.search(r"-(\d{2})-", dirname)
-        if m:
-            act_month = int(m.group(1))
+        act_month, act_day = _activity_month_day(
+            data.get("_default_date") or "")
         try:
-            generated = api_project_code(name, act_type=act_type,
-                                         act_month=act_month, user=user)
+            generated = api_project_code(name, act_month=act_month,
+                                         act_day=act_day, user=user)
         except Exception:
             return None
         code = str((generated or {}).get("code") or "").strip()
         # 同一批里流水号会重复（后端只按磁盘已有编号算），这里做一次去重
         while code and code in used:
-            code = _bump_serial(code)
+            code = _coding.bump_serial(code)
         return code or None
 
     existing = _activities.list_existing_activities(project_dir)

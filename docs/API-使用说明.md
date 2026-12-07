@@ -251,7 +251,7 @@ curl -H "Authorization: Bearer sk-sw-xxx" \
 ```
 
 ```json
-{"dirname":"11-共治行动-第一期","code":"CDYJR2026008-C-1110002","status":"imported",
+{"dirname":"11-共治行动-第一期","code":"CDYJR2026005-C-1110001","status":"imported",
  "files":[{"name":"01-计划书-共治行动.docx","size":12345,"mtime":"..."}],
  "dirs":[{"name":"11-活动照片资料","count":31}],
  "check":{"ok_count":13,"partial_count":1,"missing_count":0,"na_count":1,"complete":false,
@@ -677,7 +677,7 @@ curl -X POST -H "Authorization: Bearer sk-sw-xxx" -H "Content-Type: application/
 ```json
 {"ok":true,"path":"活动/11-共治行动-第一期/活动目录.docx",
  "filled":6,"missing":["归档人"],
- "preview":"共治行动（第一期）管理\n归档目录\n项目编号CDYJR2026008-C-1110002\n...",
+ "preview":"共治行动（第一期）管理\n归档目录\n项目编号CDYJR2026005-C-1110001\n...",
  "self_check":{"ok":true,"score":100,"words":704,"rewrites":0}}
 ```
 
@@ -918,7 +918,7 @@ stage 依次为 `generating`（首次生成，约占 2/3 时间）→ `checking`
 
 ```http
 PATCH /api/projects/{name}/activities/{dirname}/code
-      {"code": "CDYJR2026008-C-1111004"}      # 显式指定
+      {"code": "CDYJR2026005-C-1110002"}      # 显式指定
       {"auto": true}                          # 按项目规则自动生成
 POST  /api/projects/{name}/activities/backfill-code
       {"dry_run": true}                       # 预演；false 才真写
@@ -935,10 +935,21 @@ POST  /api/projects/{name}/activities/backfill-code
 `activity.yaml`（含 code + `status: created`），不再产出无编号活动。
 编号生成失败不阻断建目录，可事后用 `/code` 补。
 
-**`act_year` 口径**：编号格式只存活动年**个位**（`act_year % 10`），
-所以 `parsed.act_year` 是 `6` 不是 `2026`——这是格式约束不是截断。
-API 另返回 `act_year_full`（完整年份）与 `act_year_note` 说明。
-传 `2026` / `26` / `0`（取当前年）三种写法都接受。
+**编号规则（2026-12-07 起）**：
+
+```
+CDYJR + 立项年4 + 立项月3 + "-C-" + 活动月2 + 活动日2 + 当天流水3
+例：CDYJR2026005-C-1208001 = 2026 年立项、5 月签订，12 月 08 日第 1 场
+```
+
+流水是**当天第几场**：同日已有编号的最大流水 +1，跨天从 `001` 重新开始；
+上限 999。`GET .../code` 传 `act_month` + `act_day` 即可算出下一个，
+`serial` 可选（不传=自动）。`parse_code` 返回 `act_month` / `act_day` /
+`serial`，不再有 `act_type` / `act_year`。
+
+历史编号（`CDYJR2026005-C-16010017` 这类 8 位尾巴）仍可解析，
+对它们 `parse_code` 返回 `act_type` / `act_year`、`act_day=None`；
+流水与去重只统计同日的新格式编号。
 
 #### 5.5.7 新建项目（必须上传项目书）
 
@@ -991,7 +1002,7 @@ POST /api/projects/from-docx      multipart/form-data + query
 ```http
 POST /api/projects/{name}/activities
 {"dirname": "12-安全隐患专项排查-七彩花都B1",
- "code": "CDYJR2026005-C-16010017",          // 可选，不给就自动分配
+ "code": "CDYJR2026005-C-1208001",          // 可选，不给就自动分配
  "fields": {"活动时间": "2026-12-01 下午"}}   // 可选，写进 activity.yaml
 ```
 
@@ -1614,7 +1625,7 @@ POST /api/projects/{name}/activities/{dirname}/trash/restore  # 恢复（Web 端
 | 以为 `ok_count` 是"有效齐备数" | `ok_count` 是**物理**计数；签字补位的项只在 `effective_ok_count` 里体现（§4.3） |
 | 以为 `deliverable=false` 说明缺材料 | 它只表示必需项没全齐；核对进度看 `reviewed_required_count` |
 | 以为决算表/报销单能生成 | 两者 `fillable=false`，三个生成入口都返回 400（§5.5.13） |
-| 以为 `act_year` 是四位数 | 编号只存活动年**个位**（`6` 不是 `2026`）；完整年份看 `act_year_full` |
+| 以为编号流水是项目内累计 | 流水是**当天第几场**（同日最大 +1，跨天从 001 起）；旧 8 位尾巴编号仍可解析 |
 | 以为 `其他/` 目录的资料搜不到 | 已入 Cognee（§5.5.12 的数据源含项目级 `其他/`） |
 | 用 `GET` 调三表校验 | 是 `POST .../invoice/scan`，`GET .../invoice` 不存在 |
 | 以为 `.doc` 不支持 | 决算表/票据都支持 `.doc`（走 soffice 转换，§5.5.10） |
@@ -1671,7 +1682,7 @@ POST /api/projects/{name}/activities/{dirname}/trash/restore  # 恢复（Web 端
 | POST | `/api/projects/from-docx` | **admin** | 按项目书建项目 | multipart `file`；query `project_name?`,`short?`,`dry_run?` |
 | GET | `/api/projects/{name}/permissions-audit` | **admin** | 授权缺口清单 | — |
 | GET | `/api/projects/{name}/check` | 登录 | 项目级 19 项核对 | — |
-| GET | `/api/projects/{name}/code` | 登录 | 生成项目编号 | query `act_type,act_month,act_year?,serial?` |
+| GET | `/api/projects/{name}/code` | 登录 | 生成项目编号 | query `act_month,act_day,serial?` |
 
 ### 14.4 活动目录
 

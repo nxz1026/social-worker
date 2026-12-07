@@ -130,17 +130,16 @@ def api_set_activity_code(name: str, dirname: str, body: dict,
     if not code:
         if not (body or {}).get("auto"):
             raise HTTPException(400, "code 不能为空（或传 auto=true 自动生成）")
-        # 自动生成：复用项目编号规则。活动类型取项目 yaml 里登记的
-        # act_types（按活动目录名的关键词匹配），推不出就用第 1 类。
+        # 自动生成：复用项目编号规则（活动月日取 activity.yaml 的活动时间，
+        # 取不到用今天），流水 = 当天已有序号 +1。
         from api.routes.projects import api_project_code
+        from engine import coding as _coding
         act = activity_yaml_data(act_dir)
-        guess_month = 1
-        raw_time = str(act.get("活动时间") or "")
-        m = re.search(r"-(\d{2})-", raw_time)
-        if m:
-            guess_month = int(m.group(1))
-        generated = api_project_code(name, act_type=1, act_month=guess_month,
-                                     user=user)
+        month_day = _coding.activity_date(act.get("活动时间"))
+        if not month_day:
+            month_day = (datetime.now(TZ).month, datetime.now(TZ).day)
+        generated = api_project_code(name, act_month=month_day[0],
+                                     act_day=month_day[1], user=user)
         code = str((generated or {}).get("code") or "").strip()
         if not code:
             raise HTTPException(400, "自动生成编号失败，请显式传 code")
@@ -188,21 +187,21 @@ def api_backfill_codes(name: str, body: dict, user=Depends(require_write)):
         return {"dry_run": True, "would_fill": [n for n, _d, _a in pending]}
 
     from api.routes.projects import api_project_code
+    from engine import coding as _coding
     filled: list[dict] = []
     used: set[str] = set()
     for dirname, act_dir, act in pending:
-        act_month = 1
-        m = re.search(r"-(\d{2})-", str(act.get("活动时间") or ""))
-        if m:
-            act_month = int(m.group(1))
+        month_day = _coding.activity_date(act.get("活动时间"))
+        if not month_day:
+            month_day = (datetime.now(TZ).month, datetime.now(TZ).day)
         try:
-            code = str((api_project_code(name, act_type=1, act_month=act_month,
+            code = str((api_project_code(name, act_month=month_day[0],
+                                         act_day=month_day[1],
                                          user=user) or {}).get("code") or "")
         except Exception:
             continue
         while code and code in used:
-            head, tail = code[:-4], code[-4:]
-            code = f"{head}{int(tail) + 1:04d}" if tail.isdigit() else code
+            code = _coding.bump_serial(code)
         if not code:
             continue
         used.add(code)

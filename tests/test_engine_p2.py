@@ -24,120 +24,115 @@ requires_huimin = pytest.mark.skipif(
 
 
 def test_make_code_sample():
-    code = coding.make_code(year=2026, establish_month=8, act_type=1,
-                            act_month=11, serial=1, act_year=2026)
-    assert code == "CDYJR2026008-C-16110001"
+    code = coding.make_code(year=2026, establish_month=5, act_month=12,
+                            act_day=8, serial=1)
+    assert code == "CDYJR2026005-C-1208001"
 
 
-def test_make_code_second_sample():
-    # 旧数据 CDYJR2026005-c-1105001 有错位；新格式按 0005 / 类型 1 / 月 11 / 流水 0501
-    code = coding.make_code(year=2026, establish_month=5, act_type=1,
-                            act_month=11, serial=501, act_year=2026)
-    assert code == "CDYJR2026005-C-16110501"
+def test_make_code_pads_fields():
+    assert coding.make_code(year=2026, establish_month=12, act_month=1,
+                            act_day=1, serial=999) == "CDYJR2026012-C-0101999"
 
 
 def test_make_code_rejects_out_of_range():
-    ok = dict(year=2026, establish_month=8, act_type=1, act_month=11,
-              serial=1, act_year=2026)
+    ok = dict(year=2026, establish_month=5, act_month=12, act_day=8, serial=1)
     for field, bad in (("year", 1999), ("year", 2101),
                        ("establish_month", 0), ("establish_month", 13),
-                       ("act_type", -1), ("act_type", 10),
-                       ("act_year", 1999), ("act_year", 2101),
                        ("act_month", 0), ("act_month", 13),
-                       ("serial", 0), ("serial", 10000)):
+                       ("act_day", 0), ("act_day", 32),
+                       ("serial", 0), ("serial", 1000)):
         with pytest.raises(ValueError):
             coding.make_code(**{**ok, field: bad})
 
 
+def test_make_code_rejects_impossible_date():
+    with pytest.raises(ValueError):
+        coding.make_code(year=2026, establish_month=5, act_month=2,
+                         act_day=30, serial=1)
+    # 2026 不是闰年但校验用闰年，2 月 29 日放行（活动日期不绑定年份）
+    assert coding.make_code(year=2026, establish_month=5, act_month=2,
+                            act_day=29, serial=1).endswith("-0229001")
+
+
 def test_parse_code_roundtrip():
-    code = coding.make_code(year=2026, establish_month=8, act_type=3,
-                            act_month=9, serial=42, act_year=2026)
+    code = "CDYJR2026005-C-1208001"
     assert coding.parse_code(code) == {
         "prefix": "CDYJR",
         "year": 2026,
-        "establish_month": 8,
-        "act_type": 3,
-        "act_year": 6,          # 只留个位，四位年已丢失
-        "act_month": 9,
-        "serial": 42,
+        "establish_month": 5,
+        "act_month": 12,
+        "act_day": 8,
+        "serial": 1,
     }
-    parsed = coding.parse_code(code)
-    assert coding.make_code(year=parsed["year"],
-                            establish_month=parsed["establish_month"],
-                            act_type=parsed["act_type"],
-                            act_month=parsed["act_month"],
-                            serial=parsed["serial"],
-                            act_year=2026) == code
+    p = coding.parse_code(code)
+    assert coding.make_code(year=p["year"],
+                            establish_month=p["establish_month"],
+                            act_month=p["act_month"],
+                            act_day=p["act_day"],
+                            serial=p["serial"]) == code
 
 
 def test_parse_code_rejects_bad_format():
-    with pytest.raises(ValueError):
-        coding.parse_code("abc")
-    with pytest.raises(ValueError):
-        coding.parse_code("")
+    for bad in ("abc", "", "CDYJR2026005-C-120800", "CDYJR2026005-1208001"):
+        with pytest.raises(ValueError):
+            coding.parse_code(bad)
 
 
-def test_parse_code_accepts_legacy_lowercase():
+def test_parse_legacy_lowercase_seven_digit_tail():
+    """7 位尾巴旧编号与新格式同形，按新格式解释：月 11 日 05 流水 001。"""
     parsed = coding.parse_code("CDYJR2026005-c-1105001")
     assert parsed["year"] == 2026
     assert parsed["establish_month"] == 5
-    assert parsed["act_type"] == 1
-    assert parsed["act_year"] is None    # 旧格式没有活动年
-    assert parsed["serial"] == 5001
+    assert parsed["act_month"] == 11
+    assert parsed["act_day"] == 5
+    assert parsed["serial"] == 1
 
 
-def test_make_code_with_act_year():
-    assert coding.make_code(year=2026, establish_month=8, act_type=1,
-                            act_month=11, serial=1,
-                            act_year=2026) == "CDYJR2026008-C-16110001"
-    assert coding.make_code(year=2026, establish_month=8, act_type=1,
-                            act_month=5, serial=1,
-                            act_year=2027) == "CDYJR2026008-C-17050001"
-
-
-def test_cross_year_no_collision():
-    c26 = coding.make_code(year=2026, establish_month=8, act_type=1,
-                           act_month=5, serial=1, act_year=2026)
-    c27 = coding.make_code(year=2026, establish_month=8, act_type=1,
-                           act_month=5, serial=1, act_year=2027)
-    assert c26 != c27
-
-
-def test_parse_new_format():
+def test_parse_legacy_eight_digit_tail():
+    """2026-11-18 方案 B 的 8 位尾巴仍可解析，活动日丢失。"""
     p = coding.parse_code("CDYJR2026008-C-16110001")
-    assert p["act_year"] == 6 and p["act_month"] == 11 and p["serial"] == 1
+    assert p["act_type"] == 1 and p["act_year"] == 6
+    assert p["act_month"] == 11 and p["serial"] == 1
+    assert p["act_day"] is None
 
 
-def test_parse_legacy_format():
-    p = coding.parse_code("CDYJR2026008-C-1110001")   # 旧 21 位
-    assert p["act_year"] is None
-    assert p["act_month"] == 11
-    assert p["serial"] == 1
+@pytest.mark.parametrize("raw,want", [
+    ("2026-12-08 10:00-12:30", (12, 8)),
+    ("2026年12月8日", (12, 8)),
+    ("2026/12/08", (12, 8)),
+    ("12月8日", (12, 8)),
+    ("2026-12-01 下午", (12, 1)),
+    ("2026-13-01", None),
+    ("2026-02-30", None),
+    ("", None),
+    ("待定", None),
+])
+def test_activity_date(raw, want):
+    assert coding.activity_date(raw) == want
 
 
-def test_next_serial_isolates_act_year():
-    codes = ["CDYJR2026008-C-16110001", "CDYJR2026008-C-17050001"]
-    assert coding.next_serial(codes, act_type=1, year=2026, act_year=2027) == 2
-    assert coding.next_serial(codes, act_type=1, year=2026, act_year=2026) == 2
-
-
-def test_next_serial_increments_same_type_and_year():
-    assert coding.next_serial(["CDYJR2026008-C-16110001"],
-                              act_type=1, year=2026, act_year=2026) == 2
-    assert coding.next_serial([], act_type=1, year=2026, act_year=2026) == 1
-
-
-def test_next_serial_ignores_other_type_year_and_junk():
+def test_next_serial_counts_only_same_date():
     codes = [
-        "CDYJR2026008-C-16110001",   # 同年同类型同活动年，最大
-        "CDYJR2026008-C-16120002",   # 同年同类型同活动年（活动月不同也计入）
-        "CDYJR2026008-C-26100009",   # 不同类型
-        "CDYJR2025008-C-16110077",   # 不同年
-        "CDYJR2026008-C-17100003",   # 不同活动年（2027）
-        "CDYJR2026008-C-1110009",    # 旧格式（无活动年），跳过
+        "CDYJR2026005-C-1208001",    # 同立项年月同日：最大
+        "CDYJR2026005-C-1208002",
+        "CDYJR2026005-C-1209001",    # 不同活动日
+        "CDYJR2026006-C-1208001",    # 不同签约月
+        "CDYJR2025005-C-1208009",    # 不同立项年
+        "CDYJR2026005-C-16010017",   # 旧 8 位尾巴，无活动日，跳过
         "随手起的目录名",
     ]
-    assert coding.next_serial(codes, act_type=1, year=2026, act_year=2026) == 3
+    assert coding.next_serial(codes, year=2026, establish_month=5,
+                              act_month=12, act_day=8) == 3
+
+
+def test_next_serial_starts_at_one():
+    assert coding.next_serial([], year=2026, establish_month=5,
+                              act_month=12, act_day=8) == 1
+
+
+def test_bump_serial():
+    assert coding.bump_serial("CDYJR2026005-C-1208009") == "CDYJR2026005-C-1208010"
+    assert coding.bump_serial("垃圾") == "垃圾"
 
 
 @requires_huadu_jili
