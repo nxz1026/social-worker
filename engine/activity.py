@@ -421,7 +421,7 @@ def build_data(project_name: str, activity_dir: str,
         "社区全称": community,
         "联系电话": phone,
         # activity.yaml
-        # 活动编号与项目编号在 yaml 里是同一个 code 字段（CDYJR{年}{月:03d}-C-{类型}{活动年}{月}{流水}）。
+        # 活动编号与项目编号在 yaml 里是同一个 code 字段（CDYJR{立项年}{立项月:03d}-C-{活动月}{活动日}{当天流水}）。
         # 签到表等对外文书抬头写「档案编号/活动编号」，这里给个别名，语义更准。
         "项目编号": (_text(activity.get("code")) or _text(activity.get("项目编号"))
                      or _project_code(project_name)),
