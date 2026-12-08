@@ -1,324 +1,303 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="zh-CN">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>社工工作台 · 把材料活，交给一条生产线</title>
-<meta name="description" content="社工工作台：从项目书到归档，7 个环节一条链跑完。不装客户端——在 WorkBuddy 等 Agent 里说一句话，资料在 ima 里随身带走。">
-<meta name="theme-color" content="#08090a">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="社工工作台，把项目计划、活动文书、报账与归档连成一套可核对的流程。">
+<title>社工工作台｜从项目书到一套可交的材料</title>
+<meta name="theme-color" content="#194534">
 <meta property="og:type" content="website">
-<meta property="og:title" content="社工工作台 · 把材料活，交给一条生产线">
-<meta property="og:description" content="项目书拆活动，活动前出计划书/通知/签到表，活动后照片成简报，报账三表校验，15 项核对后归档。Agent Skill + API，内测申请中。">
+<meta property="og:title" content="社工工作台｜从项目书到一套可交的材料">
+<meta property="og:description" content="拆活动、备文书、写简报、核报账、做归档。项目材料不再散在各处。">
 <meta property="og:url" content="https://shegong.me/">
-<link rel="icon" href="./favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="./style.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231c4939'/%3E%3Cpath fill='none' stroke='%23d2ecb5' stroke-width='2' stroke-linejoin='round' d='m6 13 10-5 10 5-10 5Zm0 5 10 5 10-5'/%3E%3C/svg%3E">
+<style>
+:root{--ink:#132e24;--soft:#465e51;--primary:#194534;--green:#235644;--lime:#d4edb5;--paper:#f7f9f4;--line:#dbe4d8;--sage:#e7f0e2;--white:#fff;--mono:ui-monospace,SFMono-Regular,Consolas,monospace;--body:system-ui,-apple-system,"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:90px}
+body{margin:0;background:var(--paper);color:var(--ink);font:1rem/1.65 var(--body);-webkit-font-smoothing:antialiased}
+a{color:inherit;text-decoration:none}button{font:inherit}button,summary{cursor:pointer}
+button:focus-visible,a:focus-visible,summary:focus-visible{outline:3px solid #477f60;outline-offset:4px}
+[hidden]{display:none!important}
+.wrap{width:min(1240px,calc(100% - 96px));margin-inline:auto}
+.skip{position:fixed;top:8px;left:12px;padding:10px 16px;background:white;z-index:4;transform:translateY(-150%)}.skip:focus{transform:none}
+.top{background:rgba(247,249,244,.96);position:sticky;top:0;z-index:3;border-bottom:1px solid var(--line)}
+.top .wrap{height:72px;display:flex;align-items:center;justify-content:space-between;gap:26px}
+.brand{display:inline-flex;align-items:center;gap:11px;white-space:nowrap;font-weight:760;font-size:1.13rem;letter-spacing:.035em}
+.mark{width:36px;height:36px;border-radius:9px;background:var(--primary);color:var(--lime);display:grid;place-items:center;flex:none}
+.mark svg{width:21px;height:21px}
+.nav,.top-actions,.actions{display:flex;align-items:center;gap:24px}
+.nav a,.top-actions .login{font-size:.9rem;color:var(--soft);font-weight:650;white-space:nowrap}
+.nav a:hover,.top-actions .login:hover,.textlink:hover{text-decoration:underline;text-underline-offset:4px}
+.top-actions{gap:18px}
+.btn{border:1px solid var(--primary);border-radius:8px;display:inline-flex;align-items:center;justify-content:center;gap:9px;min-height:48px;padding:10px 20px;font-size:.95rem;font-weight:700;line-height:1.3;white-space:nowrap}
+.btn-primary{background:var(--primary);color:var(--white)}.btn-primary:hover{background:#28634b}
+.btn-alt{color:var(--primary);background:transparent;border-color:#c6d5c9}.btn-alt:hover{background:#e8efe5}
+.top .btn{min-height:42px;padding:8px 14px;font-size:.875rem}
+.hero{position:relative;overflow:hidden;padding:76px 0 58px}
+.hero::before{content:"";position:absolute;inset:0;background:radial-gradient(ellipse at 83% 32%,#e5efe0 0%,transparent 55%);pointer-events:none}
+.hero .wrap{position:relative}
+.hero-grid{display:grid;grid-template-columns: .94fr 1.06fr;align-items:center;gap:56px}
+.eyebrow{display:inline-flex;align-items:center;gap:9px;color:#28553e;font-size:.875rem;font-weight:740}
+.pill{font-size:.875rem;display:inline-flex;line-height:1.2;align-items:center;gap:8px;padding:8px 13px;border-radius:999px;background:#e7efdf;border:1px solid #d8e5d3;font-weight:720;color:#28553e}
+.pill::before{content:"";width:7px;height:7px;border-radius:50%;background:#487d51}
+.hero h1{font-size:clamp(2.7rem,5.05vw,4.7rem);line-height:1.13;letter-spacing:-.052em;margin:21px 0 20px;font-weight:850}
+.hero h1 span{color:#2c624a}
+.hero p{max-width:32rem;font-size:clamp(1.05rem,1.3vw,1.19rem);color:var(--soft);margin:0 0 26px}
+.hero .actions{gap:10px;flex-wrap:wrap}
+.hero-note{color:var(--soft);font-size:.875rem;margin-top:17px}
+.product{min-width:0;position:relative;padding:28px;border-radius:22px;background:#dfeadc;isolation:isolate;overflow:hidden}
+.product::before{position:absolute;inset:0;content:"";z-index:-1;background-image:linear-gradient(#a9c2ac45 1px,transparent 1px),linear-gradient(90deg,#a9c2ac45 1px,transparent 1px);background-size:27px 27px;mask-image:linear-gradient(143deg,transparent 11%,black)}
+.product-map{display:flex;justify-content:space-between;color:#355d48;margin:0 1px 15px;font-size:.875rem;font-weight:750;letter-spacing:.015em}
+.product-map span:last-child{font:500 .72rem/1.7 var(--mono);color:#4e6858}
+.breadcrumb{font-weight:600;font-size:.82rem;color:#5a6d61;margin:0 0 10px}
+.window{background:#fff;border:1px solid #cbdacb;border-radius:14px;overflow:hidden;box-shadow:0 15px 28px -15px #233f3255}
+.windowbar{border-bottom:1px solid #e1eae1;background:#fbfcfa;padding:11px 16px;display:flex;align-items:center;gap:8px;font-weight:730;font-size:.87rem}
+.windowbar .mark{width:24px;height:24px;border-radius:5px}.windowbar svg{width:14px;height:14px}
+.windowbar .chip{margin-left:auto}
+.chip{border-radius:5px;padding:3px 7px;color:#335647;background:#edf4e9;font-size:.75rem;font-weight:700;white-space:nowrap}
+.windowbody{padding:20px 16px 16px}
+.demo-title{font-size:clamp(1.15rem,2.15vw,1.48rem);line-height:1.3;margin:0;font-weight:800}
+.demo-desc{font-size:.85rem;color:#4b6254;margin:5px 0 12px}
+.demo-tabs{display:flex;align-items:center;gap:4px;padding-bottom:8px;border-bottom:1px solid #e3e9e1;margin-bottom:4px}
+.tab{border:0;background:transparent;color:#4b6354;font-size:.875rem;font-weight:700;border-radius:6px;min-height:36px;padding:5px 10px}
+.tab:hover{background:#f1f5ef}.tab[aria-selected="true"]{background:#e0efdc;color:#235341}
+.checklist{min-height:143px;margin:0;padding:0;list-style:none}
+.checklist li{display:flex;align-items:center;gap:8px;font-size:.875rem;min-height:39px;border-bottom:1px solid #e7ede5}
+.checklist li:last-child{border-bottom:0}
+.checklist .state{margin-left:auto;font-size:.8rem;font-weight:700;color:#356149;white-space:nowrap}
+.doc{width:20px;height:20px;display:grid;place-items:center;border-radius:5px;background:#eef4eb;color:#2b5742;flex:none}
+.doc svg{width:13px;height:13px}
+.demofoot{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;background:#f0f6ec;border-radius:7px;font-size:.8rem;color:#315941;font-weight:720}
+.fig{font-size:.875rem;color:#466453;margin:11px 0 0}
+.metrics{border-block:1px solid var(--line);display:grid;grid-template-columns:repeat(4,1fr);margin-top:0}
+.metric{padding:24px 23px 25px;border-right:1px solid var(--line)}
+.metric:last-child{border-right:0}.metric strong{display:block;line-height:1.25;font-size:1.37rem;font-weight:820;letter-spacing:-.02em}
+.metric span{color:var(--soft);font-size:.875rem}
+section.band{padding:78px 0}section.band+.band{border-top:1px solid var(--line)}
+.section-intro{max-width:49rem;margin:0 0 34px}.section-intro .eyebrow{margin-bottom:6px}
+h2{font-size:clamp(2rem,3.7vw,3.2rem);font-weight:830;line-height:1.19;letter-spacing:-.04em;margin:0 0 13px}
+.section-intro p,.page-text{color:var(--soft);margin:0}
+.workflow{display:grid;grid-template-columns:minmax(11rem,23.5%) minmax(0,1fr);background:#fff;border:1px solid var(--line);border-radius:16px;overflow:hidden}
+.flow-tabs{display:flex;flex-direction:column;align-items:stretch;gap:4px;background:#edf3ea;border-right:1px solid var(--line);padding:12px}
+.flow-tabs .tab{text-align:left;padding:10px 13px;min-height:43px;font-size:.95rem}
+.flow-tabs .tab[aria-selected="true"]{background:var(--primary);color:white}
+.flow-content{padding:clamp(22px,4vw,49px);display:grid;gap:24px;grid-template-columns:1.2fr .8fr;align-content:center}
+.flow-content h3,.entry h3,.price h3{font-size:1.4rem;font-weight:805;margin:.2em 0 .3em;line-height:1.28}
+.flow-content p{color:var(--soft);margin:0}.flow-content ul{padding:0;margin:8px 0 0;list-style:none}.flow-content li{display:flex;gap:9px;margin:0 0 8px}.flow-content li::before{content:"✓";font-weight:750;color:#3c6d4f}
+.output{padding:16px 18px;background:#f1f6ed;border-radius:10px;border:1px solid #e0eade;align-self:center}
+.output strong{font-size:.875rem;color:#376046}.output li{font-size:.93rem}
+#features{background:#e8f0e5}
+.feature-list{display:grid;grid-template-columns:repeat(3,1fr);gap:0;border-block:1px solid #cddbcc}
+.feature{padding:22px 25px 23px;border-bottom:1px solid #cddbcc;border-right:1px solid #cddbcc}
+.feature:nth-child(n+4){border-bottom:0}.feature:nth-child(3n){border-right:0}
+.feature-icon{display:grid;place-items:center;width:34px;height:34px;color:#215139;border:1px solid #b9d0ba;border-radius:8px;font-size:.9rem;font-weight:800}
+.feature h3{font-size:1.12rem;margin:12px 0 4px;line-height:1.25}.feature p{color:var(--soft);margin:0}
+.entries,.prices{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+.entry,.price{min-width:0;border:1px solid var(--line);border-radius:13px;padding:22px;background:#fff}
+.entry .eyebrow{font-weight:800}.entry p,.price p,.price ul{color:var(--soft)}
+.entry p,.price p{margin:.5em 0 0}
+.sample{margin:14px 0 0;padding:10px 12px;background:#edf4e9;border-radius:6px;color:#2c5340}
+.api{border:1px solid var(--line);border-radius:12px;margin-top:16px;background:#fff}
+.api summary,.faqs summary{padding:15px 18px;font-weight:730}
+.snippet{margin:0 15px 15px;background:#173a2d;color:#f1f8ed;border-radius:8px;padding:15px;overflow:auto}
+.snippet p{margin:0 0 8px;color:#d4e8d3;font-size:.9rem}.snippet pre{font: .86rem/1.6 var(--mono);margin:0 0 12px;overflow:auto;white-space:pre}
+.copy{border:1px solid #90ac98;color:#fff;background:transparent;border-radius:5px;padding:4px 9px}
+.price{display:flex;flex-direction:column;align-items:flex-start}
+.price.featured{border-color:#80a68b;background:#edf5e9}.price .tag{display:inline-block;font-size:.875rem;color:#315b44;font-weight:730}
+.price .number{font-size:2.12rem;line-height:1.1;margin-top:12px;font-weight:850}
+.price ul{padding-left:1.2em;margin:14px 0 18px}
+.price .btn{margin-top:auto}
+.faq-grid{display:grid;grid-template-columns:.72fr 1.28fr;gap:48px}.faqs{border-top:1px solid var(--line)}
+.faqs details{border-bottom:1px solid var(--line)}
+.faqs summary,.api summary{list-style:none;display:flex;align-items:center;justify-content:space-between;gap:12px}
+.faqs summary::-webkit-details-marker,.api summary::-webkit-details-marker{display:none}
+.faqs summary::after,.api summary::after{content:"+";font-size:1.2rem;color:#427157}
+.faqs details[open] summary::after,.api[open] summary::after{content:"−"}
+.faqs details p{margin:0;padding:0 18px 16px;color:var(--soft)}
+.apply{background:var(--primary);color:#fff;padding:54px 0}
+.apply .wrap{display:grid;grid-template-columns:1fr auto;align-items:center;gap:24px}
+.apply small{font-size:.875rem;color:var(--lime);font-weight:740}
+.apply h2{margin:4px 0 8px}.apply p{margin:0;color:#d7e7dd}
+.btn-lime{background:var(--lime);color:var(--ink);border-color:var(--lime)}.btn-lime:hover{background:#e6f5d3}
+.apply .contact{margin-top:8px;color:#d7e7dd;font-size:.875rem;display:block;text-align:center;text-decoration:underline;text-underline-offset:3px}
+footer .wrap{padding:30px 0;display:flex;justify-content:space-between;align-items:center;gap:21px;flex-wrap:wrap}
+footer small,footer nav a{font-size:.875rem;color:var(--soft)}footer nav{display:flex;gap:16px;flex-wrap:wrap}
+footer .brand{font-size:.96rem}footer .mark{width:28px;height:28px;border-radius:6px}footer .mark svg{width:17px;height:17px}
+@media (max-width:1080px){.wrap{width:min(1240px,calc(100% - 60px))}.hero-grid{gap:29px}.product{padding:20px}.nav,.top-actions{gap:15px}}
+@media (max-width:850px){.nav{display:none}.hero-grid{grid-template-columns:1fr;gap:29px}.hero h1{font-size:clamp(2.7rem,8.4vw,4.7rem)}.hero{padding:48px 0 32px}.product{max-width:620px}.feature{padding:16px}.faq-grid{grid-template-columns:1fr;gap:0}.entry,.price{padding:16px}}
+@media (max-width:620px){html{scroll-padding-top:73px}.wrap{width:calc(100% - 36px)}.top .wrap{height:60px;gap:7px}.brand{font-size:1rem;gap:7px}.brand .mark{width:29px;height:29px;border-radius:7px}.brand .mark svg{width:17px;height:17px}.top-actions{gap:9px}.top .btn{min-height:37px;padding:6px 9px}.top-actions .login{font-size:.82rem}.hero{padding-top:35px}.hero h1{font-size:clamp(2.3rem,8.2vw,3.2rem);margin:15px 0 13px}.hero p{margin-bottom:19px}.product{padding:13px;border-radius:15px}.product-map{margin-bottom:8px}.windowbody{padding:15px 12px 12px}.metrics{grid-template-columns:repeat(2,1fr)}.metric{padding:14px 9px}.metric:nth-child(2){border-right:0}.metric:nth-child(-n+2){border-bottom:1px solid var(--line)}.metric:nth-child(even){padding-left:14px}section.band{padding:49px 0}.section-intro{margin-bottom:23px}.workflow{grid-template-columns:1fr}.flow-tabs{flex-direction:row;overflow:auto;border-right:0;border-bottom:1px solid var(--line);padding:8px}.flow-tabs .tab{white-space:nowrap;padding:7px 10px;min-height:37px}.flow-content{grid-template-columns:1fr;gap:12px}.feature-list{grid-template-columns:repeat(2,1fr)}.feature{padding:12px 9px}.feature:nth-child(3n){border-right:1px solid #cddbcc}.feature:nth-child(even){border-right:0;padding-left:12px}.feature:nth-child(-n+4){border-bottom:1px solid #cddbcc}.entries,.prices{grid-template-columns:1fr;gap:9px}.apply .wrap{grid-template-columns:1fr}.apply .contact{text-align:left}.apply{padding:39px 0}}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+</style>
 </head>
 <body id="top">
-
+<svg aria-hidden="true" width="0" height="0" style="position:absolute"><symbol id="logo" viewBox="0 0 24 24"><path d="m3 9 9-4.5L21 9l-9 4.5L3 9Zm0 5 9 4.5 9-4.5" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></symbol><symbol id="fileicon" viewBox="0 0 20 20"><path d="M5 3h6l4 4v10H5zm6 0v5h4m-7 3h4m-4 3h4" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round" stroke-linecap="round"/></symbol></svg>
+<a class="skip" href="#main">跳到主要内容</a>
 <header class="top">
-  <div class="wrap top-in">
-    <a class="brand" href="#top" aria-label="社工工作台 首页">
-      <span class="brand-mark">社</span>
-      <span class="brand-name">社工工作台</span>
-      <span class="brand-sub">SOCIAL&nbsp;WORK&nbsp;OS</span>
-    </a>
-    <nav class="nav" aria-label="主导航">
-      <a href="#why">为什么</a>
-      <a href="#flow">工作流</a>
-      <a href="#use">怎么用</a>
-      <a href="#features">能力</a>
-      <a href="#price">价格</a>
-      <a href="#faq">问答</a>
-      <a class="nav-app" href="/app/" title="工作台登录后进入">工作台</a>
-    </nav>
-    <a class="btn btn-sm" href="#apply">申请内测 <span aria-hidden="true">↗</span></a>
-    <a class="nav-portal" href="/portal/" title="内部管理台，需登录">Portal</a>
-  </div>
+ <div class="wrap">
+  <a class="brand" href="#top"><span class="mark"><svg aria-hidden="true"><use href="#logo"/></svg></span>社工工作台</a>
+  <nav class="nav" aria-label="主导航"><a href="#flow">工作流</a><a href="#features">核心能力</a><a href="#use">接入方式</a><a href="#price">内测与价格</a><a href="#faq">常见问题</a></nav>
+  <div class="top-actions"><a class="login" href="https://shegong.me/app/">进入工作台</a><a class="btn btn-primary" href="#apply">申请内测</a></div>
+ </div>
 </header>
-
-<main>
-
-  <!-- HERO -->
-  <section class="hero wrap" aria-labelledby="hero-title">
-    <div class="hero-copy">
-      <p class="eyebrow"><span class="pulse"></span> v1.0 内测中 <span class="sep">/</span> Agent Skill + API <span class="sep">/</span> 无需下载</p>
-      <h1 id="hero-title">把材料活，<br>交给一条<span class="hl">生产线</span>。</h1>
-      <p class="lede">从项目书拆活动，到计划书、简报、报账、归档——七个环节一条链跑完。不装客户端：在 WorkBuddy 里说一句话，资料在 ima 里随身带走。</p>
-      <div class="hero-actions">
-        <a class="btn btn-lg" href="#apply">申请内测 <span aria-hidden="true">→</span></a>
-        <a class="btn btn-lg ghost" href="#flow">看它怎么跑</a>
-      </div>
-      <dl class="hero-meta">
-        <div><dt>模板</dt><dd>18 类</dd></div>
-        <div><dt>核对</dt><dd>15 + 19 项</dd></div>
-        <div><dt>报账</dt><dd>三表校验</dd></div>
-        <div><dt>部署</dt><dd>支持私有化</dd></div>
-      </dl>
-    </div>
-
-    <figure class="term" aria-label="一次任务的输出示意">
-      <div class="term-bar">
-        <span class="dots"><i></i><i></i><i></i></span>
-        <span class="term-title">social-worker — WorkBuddy</span>
-        <button class="copy" type="button" data-copy="#term-body" aria-label="复制文本">复制</button>
-      </div>
-      <div class="term-body" id="term-body">
-        <p class="t-line"><span class="t-prompt">$</span> sw run --project 惠民社区 --month 11</p>
-        <p class="t-line t-row"><span class="t-label">读取项目书</span><span class="leader"></span><span class="t-ok">ok</span></p>
-        <p class="t-line t-row"><span class="t-label">拆出活动</span><span class="leader"></span><span class="t-ok">7 个</span></p>
-        <p class="t-line t-row"><span class="t-label">活动前材料</span><span class="leader"></span><span class="t-ok">7/7</span></p>
-        <p class="t-line t-row"><span class="t-label">照片 → 简报</span><span class="leader"></span><span class="t-ok">3 篇</span></p>
-        <p class="t-line t-row"><span class="t-label">图注</span><span class="leader"></span><span class="t-ok">42 条</span></p>
-        <p class="t-line t-row"><span class="t-label">三表校验</span><span class="leader"></span><span class="t-ok">0 差异</span></p>
-        <p class="t-line t-row"><span class="t-label">15 项核对</span><span class="leader"></span><span class="t-ok">15/15</span></p>
-        <p class="t-line t-row"><span class="t-label">同步 ima</span><span class="leader"></span><span class="t-ok">done</span></p>
-        <p class="t-line t-done">✓ 11 月材料已归档 <span class="cursor"></span></p>
-      </div>
-      <figcaption>示意：技能在 Agent 里调用同一套 API，输出结构固定。</figcaption>
-    </figure>
-  </section>
-
-  <div class="rule wrap" aria-hidden="true">
-    <span>────────────────────────────────────────────────────────────</span>
-    <span>社工的材料活，不该耗在复制粘贴上</span>
-    <span>────────────────────────────────────────────────────────────</span>
+<main id="main">
+<section class="hero" aria-labelledby="hero-title">
+ <div class="wrap hero-grid">
+  <div>
+   <span class="pill">机构内测开放中</span>
+   <h1 id="hero-title">从项目书到<br><span>一套可交的材料</span></h1>
+   <p>为社会工作机构和一线社工设计。拆活动、备文书、写简报、核报账、做归档，项目材料不再散在各处。</p>
+   <div class="actions"><a class="btn btn-primary" href="#apply">申请免费内测</a><a class="btn btn-alt" href="#flow">查看七步工作流</a></div>
+   <div class="hero-note">无需下载客户端 · 支持 WorkBuddy 技能与 HTTP API</div>
   </div>
-
-  <!-- WHY -->
-  <section class="wrap sec" id="why">
-    <header class="sec-head">
-      <p class="sec-no">[ 01 ]</p>
-      <h2>知识库解决「存」，<br>生产线解决「交」。</h2>
-      <p class="sec-sub">早期版本也是「丢文件 → 分类 → 检索」，结果是归档完就不再打开。<br>现在反过来了：文件是为办活动产生的。</p>
-    </header>
-
-    <div class="compare">
-      <div class="compare-col">
-        <p class="compare-tag">传统知识库</p>
-        <ul>
-          <li><span>01</span>先存，再分类，最后靠检索</li>
-          <li><span>02</span>产出是一堆文件</li>
-          <li><span>03</span>归档 = 结束</li>
-          <li><span>04</span>找不到、对不上、交不了</li>
-        </ul>
-      </div>
-      <div class="compare-col is-on">
-        <p class="compare-tag">社工工作台</p>
-        <ul>
-          <li><span>01</span>先立项，再拆活动，按活动生成</li>
-          <li><span>02</span>产出是一套能交的材料</li>
-          <li><span>03</span>15 项核对 = 才算结束</li>
-          <li><span>04</span>编号、金额、日期由代码写</li>
-        </ul>
-      </div>
+  <figure class="product" style="margin:0">
+   <div class="product-map"><span>一个项目的材料进度</span><span>WORKSPACE / DEMO</span></div>
+   <div class="window">
+    <div class="windowbar"><span class="mark"><svg aria-hidden="true"><use href="#logo"/></svg></span>项目工作台 <span class="chip">示例数据</span></div>
+    <div class="windowbody">
+     <div class="breadcrumb">项目档案 / 11 月活动</div>
+     <div class="demo-title">某社区服务项目</div>
+     <div class="demo-desc">社区便民服务活动</div>
+     <div class="demo-tabs" role="tablist" aria-label="示例材料类型">
+      <button class="tab" type="button" role="tab" aria-controls="demo-0" aria-selected="true" id="demo-tab-0">活动前</button>
+      <button class="tab" type="button" role="tab" aria-controls="demo-1" aria-selected="false" tabindex="-1" id="demo-tab-1">活动后</button>
+      <button class="tab" type="button" role="tab" aria-controls="demo-2" aria-selected="false" tabindex="-1" id="demo-tab-2">报账核对</button>
+     </div>
+     <div role="tabpanel" aria-labelledby="demo-tab-0" id="demo-0" tabindex="0"><ul class="checklist">
+      <li><span class="doc"><svg aria-hidden="true"><use href="#fileicon"/></svg></span>活动计划书<span class="state">已生成</span></li>
+      <li><span class="doc"><svg aria-hidden="true"><use href="#fileicon"/></svg></span>活动通知和签到表<span class="state">已生成</span></li>
+      <li><span class="doc"><svg aria-hidden="true"><use href="#fileicon"/></svg></span>物资清单和预算表<span class="state">已生成</span></li>
+     </ul><div class="demofoot"><span>活动前材料</span><span>5 份可供审阅</span></div></div>
+     <div role="tabpanel" aria-labelledby="demo-tab-1" id="demo-1" tabindex="0" hidden><ul class="checklist">
+      <li><span class="doc"><svg aria-hidden="true"><use href="#fileicon"/></svg></span>现场照片<span class="state">已整理</span></li>
+      <li><span class="doc"><svg aria-hidden="true"><use href="#fileicon"/></svg></span>活动简报与图注<span class="state">已生成</span></li>
+      <li><span class="doc"><svg aria-hidden="true"><use href="#fileicon"/></svg></span>总结与满意度汇总<span class="state">待人工审阅</span></li>
+     </ul><div class="demofoot"><span>活动后材料</span><span>草稿可审阅</span></div></div>
+     <div role="tabpanel" aria-labelledby="demo-tab-2" id="demo-2" tabindex="0" hidden><ul class="checklist">
+      <li><span class="doc"><svg aria-hidden="true"><use href="#fileicon"/></svg></span>决算表<span class="state">¥1,260.00</span></li>
+      <li><span class="doc"><svg aria-hidden="true"><use href="#fileicon"/></svg></span>报销单<span class="state">¥1,260.00</span></li>
+      <li><span class="doc"><svg aria-hidden="true"><use href="#fileicon"/></svg></span>发票明细<span class="state">¥1,260.00</span></li>
+     </ul><div class="demofoot"><span>三表校验</span><span>金额一致</span></div></div>
     </div>
-
-    <div class="split-note">
-      <p><span class="mono-tag">CODE</span> 写数字：编号、金额、大写、日期、15/19 项核对、占位符填充。</p>
-      <p><span class="mono-tag">LLM</span> 写文字：简报正文、总结、图注、监督记录；生成前先注入项目资料。</p>
-    </div>
-  </section>
-
-  <!-- FLOW -->
-  <section class="wrap sec" id="flow">
-    <header class="sec-head">
-      <p class="sec-no">[ 02 ]</p>
-      <h2>一个项目，七个环节。</h2>
-      <p class="sec-sub">每一步都有明确输入和可验收的输出；跳过哪步，最后核对就会红。</p>
-    </header>
-
-    <ol class="flow">
-      <li><span class="flow-no">T0</span><h3>立项</h3><p>项目书（docx / pdf / md）→ 项目档案 + 按指标拆好的活动目录。</p></li>
-      <li><span class="flow-no">T1</span><h3>活动前</h3><p>计划书、活动通知、签到表、物资清单、预算表，一次生成。</p></li>
-      <li><span class="flow-no">T2</span><h3>活动后</h3><p>现场照片 → 简报、总结报告、满意度汇总、逐张图注。</p></li>
-      <li><span class="flow-no">T3</span><h3>报账</h3><p>发票识别 → 决算表、报销单、发票明细，三表金额交叉校验。</p></li>
-      <li><span class="flow-no">T4</span><h3>归档</h3><p>15 项材料核对报告，逐项列出缺什么；项目级 19 项核对兜底。</p></li>
-      <li><span class="flow-no">T5</span><h3>知识库</h3><p>共享资料、公众号推文进公共库，只读检索，服务下一次写作。</p></li>
-      <li><span class="flow-no">T6</span><h3>随身</h3><p>每天 21:40 把必要文档单向同步到 ima，只推不删。</p></li>
-    </ol>
-  </section>
-
-  <!-- USE -->
-  <section class="wrap sec" id="use">
-    <header class="sec-head">
-      <p class="sec-no">[ 03 ]</p>
-      <h2>没有客户端，<br>能力装进你已经在用的 Agent。</h2>
-      <p class="sec-sub">内测阶段只发两种东西：一个技能包，一套 API。不提供 exe，不绑电脑。</p>
-    </header>
-
-    <div class="cards3">
-      <article class="card">
-        <p class="card-kicker">01 / AGENT SKILL</p>
-        <h3>在 WorkBuddy 里</h3>
-        <p>把「社工工作台」技能装进 WorkBuddy / CodeBuddy，直接说人话：</p>
-        <div class="quote">“用社工工作台，把惠民社区 11 月的活动材料补齐。”</div>
-        <p class="card-foot">Agent 负责规划和调工具，工作台负责生成与校验。</p>
-      </article>
-
-      <article class="card">
-        <p class="card-kicker">02 / HTTP API</p>
-        <h3>在任意脚本里</h3>
-        <p>技能只是壳，内核是 API。任何能发 HTTP 的 Agent 都能接：</p>
-        <div class="code">
-          <button class="copy copy-mini" type="button" data-copy="#curl" aria-label="复制 curl">复制</button>
-          <pre id="curl"><span class="t-muted"># 项目书 → 项目 + 活动清单（需管理员 Web 会话，不接受 API Key）</span>
-TOKEN="$(curl -s -X POST "$API/login" -H "content-type: application/json" \
-  -d '{"username":"...","password":"..."}' | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')"
-curl -X POST "$API/projects/from-docx" \
-  -H "Authorization: Bearer $TOKEN" \
-  -F "file=@项目书.docx"
-
-<span class="t-muted"># 生成某个活动的一份材料（一次一个 task + 模板）</span>
-curl -X POST "$API/projects/huimin/activities/11-01/llm-fill" \
-  -H "X-Api-Key: sk-sw-..." \
-  -H "content-type: application/json" \
-  -d '{"task":"plan","template":"activity_plan"}'</pre>
-        </div>
-      </article>
-
-      <article class="card">
-        <p class="card-kicker">03 / IMA</p>
-        <h3>在手机上随身带走</h3>
-        <p>项目资料、活动成果、政策文件，每天定时单向备份到 ima 知识库。</p>
-        <div class="quote">只推不删；手机上打开 ima 就能翻，不用回办公室开电脑。</div>
-        <p class="card-foot">换手机、换电脑，资料都在。</p>
-      </article>
-    </div>
-
-    <p class="fineprint">内测申请通过后，提供技能包、API Key、接口文档与一台可用的服务端；不提供桌面客户端下载。</p>
-  </section>
-
-  <!-- FEATURES -->
-  <section class="wrap sec" id="features">
-    <header class="sec-head">
-      <p class="sec-no">[ 04 ]</p>
-      <h2>一条链上的硬活。</h2>
-    </header>
-
-    <div class="grid6">
-      <article><span>01</span><h3>项目书拆解</h3><p>docx / pdf / md 抓项目名、指标、周期；抓不到的字段留空并给 warnings，不瞎编。</p></article>
-      <article><span>02</span><h3>活动前四件套</h3><p>计划书、通知、签到表、预算表共用一份活动数据，改一处，四处同步。</p></article>
-      <article><span>03</span><h3>照片成稿</h3><p>批量上传自动压缩、去重、按环节归档；挑图后生成简报与逐张图注。</p></article>
-      <article><span>04</span><h3>三表校验</h3><p>决算 = 报销 = 发票，金额不一致直接标红；人民币大写由代码生成。</p></article>
-      <article><span>05</span><h3>15 / 19 项核对</h3><p>活动 15 项、项目 19 项，缺件、错名、漏签都能定位到具体文件。</p></article>
-      <article><span>06</span><h3>归档与备份</h3><p>一条命令归档；21:40 单向同步到 ima，原件仍留在你自己的服务器。</p></article>
-    </div>
-  </section>
-
-  <!-- PRICE -->
-  <section class="wrap sec" id="price">
-    <header class="sec-head">
-      <p class="sec-no">[ 05 ]</p>
-      <h2>内测期不收费。</h2>
-      <p class="sec-sub">先把流程跑顺，再谈钱。正式价格按机构规模与部署方式定，公开页不标虚价。</p>
-    </header>
-
-    <div class="price">
-      <article class="price-card is-featured">
-        <p class="price-tag">内测版</p>
-        <p class="price-num">¥0<span>/ 限 20 家</span></p>
-        <ul>
-          <li>全功能，含 API 与 Agent 技能</li>
-          <li>1 对 1 建项目、跑通首个活动</li>
-          <li>需要按模板反馈使用问题</li>
-        </ul>
-        <a class="btn btn-block" href="#apply">申请内测</a>
-      </article>
-      <article class="price-card">
-        <p class="price-tag">团队版</p>
-        <p class="price-num">面议<span>/ 按席位年付</span></p>
-        <ul>
-          <li>多项目、多账号、权限与审计</li>
-          <li>机构模板定制与迁移</li>
-          <li>工作时段响应</li>
-        </ul>
-        <a class="btn btn-block ghost" href="mailto:nd0104@qq.com?subject=%E5%92%A8%E8%AF%A2%E7%A4%BE%E5%B7%A5%E5%B7%A5%E4%BD%9C%E5%8F%B0%E5%9B%A2%E9%98%9F%E7%89%88">询价</a>
-      </article>
-      <article class="price-card">
-        <p class="price-tag">私有部署</p>
-        <p class="price-num">面议<span>/ 一次性 + 年维护</span></p>
-        <ul>
-          <li>部署到你自己的服务器或内网</li>
-          <li>部署即自管，外部依赖可开关、可审计</li>
-          <li>可与现有 OA / 飞书 / ima 对接</li>
-        </ul>
-        <a class="btn btn-block ghost" href="mailto:nd0104@qq.com?subject=%E5%92%A8%E8%AF%A2%E7%A4%BE%E5%B7%A5%E5%B7%A5%E4%BD%9C%E5%8F%B0%E7%A7%81%E6%9C%89%E9%83%A8%E7%BD%B2">询价</a>
-      </article>
-    </div>
-  </section>
-
-  <!-- FAQ -->
-  <section class="wrap sec" id="faq">
-    <header class="sec-head">
-      <p class="sec-no">[ 06 ]</p>
-      <h2>先把丑话说前面。</h2>
-    </header>
-
-    <div class="faq">
-      <details open>
-        <summary>需要下载软件吗？</summary>
-        <p>不需要。内测只提供技能包和 API：技能装进 WorkBuddy 等 Agent，API 给脚本或自建应用调用。没有 exe、没有安装包，也就不存在「换电脑重装」。</p>
-      </details>
-      <details>
-        <summary>我的资料存在哪？</summary>
-        <p>文件库存放在你自己控制的服务器上，项目原件、照片、发票都在本机目录。生成文书会把相关事实和资料片段经接口发给大模型服务（默认是外部 API，可换成自建或本地模型，也可改走本地规则填充）；飞书归档与 ima 备份是可选开关，只做单向推送。私有部署版完全不经过我们的机器。</p>
-      </details>
-      <details>
-        <summary>能写哪些文书？</summary>
-        <p>活动线可生成的：计划书、通知、签到表、预算表、简报、总结、图注、满意度汇总；决算与报销单只做校验和汇总，不替你编表。个案线：个案记录、家访提纲、服务计划、活动方案、项目申报、评估报告六类。政策文号、统计数据不编造，引用要给可核查来源。</p>
-      </details>
-      <details>
-        <summary>和 ima 是什么关系？</summary>
-        <p>ima 是「随身副本」，不是主库。工作台每天 21:40 把项目与活动的必要文档单向同步过去，只推不删；你在手机上查、给督导看，都方便。</p>
-      </details>
-      <details>
-        <summary>能只用 API、不装 Agent 吗？</summary>
-        <p>可以。API 是完整能力面：建项目、拆活动、生成材料、传照片、发票校验、归档、检索都有端点。Agent 技能只是把常用流程包成了几句话。</p>
-      </details>
-      <details>
-        <summary>数据合规怎么处理？</summary>
-        <p>含真实姓名、证件号、电话、精确地址的个案材料，请先在机构内部脱敏再入库；工作台不替你脱敏。生成文书时，相关字段与资料片段会发给你配置的大模型服务（服务商、地址、模型在 <code>config/api.yaml</code> 的 <code>llm</code> 段，可换成自建或本地模型）；涉敏场景建议改为本地模型，或只走本地规则填充。飞书、ima 同步均为可选开关，可随时关闭。</p>
-      </details>
-    </div>
-  </section>
-
-  <!-- APPLY -->
-  <section class="apply" id="apply">
-    <div class="wrap apply-in">
-      <p class="sec-no">[ 07 ]</p>
-      <h2>先让 20 家机构跑起来。</h2>
-      <p class="apply-lede">内测申请请直接发邮件，写清三件事：机构名、在手项目数、现在最耗时的材料。三个工作日内回复。</p>
-      <div class="apply-actions">
-        <a class="btn btn-lg" href="mailto:nd0104@qq.com?subject=%E7%94%B3%E8%AF%B7%E7%A4%BE%E5%B7%A5%E5%B7%A5%E4%BD%9C%E5%8F%B0%E5%86%85%E6%B5%8B&body=%E6%9C%BA%E6%9E%84%E5%90%8D%EF%BC%9A%0A%E5%9C%A8%E6%89%8B%E9%A1%B9%E7%9B%AE%E6%95%B0%EF%BC%9A%0A%E6%9C%80%E8%80%97%E6%97%B6%E7%9A%84%E6%9D%90%E6%96%99%EF%BC%9A%0A%E7%8E%B0%E5%9C%A8%E6%80%8E%E4%B9%88%E5%81%9A%EF%BC%9A">发申请邮件 <span aria-hidden="true">↗</span></a>
-        <a class="mail" href="mailto:nd0104@qq.com">nd0104@qq.com</a>
-      </div>
-      <p class="apply-note">内测期免费；不卖课、不卖模板包、不承诺「一键通过评估」。</p>
-    </div>
-  </section>
-
+   </div>
+   <figcaption class="fig">切换上方标签，查看不同阶段产出的材料。</figcaption>
+  </figure>
+ </div>
+</section>
+<div class="wrap metrics" aria-label="工作台概览">
+ <div class="metric"><strong>18 类</strong><span>文书模板</span></div><div class="metric"><strong>7 个环节</strong><span>从立项到随身查阅</span></div><div class="metric"><strong>15 / 19 项</strong><span>活动与项目归档核对</span></div><div class="metric"><strong>支持私有化</strong><span>资料可留在自有服务器</span></div>
+</div>
+<section class="band" id="flow">
+ <div class="wrap">
+  <div class="section-intro"><span class="eyebrow">工作流</span><h2>一个项目，七个环节</h2><p>围绕活动整理资料，而不是先堆文件。每一步都有清楚的输入和产出，归档前能看到还缺什么。</p></div>
+  <div class="workflow">
+   <div class="flow-tabs" role="tablist" aria-label="七个工作环节" data-responsive>
+    <button class="tab" type="button" role="tab" aria-controls="flow-0" aria-selected="true" id="flow-tab-0">立项</button>
+    <button class="tab" type="button" role="tab" aria-controls="flow-1" aria-selected="false" tabindex="-1" id="flow-tab-1">活动前</button>
+    <button class="tab" type="button" role="tab" aria-controls="flow-2" aria-selected="false" tabindex="-1" id="flow-tab-2">活动后</button>
+    <button class="tab" type="button" role="tab" aria-controls="flow-3" aria-selected="false" tabindex="-1" id="flow-tab-3">报账</button>
+    <button class="tab" type="button" role="tab" aria-controls="flow-4" aria-selected="false" tabindex="-1" id="flow-tab-4">归档</button>
+    <button class="tab" type="button" role="tab" aria-controls="flow-5" aria-selected="false" tabindex="-1" id="flow-tab-5">知识库</button>
+    <button class="tab" type="button" role="tab" aria-controls="flow-6" aria-selected="false" tabindex="-1" id="flow-tab-6">随身查阅</button>
+   </div>
+   <div>
+    <div class="flow-content" role="tabpanel" aria-labelledby="flow-tab-0" id="flow-0" tabindex="0"><div><span class="eyebrow">从项目书开始</span><h3>把指标拆成活动</h3><p>导入 DOCX、PDF 或 Markdown 项目书，提取项目名、指标和周期。提取不到的字段留空提示，不替你猜。</p></div><div class="output"><strong>这一步的产出</strong><ul><li>项目档案</li><li>按指标整理的活动目录</li></ul></div></div>
+    <div class="flow-content" role="tabpanel" aria-labelledby="flow-tab-1" id="flow-1" tabindex="0" hidden><div><span class="eyebrow">活动前准备</span><h3>一份活动信息，多份材料</h3><p>计划书、通知、签到表和预算表共用同一份活动数据，减少重复录入。</p></div><div class="output"><strong>这一步的产出</strong><ul><li>计划书和通知</li><li>签到表、物资与预算</li></ul></div></div>
+    <div class="flow-content" role="tabpanel" aria-labelledby="flow-tab-2" id="flow-2" tabindex="0" hidden><div><span class="eyebrow">活动收尾</span><h3>从现场照片开始写简报</h3><p>按活动环节整理照片，选图后生成简报和逐张图注，供社工修改和核对。</p></div><div class="output"><strong>这一步的产出</strong><ul><li>简报、总结与图注</li><li>满意度汇总</li></ul></div></div>
+    <div class="flow-content" role="tabpanel" aria-labelledby="flow-tab-3" id="flow-3" tabindex="0" hidden><div><span class="eyebrow">活动报账</span><h3>先对齐三张表的金额</h3><p>识别发票并交叉核对决算表、报销单和发票明细。不一致的金额单独标出。</p></div><div class="output"><strong>这一步的产出</strong><ul><li>发票明细汇总</li><li>金额差异提示</li></ul></div></div>
+    <div class="flow-content" role="tabpanel" aria-labelledby="flow-tab-4" id="flow-4" tabindex="0" hidden><div><span class="eyebrow">归档前检查</span><h3>交材料前，先看还缺什么</h3><p>活动级 15 项、项目级 19 项检查，将缺件、错名和漏签定位到具体文件。</p></div><div class="output"><strong>这一步的产出</strong><ul><li>活动材料核对报告</li><li>项目级核对结果</li></ul></div></div>
+    <div class="flow-content" role="tabpanel" aria-labelledby="flow-tab-5" id="flow-5" tabindex="0" hidden><div><span class="eyebrow">可复用的资料</span><h3>下一次写作，从已有资料找起</h3><p>对共享资料和公众号文章做只读检索，给后续写作提供参考。</p></div><div class="output"><strong>这一步的产出</strong><ul><li>公共资料库</li><li>可检索的写作参考</li></ul></div></div>
+    <div class="flow-content" role="tabpanel" aria-labelledby="flow-tab-6" id="flow-6" tabindex="0" hidden><div><span class="eyebrow">移动查阅</span><h3>离开办公室，也能翻资料</h3><p>启用 ima 后，每天 21:40 单向同步必要文档。只推送，不删源文件。</p></div><div class="output"><strong>这一步的产出</strong><ul><li>ima 随身副本</li><li>仍在原服务器的原件</li></ul></div></div>
+   </div>
+  </div>
+ </div>
+</section>
+<section class="band" id="features">
+ <div class="wrap">
+  <div class="section-intro" id="why"><span class="eyebrow">核心能力</span><h2>少一点重复录入，多一次交付前核对</h2><p>编号、日期和金额按规则填。简报、总结与图注从项目资料起草，留给人来审阅。</p></div>
+  <div class="feature-list">
+   <article class="feature"><span class="feature-icon" aria-hidden="true">拆</span><h3>项目书拆解</h3><p>从项目指标整理活动目录，缺失字段明确提示。</p></article>
+   <article class="feature"><span class="feature-icon" aria-hidden="true">填</span><h3>活动文书共用数据</h3><p>计划、通知、签到和预算采用同一份活动信息。</p></article>
+   <article class="feature"><span class="feature-icon" aria-hidden="true">写</span><h3>照片整理后再写</h3><p>批量压缩、去重和分组，选图后生成简报与图注。</p></article>
+   <article class="feature"><span class="feature-icon" aria-hidden="true">账</span><h3>三表金额同核</h3><p>决算、报销和发票明细交叉校验，差异直接标出。</p></article>
+   <article class="feature"><span class="feature-icon" aria-hidden="true">验</span><h3>缺件知道去哪找</h3><p>活动与项目分层核对，把问题定位到具体文件。</p></article>
+   <article class="feature"><span class="feature-icon" aria-hidden="true">存</span><h3>归档与备份分开</h3><p>原件留在服务器，ima 副本可按需开启。</p></article>
+  </div>
+ </div>
+</section>
+<section class="band" id="use">
+ <div class="wrap">
+  <div class="section-intro"><span class="eyebrow">接入方式</span><h2>用你已经在用的工具</h2><p>内测通过后提供技能包、API Key、接口文档和可用服务端，不需要安装桌面客户端。</p></div>
+  <div class="entries">
+   <article class="entry"><span class="eyebrow">WorkBuddy / CodeBuddy</span><h3>用一句话发起任务</h3><p>安装社工工作台技能，Agent 负责规划与调用，工作台负责生成和校验。</p><blockquote class="sample">“把某社区 11 月的活动材料补齐。”</blockquote></article>
+   <article class="entry"><span class="eyebrow">HTTP API</span><h3>接进现有流程</h3><p>建项目、拆活动、生成材料、校验与归档，都可以通过 API 调用。</p><p><a class="textlink" href="#api-example">查看接口示例</a></p></article>
+   <article class="entry"><span class="eyebrow">ima</span><h3>手机查阅必要资料</h3><p>可以把必要文档定时同步至 ima。ima 是随身副本，工作台仍保留主库。</p></article>
+  </div>
+  <details class="api" id="api-example"><summary>HTTP API 示例</summary><div class="snippet"><p>生成活动计划书。请用你自己的服务地址、项目和活动编号，以及获授权的 API Key。</p><pre id="code">curl -X POST "$API/projects/$PROJECT_ID/activities/11-01/llm-fill" \
+  -H "X-Api-Key: $SHEGONG_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"task":"plan","template":"activity_plan"}'</pre><button type="button" class="copy" id="copy-code">复制 curl</button> <span id="copy-status" role="status"></span></div></details>
+ </div>
+</section>
+<section class="band" id="price">
+ <div class="wrap">
+  <div class="section-intro"><span class="eyebrow">内测与价格</span><h2>先跑通一个真实活动</h2><p>内测阶段不收费。正式方案按机构规模和部署方式报价。</p></div>
+  <div class="prices">
+   <article class="price featured"><span class="tag">限 20 家机构</span><h3>内测版</h3><div class="number">¥0</div><ul><li>包含完整功能、API 和技能包</li><li>一对一建项目、跑通首个活动</li><li>需要按模板反馈使用问题</li></ul><a class="btn btn-primary" href="#apply">申请内测</a></article>
+   <article class="price"><span class="tag">按席位年付</span><h3>团队版</h3><div class="number">面议</div><ul><li>多项目、多账号、权限与审计</li><li>机构模板定制与迁移</li><li>工作时段响应</li></ul><a class="btn btn-alt" href="mailto:nd0104@qq.com?subject=咨询社工工作台团队版">咨询团队版</a></article>
+   <article class="price"><span class="tag">一次性部署与年度维护</span><h3>私有部署</h3><div class="number">面议</div><ul><li>部署在自己的服务器或内网</li><li>外部依赖可开关、可审计</li><li>可与现有 OA、飞书或 ima 对接</li></ul><a class="btn btn-alt" href="mailto:nd0104@qq.com?subject=咨询社工工作台私有部署">咨询私有部署</a></article>
+  </div>
+ </div>
+</section>
+<section class="band" id="faq">
+ <div class="wrap faq-grid">
+  <div class="section-intro"><span class="eyebrow">常见问题</span><h2>用之前，先了解这些</h2><p>包括资料如何存放，以及生成文书时哪些信息会离开服务器。</p></div>
+  <div class="faqs">
+   <details><summary>需要下载软件吗？</summary><p>不需要。技能包装入 WorkBuddy 等 Agent，也可以直接在脚本或自建应用里调用 API。</p></details>
+   <details><summary>我的资料存在哪？</summary><p>项目原件、照片和发票保存在你控制的服务器。生成文书时，相关字段和资料片段会发送到你配置的模型服务；默认可用外部 API，也可换成本地模型或规则填充。ima 与飞书同步均为可选的单向推送。</p></details>
+   <details><summary>能写哪些文书？</summary><p>活动侧支持计划书、通知、签到表、预算表、简报、总结、图注和满意度汇总。个案侧支持个案记录、家访提纲、服务计划、活动方案、项目申报和评估报告。报账侧只做汇总与校验，不代编决算表或报销单。</p></details>
+   <details><summary>和 ima 是什么关系？</summary><p>ima 是可选的随身副本，不是主库。启用后，工作台每天 21:40 单向同步必要文档，只推送，不删除源文件。</p></details>
+   <details><summary>能只用 API、不装 Agent 吗？</summary><p>可以。项目、活动、材料、照片、发票校验、归档与检索均有对应接口。</p></details>
+   <details><summary>个案敏感数据怎么处理？</summary><p>姓名、证件号、电话和精确地址等信息需由机构先脱敏，工作台不代做脱敏。涉敏场景建议使用自建或本地模型，或仅做本地规则填充。可以关闭飞书和 ima 同步。</p></details>
+  </div>
+ </div>
+</section>
+<section class="apply" id="apply">
+ <div class="wrap"><div><small>免费内测 · 限 20 家机构</small><h2>拿一个项目来试试</h2><p>邮件写上机构名、在手项目数和最耗时的一类材料。三个工作日内回复。</p></div><div><a class="btn btn-lime" href="mailto:nd0104@qq.com?subject=%E7%94%B3%E8%AF%B7%E7%A4%BE%E5%B7%A5%E5%B7%A5%E4%BD%9C%E5%8F%B0%E5%86%85%E6%B5%8B&amp;body=%E6%9C%BA%E6%9E%84%E5%90%8D%EF%BC%9A%0A%E5%9C%A8%E6%89%8B%E9%A1%B9%E7%9B%AE%E6%95%B0%EF%BC%9A%0A%E6%9C%80%E8%80%97%E6%97%B6%E7%9A%84%E6%9D%90%E6%96%99%EF%BC%9A%0A%E7%8E%B0%E5%9C%A8%E6%80%8E%E4%B9%88%E5%81%9A%EF%BC%9A">发申请邮件</a><a class="contact" href="mailto:nd0104@qq.com">nd0104@qq.com</a></div></div>
+</section>
 </main>
-
-<footer class="foot">
-  <div class="wrap foot-in">
-    <div class="foot-brand">
-      <span class="brand-mark">社</span>
-      <div>
-        <p class="foot-name">社工工作台</p>
-        <p class="foot-desc">把材料活，交给一条生产线。</p>
-      </div>
-    </div>
-    <div class="foot-links">
-      <a href="#why">为什么</a>
-      <a href="#flow">工作流</a>
-      <a href="#use">怎么用</a>
-      <a href="#price">价格</a>
-      <a href="mailto:nd0104@qq.com">联系</a>
-    </div>
-    <p class="foot-copy">© <span id="year">2026</span> 社工工作台 · shegong.me <span class="foot-dim">（域名备案中）</span></p>
-  </div>
-  <div class="wrap foot-ascii" aria-hidden="true">social-work/os ── project → activity → material → check → archive → ima</div>
-</footer>
-
-<script src="./main.js" defer></script>
+<footer><div class="wrap">
+ <a class="brand" href="#top"><span class="mark"><svg aria-hidden="true"><use href="#logo"/></svg></span>社工工作台</a>
+ <nav aria-label="页脚导航"><a href="#faq">常见问题</a><a href="mailto:nd0104@qq.com">联系</a><a href="https://shegong.me/app/">工作台</a><a href="https://shegong.me/portal/">管理入口</a></nav>
+ <small>© 2026 社工工作台 · shegong.me（域名备案中）</small>
+</div></footer>
+<script>
+const narrow=matchMedia('(max-width:620px)');
+document.querySelectorAll('[role=tablist]').forEach(group=>{
+ const items=Array.from(group.querySelectorAll('[role=tab]'));
+ const updateOrientation=()=>group.setAttribute('aria-orientation',group.hasAttribute('data-responsive')&&!narrow.matches?'vertical':'horizontal');
+ updateOrientation(); narrow.addEventListener('change',updateOrientation);
+ const select=(index,focus)=>{
+  items.forEach((item,i)=>{const selected=i===index;item.setAttribute('aria-selected',String(selected));item.tabIndex=selected?0:-1;document.getElementById(item.getAttribute('aria-controls')).hidden=!selected;});
+  if(focus){items[index].focus({preventScroll:true});items[index].scrollIntoView({block:'nearest',inline:'nearest',behavior:'instant'});}
+ };
+ items.forEach((item,i)=>item.addEventListener('click',()=>select(i,false)));
+ group.addEventListener('keydown',event=>{
+  const i=items.indexOf(event.target);if(i<0)return;
+  const y=group.getAttribute('aria-orientation')==='vertical';
+  let next=null;
+  if(event.key===(y?'ArrowDown':'ArrowRight'))next=(i+1)%items.length;
+  if(event.key===(y?'ArrowUp':'ArrowLeft'))next=(i+items.length-1)%items.length;
+  if(event.key==='Home')next=0;
+  if(event.key==='End')next=items.length-1;
+  if(next!==null){event.preventDefault();select(next,true);}
+ });
+});
+document.querySelector('a[href="#api-example"]').addEventListener('click',()=>{document.querySelector('#api-example').open=true;});
+document.getElementById('copy-code').addEventListener('click',async ()=>{
+ const code=document.getElementById('code'),status=document.getElementById('copy-status');
+ try{await navigator.clipboard.writeText(code.textContent);status.textContent='已复制';}
+ catch{const range=document.createRange();range.selectNodeContents(code);const selected=window.getSelection();selected.removeAllRanges();selected.addRange(range);status.textContent='已选中，请手动复制';}
+});
+</script>
 </body>
 </html>
