@@ -127,7 +127,7 @@ footer .brand{font-size:.96rem}footer .mark{width:28px;height:28px;border-radius
 @media (max-width:850px){.nav{display:none}.hero-grid{grid-template-columns:1fr;gap:29px}.hero h1{font-size:clamp(2.7rem,8.4vw,4.7rem)}.hero{padding:48px 0 32px}.product{max-width:620px}.feature{padding:16px}.faq-grid{grid-template-columns:1fr;gap:0}.entry,.price{padding:16px}}
 @media (max-width:620px){html{scroll-padding-top:73px}.wrap{width:calc(100% - 36px)}.top .wrap{height:60px;gap:7px}.brand{font-size:1rem;gap:7px}.brand .mark{width:29px;height:29px;border-radius:7px}.brand .mark svg{width:17px;height:17px}.top-actions{gap:9px}.top .btn{min-height:37px;padding:6px 9px}.top-actions .login{font-size:.82rem}.hero{padding-top:35px}.hero h1{font-size:clamp(2.3rem,8.2vw,3.2rem);margin:15px 0 13px}.hero p{margin-bottom:19px}.product{padding:13px;border-radius:15px}.product-map{margin-bottom:8px}.windowbody{padding:15px 12px 12px}.metrics{grid-template-columns:repeat(2,1fr)}.metric{padding:14px 9px}.metric:nth-child(2){border-right:0}.metric:nth-child(-n+2){border-bottom:1px solid var(--line)}.metric:nth-child(even){padding-left:14px}section.band{padding:49px 0}.section-intro{margin-bottom:23px}.workflow{grid-template-columns:1fr}.flow-tabs{flex-direction:row;overflow:auto;border-right:0;border-bottom:1px solid var(--line);padding:8px}.flow-tabs .tab{white-space:nowrap;padding:7px 10px;min-height:37px}.flow-content{grid-template-columns:1fr;gap:12px}.feature-list{grid-template-columns:repeat(2,1fr)}.feature{padding:12px 9px}.feature:nth-child(3n){border-right:1px solid #cddbcc}.feature:nth-child(even){border-right:0;padding-left:12px}.feature:nth-child(-n+4){border-bottom:1px solid #cddbcc}.entries,.prices{grid-template-columns:1fr;gap:9px}.apply .wrap{grid-template-columns:1fr}.apply .contact{text-align:left}.apply{padding:39px 0}}
 @media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
-@media (max-width:620px){.top .admin{display:none}}
+@media (max-width:620px){.top .admin,footer .admin{display:none}}
 </style>
 </head>
 <body id="top">
@@ -276,7 +276,7 @@ curl -X POST "$API/projects/$PROJECT_ID/activities/11-01/llm-fill" \
 </main>
 <footer><div class="wrap">
  <a class="brand" href="#top"><span class="mark"><svg aria-hidden="true"><use href="#logo"/></svg></span>社工工作台</a>
- <nav aria-label="页脚导航"><a href="#faq">常见问题</a><a href="mailto:nd0104@qq.com">联系</a><a href="/app/">工作台</a><a href="/portal/">管理入口</a></nav>
+ <nav aria-label="页脚导航"><a href="#faq">常见问题</a><a href="mailto:nd0104@qq.com">联系</a><a href="/app/">工作台</a><a class="admin" href="/portal/">管理入口</a></nav>
  <small>© 2026 社工工作台 · shegong.me（域名备案中）</small>
 </div></footer>
 <script>
