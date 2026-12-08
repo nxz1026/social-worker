@@ -43,6 +43,13 @@ for d in "${DIRS[@]}"; do
         "$src/" "$PROD/$d/"
 done
 
+# 静态文件权限：rsync 会连权限一起覆盖。开发仓里被脚本重写过的文件可能是 600，
+# 同步过去 nginx 直接 403（2026-12-08 实测 core.js 变 600 导致前端白屏）。
+if [ -z "$DRY" ] && [ -d "$PROD/web" ]; then
+    find "$PROD/web" -maxdepth 1 -type f \
+        \( -name '*.js' -o -name '*.css' -o -name '*.html' \) -exec chmod 644 {} +
+fi
+
 # 2026-12-05 审计：rsync 不带 --delete，开发仓删掉的模块会永远滞留在生产。
 # 不加全局 --delete：生产目录有只在那儿存在的文件（如 scripts/audit_log.py，
 # scripts/delete.py 与 scan-inbox.py 会 import 它）。改为显式清单，删前留 .bak。
