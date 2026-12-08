@@ -115,6 +115,30 @@ def test_web_assets_are_split_and_present():
     assert (ROOT / "web" / "app.js").is_file()
 
 
+def test_login_form_never_uses_get():
+    """登录表单必须 POST。
+
+    2026-12-07 实测：<form> 不写 method 时默认 GET，JS 没接管时一次回车就把
+    name=username/password 拼进地址栏，得到 ?username=...#/dashboard —— 口令
+    进浏览器历史、代理/nginx 日志和 Referer。无 JS 页面复现一致。
+    """
+    html = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
+    m = re.search(r'<form[^>]*id="loginForm"[^>]*>', html)
+    assert m, "找不到登录表单"
+    tag = m.group(0)
+    assert 'method="post"' in tag, "登录表单必须显式 POST"
+    assert 'action="javascript:void(0)"' in tag, "原生提交必须空转，避免带参数跳转"
+
+
+def test_url_credentials_are_scrubbed():
+    """页面启动要把地址栏里残留的口令参数清掉（原生 GET 提交的烂摊子）。"""
+    core = (ROOT / "web" / "core.js").read_text(encoding="utf-8")
+    assert "scrubCredsFromUrl" in core
+    assert "history.replaceState" in core
+    for k in ("'password'", "'username'"):
+        assert k in core
+
+
 def test_web_js_syntax():
     node = shutil.which("node")
     if not node:

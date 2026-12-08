@@ -5,6 +5,23 @@
  * 加载顺序：util.js -> core.js -> app.js -> 各独立页面模块
  * ============================================================ */
 
+/* 地址栏里绝不允许出现口令。登录表单万一走原生 GET 提交（method 缺失、
+ * JS 还没接管时回车一次就够），浏览器会把 name=username/password 拼进
+ * query，进而落进历史记录、代理/nginx 日志和 Referer。页面启动先清一遍。 */
+(function scrubCredsFromUrl() {
+  try {
+    const q = new URLSearchParams(location.search);
+    let hit = false;
+    for (const k of ['password', 'passwd', 'pwd', 'pass']) {
+      if (q.has(k)) { q.delete(k); hit = true; }
+    }
+    if (!hit) return;
+    q.delete('username');   // 登录表单的原生 GET 残留：口令都出现了，用户名也一并抹掉
+    const qs = q.toString();
+    history.replaceState(null, '', location.pathname + (qs ? '?' + qs : '') + location.hash);
+  } catch (e) { /* 老浏览器/被禁 history 时忽略 */ }
+})();
+
 const API = '/sw-api/api';
 const CATS = ['发票票据', '项目计划', '项目执行', '日常工作佐证', '政策文件', '其他', '时事资讯'];
 // 15 项核对 → 文件前缀（仅用于点清单项时过滤右侧文件，判定仍以后端 check 为准）
