@@ -8,6 +8,7 @@
  * ============================================================ */
 
 // 核心运行时（state / $ / api / isAdmin 等）已抽至 web/core.js
+function canWrite() { return me && (me.role === 'admin' || me.role === 'editor'); }
 
 /* ---------------- 登录 / 框架 ---------------- */
 function showLogin() {
@@ -2854,6 +2855,7 @@ async function pageUsers(params) {
       <td class="nowrap">${keyCell(u, latestKey[u.id])}</td>
       <td class="nowrap">
         <button class="btn sm" data-act="user-edit" data-uid="${u.id}">编辑</button>
+        <button class="btn sm" data-act="user-creds" data-uid="${u.id}" data-name="${esc(u.username)}">凭据</button>
         <button class="btn sm" data-act="user-toggle" data-uid="${u.id}" data-enabled="${u.enabled ? '1' : '0'}">${u.enabled ? '禁用' : '启用'}</button>
         <button class="btn sm" data-act="user-pass" data-uid="${u.id}" data-name="${esc(u.username)}">重置密码</button>
         <button class="btn sm" data-act="user-kick" data-uid="${u.id}" data-name="${esc(u.username)}">踢下线</button>
@@ -3351,6 +3353,7 @@ document.addEventListener('click', async e => {
     if (act === 'user-key-issue') { await issueUserKey(node.dataset.uid); return; }
     if (act === 'user-create') { await createUser(); return; }
     if (act === 'user-edit') { await openUserEdit(node.dataset.uid); return; }
+    if (act === 'user-creds') { if (window.openUserCredsModal) await window.openUserCredsModal(node.dataset.uid, node.dataset.name); return; }
     if (act === 'user-perms') { await openUserPerms(node.dataset.uid); return; }
     if (act === 'user-perms-save') { await saveUserPerms(node.dataset.uid); return; }
     if (act === 'user-save') { await saveUser(node.dataset.uid); return; }

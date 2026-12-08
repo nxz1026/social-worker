@@ -48,13 +48,33 @@ def _api_config() -> dict:
     return {}
 
 
+from contextlib import contextmanager
+from contextvars import ContextVar
+
+_LLM_OVERRIDE: ContextVar[dict | None] = ContextVar("sw_llm_override", default=None)
+
+
+@contextmanager
+def llm_override_ctx(cfg: dict | None):
+    """在当前执行上下文临时覆盖 LLM 配置（base_url / api_key / model_id）。"""
+    token = _LLM_OVERRIDE.set(cfg if isinstance(cfg, dict) and any(cfg.values()) else None)
+    try:
+        yield
+    finally:
+        _LLM_OVERRIDE.reset(token)
+
+
 def _llm_settings() -> dict:
-    """llm 段 + 环境变量覆盖。环境变量优先，与 api/app.py 一致。"""
+    """llm 段 + 环境变量覆盖 + 上下文用户级覆盖。"""
     llm = _api_config().get("llm")
     if not isinstance(llm, dict):
         llm = {}
 
+    ov = _LLM_OVERRIDE.get() or {}
+
     def pick(key: str, *env_names: str) -> str:
+        if ov.get(key):
+            return str(ov[key]).strip()
         for name in env_names:
             value = os.environ.get(name)
             if value:

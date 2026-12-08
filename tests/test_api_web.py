@@ -357,7 +357,7 @@ def test_template_name_traversal_400(tmp_path, projects_root, monkeypatch):
 
 def test_sync_feishu_schedules_background(projects_root, monkeypatch):
     called = []
-    monkeypatch.setattr(_misc, "_run_feishu_sync", lambda project: called.append(project))
+    monkeypatch.setattr(_misc, "_run_feishu_sync", lambda projects, uid=None: called.extend(projects))
     bg = BackgroundTasks()
 
     out = api_sync_feishu({"project": "惠民项目"}, bg, _Req(), ADMIN, None)

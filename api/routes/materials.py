@@ -336,9 +336,12 @@ def api_activity_llm(name: str, dirname: str, body: dict, request: Request,
                               "task": task, "ts": datetime.now(TZ).isoformat()}
 
     _on_progress("generating", 5)
+    from .. import user_creds as _uc
+    from engine import llm_client as _llm_client
     try:
-        result = _llm.write(task, facts, style=style, on_progress=_on_progress,
-                            context_block=context_block)
+        with _llm_client.llm_override_ctx(_uc.resolve_for_user(user["id"], "llm", conn=conn)):
+            result = _llm.write(task, facts, style=style, on_progress=_on_progress,
+                                context_block=context_block)
     except ValueError as exc:
         _LLM_PROGRESS.pop(key, None)
         raise HTTPException(400, str(exc))
@@ -453,9 +456,12 @@ def api_activity_llm_fill(name: str, dirname: str, body: dict, request: Request,
     ctx = _grounding.build_context(
         Path(_projects.PROJECTS_ROOT) / name, name,
         str(facts.get("活动名称") or task))
+    from .. import user_creds as _uc
+    from engine import llm_client as _llm_client
     try:
-        generated = _llm.write(task, facts, style=style,
-                               context_block=_grounding.render_prompt_block(ctx))
+        with _llm_client.llm_override_ctx(_uc.resolve_for_user(user["id"], "llm", conn=conn)):
+            generated = _llm.write(task, facts, style=style,
+                                   context_block=_grounding.render_prompt_block(ctx))
     except ValueError as exc:
         raise HTTPException(400, str(exc))
     except _llm.LLMError as exc:

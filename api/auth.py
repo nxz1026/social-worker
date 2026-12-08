@@ -349,3 +349,40 @@ def api_revoke_key(key_id: int, request: Request, conn=Depends(db),
     audit(conn, user["id"], "revoke_api_key", target=f"api_key:{key_id}",
           detail={"name": row[1], "changed": changed}, ip=request.client.host)
     return {"ok": True, "id": key_id, "revoked": bool(changed)}
+
+
+# ---------- 个人凭据（LLM / IMA / 飞书） ----------
+@router.get("/api/me/credentials")
+def me_get_credentials(conn=Depends(db), user=Depends(current_user)):
+    from . import user_creds as _uc
+    return {
+        "user_id": user["id"],
+        "username": user["username"],
+        "role": user["role"],
+        "credentials": _uc.get_user_masked_creds(conn, user["id"]),
+    }
+
+
+@router.put("/api/me/credentials")
+def me_put_credentials(body: dict, request: Request,
+                       conn=Depends(db), user=Depends(current_user)):
+    from . import user_creds as _uc
+    updated = {}
+    for prov in _uc.PROVIDERS:
+        if prov in body and isinstance(body[prov], dict):
+            updated[prov] = _uc.upsert_user_cred(conn, user["id"], prov, body[prov])
+    audit(conn, user["id"], "update_my_credentials", target=str(user["id"]),
+          detail={"providers": list(updated.keys())}, ip=request.client.host)
+    return {"ok": True, "credentials": _uc.get_user_masked_creds(conn, user["id"])}
+
+
+@router.delete("/api/me/credentials/{provider}")
+def me_delete_credential(provider: str, request: Request,
+                         conn=Depends(db), user=Depends(current_user)):
+    from . import user_creds as _uc
+    if provider not in _uc.PROVIDERS:
+        raise HTTPException(400, f"不支持的凭据类型: {provider}")
+    _uc.delete_user_cred(conn, user["id"], provider)
+    audit(conn, user["id"], "delete_my_credential", target=f"{user['id']}:{provider}",
+          ip=request.client.host)
+    return {"ok": True, "credentials": _uc.get_user_masked_creds(conn, user["id"])}

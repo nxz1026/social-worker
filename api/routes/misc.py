@@ -12,7 +12,7 @@ from pathlib import Path
 
 from fastapi import (APIRouter, BackgroundTasks, Depends, HTTPException,
                      Request)
-from api.deps import (current_user, db, ensure_write, ledger_scopes, project_short,
+from api.deps import (can_write, current_user, db, ensure_write, ledger_scopes, project_short,
                       require_admin, scopes_of)
 from api.errors import ApiError
 from api.shared import audit as _audit_mod
@@ -28,13 +28,15 @@ from engine import readme as _readme
 router = APIRouter()
 
 
-def llm_chat(prompt: str, max_tokens: int | None = None) -> tuple[str, str]:
+def llm_chat(prompt: str, max_tokens: int | None = None,
+             llm_override: dict | None = None) -> tuple[str, str]:
     """调上游 LLM。三个参数：base_url / api_key / model_id。
 
-    优先级：环境变量 > config/api.yaml 的 llm 段 > 服务端 .env。
+    优先级：用户级覆盖 > 环境变量 > config/api.yaml 的 llm 段 > 服务端 .env。
     返回 (正文, finish_reason)。
     """
     max_tokens = max_tokens or int(SETTINGS.llm["max_tokens"])
+    ov = llm_override or {}
     env: dict[str, str] = {}
     env_file = ROOT / ".env"
     if env_file.is_file():
@@ -45,6 +47,8 @@ def llm_chat(prompt: str, max_tokens: int | None = None) -> tuple[str, str]:
                 env[k.strip()] = v.strip().strip('"').strip("'")
 
     def pick(key: str, *env_names: str) -> str:
+        if ov.get(key):
+            return str(ov[key]).strip()
         for name in env_names:
             val = os.environ.get(name)
             if val:
@@ -192,8 +196,9 @@ def generate(body: dict, request: Request, user=Depends(current_user),
 - 直接输出文书正文，不要额外说明"""
 
     import traceback
+    from .. import user_creds as _uc
     try:
-        content, finish = llm_chat(prompt)
+        content, finish = llm_chat(prompt, llm_override=_uc.resolve_for_user(user["id"], "llm", conn=conn))
     except (TimeoutError, socket.timeout) as exc:
         traceback.print_exc()
         raise HTTPException(504, f"生成超时（LLM 未在限时内返回）：{exc}")
@@ -215,9 +220,33 @@ def api_refresh_all_readme(user=Depends(require_admin)):
     return {"written": len(result["written"]), "skipped": result["skipped"]}
 
 
-def _run_feishu_sync(project: str) -> list[dict]:
-    """后台任务：飞书同步。单独成函数，测试可 monkeypatch。"""
-    return _load_script("sync_feishu").sync(project)
+def _run_feishu_sync(projects: list[str] | str, user_id: int | None = None) -> list[dict]:
+    """后台任务：飞书同步（按用户解析凭据并仅同步指定项目）。"""
+    from .. import user_creds as _uc
+    creds = _uc.resolve_for_user(user_id, "feishu") if user_id is not None else {}
+    mod = _load_script("sync_feishu")
+    target_list = [projects] if isinstance(projects, str) else list(projects)
+    # 临时注入用户飞书凭据到环境变量（若脚本支持或 lark-cli 读取）
+    old_id = os.environ.get("FEISHU_APP_ID")
+    old_sec = os.environ.get("FEISHU_APP_SECRET")
+    try:
+        if creds.get("app_id"):
+            os.environ["FEISHU_APP_ID"] = creds["app_id"]
+        if creds.get("app_secret"):
+            os.environ["FEISHU_APP_SECRET"] = creds["app_secret"]
+        results = []
+        for p in target_list:
+            results.extend(mod.sync(p) or [])
+        return results
+    finally:
+        if old_id is None:
+            os.environ.pop("FEISHU_APP_ID", None)
+        else:
+            os.environ["FEISHU_APP_ID"] = old_id
+        if old_sec is None:
+            os.environ.pop("FEISHU_APP_SECRET", None)
+        else:
+            os.environ["FEISHU_APP_SECRET"] = old_sec
 
 
 def _run_cognee_index(project: str) -> dict:
@@ -276,12 +305,14 @@ def _sync_targets(project: str) -> list[str]:
 
 @router.post("/api/sync/feishu")
 def api_sync_feishu(body: dict, background: BackgroundTasks, request: Request,
-                    user=Depends(require_admin), conn=Depends(db)):
-    """飞书同步。push 很慢，放后台跑，请求立即返回。"""
-    require_admin(user)
+                    user=Depends(current_user), conn=Depends(db)):
+    """飞书同步：不同用户各自同步自己有读写权限的项目（含 admin）。"""
     project = str(body.get("project") or "").strip()
-    targets = _sync_targets(project)
-    background.add_task(_run_feishu_sync, project)
+    all_targets = _sync_targets(project)
+    targets = [p for p in all_targets if can_write(user, p)]
+    if not targets:
+        raise HTTPException(403, "没有可同步的读写权限项目")
+    background.add_task(_run_feishu_sync, targets, user["id"])
     _audit_mod.audit(conn, user["id"], "sync_feishu", target=project or "*",
           detail={"projects": targets}, ip=request.client.host)
     return {
