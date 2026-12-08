@@ -127,6 +127,7 @@ footer .brand{font-size:.96rem}footer .mark{width:28px;height:28px;border-radius
 @media (max-width:850px){.nav{display:none}.hero-grid{grid-template-columns:1fr;gap:29px}.hero h1{font-size:clamp(2.7rem,8.4vw,4.7rem)}.hero{padding:48px 0 32px}.product{max-width:620px}.feature{padding:16px}.faq-grid{grid-template-columns:1fr;gap:0}.entry,.price{padding:16px}}
 @media (max-width:620px){html{scroll-padding-top:73px}.wrap{width:calc(100% - 36px)}.top .wrap{height:60px;gap:7px}.brand{font-size:1rem;gap:7px}.brand .mark{width:29px;height:29px;border-radius:7px}.brand .mark svg{width:17px;height:17px}.top-actions{gap:9px}.top .btn{min-height:37px;padding:6px 9px}.top-actions .login{font-size:.82rem}.hero{padding-top:35px}.hero h1{font-size:clamp(2.3rem,8.2vw,3.2rem);margin:15px 0 13px}.hero p{margin-bottom:19px}.product{padding:13px;border-radius:15px}.product-map{margin-bottom:8px}.windowbody{padding:15px 12px 12px}.metrics{grid-template-columns:repeat(2,1fr)}.metric{padding:14px 9px}.metric:nth-child(2){border-right:0}.metric:nth-child(-n+2){border-bottom:1px solid var(--line)}.metric:nth-child(even){padding-left:14px}section.band{padding:49px 0}.section-intro{margin-bottom:23px}.workflow{grid-template-columns:1fr}.flow-tabs{flex-direction:row;overflow:auto;border-right:0;border-bottom:1px solid var(--line);padding:8px}.flow-tabs .tab{white-space:nowrap;padding:7px 10px;min-height:37px}.flow-content{grid-template-columns:1fr;gap:12px}.feature-list{grid-template-columns:repeat(2,1fr)}.feature{padding:12px 9px}.feature:nth-child(3n){border-right:1px solid #cddbcc}.feature:nth-child(even){border-right:0;padding-left:12px}.feature:nth-child(-n+4){border-bottom:1px solid #cddbcc}.entries,.prices{grid-template-columns:1fr;gap:9px}.apply .wrap{grid-template-columns:1fr}.apply .contact{text-align:left}.apply{padding:39px 0}}
 @media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+@media (max-width:620px){.top .admin{display:none}}
 </style>
 </head>
 <body id="top">
@@ -136,7 +137,7 @@ footer .brand{font-size:.96rem}footer .mark{width:28px;height:28px;border-radius
  <div class="wrap">
   <a class="brand" href="#top"><span class="mark"><svg aria-hidden="true"><use href="#logo"/></svg></span>社工工作台</a>
   <nav class="nav" aria-label="主导航"><a href="#flow">工作流</a><a href="#features">核心能力</a><a href="#use">接入方式</a><a href="#price">内测与价格</a><a href="#faq">常见问题</a></nav>
-  <div class="top-actions"><a class="login" href="/app/">进入工作台</a><a class="btn btn-primary" href="#apply">申请内测</a></div>
+  <div class="top-actions"><a class="login" href="/app/">进入工作台</a><a class="login admin" href="/portal/" title="内部管理台，需登录">管理入口</a><a class="btn btn-primary" href="#apply">申请内测</a></div>
  </div>
 </header>
 <main id="main">
