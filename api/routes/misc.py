@@ -12,6 +12,7 @@ from pathlib import Path
 
 from fastapi import (APIRouter, BackgroundTasks, Depends, File, HTTPException,
                      Request, UploadFile)
+from fastapi.responses import PlainTextResponse
 from api.deps import (can_write, current_user, db, ensure_write, ledger_scopes, project_short,
                       require_admin, scopes_of)
 from api.errors import ApiError
@@ -266,6 +267,16 @@ def _activity_mtime(act_dir: Path) -> float:
 
 
 from api.shared.paths import NO_GENERATE as _NO_GENERATE  # noqa: E402
+
+
+@router.get("/api/docs/api.md", response_class=PlainTextResponse)
+def api_docs_markdown():
+    """公开 API 使用说明（Markdown 原文，免鉴权，供外部 Agent 直接读取）。"""
+    doc = ROOT / "docs" / "API-使用说明.md"
+    if not doc.is_file():
+        raise HTTPException(404, "API 文档不存在")
+    return PlainTextResponse(doc.read_text(encoding="utf-8"),
+                             media_type="text/markdown; charset=utf-8")
 
 
 @router.get("/api/template-suites")
