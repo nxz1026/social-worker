@@ -10,14 +10,16 @@ import urllib.request
 from datetime import datetime
 from pathlib import Path
 
-from fastapi import (APIRouter, BackgroundTasks, Depends, HTTPException,
-                     Request)
+from fastapi import (APIRouter, BackgroundTasks, Depends, File, HTTPException,
+                     Request, UploadFile)
 from api.deps import (can_write, current_user, db, ensure_write, ledger_scopes, project_short,
                       require_admin, scopes_of)
 from api.errors import ApiError
 from api.shared import audit as _audit_mod
-from api.shared.domain import (_load_script, activity_yaml_data, project_allowed,
-                               template_library)
+from api.shared.domain import (DEFAULT_TEMPLATE_SUITE, _load_script,
+                               activity_yaml_data, list_template_suites,
+                               project_allowed, template_library,
+                               validate_suite_name)
 from api.state import (ROOT, SCRIPTS, SETTINGS, TEMPLATES_DIR, TYPE_MAP, TZ)
 from engine import checks as _checks
 from engine import cognee_index as _cognee_index
@@ -266,14 +268,24 @@ def _activity_mtime(act_dir: Path) -> float:
 from api.shared.paths import NO_GENERATE as _NO_GENERATE  # noqa: E402
 
 
+@router.get("/api/template-suites")
+def api_template_suites(user=Depends(current_user)):
+    """列出所有可用模板套及默认模板套。"""
+    return {
+        "suites": list_template_suites(),
+        "default": DEFAULT_TEMPLATE_SUITE,
+    }
+
+
 @router.get("/api/templates")
-def api_templates(user=Depends(current_user)):
-    """列模板库里的 docx/xlsx 及占位符。"""
-    lib = template_library()
+def api_templates(suite: str | None = None, user=Depends(current_user)):
+    """列指定模板套下的 docx/xlsx 及占位符（默认益嘉仁）。"""
+    suite_name = validate_suite_name(suite)
+    suite_dir = template_library() / suite_name
     out: list[dict] = []
-    if not lib.is_dir():
+    if not suite_dir.is_dir():
         return out
-    for p in sorted(lib.iterdir(), key=lambda x: x.name):
+    for p in sorted(suite_dir.iterdir(), key=lambda x: x.name):
         if not p.is_file() or p.suffix.lower() not in (".docx", ".xlsx"):
             continue
         try:
@@ -283,6 +295,7 @@ def api_templates(user=Depends(current_user)):
             placeholders = []
         name = p.stem
         out.append({"name": name,
+                    "suite": suite_name,
                     "kind": p.suffix.lower().lstrip("."),
                     "placeholders": placeholders,
                     # 有些模板只用于「上传后校验」，不该出现在生成列表里：
@@ -291,6 +304,57 @@ def api_templates(user=Depends(current_user)):
                     "fillable": name not in _NO_GENERATE,
                     "reason": _NO_GENERATE.get(name, "")})
     return out
+
+
+@router.post("/api/template-suites")
+def api_create_template_suite(body: dict, user=Depends(require_admin), conn=Depends(db)):
+    """新建模板套（仅 admin）。"""
+    raw = str(body.get("name") or "").strip()
+    if not raw:
+        raise HTTPException(400, "模板套名称不能为空")
+    suite_name = validate_suite_name(raw)
+    suite_dir = template_library() / suite_name
+    if suite_dir.exists():
+        raise HTTPException(409, f"模板套已存在：{suite_name}")
+    suite_dir.mkdir(parents=True, exist_ok=True)
+    _audit_mod.audit(conn, user["id"], "create_template_suite", target=suite_name)
+    return {"ok": True, "suite": suite_name}
+
+
+@router.post("/api/template-suites/{suite}/templates")
+async def api_upload_template(suite: str, file: UploadFile = File(...),
+                              user=Depends(require_admin), conn=Depends(db)):
+    """向指定模板套上传模板文件（.docx/.xlsx，仅 admin）。"""
+    suite_name = validate_suite_name(suite)
+    suite_dir = template_library() / suite_name
+    if not suite_dir.is_dir():
+        raise HTTPException(404, f"模板套不存在：{suite_name}")
+    filename = Path(str(file.filename or "")).name.strip()
+    if not filename or filename in (".", "..") or "/" in filename or "\\" in filename:
+        raise HTTPException(400, "文件名非法")
+    suffix = Path(filename).suffix.lower()
+    if suffix not in (".docx", ".xlsx"):
+        raise HTTPException(400, "仅支持 .docx 或 .xlsx 模板文件")
+    dest = suite_dir / filename
+    content = await file.read()
+    if not content:
+        raise HTTPException(400, "上传文件为空")
+    dest.write_bytes(content)
+    try:
+        placeholders = _fill.scan_placeholders(dest)
+    except Exception:
+        placeholders = []
+    name = dest.stem
+    _audit_mod.audit(conn, user["id"], "upload_template", target=f"{suite_name}/{filename}")
+    return {
+        "ok": True,
+        "suite": suite_name,
+        "name": name,
+        "kind": suffix.lstrip("."),
+        "placeholders": placeholders,
+        "fillable": name not in _NO_GENERATE,
+        "reason": _NO_GENERATE.get(name, ""),
+    }
 
 
 def _sync_targets(project: str) -> list[str]:

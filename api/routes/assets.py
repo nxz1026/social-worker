@@ -24,7 +24,7 @@ from api.deps import current_user, db, require_write
 from api.shared import audit as _audit_mod
 from api.shared.domain import (activity_meta_or_404, activity_sub_dir,
                                activity_upload_filename, activity_yaml_data,
-                               project_year, script, template_library)
+                               project_year, script, template_library, template_suite_dir)
 from api.shared.paths import safe_rel_path
 from api.state import TZ, _root
 
@@ -372,7 +372,7 @@ def api_invoice_report(name: str, dirname: str, body: dict,
     if not dst.suffix:
         dst = dst.with_name(dst.name + ".xlsx")
 
-    template = template_library() / "发票明细表.xlsx"
+    template = template_suite_dir(body.get("suite")) / "发票明细表.xlsx"
     if not template.is_file():
         raise HTTPException(400, f"发票明细表模板不存在：{template}")
     report.DETAIL_TEMPLATE = template
@@ -488,7 +488,7 @@ def api_sat_fill(name: str, dirname: str, user=Depends(require_write)):
     if not stats["份数"]:
         raise HTTPException(400, "一份分数都没录，无法统计")
 
-    template = template_library() / "满意度测评汇总表.docx"
+    template = template_suite_dir(body.get("suite")) / "满意度测评汇总表.docx"
     if not template.is_file():
         raise HTTPException(400, f"满意度汇总表模板不存在：{template}")
     sat.SUMMARY_TEMPLATE = template

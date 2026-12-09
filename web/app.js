@@ -32,7 +32,19 @@ function logoutLocal() {
   me = null;
   projectsCache = null;
   tplCache = null;
+  tplSuiteCache = null;
   showLogin();
+}
+
+let tplSuiteCache = null;
+let currentSuite = '';
+
+async function ensureTemplateSuites(force = false) {
+  if (force || !tplSuiteCache) {
+    tplSuiteCache = await api('/template-suites').catch(() => ({ suites: ['益嘉仁'], default: '益嘉仁' }));
+  }
+  if (!currentSuite) currentSuite = tplSuiteCache.default || (tplSuiteCache.suites && tplSuiteCache.suites[0]) || '益嘉仁';
+  return tplSuiteCache;
 }
 
 async function ensureProjects(force = false) {
@@ -46,9 +58,15 @@ async function ensureProjects(force = false) {
   return projectsPromise;
 }
 
-async function ensureTemplates(force = false) {
-  if (force || !tplCache) tplCache = await api('/templates');
-  return tplCache || [];
+async function ensureTemplates(force = false, suite = null) {
+  const sInfo = await ensureTemplateSuites(force);
+  const target = suite || currentSuite || sInfo.default || '益嘉仁';
+  if (force || !tplCache || tplCache._suite !== target) {
+    const list = await api('/templates?suite=' + encodeURIComponent(target));
+    tplCache = list || [];
+    tplCache._suite = target;
+  }
+  return tplCache;
 }
 
 /* ---------------- 侧边栏 ---------------- */
@@ -456,7 +474,13 @@ function validateShortClient(short) {
   return '';
 }
 
-/* ---------------- 路由 ---------------- */
+document.addEventListener('change', async e => {
+  if (e.target && e.target.id === 'tplSuiteSel') {
+    currentSuite = e.target.value;
+    tplCache = null;
+    await pageTemplates(parseHash().params);
+  }
+});
 function parseHash() {
   const raw = location.hash.replace(/^#\/?/, '');
   const [path, qs] = raw.split('?');
@@ -2399,8 +2423,12 @@ async function pageTemplates(params) {
   setTitle('模板');
   const tab = params.get('tab') === 'generate' ? 'generate' : 'library';
   $('view').innerHTML = loading();
-  const tpls = await ensureTemplates();
+  const sInfo = await ensureTemplateSuites();
+  const suites = sInfo.suites && sInfo.suites.length ? sInfo.suites : [sInfo.default || '益嘉仁'];
+  if (!suites.includes(currentSuite)) currentSuite = sInfo.default || suites[0];
+  const tpls = await ensureTemplates(false, currentSuite);
   const projects = await ensureProjects().catch(() => []);
+  const isAdmin = me && me.role === 'admin';
 
   const tabs = `<div class="tabs">
     <button data-act="tpl-tab" data-tab="library" class="${tab === 'library' ? 'active' : ''}">模板库</button>
@@ -2452,10 +2480,27 @@ async function pageTemplates(params) {
       </td></tr>` : ''}`;
   }).join('');
 
+  const suiteBar = `
+    <div class="row" style="gap:10px;align-items:center;margin-bottom:12px;flex-wrap:wrap">
+      <label class="row" style="gap:6px;align-items:center">
+        <span class="muted">模板套</span>
+        <select id="tplSuiteSel" data-act="tpl-suite-change" style="min-width:140px">
+          ${suites.map(s => `<option value="${esc(s)}" ${s === currentSuite ? 'selected' : ''}>${esc(s)}</option>`).join('')}
+        </select>
+      </label>
+      ${isAdmin ? `
+        <input id="newSuiteName" type="text" placeholder="新模板套名称" style="width:150px">
+        <button class="btn" data-act="tpl-suite-create">新建模板套</button>
+        <input id="tplUploadFile" type="file" accept=".docx,.xlsx" style="max-width:210px">
+        <button class="btn primary" data-act="tpl-upload">上传模板到此套</button>
+      ` : ''}
+    </div>`;
+
   $('view').innerHTML = `
-    ${pageHead('模板', `模板库共 ${tpls.length} 个（docx / xlsx）`)}
+    ${pageHead('模板', `模板套「${esc(currentSuite)}」共 ${tpls.length} 个（docx / xlsx）`)}
     <div class="card">
       ${tabs}
+      ${suiteBar}
       <div class="table-wrap"><table>
         <thead><tr><th>模板名</th><th>类型</th><th class="num">占位符数</th><th>操作</th></tr></thead>
         <tbody>${rows || `<tr><td colspan="4">${empty('模板库为空')}</td></tr>`}</tbody>
@@ -3230,6 +3275,31 @@ document.addEventListener('click', async e => {
       const label = open ? '收起' : '展开';
       if (node.title !== undefined) node.title = label;
       if (arrow) arrow.title = label;
+      return;
+    }
+    if (act === 'tpl-suite-create') {
+      const name = ($('newSuiteName')?.value || '').trim();
+      if (!name) { toast('请输入新模板套名称', 'warn'); return; }
+      await api('/template-suites', { method: 'POST', body: { name } });
+      currentSuite = name;
+      tplSuiteCache = null;
+      tplCache = null;
+      toast(`已创建模板套「${name}」`, 'ok');
+      await pageTemplates(parseHash().params);
+      return;
+    }
+    if (act === 'tpl-upload') {
+      const input = $('tplUploadFile');
+      const file = input && input.files && input.files[0];
+      if (!file) { toast('请先选择 .docx 或 .xlsx 模板文件', 'warn'); return; }
+      const fd = new FormData();
+      fd.append('file', file);
+      await api('/template-suites/' + encodeURIComponent(currentSuite) + '/templates', {
+        method: 'POST', body: fd,
+      });
+      tplCache = null;
+      toast(`已上传到「${currentSuite}」`, 'ok');
+      await pageTemplates(parseHash().params);
       return;
     }
     if (act === 'llm-run') { await runLlm(); return; }

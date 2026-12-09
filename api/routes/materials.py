@@ -282,7 +282,7 @@ def api_activity_fill(name: str, dirname: str, body: dict, request: Request,
     act_dir, _meta = activity_meta_or_404(name, dirname, user, write=True)
     activity_require_code(act_dir)
 
-    tpl = find_template(body.get("template"))
+    tpl = find_template(body.get("template"), suite=body.get("suite"))
     _reject_no_generate(tpl)
     extra = body.get("data") or {}
     if not isinstance(extra, dict):
@@ -440,7 +440,7 @@ def api_activity_llm_fill(name: str, dirname: str, body: dict, request: Request,
     task = str(body.get("task") or "").strip()
     if not task:
         raise HTTPException(400, "缺 task")
-    tpl = find_template(body.get("template"))
+    tpl = find_template(body.get("template"), suite=body.get("suite"))
     _reject_no_generate(tpl)
     style = str(body.get("style") or "")
     dst = fill_output(act_dir, body, tpl)
@@ -527,7 +527,7 @@ def api_captions_fill(name: str, dirname: str, body: dict,
     if not captions:
         raise HTTPException(400, "captions 里没有有效图注")
 
-    tpl = find_template(body.get("template"))
+    tpl = find_template(body.get("template"), suite=body.get("suite"))
     dst = fill_output(act_dir, body, tpl)
     try:
         result = _fill.render(tpl, dst, _caption.as_fill_data(captions))

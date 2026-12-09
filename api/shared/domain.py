@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -197,13 +198,43 @@ def _load_manifest() -> dict:
     return data
 
 
+DEFAULT_TEMPLATE_SUITE = os.environ.get("SOCIALWORK_DEFAULT_SUITE", "益嘉仁").strip() or "益嘉仁"
+
+
 def template_library() -> Path:
     """模板库目录：<ROOT>/templates/library（唯一模板来源）。"""
     return _root() / "templates" / "library"
 
 
-def find_template(name: str) -> Path:
-    """按模板名（不含扩展名）在模板库里找 docx/xlsx。
+def validate_suite_name(suite: str | None = None) -> str:
+    """校验模板套名称；为空时返回默认模板套。"""
+    raw = str(suite or "").strip()
+    if not raw:
+        return DEFAULT_TEMPLATE_SUITE
+    if (raw in (".", "..") or "/" in raw or "\\" in raw or ".." in raw
+            or any(ch in raw for ch in "*?[]")):
+        raise HTTPException(400, f"模板套名称非法：{raw}")
+    return raw
+
+
+def template_suite_dir(suite: str | None = None) -> Path:
+    """返回指定模板套目录（未校验是否存在）。"""
+    return template_library() / validate_suite_name(suite)
+
+
+def list_template_suites() -> list[str]:
+    """列出模板库下所有可用模板套（非隐藏子目录）。"""
+    lib = template_library()
+    if not lib.is_dir():
+        return []
+    return sorted(
+        p.name for p in lib.iterdir()
+        if p.is_dir() and not p.name.startswith(".")
+    )
+
+
+def find_template(name: str, suite: str | None = None) -> Path:
+    """按模板名（不含扩展名）在指定模板套里找 docx/xlsx。
 
     名字非法（带路径分隔符 / 通配符 / ..）→ 400；找不到 → 404。
     """
@@ -211,11 +242,14 @@ def find_template(name: str) -> Path:
     if (not raw or "/" in raw or "\\" in raw or ".." in raw
             or any(ch in raw for ch in "*?[]")):
         raise HTTPException(400, f"模板名非法：{raw}")
-    lib = template_library()
-    hits = sorted(p for p in lib.glob(f"{raw}.*")
+    suite_name = validate_suite_name(suite)
+    suite_dir = template_library() / suite_name
+    if not suite_dir.is_dir():
+        raise HTTPException(404, f"模板套不存在：{suite_name}")
+    hits = sorted(p for p in suite_dir.glob(f"{raw}.*")
                   if p.is_file() and p.suffix.lower() in (".docx", ".xlsx"))
     if not hits:
-        raise HTTPException(404, f"模板不存在：{raw}")
+        raise HTTPException(404, f"模板不存在：{suite_name}/{raw}")
     return hits[0]
 
 

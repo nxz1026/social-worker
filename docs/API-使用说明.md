@@ -1540,7 +1540,10 @@ python3 scripts/verify_assets.py
 | 端点 | 说明 |
 |---|---|
 | `GET  /api/dashboard` | 仪表盘：项目/活动数、完整性、最近活动（登录即可，不要求 admin） |
-| `GET  /api/templates` | 模板清单：`name` / `kind` / `placeholders` / `fillable` / `reason` |
+| `GET  /api/template-suites` | 可用模板套列表与默认套（默认 `益嘉仁`） |
+| `GET  /api/templates?suite=<套名>` | 指定模板套下的模板清单：`name` / `suite` / `kind` / `placeholders` / `fillable` / `reason`（不传 `suite` 默认 `益嘉仁`） |
+| `POST /api/template-suites` | 新建模板套（仅 `admin`），body: `{"name": "第二套"}` |
+| `POST /api/template-suites/{suite}/templates` | 上传 `.docx`/`.xlsx` 模板到指定套（仅 `admin`），`multipart/form-data` 字段 `file` |
 | `POST /api/readme/refresh` | 全量重写所有活动索引 md。**有全局副作用**，耗时长 |
 | `POST /api/sync/feishu` | 启动飞书镜像后台任务，返回 `{started:true}`；body `{"project":"…"}` 可选 |
 | `POST /api/cognee/index` | 启动 Cognee 入库后台任务，返回 `{started:true}`；body `{"project":"…"}` 可选 |
@@ -1802,7 +1805,10 @@ POST /api/projects/{name}/activities/{dirname}/trash/restore  # 恢复（Web 端
 |---|---|---|---|---|
 | GET | `/api/search` | 登录 | 知识库检索 | `q,project?` |
 | POST | `/api/generate` | 写 | LLM 生成文书 | `{type,context,project}` |
-| GET | `/api/templates` | 登录 | 模板清单 | — |
+| GET | `/api/template-suites` | 登录 | 可用模板套列表与默认套 | — |
+| GET | `/api/templates` | 登录 | 模板清单（支持 `?suite=`，默认 `益嘉仁`） | — |
+| POST | `/api/template-suites` | admin | 新建模板套 | — |
+| POST | `/api/template-suites/{suite}/templates` | admin | 上传模板到指定套 | — |
 | POST | `/api/readme/refresh` | **admin** | 全量重写索引 | — |
 | POST | `/api/sync/feishu` | **admin** | 后台飞书同步 | `{project?}` |
 | POST | `/api/cognee/index` | **admin** | 后台 Cognee 入库 | `{project?}` |

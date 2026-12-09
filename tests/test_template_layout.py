@@ -23,7 +23,7 @@ from lxml import etree
 REPO = Path(__file__).resolve().parent.parent
 SCRIPTS = REPO / "scripts"
 TEMPLATES = Path(os.environ.get("SOCIAL_WORK_TEMPLATES",
-                                "/srv/social-work/templates/library"))
+                                "/srv/social-work/templates/library/益嘉仁"))
 
 # 整个文件都依赖真实模板资产；缺目录时全部跳过，不能 fail。
 pytestmark = pytest.mark.skipif(

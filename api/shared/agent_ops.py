@@ -75,11 +75,11 @@ def _sw_activity_dir(project: str, activity: str, user, *, write: bool) -> tuple
     return act_dir, meta
 
 
-def _sw_template(name: str) -> Path:
+def _sw_template(name: str, suite: str | None = None) -> Path:
     from api.shared.paths import NO_GENERATE
 
     try:
-        tpl = find_template(name)
+        tpl = find_template(name, suite=suite)
     except HTTPException as exc:
         if exc.status_code == 404:
             raise ApiError(404, "TEMPLATE_NOT_FOUND", str(exc.detail),
@@ -137,6 +137,7 @@ def _sw_run_impl(body: dict, request: Request, conn, user) -> dict:
     act_dir, meta = _sw_activity_dir(project, activity, user, write=True)
 
     template = str(body.get("template") or "").strip()
+    suite = body.get("suite")
     task = str(body.get("task") or "").strip()
     if not template and not task:
         raise ApiError(400, "VALIDATION", "template 与 task 至少给一个")
@@ -160,9 +161,9 @@ def _sw_run_impl(body: dict, request: Request, conn, user) -> dict:
         if not tpl_name:
             raise ApiError(400, "VALIDATION", f"未知 task：{task}",
                            "可选：" + "、".join(_SW_TASK_TEMPLATE))
-        tpl = _sw_template(tpl_name)
+        tpl = _sw_template(tpl_name, suite=suite)
     else:
-        tpl = _sw_template(template)
+        tpl = _sw_template(template, suite=suite)
     # dry_run 写到临时目录、不碰原文件，因此不参与覆盖检查
     dry_run = bool(body.get("dry_run", False))
     dst_rel = fill_output(act_dir, body, tpl, check_overwrite=not dry_run)
