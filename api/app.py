@@ -355,6 +355,17 @@ def _flow() -> dict:
     return data if isinstance(data, dict) else {}
 
 
+@app.get("/api/docs/api.md")
+def api_docs_markdown():
+    """公开 API 使用说明（Markdown 原文，免鉴权，供外部 Agent 直接读取）。"""
+    from fastapi.responses import PlainTextResponse
+    doc = ROOT / "docs" / "API-使用说明.md"
+    if not doc.is_file():
+        raise HTTPException(404, "API 文档不存在")
+    return PlainTextResponse(doc.read_text(encoding="utf-8"),
+                             media_type="text/markdown; charset=utf-8")
+
+
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run(app, host=SETTINGS.server["host"], port=int(SETTINGS.server["port"]))
