@@ -251,7 +251,7 @@ curl -H "Authorization: Bearer sk-sw-xxx" \
 ```
 
 ```json
-{"dirname":"11-共治行动-第一期","code":"CDYJR2026005-C-1110001","status":"imported",
+{"dirname":"11-共治行动-第一期","code":"CDYJR2026008-C-1110002","status":"imported",
  "files":[{"name":"01-计划书-共治行动.docx","size":12345,"mtime":"..."}],
  "dirs":[{"name":"11-活动照片资料","count":31}],
  "check":{"ok_count":13,"partial_count":1,"missing_count":0,"na_count":1,"complete":false,
@@ -632,7 +632,6 @@ md 里只有一个规则词表生成的 `#tags` 行（`scripts/wx_news.py:TAG_WO
 
 `scripts/ima_sync.py` 把工作台必要文档推到 IMA「社工」知识库，由 `ima-sync.timer`
 每天 21:40 触发；**只推不删、不覆盖**，对账键为「路径 + 文件名 + 字节数」。
-只推有写权限的项目（`user_projects` 里至少一个 `write`），权限查不到时整轮跳过。
 推哪些见 `docs/服务器部署.md` §5.5。
 
 ## 5. 写操作：一步生成
@@ -678,7 +677,7 @@ curl -X POST -H "Authorization: Bearer sk-sw-xxx" -H "Content-Type: application/
 ```json
 {"ok":true,"path":"活动/11-共治行动-第一期/活动目录.docx",
  "filled":6,"missing":["归档人"],
- "preview":"共治行动（第一期）管理\n归档目录\n项目编号CDYJR2026005-C-1110001\n...",
+ "preview":"共治行动（第一期）管理\n归档目录\n项目编号CDYJR2026008-C-1110002\n...",
  "self_check":{"ok":true,"score":100,"words":704,"rewrites":0}}
 ```
 
@@ -753,8 +752,7 @@ curl -X POST -H "Authorization: Bearer sk-sw-xxx" -H "Content-Type: application/
 | 项目名称、项目社工、项目负责人、帐号、开户行 | 项目 yaml |
 | 项目编号、活动名称 | `activity.yaml` |
 | 归档人 | 当前用户的 `real_name` |
-| 年月日 | 当天；`服务对象满意度调查表`、`满意度测评汇总表` 取活动时间（如 `2026年11月10日`） |
-| 填表日期 | 当天 |
+| 年月日、填表日期 | 当天 |
 
 ### 5.5 材料生成与维护（活动级）
 
@@ -856,10 +854,7 @@ stage 依次为 `generating`（首次生成，约占 2/3 时间）→ `checking`
 | `{{活动时间}}` / `{{活动时间_cn}}` | activity.yaml 活动时间；后者转成「2026年11月11日」 |
 | `{{活动地点}}` / `{{服务对象}}` | activity.yaml 同名字段，没填就留空 |
 | `{{活动简介}}` / `{{活动简介_suffix}}` | 可选；有内容时 suffix 自动补「，」 |
-| `{{项目社工}}` / `{{联系电话}}` | 项目 yaml / activity.yaml |
-| `{{年月日}}` | 当天；满意度调查表/测评汇总表取活动时间 |
-
-显式传入的 `data["年月日"]` 优先于上面的默认值；生成材料弹窗就是按活动日期预填、用户可改。
+| `{{项目社工}}` / `{{联系电话}}` / `{{年月日}}` | 项目 yaml / activity.yaml / 当天 |
 
 **社区名与电话是本次新增的数据字段**：`build_data` 之前只读 `parties.executer`，
 现在补了 `funder`（社区全称）+ `staff.leader.phone`（项目 yaml 里的电话），
@@ -923,7 +918,7 @@ stage 依次为 `generating`（首次生成，约占 2/3 时间）→ `checking`
 
 ```http
 PATCH /api/projects/{name}/activities/{dirname}/code
-      {"code": "CDYJR2026005-C-1110002"}      # 显式指定
+      {"code": "CDYJR2026008-C-1111004"}      # 显式指定
       {"auto": true}                          # 按项目规则自动生成
 POST  /api/projects/{name}/activities/backfill-code
       {"dry_run": true}                       # 预演；false 才真写
@@ -940,21 +935,10 @@ POST  /api/projects/{name}/activities/backfill-code
 `activity.yaml`（含 code + `status: created`），不再产出无编号活动。
 编号生成失败不阻断建目录，可事后用 `/code` 补。
 
-**编号规则（2026-12-07 起）**：
-
-```
-CDYJR + 立项年4 + 立项月3 + "-C-" + 活动月2 + 活动日2 + 当天流水3
-例：CDYJR2026005-C-1208001 = 2026 年立项、5 月签订，12 月 08 日第 1 场
-```
-
-流水是**当天第几场**：同日已有编号的最大流水 +1，跨天从 `001` 重新开始；
-上限 999。`GET .../code` 传 `act_month` + `act_day` 即可算出下一个，
-`serial` 可选（不传=自动）。`parse_code` 返回 `act_month` / `act_day` /
-`serial`，不再有 `act_type` / `act_year`。
-
-历史编号（`CDYJR2026005-C-16010017` 这类 8 位尾巴）仍可解析，
-对它们 `parse_code` 返回 `act_type` / `act_year`、`act_day=None`；
-流水与去重只统计同日的新格式编号。
+**`act_year` 口径**：编号格式只存活动年**个位**（`act_year % 10`），
+所以 `parsed.act_year` 是 `6` 不是 `2026`——这是格式约束不是截断。
+API 另返回 `act_year_full`（完整年份）与 `act_year_note` 说明。
+传 `2026` / `26` / `0`（取当前年）三种写法都接受。
 
 #### 5.5.7 新建项目（必须上传项目书）
 
@@ -1007,7 +991,7 @@ POST /api/projects/from-docx      multipart/form-data + query
 ```http
 POST /api/projects/{name}/activities
 {"dirname": "12-安全隐患专项排查-七彩花都B1",
- "code": "CDYJR2026005-C-1208001",          // 可选，不给就自动分配
+ "code": "CDYJR2026005-C-16010017",          // 可选，不给就自动分配
  "fields": {"活动时间": "2026-12-01 下午"}}   // 可选，写进 activity.yaml
 ```
 
@@ -1490,6 +1474,9 @@ python3 scripts/verify_assets.py
 | `PATCH /api/admin/users/{uid}` | 改 `real_name` / `role` / `enabled` / `password` / `projects`；改密会清掉该用户全部会话 |
 | `DELETE /api/admin/users/{uid}` | 删用户（不能删自己、不能删最后一个 admin） |
 | `DELETE /api/admin/users/{uid}/sessions` | 踢掉该用户全部会话 |
+| `GET /api/admin/users/{uid}/credentials` | 读取用户级凭据（`llm` / `ima` / `feishu`，敏感字段脱敏），仅 admin |
+| `PUT /api/admin/users/{uid}/credentials` | 更新用户级凭据（`llm` / `ima` / `feishu`，加密存储；未配默认回退 admin），仅 admin |
+| `DELETE /api/admin/users/{uid}/credentials/{provider}` | 清空指定用户凭据（恢复回退 admin），仅 admin |
 | `GET  /api/admin/audit` | 审计日志查询，`limit` 1–500（默认 100） |
 
 **API Key 不能访问 `/api/admin/*`**（403，错误信息含「API Key」），必须用 session。
@@ -1630,7 +1617,7 @@ POST /api/projects/{name}/activities/{dirname}/trash/restore  # 恢复（Web 端
 | 以为 `ok_count` 是"有效齐备数" | `ok_count` 是**物理**计数；签字补位的项只在 `effective_ok_count` 里体现（§4.3） |
 | 以为 `deliverable=false` 说明缺材料 | 它只表示必需项没全齐；核对进度看 `reviewed_required_count` |
 | 以为决算表/报销单能生成 | 两者 `fillable=false`，三个生成入口都返回 400（§5.5.13） |
-| 以为编号流水是项目内累计 | 流水是**当天第几场**（同日最大 +1，跨天从 001 起）；旧 8 位尾巴编号仍可解析 |
+| 以为 `act_year` 是四位数 | 编号只存活动年**个位**（`6` 不是 `2026`）；完整年份看 `act_year_full` |
 | 以为 `其他/` 目录的资料搜不到 | 已入 Cognee（§5.5.12 的数据源含项目级 `其他/`） |
 | 用 `GET` 调三表校验 | 是 `POST .../invoice/scan`，`GET .../invoice` 不存在 |
 | 以为 `.doc` 不支持 | 决算表/票据都支持 `.doc`（走 soffice 转换，§5.5.10） |
@@ -1673,6 +1660,12 @@ POST /api/projects/{name}/activities/{dirname}/trash/restore  # 恢复（Web 端
 | PATCH | `/api/admin/users/{uid}` | 改用户 | `{real_name?,role?,enabled?,password?,projects?}` |
 | DELETE | `/api/admin/users/{uid}` | 删用户 | — |
 | DELETE | `/api/admin/users/{uid}/sessions` | 踢会话 | — |
+| GET | `/api/admin/users/{uid}/credentials` | 读用户凭据（脱敏） | — |
+| PUT | `/api/admin/users/{uid}/credentials` | 改用户凭据 | `{llm?,ima?,feishu?}` |
+| DELETE | `/api/admin/users/{uid}/credentials/{provider}` | 清空用户凭据 | — |
+| GET | `/api/me/credentials` | 读当前用户自己的凭据（脱敏） | — |
+| PUT | `/api/me/credentials` | 改当前用户自己的凭据 | `{llm?,ima?,feishu?}` |
+| DELETE | `/api/me/credentials/{provider}` | 清空当前用户自己的凭据（回退 admin） | — |
 | GET | `/api/admin/audit` | 审计日志 | `limit` 1–500 |
 
 ### 14.3 项目
@@ -1685,10 +1678,9 @@ POST /api/projects/{name}/activities/{dirname}/trash/restore  # 恢复（Web 端
 | POST | `/api/projects` | **admin** | 建空项目骨架 | `{name,short?,code_rules?}` |
 | PUT | `/api/projects/{name}` | **admin** | 整体覆盖项目 yaml | 完整 yaml 对象 |
 | POST | `/api/projects/from-docx` | **admin** | 按项目书建项目 | multipart `file`；query `project_name?`,`short?`,`dry_run?` |
-| DELETE | `/api/projects/{name}` | **admin** | 删除项目：整目录移到 `<root>/.trash/projects/<项目名>-<时间戳>/` | query `confirm` 必须等于项目名 |
 | GET | `/api/projects/{name}/permissions-audit` | **admin** | 授权缺口清单 | — |
 | GET | `/api/projects/{name}/check` | 登录 | 项目级 19 项核对 | — |
-| GET | `/api/projects/{name}/code` | 登录 | 生成项目编号 | query `act_month,act_day,serial?` |
+| GET | `/api/projects/{name}/code` | 登录 | 生成项目编号 | query `act_type,act_month,act_year?,serial?` |
 
 ### 14.4 活动目录
 
@@ -1798,12 +1790,59 @@ POST /api/projects/{name}/activities/{dirname}/trash/restore  # 恢复（Web 端
 > 「用该 token 查 `/api/docs/{token}/status`」，但代码中并没有 `/status` 路由；
 > 实际应查 `GET /api/docs/{token}`。这是代码提示文案的问题，文档按实际路由写。
 
-### 去 AI 味检测与改写（计划书 / 简报 / 总结）
+---
 
-| 方法 | 路径 | 权限 | 用途 | 入参 |
-|---|---|---|---|---|
-| POST | `/api/ai-tone/detect` | 登录 | 单点检测（管理界面用） | `{text, doc_type}`（`plan\|brief\|summary`） |
-| POST | `/api/ai-tone/rewrite` | 写 | 单点最小改写并复测 | `{text, doc_type, findings?}` |
-| POST | `/api/materials/ai-tone/detect` | 登录 | 工作台封装检测（客户端用） | `{text, doc_type, project?, activity?}` |
-| POST | `/api/materials/ai-tone/rewrite` | 写 | 工作台封装改写对比 | `{text, doc_type, findings?, project?, activity?}` |
-| POST | `/api/materials/ai-tone/adopt` | 写 | 确认采纳原稿或改写稿 | `{choice, text, doc_type, project?, activity?}` |
+## 补充端点全量对齐（2026-12-09 对照 OpenAPI 117 端点）
+
+> 以下端点由线上 `openapi.json` 自动核对补齐，覆盖近期新增的 AI 腔调改写、备份管理、活动材料/LLM/图注/满意度及 Key 明文查看接口。
+
+### AI 腔调检测与改写
+
+| 方法 | 路径 | 说明 | 请求体/参数 |
+|---|---|---|---|
+| `POST` | `/api/ai-tone/detect` | Api Ai Tone Detect | JSON `DetectRequest` (text, doc_type) |
+| `POST` | `/api/ai-tone/rewrite` | Api Ai Tone Rewrite | JSON `RewriteRequest` (text, doc_type, findings) |
+| `POST` | `/api/materials/ai-tone/adopt` | Api Materials Ai Tone Adopt | JSON `MaterialAdoptRequest` (choice, text, doc_type, project, activity) |
+| `POST` | `/api/materials/ai-tone/detect` | Api Materials Ai Tone Detect | JSON `MaterialDetectRequest` (text, doc_type, project, activity) |
+| `POST` | `/api/materials/ai-tone/rewrite` | Api Materials Ai Tone Rewrite | JSON `MaterialRewriteRequest` (text, doc_type, findings, project, activity) |
+
+### 备份与同步状态
+
+| 方法 | 路径 | 说明 | 请求体/参数 |
+|---|---|---|---|
+| `GET` | `/api/backup/plan` | Api Backup Plan | projects, skip_top |
+| `GET` | `/api/backup/remote` | Api Backup Remote | - |
+| `POST` | `/api/backup/run` | Api Backup Run | JSON |
+| `GET` | `/api/backup/runs` | Api Backup Runs | limit |
+| `GET` | `/api/backup/status` | Api Backup Status | - |
+
+### 活动材料、LLM、图注与满意度（Web/管理端）
+
+| 方法 | 路径 | 说明 | 请求体/参数 |
+|---|---|---|---|
+| `POST` | `/api/projects/{name}/activities/{dirname}/captions` | Api Activity Captions | name, dirname；JSON |
+| `POST` | `/api/projects/{name}/activities/{dirname}/captions/fill` | Api Captions Fill | name, dirname；JSON |
+| `GET` | `/api/projects/{name}/activities/{dirname}/check` | Api Check Activity | name, dirname |
+| `PATCH` | `/api/projects/{name}/activities/{dirname}/check` | Api Set Na | name, dirname；JSON |
+| `GET` | `/api/projects/{name}/activities/{dirname}/download` | Api Activity Download | name, dirname, path |
+| `GET` | `/api/projects/{name}/activities/{dirname}/files` | Api Activity Files | name, dirname, sub |
+| `DELETE` | `/api/projects/{name}/activities/{dirname}/files` | Api Activity Delete File | name, dirname；JSON |
+| `POST` | `/api/projects/{name}/activities/{dirname}/fill` | Api Activity Fill | name, dirname；JSON |
+| `POST` | `/api/projects/{name}/activities/{dirname}/llm` | Api Activity Llm | name, dirname；JSON |
+| `GET` | `/api/projects/{name}/activities/{dirname}/llm-cache` | Api Llm Cache | name, dirname, task |
+| `POST` | `/api/projects/{name}/activities/{dirname}/llm-fill` | Api Activity Llm Fill | name, dirname；JSON |
+| `GET` | `/api/projects/{name}/activities/{dirname}/llm-progress` | Api Llm Progress | name, dirname |
+| `GET` | `/api/projects/{name}/activities/{dirname}/photos` | Api Activity Photos | name, dirname, sub |
+| `GET` | `/api/projects/{name}/activities/{dirname}/preview` | Api Activity Preview | name, dirname, path |
+| `POST` | `/api/projects/{name}/activities/{dirname}/readme` | Api Regen Readme | name, dirname |
+| `POST` | `/api/projects/{name}/activities/{dirname}/review` | Api Set Review | name, dirname；JSON |
+| `GET` | `/api/projects/{name}/activities/{dirname}/satisfaction` | Api Sat Get | name, dirname |
+| `PUT` | `/api/projects/{name}/activities/{dirname}/satisfaction` | Api Sat Put | name, dirname；JSON |
+| `POST` | `/api/projects/{name}/activities/{dirname}/satisfaction/fill` | Api Sat Fill | name, dirname |
+| `POST` | `/api/projects/{name}/activities/{dirname}/satisfaction/list` | Api Sat List | name, dirname |
+
+### API Key 管理补充
+
+| 方法 | 路径 | 说明 | 请求体/参数 |
+|---|---|---|---|
+| `POST` | `/api/sw/keys/{key_id}/reveal` | Api Reveal Key | key_id |

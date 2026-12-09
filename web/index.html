@@ -9,6 +9,9 @@
 <body>
 <!-- 登录 -->
 <div id="loginCard" class="login-wrap">
+  <div class="login-theme-bar">
+    <button class="theme-toggle" type="button" data-theme-toggle title="切换亮/暗色主题">🌙 暗色</button>
+  </div>
   <form class="login-card" id="loginForm" method="post" action="javascript:void(0)" autocomplete="on">
     <div class="login-brand"><span class="brand-mark">社</span></div>
     <h1>社工管理</h1>
@@ -49,6 +52,7 @@
       <h1 id="pageTitle">仪表盘</h1>
       <div class="topbar-right">
         <span class="muted">项目 → 活动 → 材料</span>
+        <button class="theme-toggle" type="button" data-theme-toggle title="切换亮/暗色主题">🌙 暗色</button>
       </div>
     </header>
     <main id="view" class="view"></main>
@@ -75,5 +79,31 @@
 <script src="app.js" defer></script>
 <script src="admin-projects.js" defer></script>
 <script src="admin-user-creds.js" defer></script>
+<script>
+(function () {
+  var key = 'sw_theme';
+  function apply(theme) {
+    if (theme === 'dark') {
+      document.documentElement.setAttribute('data-theme', 'dark');
+    } else {
+      document.documentElement.removeAttribute('data-theme');
+    }
+    var btns = document.querySelectorAll('[data-theme-toggle]');
+    for (var i = 0; i < btns.length; i++) {
+      btns[i].textContent = theme === 'dark' ? '☀️ 亮色' : '🌙 暗色';
+    }
+  }
+  var saved = 'light';
+  try { saved = localStorage.getItem(key) || 'light'; } catch (e) {}
+  apply(saved);
+  document.addEventListener('click', function (e) {
+    var btn = e.target && e.target.closest ? e.target.closest('[data-theme-toggle]') : null;
+    if (!btn) return;
+    var next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+    try { localStorage.setItem(key, next); } catch (err) {}
+    apply(next);
+  });
+})();
+</script>
 </body>
 </html>
