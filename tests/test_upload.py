@@ -267,3 +267,45 @@ def test_check_api_upload_name_direct(monkeypatch):
     assert docs_routes.check_api_upload_name("a.docx") == ""
     assert "日期" in docs_routes.check_api_upload_name("花都-签到表.jpg")
     assert "图片描述" in docs_routes.check_api_upload_name("2026-11-05-花都.jpg")
+
+
+# ---------- 去重按特征词对齐台账 key（2026-12-09） ----------
+
+def test_duplicate_matches_legacy_project_key(monkeypatch):
+    """台账记的是 huimin，调用方授权是中文全名 → 仍应命中复用。
+
+    修前用 `rec["project"] in scopes_of(user)` 直比，huimin 永远比不中
+    中文全名，同内容每次都新建一份档案。
+    """
+    user = {"id": 7, "role": "editor", "projects": {HUIMIN: "write"}}
+    monkeypatch.setattr(docs_routes, "audit", lambda *a, **k: None)
+    monkeypatch.setattr(docs_routes, "_find_by_sha256",
+                        lambda sha: ("local-h1", {"name": "旧.jpg", "project": "huimin",
+                                                  "category": "其他", "status": "done",
+                                                  "md": "m.md"}))
+    out = docs_routes._upload_duplicate(user, None, FakeRequest(), "sha", 10)
+    assert out and out["duplicate"] is True and out["token"] == "local-h1"
+
+
+def test_duplicate_still_rejects_cross_project(monkeypatch):
+    """授权只有花都保障：惠民台账条目不能被复用（跨项目泄露护栏）。"""
+    user = {"id": 7, "role": "editor", "projects": {HUADU: "write"}}
+    monkeypatch.setattr(docs_routes, "audit", lambda *a, **k: None)
+    monkeypatch.setattr(docs_routes, "_find_by_sha256",
+                        lambda sha: ("local-h2", {"name": "旧.jpg", "project": "huimin",
+                                                  "category": "其他", "status": "done",
+                                                  "md": "m.md"}))
+    assert docs_routes._upload_duplicate(user, None, FakeRequest(), "sha", 10) is None
+
+
+def test_duplicate_matches_new_chinese_project(monkeypatch):
+    """新项目（分水惠和（自主实施））台账记全名，按全名命中。"""
+    name = "分水惠和（自主实施）"
+    user = {"id": 433, "role": "editor", "projects": {name: "write"}}
+    monkeypatch.setattr(docs_routes, "audit", lambda *a, **k: None)
+    monkeypatch.setattr(docs_routes, "_find_by_sha256",
+                        lambda sha: ("local-f1", {"name": "项目书.docx", "project": name,
+                                                  "category": "项目书", "status": "done",
+                                                  "md": "m.md"}))
+    out = docs_routes._upload_duplicate(user, None, FakeRequest(), "sha", 10)
+    assert out and out["duplicate"] is True

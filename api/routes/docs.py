@@ -506,8 +506,11 @@ def _upload_duplicate(user: dict, conn, request: Request, sha: str,
     if not dup:
         return None
     dup_token, rec = dup
-    dup_project = str(rec.get("project") or "")
-    if not (dup_project and dup_project in scopes_of(user, "")):
+    # 台账里的 project 可能是 feishu-flow 的 key（huimin / huadu_baozhang），
+    # 而 scopes 是中文全名——直接比永远不命中，去重等于没开。统一交给
+    # _scope_project 按特征词对齐（list_docs 一直是这么判的）。
+    dup_project = _scope_project(rec, scopes_of(user, ""))
+    if not dup_project:
         return None
     audit(conn, user["id"], "upload_duplicate", dup_project,
           rec.get("name"),

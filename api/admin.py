@@ -38,7 +38,13 @@ def valid_role(role: str) -> str:
     return role
 
 def _canonical_project(name: str) -> str:
-    """项目授权统一存中文项目名（目录名）；传 short 时尽量归一到目录名。"""
+    """项目授权统一存中文项目名（目录名）；传 short 时尽量归一到目录名。
+
+    认不出的名字返回空串，由调用方决定怎么处理。2026-12-09：以前是原样
+    返回，于是传 `huimin` 这种老英文键 / 拼错的项目名也能落库——这种授权
+    在任何 project_access 检查里都等于没授权（全 403），用户管理页面却
+    显示一个不存在的项目，管理员看不出问题。
+    """
     raw = str(name or "").strip()
     if not raw:
         return ""
@@ -49,7 +55,16 @@ def _canonical_project(name: str) -> str:
                 return pname
     except Exception:
         pass
-    return raw
+    return ""
+
+
+def _known_project_names() -> list[str]:
+    """项目根目录里真实存在的项目名（用于报错提示与「是否要校验」判定）。"""
+    try:
+        return [str(i.get("name") or "") for i in _projects.list_projects()
+                if i.get("name")]
+    except Exception:
+        return []
 
 def _projects_payload(raw) -> dict[str, str]:
     """projects 入参归一：dict{项目: readonly/write}；旧 list 按全 write 兼容。"""
@@ -61,9 +76,17 @@ def _projects_payload(raw) -> dict[str, str]:
         items = list(raw.items())
     else:
         raise HTTPException(400, "projects 必须是对象或数组")
+    known = _known_project_names()
     out: dict[str, str] = {}
     for name, access in items:
         key = _canonical_project(name)
+        if not key:
+            # 项目根还没建（全新安装）时无从判断，保持原样入库；有项目却对不上
+            # 的一律拒收，避免出现「页面显示有权限、实际全 403」的幽灵授权。
+            if known:
+                raise HTTPException(
+                    400, f"未知项目 {name}（可选：{'、'.join(known)}）")
+            key = str(name or "").strip()
         if not key:
             continue
         acc = str(access or "write").strip().lower()
