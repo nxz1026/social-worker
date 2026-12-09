@@ -75,6 +75,17 @@ from api.routes import activities as _r_activities  # noqa: E402
 from api.routes import projects as _r_projects  # noqa: E402
 from api.routes import materials as _r_materials  # noqa: E402
 
+@app.get("/api/public/api-doc.md")
+def api_docs_markdown():
+    """公开 API 使用说明（Markdown 原文，免鉴权，供外部 Agent 直接读取）。"""
+    from fastapi.responses import PlainTextResponse
+    doc = ROOT / "docs" / "API-使用说明.md"
+    if not doc.is_file():
+        raise HTTPException(404, "API 文档不存在")
+    return PlainTextResponse(doc.read_text(encoding="utf-8"),
+                             media_type="text/markdown; charset=utf-8")
+
+
 app.include_router(_auth_module.router)
 app.include_router(_admin_module.router)
 app.include_router(_r_docs.router)
@@ -353,17 +364,6 @@ def _flow() -> dict:
         log.warning("读取 feishu-flow.yaml 失败 (%s): %s", p, exc)
         return {}
     return data if isinstance(data, dict) else {}
-
-
-@app.get("/api/public/api-doc.md")
-def api_docs_markdown():
-    """公开 API 使用说明（Markdown 原文，免鉴权，供外部 Agent 直接读取）。"""
-    from fastapi.responses import PlainTextResponse
-    doc = ROOT / "docs" / "API-使用说明.md"
-    if not doc.is_file():
-        raise HTTPException(404, "API 文档不存在")
-    return PlainTextResponse(doc.read_text(encoding="utf-8"),
-                             media_type="text/markdown; charset=utf-8")
 
 
 if __name__ == "__main__":
