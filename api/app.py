@@ -355,7 +355,7 @@ def _flow() -> dict:
     return data if isinstance(data, dict) else {}
 
 
-@app.get("/api/docs/api.md")
+@app.get("/api/public/api-doc.md")
 def api_docs_markdown():
     """公开 API 使用说明（Markdown 原文，免鉴权，供外部 Agent 直接读取）。"""
     from fastapi.responses import PlainTextResponse
