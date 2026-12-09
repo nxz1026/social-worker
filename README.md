@@ -150,5 +150,5 @@ config/              api.yaml / llm_style.yaml（含凭据，不入库）
 
 ## 去 AI 味检测与改写（计划书 / 简报 / 总结）
 
-- **引擎实现**：[`engine/ai_tone.py`](engine/ai_tone.py) 通过 `AI_TONE_DIR`（默认 `/home/ubuntu/DSH/lieflat-less-ai-tone`）直接引用上游 `scripts/detect.py`，并做社工公文白名单过滤。
+- **引擎实现**：[`engine/ai_tone.py`](engine/ai_tone.py) 通过 `AI_TONE_DIR`（默认 `/home/ubuntu/opt/lieflat-less-ai-tone`）直接引用上游 `scripts/detect.py`，并做社工公文白名单过滤。
 - **双层接口**：[`api/routes/ai_tone.py`](api/routes/ai_tone.py) 提供单点 API（`/api/ai-tone/*`）与工作台封装 API（`/api/materials/ai-tone/*`），支持“只检测、点击才改写、对比后选择采纳”。

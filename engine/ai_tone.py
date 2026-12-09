@@ -17,7 +17,7 @@ DOC_TYPE_LABELS = {
     "summary": "活动总结",
 }
 
-DEFAULT_AI_TONE_DIR = Path("/home/ubuntu/DSH/lieflat-less-ai-tone")
+DEFAULT_AI_TONE_DIR = Path("/home/ubuntu/opt/lieflat-less-ai-tone")
 
 # 社工公文常见冒号前缀：属于规范格式，不判为 AI 味提示语冒号
 _SOCIAL_WORK_COLON_WHITELIST = (
