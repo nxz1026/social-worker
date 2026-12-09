@@ -233,7 +233,7 @@ footer .brand{font-size:.96rem}footer .mark{width:28px;height:28px;border-radius
    <article class="entry"><span class="eyebrow">HTTP API</span><h3>接进现有流程</h3><p>建项目、拆活动、生成材料、校验与归档，都可以通过 API 调用。</p><p><a class="textlink" href="#api-example">查看接口示例</a></p></article>
    <article class="entry"><span class="eyebrow">ima</span><h3>手机查阅必要资料</h3><p>可以把必要文档定时同步至 ima。ima 是随身副本，工作台仍保留主库。</p></article>
   </div>
-  <details class="api" id="api-example"><summary>HTTP API 示例</summary><div class="snippet"><p>示例里的 $API 换成你的服务地址。建项目导项目书是管理员端点，用登录令牌；生成材料用机构获授权的 API Key。</p><pre id="code"># 1) 项目书 → 项目 + 活动清单（管理员 Web 会话，不接受 API Key）
+  <details class="api" id="api-example"><summary>HTTP API 示例</summary><div class="snippet"><p>示例里的 $API 换成你的服务地址。建项目导项目书要 editor / admin 权限，登录令牌或机构获授权的 API Key 都行（建项目的人自动拿到该项目写权限）；生成材料用项目内的 API Key。</p><pre id="code"># 1) 项目书 → 项目 + 活动清单（editor/admin：登录令牌或 API Key，建项目后自动获写权限）
 TOKEN="$(curl -s -X POST "$API/login" -H "content-type: application/json" \
   -d '{"username":"...","password":"..."}' | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')"
 curl -X POST "$API/projects/from-docx" \

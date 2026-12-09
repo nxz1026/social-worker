@@ -12,7 +12,8 @@ set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROD="/srv/social-work"
-DIRS=(api engine scripts config web)
+# landing 以前靠手工 rsync，官网文案改了部署不带过去 → 线上与仓库不一致。
+DIRS=(api engine scripts config web landing)
 DRY=""
 [ "${1:-}" = "--dry-run" ] && DRY="--dry-run"
 

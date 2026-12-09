@@ -1,9 +1,13 @@
 """官网示例与能力描述必须和代码对得上（第三轮审计 P2）。
 
 审计发现官网 curl 示例复制后直接 403 / 400：
-- /projects/from-docx 用 X-Api-Key，但该端点 require_admin 明确拒绝 API Key；
+- /projects/from-docx 示例当初用了错误的头；
 - /llm-fill 示例传 tasks 数组，实际要求单个 task + template。
 这里把它们钉成契约，改端点时必须同步改官网。
+
+2026-12-09：from-docx 从 admin 专属放开给 editor/admin（Web 会话与
+API Key 都认），示例仍统一用 `Authorization: Bearer`（登录令牌与 API Key
+同一位置），保证复制即通。
 """
 from __future__ import annotations
 
@@ -18,13 +22,14 @@ def _text() -> str:
     return LANDING.read_text(encoding="utf-8")
 
 
-def test_from_docx_example_does_not_use_api_key():
-    """from-docx 是管理员端点，示例里不能出现 X-Api-Key 调它的写法。"""
+def test_from_docx_example_uses_bearer_token():
+    """from-docx 示例统一用 Authorization: Bearer（会话令牌或 API Key）。"""
     text = _text()
     start = text.index("from-docx")
     block = text[start: text.index("llm-fill")]
     assert "Authorization: Bearer" in block
     assert 'X-Api-Key' not in block
+    assert "editor / admin" in text
 
 
 def test_llm_fill_example_uses_single_task_and_template():

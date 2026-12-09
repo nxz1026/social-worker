@@ -31,6 +31,38 @@ from engine import project_parse, projects as _projects  # noqa: E402
 
 ADMIN = {"id": 1, "username": "admin", "role": "admin", "projects": {}}
 EDITOR = {"id": 2, "username": "editor", "role": "editor", "projects": {}}
+VIEWER = {"id": 3, "username": "viewer", "role": "viewer", "projects": {}}
+
+
+class _FakeCur:
+    def __init__(self, log):
+        self._log = log
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def execute(self, sql, params=None):
+        self._log.append((" ".join(sql.split()), params))
+
+
+class _FakeConn:
+    """只记录 SQL 的假连接：验证建者自动授权是否真的落了一条 upsert。"""
+
+    def __init__(self):
+        self.log = []
+        self.commits = 0
+
+    def cursor(self):
+        return _FakeCur(self.log)
+
+    def commit(self):
+        self.commits += 1
+
+    def rollback(self):
+        pass
 
 
 class _Req:
@@ -152,11 +184,42 @@ def test_from_docx_rejects_empty_file(projects_root):
     assert exc.value.status_code == 400
 
 
-def test_from_docx_requires_admin(projects_root):
+def test_from_docx_allows_editor(projects_root):
+    """2026-12-09：编辑器也能上传项目书建项目（不再要 admin）。"""
+    out = app.api_create_project_from_docx(
+        request=_Req(), file=_Up("项目书.docx", _docx_bytes(FULL_ROWS)),
+        project_name="编辑建的项目", short="编辑建的项目", user=EDITOR, conn=None)
+    assert out["ok"] is True
+    assert (projects_root / "编辑建的项目").is_dir()
+
+
+def test_from_docx_rejects_viewer(projects_root):
     up = _Up("项目书.docx", _docx_bytes(FULL_ROWS))
     with pytest.raises(app.HTTPException) as exc:
-        app.api_create_project_from_docx(request=_Req(), file=up, user=EDITOR, conn=None)
+        app.api_create_project_from_docx(request=_Req(), file=up, user=VIEWER, conn=None)
     assert exc.value.status_code == 403
+
+
+def test_from_docx_grants_creator_write(projects_root):
+    """建者自动拿 write：否则 editor 建完自己 403。"""
+    conn = _FakeConn()
+    out = app.api_create_project_from_docx(
+        request=_Req(), file=_Up("项目书.docx", _docx_bytes(FULL_ROWS)),
+        project_name="自动授权项目", short="自动授权项目", user=EDITOR, conn=conn)
+    assert out["ok"] is True
+    assert conn.commits == 1
+    sql, params = conn.log[-1]
+    assert "INSERT INTO user_projects" in sql
+    assert params == (EDITOR["id"], "自动授权项目")
+
+
+def test_from_docx_admin_not_granted(projects_root):
+    """admin 恒有全部权限，不落 user_projects 记录。"""
+    conn = _FakeConn()
+    app.api_create_project_from_docx(
+        request=_Req(), file=_Up("项目书.docx", _docx_bytes(FULL_ROWS)),
+        project_name="admin项目", short="admin项目", user=ADMIN, conn=conn)
+    assert conn.log == []
 
 
 # ---------------- B. 正常建项目 ----------------

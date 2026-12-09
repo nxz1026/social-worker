@@ -258,13 +258,13 @@ function errorState(e) {
  * 三步向导写在同一个弹窗里，用 newProjState 暂存解析结果：
  *   pick    选文件 → 上传解析
  *   preview 展示解析字段 + warnings（缺关键字段时给补填框）
- *   done    创建成功 → 直接跳到新项目，并提示去授权
+ *   done    创建成功 → 直接跳到新项目，并提示去授权（创建者自己已有 write）
  * ============================================================ */
 const NEWPROJ_ACCEPT = '.docx,.pdf,.md';
 let newProjState = null;
 
 function openNewProjectModal() {
-  if (!isAdmin()) { toast('仅 admin 可新建项目', 'warn'); return; }
+  if (!canWrite()) { toast('需 editor/admin 权限才能新建项目', 'warn'); return; }
   newProjState = { file: null, step: 'pick' };
   renderNewProjectModal();
 }
@@ -320,11 +320,14 @@ function renderNewProjectModal() {
       </div>
       ${warnRows ? `<div class="section-title">解析提示</div><ul class="muted" style="margin:0 0 0 18px">${warnRows}</ul>` : ''}
       <div class="notice" style="margin-top:12px">
-        <b>下一步：给用户配项目读写权限。</b>新项目默认没有任何账号有权限（admin 除外），
-        请到「用户管理」里给需要的账号分配只读 / 读写。
+        <b>下一步：给同事配项目读写权限。</b>你（创建者）已自动获得该项目读写权限，
+        其他账号默认没有任何权限，${isAdmin()
+          ? '请到「用户管理」里分配只读 / 读写。'
+          : '需要的话让管理员在「用户管理」里给他们分配只读 / 读写。'}
+        ${isAdmin() ? `
         <div style="margin-top:8px">
           <button class="btn sm" data-act="np-goto-perms" data-project="${esc(r.project)}">去用户管理授权</button>
-        </div>
+        </div>` : ''}
       </div>
     `, `<button class="btn" data-close-modal>关闭</button>
         <button class="btn primary" data-act="np-open">查看新项目</button>`, true);
@@ -532,7 +535,7 @@ async function pageDashboard() {
     </a>`).join('');
 
   $('view').innerHTML = `
-    ${isAdmin() ? `<div class="row" style="justify-content:flex-end;margin-bottom:10px">
+    ${canWrite() ? `<div class="row" style="justify-content:flex-end;margin-bottom:10px">
       <button class="btn primary" data-act="open-newproject">+ 新建项目</button>
     </div>` : ''}
     <div class="stats">
