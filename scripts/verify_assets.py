@@ -28,7 +28,7 @@ ROOT = Path(os.environ.get("SOCIAL_WORK_ROOT", "/srv/social-work"))
 # 必须显式给 SOCIAL_WORK_TEST_REPO=/home/ubuntu/DSH/social-worker。
 _env_repo = os.environ.get("SOCIAL_WORK_TEST_REPO", "").strip()
 REPO = Path(_env_repo) if _env_repo else Path(__file__).resolve().parent.parent
-TEMPLATES = ROOT / "templates" / "library"
+TEMPLATES = ROOT / "templates" / "library" / "益嘉仁"
 PROJECTS = ROOT / "projects"
 
 # 资产类测试：这些文件里的 skip 只允许在无资产环境下出现

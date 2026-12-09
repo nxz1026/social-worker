@@ -16,7 +16,7 @@ sys.path.insert(0, str(REPO))
 from engine import activity, fill  # noqa: E402
 
 TEMPLATES = Path(os.environ.get("SOCIAL_WORK_TEMPLATES",
-                                "/srv/social-work/templates/library"))
+                                "/srv/social-work/templates/library/益嘉仁"))
 JUE_SUAN = TEMPLATES / "决算表.docx"
 BAO_XIAO = TEMPLATES / "报销单.xlsx"
 
