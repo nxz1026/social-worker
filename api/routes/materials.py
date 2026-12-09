@@ -113,7 +113,7 @@ def api_set_na(name: str, dirname: str, body: dict,
 
 @router.patch("/api/projects/{name}/activities/{dirname}/code")
 def api_set_activity_code(name: str, dirname: str, body: dict,
-                          user=Depends(require_write)):
+                          user=Depends(require_write), conn=Depends(db)):
     """补写 / 修改活动编号。body: {"code": "CDYJR2026008-C-1111002"}。
 
     原来 activity.yaml 的 code 没有任何写入入口：生成材料时若缺 code 就返回
@@ -130,19 +130,16 @@ def api_set_activity_code(name: str, dirname: str, body: dict,
     if not code:
         if not (body or {}).get("auto"):
             raise HTTPException(400, "code 不能为空（或传 auto=true 自动生成）")
-        # 自动生成：复用项目编号规则（活动月日取 activity.yaml 的活动时间，
-        # 取不到用今天），流水 = 当天已有序号 +1。
-        from api.routes.projects import api_project_code
+        # 自动生成：按全机构号池分配（活动月日取 activity.yaml 的活动时间，
+        # 取不到用今天），流水跨项目连续。
+        from api.shared.domain import allocate_activity_code
         from engine import coding as _coding
         act = activity_yaml_data(act_dir)
         month_day = _coding.activity_date(act.get("活动时间"))
         if not month_day:
             month_day = (datetime.now(TZ).month, datetime.now(TZ).day)
-        generated = api_project_code(name, act_month=month_day[0],
-                                     act_day=month_day[1], user=user)
-        code = str((generated or {}).get("code") or "").strip()
-        if not code:
-            raise HTTPException(400, "自动生成编号失败，请显式传 code")
+        code = allocate_activity_code(conn, name, act_month=month_day[0],
+                                     act_day=month_day[1], activity=dirname)
 
     # 编号格式校验：至少 6 位、含字母或数字，不含路径分隔符
     if len(code) < 6 or "/" in code or "\\" in code:
@@ -160,7 +157,8 @@ def api_set_activity_code(name: str, dirname: str, body: dict,
 
 
 @router.post("/api/projects/{name}/activities/backfill-code")
-def api_backfill_codes(name: str, body: dict, user=Depends(require_write)):
+def api_backfill_codes(name: str, body: dict, user=Depends(require_write),
+                       conn=Depends(db)):
     """给本项目里缺 code 的活动批量补编号。
 
     body: {"dry_run": true/false}（默认只预演）
@@ -186,25 +184,20 @@ def api_backfill_codes(name: str, body: dict, user=Depends(require_write)):
     if bool((body or {}).get("dry_run", True)):
         return {"dry_run": True, "would_fill": [n for n, _d, _a in pending]}
 
-    from api.routes.projects import api_project_code
+    from api.shared.domain import allocate_activity_code
     from engine import coding as _coding
     filled: list[dict] = []
-    used: set[str] = set()
     for dirname, act_dir, act in pending:
         month_day = _coding.activity_date(act.get("活动时间"))
         if not month_day:
             month_day = (datetime.now(TZ).month, datetime.now(TZ).day)
         try:
-            code = str((api_project_code(name, act_month=month_day[0],
-                                         act_day=month_day[1],
-                                         user=user) or {}).get("code") or "")
+            code = allocate_activity_code(conn, name, act_month=month_day[0],
+                                          act_day=month_day[1], activity=dirname)
         except Exception:
             continue
-        while code and code in used:
-            code = _coding.bump_serial(code)
         if not code:
             continue
-        used.add(code)
 
         def _mutate(data: dict, _code: str = code) -> dict:
             data["code"] = _code

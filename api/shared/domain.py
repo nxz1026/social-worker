@@ -73,6 +73,25 @@ def project_year(name: str) -> int:
     return datetime.now(TZ).year
 
 
+def allocate_activity_code(conn, name: str, *, act_month: int, act_day: int,
+                           activity: str = "") -> str:
+    """按全机构号池分配一个活动编号（流水跨项目连续，见 api/code_pool.py）。
+
+    conn 为 None 时退回「只算磁盘、不占号」，供直调端点的测试使用。
+    项目缺 code_rules.establish_month 抛 ValueError。
+    """
+    from .. import code_pool as _code_pool
+
+    meta = project_meta_or_404(name)
+    establish_month = meta.get("establish_month")
+    if not establish_month:
+        raise ValueError("项目没有配置 code_rules.establish_month")
+    return _code_pool.allocate(conn, project=name, activity=activity,
+                               year=project_year(name),
+                               establish_month=establish_month,
+                               act_month=act_month, act_day=act_day)
+
+
 def _load_script(name: str):
     """按仓库 scripts/ 的路径加载脚本模块。
 

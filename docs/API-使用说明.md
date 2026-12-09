@@ -927,6 +927,14 @@ POST  /api/projects/{name}/activities/backfill-code
 `backfill-code` 扫本项目下所有缺 code 的活动，按编号规则批量补齐，
 预演模式返回 `would_fill` 列表。
 
+**流水号全机构共用（2026-12-09 起）**：编号最后 3 位按「立项年 + 活动月日」
+在全机构内连续，**不再按项目各算各的**。以前两个项目同一天办活动各发
+`…-1209001`，现在 006 项目拿了 001，007 项目当天下一场就是 002 起。
+号池落在 DB 表 `activity_codes`（`api/code_pool.py`）：分配先占号再建目录，
+并发下靠 `code` 主键冲突重试，不会撞号；磁盘上已有编号会幂等补登记进池。
+`GET /api/projects/{name}/code` 返回的是「全机构下一个可用流水」（只算不占），
+所以不同项目同一天会看到同一个流水号，这是预期行为。
+
 **`PATCH .../activities/{dirname}` 是重命名端点**（`new_name` 必填），
 不能用来改编号——这是 2026-11-24 客户端踩的坑，已把 `CODE_MISSING`
 的 hint 改指向 `/code`。
@@ -952,6 +960,11 @@ POST /api/projects/from-docx      multipart/form-data + query
 
 > `project_name` / `short` / `dry_run` 是 **query 参数**，不是 multipart 字段；
 > `file` 才是 multipart 字段。
+
+**权限**：editor / admin 即可，Web 会话（`x-token`）与 API Key（`x-api-key`
+或 `Authorization: Bearer sk-sw-…`）都认，只读 Key 仍拦 403 `READONLY`。
+（2026-12-09 起放开：以前是 admin 专属，机构里负责建项的项目负责人
+不必再借管理员的令牌。）
 
 **必须上传项目书**，缺失返回 400。流程：转 Markdown → 正则抽字段 →
 校验简称 → 建目录骨架（`方案/协议/报告/活动/其他`）→ 写项目 yaml，
@@ -979,9 +992,10 @@ POST /api/projects/from-docx      multipart/form-data + query
 
 建活动失败**不回滚已建的项目**，只在 `warnings` 里说明，可事后补建。
 
-**建完项目默认没有任何账号有权限**，返回体带 `permissions.audit_url`
-指向 `GET /api/projects/{name}/permissions-audit`，列出待授权账号。
-去「用户管理」（`#/admin/users`）→ 编辑用户 → 勾选该项目 write/readonly。
+**创建者自动获得该项目 write**（2026-12-09 起；admin 另说，admin 恒有全部权限），
+不再需要建完再让管理员勾一遍。其他同事要访问，去「用户管理」（`#/admin/users`）
+→ 编辑用户 → 勾选该项目 write/readonly；返回体里的 `permissions.audit_url`
+（`GET /api/projects/{name}/permissions-audit`，admin 端点）能列出还缺权限的账号。
 
 新项目**会自动被 Cognee 索引扫到**（`index_cognee.scan()` 扫磁盘 `projects/`，
 不看 `config/api.yaml` 的 projects 清单——那份是历史遗留，无代码读取）。
@@ -1677,7 +1691,7 @@ POST /api/projects/{name}/activities/{dirname}/trash/restore  # 恢复（Web 端
 | GET | `/api/projects/{name}/activities` | 登录 | 计划/已有/缺失/多余活动 | — |
 | POST | `/api/projects` | **admin** | 建空项目骨架 | `{name,short?,code_rules?}` |
 | PUT | `/api/projects/{name}` | **admin** | 整体覆盖项目 yaml | 完整 yaml 对象 |
-| POST | `/api/projects/from-docx` | **admin** | 按项目书建项目 | multipart `file`；query `project_name?`,`short?`,`dry_run?` |
+| POST | `/api/projects/from-docx` | **editor/admin** | 按项目书建项目（建者自动获 write） | multipart `file`；query `project_name?`,`short?`,`dry_run?` |
 | GET | `/api/projects/{name}/permissions-audit` | **admin** | 授权缺口清单 | — |
 | GET | `/api/projects/{name}/check` | 登录 | 项目级 19 项核对 | — |
 | GET | `/api/projects/{name}/code` | 登录 | 生成项目编号 | query `act_type,act_month,act_year?,serial?` |

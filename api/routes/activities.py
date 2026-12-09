@@ -8,9 +8,9 @@ import yaml
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from api.deps import current_user, require_project_write
+from api.deps import current_user, db, require_project_write
 from api.shared.domain import (activity_meta_or_404, activity_yaml_data,
-                               project_meta_or_404)
+                               allocate_activity_code, project_meta_or_404)
 from engine import activities as _activities
 from engine import activity as _activity
 from engine import checks as _checks
@@ -37,7 +37,8 @@ def _activity_month_day(raw) -> tuple[int, int]:
 
 
 @router.post("/api/projects/{name}/activities")
-def api_create_activity(name: str, body: dict, user=Depends(current_user)):
+def api_create_activity(name: str, body: dict,
+                        user=Depends(current_user), conn=Depends(db)):
     """新建单个活动目录。body:
 
         {"dirname": "12-安全隐患专项排查-七彩花都B1",
@@ -71,17 +72,17 @@ def api_create_activity(name: str, body: dict, user=Depends(current_user)):
     # 编号：显式给了就用，否则按项目规则自动分配
     code = str((body or {}).get("code") or "").strip()
     if not code:
-        from api.routes.projects import api_project_code
         act_month, act_day = _activity_month_day(
             str((body or {}).get("fields", {}).get("活动时间") or ""))
         try:
-            code = str((api_project_code(name, act_month=act_month,
-                                         act_day=act_day,
-                                         user=user) or {}).get("code") or "")
-        except Exception:
-            code = ""
-        if not code:
-            raise HTTPException(400, "自动分配编号失败，请显式传 code")
+            code = allocate_activity_code(conn, name, act_month=act_month,
+                                          act_day=act_day, activity=dirname)
+        except ValueError as exc:
+            raise HTTPException(400, f"自动分配编号失败：{exc}")
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(400, f"自动分配编号失败，请显式传 code：{exc}")
 
     target.mkdir()
     from engine import ylock as _ylock
@@ -102,7 +103,8 @@ def api_create_activity(name: str, body: dict, user=Depends(current_user)):
 
 
 @router.post("/api/projects/{name}/activities/split")
-def api_split_activities(name: str, body: dict, user=Depends(current_user)):
+def api_split_activities(name: str, body: dict,
+                         user=Depends(current_user), conn=Depends(db)):
     """按 indicators 建活动目录。body: {"dry_run": true/false}，默认只预演。"""
     meta = project_meta_or_404(name)
     require_project_write(user, meta)
@@ -133,22 +135,15 @@ def api_split_activities(name: str, body: dict, user=Depends(current_user)):
 
     # 建目录时顺手写最小 activity.yaml（含 code），避免产出「无编号活动」——
     # 那种活动所有生成接口都会报 CODE_MISSING，且修复只能直接改磁盘。
-    from api.routes.projects import _existing_codes, api_project_code
-
     def _code_maker(item: dict, used: set[str]) -> str | None:
         dirname = str(item.get("dirname") or "")
         act_month, act_day = _activity_month_day(
             data.get("_default_date") or "")
         try:
-            generated = api_project_code(name, act_month=act_month,
-                                         act_day=act_day, user=user)
+            return allocate_activity_code(conn, name, act_month=act_month,
+                                          act_day=act_day, activity=dirname)
         except Exception:
             return None
-        code = str((generated or {}).get("code") or "").strip()
-        # 同一批里流水号会重复（后端只按磁盘已有编号算），这里做一次去重
-        while code and code in used:
-            code = _coding.bump_serial(code)
-        return code or None
 
     existing = _activities.list_existing_activities(project_dir)
     to_create, to_skip = _activities.match_existing(planned_names, existing)

@@ -15,9 +15,12 @@ import yaml
 from fastapi import (APIRouter, Depends, File, HTTPException, Query, Request,
                      UploadFile)
 
-from api.deps import current_user, db, project_access, require_admin, scopes_of
+from api.deps import (current_user, db, project_access, require_admin,
+                      require_write, scopes_of)
 from api.shared import audit as _audit_mod
-from api.shared.domain import project_allowed, project_meta_or_404, project_year
+from api.shared.domain import (allocate_activity_code as _allocate_activity_code,
+                               project_allowed, project_meta_or_404,
+                               project_year)
 from engine import activities as _activities
 from engine import coding as _coding
 from engine import markdown as _markdown_mod
@@ -26,38 +29,6 @@ from engine import project_parse as _project_parse
 from engine import projects as _projects
 
 router = APIRouter()
-
-
-def _existing_codes(meta: dict) -> list[str]:
-    """本项目已有编号：project.code + 各活动 activity.yaml 里的 code。
-
-    **不能拿活动目录名当编号**：目录名是「01-项目启动-第一期」这种形式，
-    parse_code 直接抛 ValueError，于是 next_serial 永远算不出已用流水，
-    每个活动都分到 0001 —— 这就是「多期活动编号全撞」的根因
-    （2026-11-25 实测：花都保障 20 个活动，activity_dirs 返回的目录名
-    0/20 能当编号解析）。
-
-    正确做法是读每个活动目录下的 activity.yaml。
-    """
-    codes = [meta["code"]] if meta.get("code") else []
-    project_dir = Path(_projects.PROJECTS_ROOT) / meta["name"]
-    act_root = project_dir / "活动"
-    if not act_root.is_dir():
-        return codes
-    for d in sorted(act_root.iterdir()):
-        if not d.is_dir() or d.name.startswith("."):
-            continue
-        yaml_path = d / "activity.yaml"
-        if not yaml_path.is_file():
-            continue
-        try:
-            data = yaml.safe_load(yaml_path.read_text(encoding="utf-8")) or {}
-        except Exception:
-            continue
-        code = str(data.get("code") or "").strip()
-        if code:
-            codes.append(code)
-    return codes
 
 
 # ---------- 项目 ----------
@@ -288,7 +259,7 @@ def _unique_project_name(base: str) -> str:
     raise HTTPException(409, f"项目名 {base} 重名过多，请用 ?project_name= 指定目录名")
 
 
-def _bootstrap_activities(name: str, yaml_data: dict, user,
+def _bootstrap_activities(name: str, yaml_data: dict, user, conn=None,
                           *, max_per_indicator: int = 1) -> list[dict]:
     """新项目建完目录后，按指标顺手建活动目录。
 
@@ -327,22 +298,17 @@ def _bootstrap_activities(name: str, yaml_data: dict, user,
     if not keep:
         return []
 
-    used_codes: set[str] = set()
-
     def _code_maker(item: dict, _used: set[str]) -> str | None:
         month_day = _coding.activity_date(item.get("活动时间") or "")
         if not month_day:
             now = datetime.now(TZ)
             month_day = (now.month, now.day)
         try:
-            generated = api_project_code(name, act_month=month_day[0],
-                                         act_day=month_day[1], user=user)
+            return _allocate_activity_code(conn, name, act_month=month_day[0],
+                                           act_day=month_day[1],
+                                           activity=item.get("dirname") or "")
         except Exception:
             return None
-        code = str((generated or {}).get("code") or "").strip()
-        while code and code in used_codes:
-            code = _coding.bump_serial(code)
-        return code or None
 
     created = _acts.create_activity_dirs(project_dir, keep, code_maker=_code_maker)
     out: list[dict] = []
@@ -355,8 +321,6 @@ def _bootstrap_activities(name: str, yaml_data: dict, user,
                 code = str((yaml.safe_load(y.read_text(encoding="utf-8")) or {}).get("code") or "")
             except Exception:
                 code = ""
-            if code:
-                used_codes.add(code)
         out.append({"dirname": dirname, "code": code})
     return out
 
@@ -466,10 +430,10 @@ def _docx_create_skeleton(name: str, short_value: str,
 
 
 def _docx_bootstrap(name: str, data: dict, user: dict,
-                    warnings: list) -> list[dict]:
+                    warnings: list, conn=None) -> list[dict]:
     """顺手建活动目录（每个指标先建 1 期）；失败只记 warning。"""
     try:
-        return _bootstrap_activities(name, data, user)
+        return _bootstrap_activities(name, data, user, conn=conn)
     except Exception as exc:          # 建活动失败不该让整个建项目回滚
         warnings.append(f"活动目录未能自动创建：{exc}")
         return []
@@ -493,6 +457,30 @@ def _docx_audit(conn, user: dict, request: Request, name: str, short_value: str,
                          detail={"short": short_value, "source_doc": dest.name,
                                  "size": size, "warnings": len(warnings)},
                          ip=request.client.host)
+
+
+def _docx_grant_creator(conn, user: dict, name: str) -> None:
+    """建项目的人（非 admin）自动获得该项目 write。
+
+    2026-12-09：from-docx 从 admin 专属放开给 editor 后新增。不自动授权的话，
+    editor 建完项目立刻 403 —— 自己建的东西自己看不见，只能等管理员勾权限。
+    失败只吞掉（conn 为 None 的直调用测试、表结构异常），不阻断建项目。
+    """
+    if user.get("role") == "admin" or conn is None:
+        return
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO user_projects(user_id, project, access) "
+                "VALUES(%s, %s, 'write') "
+                "ON CONFLICT (user_id, project) DO UPDATE SET access = 'write'",
+                (user["id"], name))
+        conn.commit()
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
 
 
 def _docx_result(name: str, short_value: str, target: Path, yaml_path: Path,
@@ -519,7 +507,8 @@ def _docx_result(name: str, short_value: str, target: Path, yaml_path: Path,
         "activity_count": len(bootstrapped),
         "hint": hint,
         "permissions": {
-            "note": "新项目默认没有任何账号有权限，需在 用户管理（#/admin/users）里授权",
+            "note": ("创建者已自动获得该项目 write；其余账号需在 "
+                     "用户管理（#/admin/users）里授权"),
             "audit_url": f"/api/projects/{quote(name)}/permissions-audit",
         },
     }
@@ -532,12 +521,16 @@ def api_create_project_from_docx(
     project_name: str = Query(""),
     short: str = Query(""),
     preview_only: bool = Query(False, alias="dry_run"),
-    user=Depends(require_admin),
+    user=Depends(require_write),
     conn=Depends(db),
 ):
     """**必须上传项目书**，按项目书建项目目录 + 项目 yaml。
 
     流程：收文件 → 转 Markdown → 正则抽字段 → 校验 short → 建目录骨架 → 写 yaml。
+
+    权限（2026-12-09 起）：**editor/admin 即可**，Web 会话与 API Key 都认
+    （只读 Key 仍拦）。建完项目创建者自动获得该项目 write —— 以前是 admin
+    专属端点，非 admin 建完项目自己也看不见，等于白建。
 
     参数（query string）：
       file          必填，.docx / .pdf / .md
@@ -554,9 +547,9 @@ def api_create_project_from_docx(
 
     重复简称 → 409（short 是数据集名，两个项目共用一个会把材料混在一起）。
     """
-    # 依赖里已经跑过 require_admin；这里再调一次，让「直接调用端点函数」的
+    # 依赖里已经跑过 require_write；这里再调一次，让「直接调用端点函数」的
     # 测试与调用方也走同一道判定（与 api_create_project 的写法一致）。
-    require_admin(user)
+    require_write(user)
     # preview_only 的默认值是 Query(False)；绕开 FastAPI 直接调函数时拿到的是
     # Query 对象本身（真值），会静默走进预演分支、项目根本不落盘。
     # 强制归一成 bool：只有字面 true 才算预演。
@@ -571,8 +564,9 @@ def api_create_project_from_docx(
             return _docx_preview_response(name, short_value, data, parsed, warnings, file)
 
         target, yaml_path = _docx_create_skeleton(name, short_value, data)
-        bootstrapped = _docx_bootstrap(name, data, user, warnings)
+        bootstrapped = _docx_bootstrap(name, data, user, warnings, conn=conn)
         dest = _docx_place_source(target, tmp_path, file)
+        _docx_grant_creator(conn, user, name)
 
         result = _projects.load_project(name)
         _docx_audit(conn, user, request, name, short_value, dest, size, warnings)
@@ -653,11 +647,13 @@ def api_check_project(name: str, user=Depends(current_user)):
 
 @router.get("/api/projects/{name}/code")
 def api_project_code(name: str, act_month: int, act_day: int,
-                     serial: int = 0, user=Depends(current_user)):
+                     serial: int = 0, user=Depends(current_user),
+                     conn=Depends(db)):
     """生成一个项目编号。
 
     格式：CDYJR{立项年}{立项月:03d}-C-{活动月:02d}{活动日:02d}{流水:03d}。
-    serial=0 表示按「同一天已有编号」自动取当天第几场。
+    serial=0 表示从**全机构号池**取当天下一个流水（跨项目连续，见
+    api/code_pool.py）；这里只算不占号，真分配走 allocate_activity_code。
     """
     meta = project_meta_or_404(name)
     if user["role"] != "admin" and meta["short"] not in scopes_of(user):
@@ -667,9 +663,10 @@ def api_project_code(name: str, act_month: int, act_day: int,
         raise HTTPException(400, "项目没有配置 code_rules.establish_month")
     year = project_year(name)
     if not serial:
-        serial = _coding.next_serial(_existing_codes(meta), year=year,
-                                     establish_month=establish_month,
-                                     act_month=act_month, act_day=act_day)
+        from api import code_pool as _code_pool
+
+        serial = _code_pool.next_serial(conn, year=year,
+                                        act_month=act_month, act_day=act_day)
     try:
         code = _coding.make_code(year=year, establish_month=establish_month,
                                  act_month=act_month, act_day=act_day,
