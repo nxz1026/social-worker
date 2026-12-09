@@ -16,7 +16,7 @@ from fastapi import (APIRouter, Depends, File, HTTPException, Query, Request,
                      UploadFile)
 
 from api.deps import (current_user, db, project_access, require_admin,
-                      require_write, scopes_of)
+                      require_write)
 from api.shared import audit as _audit_mod
 from api.shared.domain import (allocate_activity_code as _allocate_activity_code,
                                project_allowed, project_meta_or_404,
@@ -640,7 +640,7 @@ def api_project_permissions_audit(name: str, user=Depends(require_admin),
 def api_check_project(name: str, user=Depends(current_user)):
     """项目级 19 项核对：依据《项目管理目录.docx》，扫四个资料子目录。"""
     meta = project_meta_or_404(name)
-    if user["role"] != "admin" and meta["short"] not in scopes_of(user):
+    if not project_allowed(user, meta):
         raise HTTPException(403, f"无项目 {name} 权限")
     return _project_checks.check_project(Path(_projects.PROJECTS_ROOT) / name)
 
@@ -656,7 +656,7 @@ def api_project_code(name: str, act_month: int, act_day: int,
     api/code_pool.py）；这里只算不占号，真分配走 allocate_activity_code。
     """
     meta = project_meta_or_404(name)
-    if user["role"] != "admin" and meta["short"] not in scopes_of(user):
+    if not project_allowed(user, meta):
         raise HTTPException(403, f"无项目 {name} 权限")
     establish_month = meta["establish_month"]
     if not establish_month:

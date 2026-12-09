@@ -15,7 +15,7 @@ from fastapi import HTTPException
 
 from .. import apikey  # noqa: F401  # 凭据模块随 app 一起加载，保持原有初始化顺序
 
-from ..deps import project_access, require_project_write, scopes_of
+from ..deps import project_access, require_project_write
 from ..state import (REPO_ROOT, ROOT, SCRIPTS, TZ, _API_OCR_EXTS,
                      _SCRIPT_CACHE, _root)
 
@@ -230,7 +230,10 @@ def activity_meta_or_404(name: str, dirname: str, user, write: bool = False):
     meta = project_meta_or_404(name)
     if write:
         require_project_write(user, meta)
-    elif user["role"] != "admin" and meta["short"] not in scopes_of(user):
+    elif not project_allowed(user, meta):
+        # 2026-12-09 修：原先拿 meta["short"] 去比 scopes_of(user)，
+        # 而 user_projects 存的是项目全名（分水惠和（自主实施）），
+        # 非 admin 账号一律 403——pyy 的 Key 就是栽在这。
         raise HTTPException(403, f"无项目 {name} 权限")
     try:
         act_dir = _projects.activity_dir(name, dirname)
