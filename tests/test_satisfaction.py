@@ -225,3 +225,113 @@ def test_list_cli_prints_and_writes(tmp_path: Path, capsys):
         {"file": "微信图片_20261115193202_152_107.jpg", "score": None, "satisfied": None},
     ]
     assert satisfaction.scores_path(act_dir).is_file()
+
+
+# --------------------------------------------------------------------------
+# 新问卷（服务对象满意度调查表）：分数明细 + 收获份数
+# --------------------------------------------------------------------------
+
+def test_detail_rows_sorted_and_capped():
+    """6 份分数只出 4 行，按得分降序；差值带正负号保留两位。"""
+    scores = [70, 95, 80, 90, 100, 85]
+    entries = [{"file": f"p{index}.jpg", "score": score}
+               for index, score in enumerate(scores, start=1)]
+
+    rows = satisfaction.detail_rows(entries)
+
+    assert [row["得分"] for row in rows] == ["100", "95", "90", "85"]
+    # 平均分 = 520/6 ≈ 86.67；100 分差值 = +13.33，85 分差值 = -1.67
+    assert rows[0]["差值"] == "+13.33"
+    assert rows[-1]["差值"] == "-1.67"
+    assert all(row["差值"][0] in "+-" for row in rows)
+
+
+def test_summary_data_detail_placeholders():
+    """明细占位符 4 行齐全，不足的行补「—」，不删行。"""
+    entries = [
+        {"file": "p1.jpg", "score": 94, "dims": {"活动主题": 18, "现场氛围": 15}},
+        {"file": "p2.jpg", "score": 92, "dims": [19, 18, 17, 16, 15]},
+    ]
+    stats = satisfaction.summarize(entries)
+    facts = {"项目名称": "某项目", "活动名称": "共治行动（第一期）",
+             "活动时间": "2026年11月10日", "活动地点": "民乐北巷",
+             "项目社工": "社工甲", "实际人数": 19, "年月日": "2026年11月19日"}
+
+    data = satisfaction.summary_data(stats, facts, entries)
+
+    for index in range(1, 5):
+        for field in ("文件", "得分", "等第", "差值", "短板"):
+            assert data[f"明细{index}{field}"]
+    assert data["明细1得分"] == "94"
+    assert data["明细1短板"] == "现场氛围"
+    assert data["明细2短板"] == "人员态度"
+    # 只有 2 份，3、4 行补「—」
+    assert data["明细3文件"] == "—"
+    assert data["明细4短板"] == "—"
+
+
+def test_gain_counts_new_survey():
+    """问卷二收获多选：收获份数 = 至少勾了一项的问卷数，勾选率按份数算。"""
+    entries = [
+        {"file": "p1.jpg", "score": 90, "gains": ["放松心情，开心快乐"]},
+        {"file": "p2.jpg", "score": 91, "gains": ["放松心情，开心快乐"]},
+        {"file": "p3.jpg", "score": 92,
+         "gains": ["认识新朋友/新邻居", "学知识/长技能"]},
+    ]
+
+    stats = satisfaction.summarize(entries)
+    by_label = {row[0]: row for row in stats["收获"]}
+
+    assert stats["收获份数"] == 3
+    assert by_label["放松心情，开心快乐"][2] == 2
+    assert by_label["放松心情，开心快乐"][1] == round(2 / 3 * 100, 1)
+
+
+def _xml_text(path: Path) -> str:
+    """把 docx 里所有 XML 部件拼成文本（含页眉页脚），查残留占位符用。"""
+    import zipfile
+
+    with zipfile.ZipFile(path) as zf:
+        return "\n".join(zf.read(name).decode("utf-8", "ignore")
+                         for name in zf.namelist() if name.endswith(".xml"))
+
+
+def _table_texts(table) -> list[str]:
+    """递归收集表格里每个单元格的文字（明细表嵌在外层单元格里）。"""
+    out: list[str] = []
+    for row in table.rows:
+        for cell in row.cells:
+            out.append(cell.text)
+            for inner in cell.tables:
+                out.extend(_table_texts(inner))
+    return out
+
+
+def test_fill_renders_new_template(tmp_path: Path):
+    """用真实版面模板生成：4 张图、无缺失、无残留占位符、明细值落表。"""
+    from scripts import build_sat_summary_template as tpl
+
+    tpl_path = tpl.build(tmp_path / "tpl.docx")
+    entries = [
+        {"file": "p1.jpg", "score": 94, "gains": ["放松心情，开心快乐"]},
+        {"file": "p2.jpg", "score": 92, "gains": []},
+        {"file": "p3.jpg", "score": 90, "gains": ["学知识/长技能"]},
+    ]
+    stats = satisfaction.summarize(entries)
+    facts = {"项目名称": "惠民社区保障资金项目", "活动名称": "共治行动（第一期）",
+             "活动时间": "2026年11月10日", "活动地点": "民乐北巷",
+             "项目社工": "社工甲", "实际人数": 19, "年月日": "2026年11月19日"}
+
+    out = tmp_path / "out.docx"
+    result = satisfaction.render_summary(stats, facts, out,
+                                         template=tpl_path, entries=entries)
+
+    assert result["charts"] == 4
+    assert result["missing"] == []
+    assert "{{" not in _xml_text(out)
+
+    texts = []
+    for table in Document(str(out)).tables:
+        texts.extend(_table_texts(table))
+    assert any("94" in text for text in texts)
+

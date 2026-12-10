@@ -786,7 +786,12 @@ curl -X POST -H "Authorization: Bearer sk-sw-xxx" -H "Content-Type: application/
 | `POST .../satisfaction/list` | write | 扫问卷照片生成/更新 `scores.json`（保留已录分数） |
 | `GET .../satisfaction` | 读 | 读 `scores.json` |
 | `PUT .../satisfaction` | write | 写回分数：`{"scores":[{"file","score","satisfied"}]}` |
-| `POST .../satisfaction/fill` | write | 把分数统计填进汇总表模板 |
+| `POST .../satisfaction/fill` | write | 把分数统计填进汇总表模板；成品返回里带 `明细`（按分前 4 份）与 `missing`（应为空列表） |
+
+**满意度测评汇总表**（2026-12-10 改版）：PowerBI 风格 A4 单页，白底深字、无深色底块、无机构 LOGO，
+黑白打印可读；版式：标题区 → 元信息 → 4 张 KPI 卡 → 4 张图卡（分数段 / 等第 / 5 维得分率 / 收获勾选率）
+→ 分数明细 + 测评概览 → 结论条。占位符全自动（`charts=4`、`missing=[]`），含 `明细1..4`（文件/得分/等第/差值/短板）、
+`收获份数`、`口径`；分数只录总分时「题项最低」显示 `—`。模板源文件由 `scripts/build_sat_summary_template.py` 生成。
 | `GET .../trash` | 读 | 列回收站：`{trash,original,deleted_at,size,mtime}` |
 | `POST .../trash/restore` | write | 恢复：`{"trash":".trash/20261121-120000/01-计划书.docx"}`；同名 409 |
 

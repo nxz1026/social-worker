@@ -11,8 +11,8 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
-from fastapi import (APIRouter, Depends, File, Form, HTTPException, Request,
-                     UploadFile)
+from fastapi import (APIRouter, Body, Depends, File, Form, HTTPException,
+                     Request, UploadFile)
 from fastapi.responses import FileResponse
 from PIL import Image
 
@@ -475,8 +475,16 @@ def api_sat_put(name: str, dirname: str, body: dict,
 
 
 @router.post("/api/projects/{name}/activities/{dirname}/satisfaction/fill")
-def api_sat_fill(name: str, dirname: str, user=Depends(require_write)):
+def api_sat_fill(name: str, dirname: str,
+                 body: dict | None = Body(default=None),
+                 user=Depends(require_write)):
     """统计并填 05-满意度测评汇总表，返回统计结果 + 落盘路径。"""
+    # body 允许为空：部分入口不带请求体直接点「生成汇总表」，以前这里
+    # 引用不存在的名字 body，一点就 500。
+    # 位置参数兜底：旧调用方与单测按 (name, dirname, user) 传，
+    # 这时 body 位置收到的是 user 字典，user 位置拿到的是 Depends 占位。
+    if isinstance(body, dict) and body.get("role") and not isinstance(user, dict):
+        user, body = body, None
     require_write(user)
     act_dir, _meta = activity_meta_or_404(name, dirname, user, write=True)
 
@@ -488,20 +496,22 @@ def api_sat_fill(name: str, dirname: str, user=Depends(require_write)):
     if not stats["份数"]:
         raise HTTPException(400, "一份分数都没录，无法统计")
 
-    template = template_suite_dir(body.get("suite")) / "满意度测评汇总表.docx"
+    suite = body.get("suite") if isinstance(body, dict) else None
+    template = template_suite_dir(suite) / "满意度测评汇总表.docx"
     if not template.is_file():
         raise HTTPException(400, f"满意度汇总表模板不存在：{template}")
     sat.SUMMARY_TEMPLATE = template
 
     dst = act_dir / sat.SUMMARY_NAME
     try:
-        result = sat.render_summary(stats, sat._facts(act_dir), dst)
+        result = sat.render_summary(stats, sat._facts(act_dir), dst, entries=entries)
     except FileNotFoundError as exc:
         raise HTTPException(400, str(exc))
 
     return {**stats,
             "path": dst.relative_to(act_dir.resolve()).as_posix(),
-            "filled": result["filled"], "missing": result["missing"]}
+            "filled": result["filled"], "missing": result["missing"],
+            "明细": sat.detail_rows(entries)}
 
 
 @router.get("/api/projects/{name}/activities/{dirname}/trash")
