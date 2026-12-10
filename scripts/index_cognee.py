@@ -346,7 +346,10 @@ def _load_ledger_state(path: Path) -> dict[str, str]:
 
 
 def index_photo_ledger(root: Path, items: list[Item], *, wait: bool = True) -> int:
-    """把照片文件名写进「照片台账」数据集，并只对新增/变更的条目建图。
+    """把照片文件名写进「照片台账」数据集，新增/变更的条目入库。
+
+    建图（cognify）受 config.yaml 的 cognify_enabled 控制：关掉时只入库，
+    检索走向量/CHUNKS 照样能命中。
 
     免得每天把上千张照片重新灌一遍：用 state/photo_ledger.json 记内容指纹，
     内容没变就不再 add。返回新增条数。
@@ -382,12 +385,21 @@ def index_photo_ledger(root: Path, items: list[Item], *, wait: bool = True) -> i
     state_file.write_text(json.dumps(state, ensure_ascii=False, indent=0, sort_keys=True),
                           encoding="utf-8")
     print(f"  + 照片台账 {len(todo)} 条 -> {LEDGER_DATASET}", flush=True)
-    if wait:
+    # 2026-12-07：台账路径原先不看 cognify_enabled，照片一有变化就偷偷建图，
+    # 与「只做向量入库、不建图」的配置不一致。这里和项目批量走同一开关。
+    try:
+        cognify_on = bool(load_config().cognify_enabled)
+    except Exception:  # noqa: BLE001
+        cognify_on = True
+    if wait and cognify_on:
         try:
             cognee_index.cognify(root, LEDGER_DATASET, timeout=1800, wait=True)
             print(f"  + 照片台账建图完成", flush=True)
         except Exception as exc:  # noqa: BLE001
             print(f"  ! 照片台账建图失败（数据已入库）：{exc}", flush=True)
+    elif wait:
+        print("  （照片台账建图已停用 cognify_enabled: false，数据已入库，检索不受影响）",
+              flush=True)
     return len(todo)
 
 

@@ -14,7 +14,7 @@ from engine import checks, projects  # noqa: E402
 HUADU_BAOZHANG = "花都社区保障资金项目"
 # 工单指定的完整包；机器上没有就跳过，不伪造
 REAL_ACT = (Path(projects.PROJECTS_ROOT) / HUADU_BAOZHANG
-            / "活动" / "13-爱邻议事会-第一期")
+            / "活动" / "18-爱邻议事会-第一期")
 
 
 def _write(path: Path, text: str = "x") -> None:

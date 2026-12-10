@@ -2,7 +2,7 @@
 """命令行：核对活动目录的归档材料（15 项清单）。
 
 用法：
-    python3 scripts/check_activity.py 花都社区保障资金项目/13-爱邻议事会-第一期
+    python3 scripts/check_activity.py 花都社区保障资金项目/18-爱邻议事会-第一期
     python3 scripts/check_activity.py /srv/social-work/projects/某项目/活动/某活动
     python3 scripts/check_activity.py --all      # 扫所有项目的所有活动
 """

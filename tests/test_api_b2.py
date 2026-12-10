@@ -246,7 +246,11 @@ def test_captions_rejects_unknown_picked(projects_root, monkeypatch):
 
 def test_captions_fill_writes_template(projects_root):
     act = _activity(projects_root)
-    lib = projects_root.parent / "templates" / "library"
+    # 模板按模板套存放：template_suite_dir() 会自动拼上默认套名（益嘉仁），
+    # 模板直接放在 library/ 根下会绕过套目录，导致「模板不存在」。
+    from api.shared.domain import DEFAULT_TEMPLATE_SUITE
+    lib = projects_root.parent / "templates" / "library" / DEFAULT_TEMPLATE_SUITE
+    lib.mkdir(parents=True, exist_ok=True)
     doc = Document()
     doc.add_paragraph("{{图注_1}}")
     doc.add_paragraph("{{图注_2}}")
@@ -342,7 +346,11 @@ def test_sat_fill_writes_summary(projects_root, monkeypatch):
         {"file": "p3.jpg", "score": 94, "satisfied": True},
     ]}, ADMIN)
 
-    lib = projects_root.parent / "templates" / "library"
+    # 模板按模板套存放：template_suite_dir() 会自动拼上默认套名（益嘉仁），
+    # 模板直接放在 library/ 根下会绕过套目录，导致「模板不存在」。
+    from api.shared.domain import DEFAULT_TEMPLATE_SUITE
+    lib = projects_root.parent / "templates" / "library" / DEFAULT_TEMPLATE_SUITE
+    lib.mkdir(parents=True, exist_ok=True)
     doc = Document()
     doc.add_paragraph("{{项目名称}}{{活动名称}}")
     doc.add_paragraph("测评结果{{评定等级}}，平均{{平均分}}分")
