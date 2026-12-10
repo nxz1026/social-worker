@@ -24,7 +24,7 @@ SCRIPTS = REPO / "scripts"
 LEGACY = [
     "archive.py", "scan-inbox.py", "reconcile.py",
     "classify_rules.py", "image_policy.py", "manifest.py",
-    "error_queue.py", "retry.py",
+    "error_queue.py", "retry.py", "audit_log.py",
 ]
 
 

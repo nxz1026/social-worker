@@ -4,7 +4,7 @@ import { pageAudit, pageUsers } from './admin.js';
 import { pageDoc, pageSearch } from './docs.js';
 import { pageKb } from './kb.js';
 import { pageActivities, pageDashboard, pageProject } from './projects.js';
-import { closeModal, currentSuite, errorState, logoutLocal, openModal, updateActiveNav } from './shell.js';
+import { canWrite, closeModal, currentSuite, errorState, logoutLocal, openModal, setCurrentSuite, updateActiveNav } from './shell.js';
 import { pageSync, pageTemplates } from './templates-sync.js';
 /* ============================================================
  * 新建项目：上传项目书 → 解析预览 → 确认建项目
@@ -17,6 +17,9 @@ import { pageSync, pageTemplates } from './templates-sync.js';
  * ============================================================ */
 const NEWPROJ_ACCEPT = '.docx,.pdf,.md';
 export let newProjState = null;
+
+// 其他模块只能读 live binding，赋值必须走 setter（ESM 导入绑定是只读的）
+export function setNewProjState(v) { newProjState = v; }
 
 export function openNewProjectModal() {
   if (!canWrite()) { toast('需 editor/admin 权限才能新建项目', 'warn'); return; }
@@ -213,7 +216,7 @@ function validateShortClient(short) {
 
 document.addEventListener('change', async e => {
   if (e.target && e.target.id === 'tplSuiteSel') {
-    currentSuite = e.target.value;
+    setCurrentSuite(e.target.value);
     tplCache = null;
     await pageTemplates(parseHash().params);
   }

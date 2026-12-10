@@ -16,6 +16,12 @@ export function showApp() {
   els('[data-admin="1"]').forEach(x => x.classList.toggle('hidden', !isAdmin()));
 }
 
+// 写权限判定。拆分前是 app.js 顶层的全局函数，ESM 化后必须显式导出/导入，
+// 否则各模块调用时抛 "canWrite is not defined"（2026-12-10 实测整站白屏）。
+export function canWrite() {
+  return me && (me.role === 'admin' || me.role === 'editor');
+}
+
 export function logoutLocal() {
   localStorage.removeItem('sw_token');
   token = '';
@@ -28,6 +34,10 @@ export function logoutLocal() {
 
 export let tplSuiteCache = null;
 export let currentSuite = '';
+
+// 同上：这些是模块间共享的可变状态，外部只能读；写入统一走 setter
+export function setTplSuiteCache(v) { tplSuiteCache = v; }
+export function setCurrentSuite(v) { currentSuite = v; }
 
 export async function ensureTemplateSuites(force = false) {
   if (force || !tplSuiteCache) {

@@ -1,5 +1,5 @@
 // 社工管理界面 · 拆分模块 templates-sync.js（原生 ES Module）
-import { currentSuite, ensureProjects, ensureTemplateSuites, ensureTemplates, pageHead, setTitle } from './shell.js';
+import { currentSuite, ensureProjects, ensureTemplateSuites, ensureTemplates, pageHead, setTitle, setCurrentSuite } from './shell.js';
 /* ============================================================
  * 5. 模板
  * ============================================================ */
@@ -11,7 +11,7 @@ export async function pageTemplates(params) {
   $('view').innerHTML = loading();
   const sInfo = await ensureTemplateSuites();
   const suites = sInfo.suites && sInfo.suites.length ? sInfo.suites : [sInfo.default || '益嘉仁'];
-  if (!suites.includes(currentSuite)) currentSuite = sInfo.default || suites[0];
+  if (!suites.includes(currentSuite)) setCurrentSuite(sInfo.default || suites[0]);
   const tpls = await ensureTemplates(false, currentSuite);
   const projects = await ensureProjects().catch(() => []);
   const isAdmin = me && me.role === 'admin';

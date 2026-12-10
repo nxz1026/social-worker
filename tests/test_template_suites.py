@@ -42,6 +42,14 @@ def test_list_and_find_template_suites(suite_root):
     assert exc_info.value.status_code == 400
 
 
+def test_find_template_tolerates_trailing_space_in_stem(suite_root):
+    """真实库里有 `对公付款申请单 .docx`：列表可见，fill 必须也能找到。"""
+    (suite_root / "益嘉仁" / "对公付款申请单 .docx").write_bytes(b"PK\x03\x04dummy")
+    p = domain.find_template("对公付款申请单", suite="益嘉仁")
+    assert p.name == "对公付款申请单 .docx"
+    assert domain.find_template("对公付款申请单").name == "对公付款申请单 .docx"
+
+
 def test_api_template_suites_and_admin_only(suite_root, tmp_path, monkeypatch):
     monkeypatch.setattr(misc._audit_mod, "audit", lambda *a, **kw: None)
     editor = {"id": "u1", "username": "editor1", "role": "editor"}

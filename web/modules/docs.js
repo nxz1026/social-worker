@@ -1,5 +1,5 @@
 // 社工管理界面 · 拆分模块 docs.js（原生 ES Module）
-import { ensureProjects, pageHead, setTitle } from './shell.js';
+import { canWrite, ensureProjects, pageHead, setTitle } from './shell.js';
 /* ============================================================
  * 7. 检索 + 文档库
  * ============================================================ */

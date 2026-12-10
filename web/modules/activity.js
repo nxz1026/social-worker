@@ -1,6 +1,6 @@
 // 社工管理界面 · 拆分模块 activity.js（原生 ES Module）
 import { route } from './project-wizard.js';
-import { closeModal, ensureProjects, ensureTemplates, errorState, openModal, setTitle } from './shell.js';
+import { canWrite, closeModal, ensureProjects, ensureTemplates, errorState, openModal, setTitle } from './shell.js';
 /* ============================================================
  * 4. 活动详情（核心页）
  * ============================================================ */

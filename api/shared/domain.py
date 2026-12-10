@@ -238,6 +238,12 @@ def find_template(name: str, suite: str | None = None) -> Path:
     hits = sorted(p for p in suite_dir.glob(f"{raw}.*")
                   if p.is_file() and p.suffix.lower() in (".docx", ".xlsx"))
     if not hits:
+        # 真实模板库里存在「名字尾部多一个空格」的文件（如 `对公付款申请单 .docx`），
+        # 精确 glob 匹配不到，但列表接口用 glob("*") 能看到——按 stem 去空格兜底。
+        hits = sorted(p for p in suite_dir.glob("*")
+                      if p.is_file() and p.suffix.lower() in (".docx", ".xlsx")
+                      and p.stem.strip() == raw)
+    if not hits:
         raise HTTPException(404, f"模板不存在：{suite_name}/{raw}")
     return hits[0]
 

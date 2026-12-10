@@ -4,9 +4,9 @@ import { applyLlm, applyTidy, clearReview, deleteActivityFile, doProjectFileUplo
 import { copyText, createUser, issueUserKey, keyLegacy, openUserEdit, openUserPerms, pageUsers, revealKey, saveUser, saveUserPerms } from './admin.js';
 import { deleteDoc, loadDocsPane, pageDoc, runSearch, uploadDoc } from './docs.js';
 import { kbSettingsRun, kbSettingsSave, kbSrcAdd, kbSrcDel, kbSrcRun, kbState, pageKb, runKbSearch } from './kb.js';
-import { createProjectFromNewProj, newProjState, openNewProjectModal, parseHash, renderNewProjectModal, route, uploadNewProjectDoc } from './project-wizard.js';
+import { createProjectFromNewProj, newProjState, openNewProjectModal, parseHash, renderNewProjectModal, route, setNewProjState, uploadNewProjectDoc } from './project-wizard.js';
 import { openSplitModal } from './projects.js';
-import { closeModal, currentSuite, logoutLocal, navFoldToggle, renderSidebar, showApp, tplSuiteCache } from './shell.js';
+import { closeModal, currentSuite, logoutLocal, navFoldToggle, renderSidebar, setCurrentSuite, setTplSuiteCache, showApp, tplSuiteCache } from './shell.js';
 import { pageSync, pageTemplates, runGenerate, startCogneeIndex, startFeishuSync, tplExpanded } from './templates-sync.js';
 /* ============================================================
  * 9. 全局事件
@@ -20,7 +20,7 @@ document.addEventListener('click', async e => {
       // 新建项目成功后关弹窗：项目列表已经变了，但 location.hash 仍是 #/dashboard，
       // 设同一个 hash 不会触发 hashchange —— 不主动重渲染，用户就会看到
       // 「提示建好了、列表里却没有」。
-      newProjState = null;
+      setNewProjState(null);
       projectsCache = null; projectsPromise = null;
       const parts = parseHash().parts;
       if (!parts.length || parts[0] === 'dashboard') await route();
@@ -99,10 +99,10 @@ document.addEventListener('click', async e => {
     if (act === 'open-newproject') { openNewProjectModal(); return; }
     if (act === 'np-upload') { await uploadNewProjectDoc(); return; }
     if (act === 'np-create') { await createProjectFromNewProj(); return; }
-    if (act === 'np-restart') { newProjState = { step: 'pick' }; renderNewProjectModal(); return; }
+    if (act === 'np-restart') { setNewProjState({ step: 'pick' }); renderNewProjectModal(); return; }
     if (act === 'np-open') {
       const name = (newProjState && newProjState.result && newProjState.result.project) || '';
-      newProjState = null;
+      setNewProjState(null);
       closeModal();
       if (name) location.hash = `#/project/${enc(name)}`;
       return;
@@ -146,8 +146,8 @@ document.addEventListener('click', async e => {
       const name = ($('newSuiteName')?.value || '').trim();
       if (!name) { toast('请输入新模板套名称', 'warn'); return; }
       await api('/template-suites', { method: 'POST', body: { name } });
-      currentSuite = name;
-      tplSuiteCache = null;
+      setCurrentSuite(name);
+      setTplSuiteCache(null);
       tplCache = null;
       toast(`已创建模板套「${name}」`, 'ok');
       await pageTemplates(parseHash().params);

@@ -1,5 +1,5 @@
 // 社工管理界面 · 拆分模块 activity-tools.js（原生 ES Module）
-import { ensureTemplates, openModal } from './shell.js';
+import { canWrite, ensureTemplates, openModal } from './shell.js';
 /* ============================================================
  * 4b. 报销校验 / 图注 / 满意度
  * ============================================================ */

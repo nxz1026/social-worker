@@ -480,3 +480,53 @@ def test_login_failure_returns_to_login_page():
     i = src.index("$('loginForm').addEventListener")
     seg = src[i:i + 1200]
     assert "logoutLocal()" in seg, "登录失败分支必须调 logoutLocal() 回到登录页"
+
+
+def test_esm_shared_helpers_are_exported_and_imported():
+    """拆分 web/app.js 时漏迁 canWrite 会导致整站白屏（2026-12-10 浏览器实测）。
+
+    回归点：模块里用到的跨模块函数/可变状态，必须从 shell.js 显式导出，
+    且引用方显式导入；不能依赖拆分前的全局函数。
+    """
+    import re
+    from pathlib import Path
+    web = Path(__file__).resolve().parent.parent / "web"
+    shell = (web / "modules" / "shell.js").read_text(encoding="utf-8")
+    for sym in ("canWrite", "setCurrentSuite", "setTplSuiteCache"):
+        assert re.search(rf"export function {sym}\(", shell), f"shell.js 必须导出 {sym}"
+    users = {
+        "projects.js": "canWrite",
+        "activity.js": "canWrite",
+        "activity-tools.js": "canWrite",
+        "docs.js": "canWrite",
+        "project-wizard.js": "canWrite",
+    }
+    for fname, sym in users.items():
+        src = (web / "modules" / fname).read_text(encoding="utf-8")
+        assert re.search(rf"{sym}\(", src), f"{fname} 应使用 {sym}"
+        imported = set(re.findall(r"import\s*\{([^}]+)\}\s*from\s*'\./shell\.js'", src))
+        names = {n.strip() for block in imported for n in block.split(",")}
+        assert sym in names, f"{fname} 必须从 shell.js 显式导入 {sym}"
+
+
+def test_esm_no_assignment_to_imported_bindings():
+    """ESM 导入绑定只读：对 import 来的 let 赋值会抛 TypeError。
+
+    回归点：events.js 曾直接 `newProjState = null`、`currentSuite = name`。
+    """
+    import re
+    from pathlib import Path
+    web = Path(__file__).resolve().parent.parent / "web"
+    assert "export function setNewProjState(" in (
+        web / "modules" / "project-wizard.js").read_text(encoding="utf-8")
+    for path in (web / "modules").glob("*.js"):
+        src = path.read_text(encoding="utf-8")
+        imported = set()
+        for block in re.findall(r"import\s*\{([^}]+)\}\s*from", src):
+            imported |= {n.strip().split(" as ")[-1].strip() for n in block.split(",")}
+        for name in imported:
+            if re.search(rf"(?<![\w.$]){re.escape(name)}\s*=(?!=)", src):
+                raise AssertionError(f"{path.name} 对导入绑定 {name} 赋值（ESM 只读）")
+    assert "newProjState =" not in (
+        web / "modules" / "events.js").read_text(encoding="utf-8"), \
+        "events.js 赋值 newProjState 应走 setNewProjState()"

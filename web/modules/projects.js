@@ -1,7 +1,7 @@
 // 社工管理界面 · 拆分模块 projects.js（原生 ES Module）
 import { renderChecklistHtml } from './activity.js';
 import { parseHash } from './project-wizard.js';
-import { openModal, pageHead, setTitle } from './shell.js';
+import { canWrite, openModal, pageHead, setTitle } from './shell.js';
 /* ============================================================
  * 1. 仪表盘
  * ============================================================ */
