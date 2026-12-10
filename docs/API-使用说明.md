@@ -2,6 +2,9 @@
 
 > 面向客户端 Agent 的接口说明。Web 管理界面用另一套 `/api/*`，本文只讲 Agent 用的 `/api/sw/*`。
 > 所有示例均为实跑验证过的输出。
+> **本文档是全站唯一 API 文档**：公开端点 `GET /sw-api/api/public/api-doc.md` 直接把本文件原文吐出来（`api/app.py` 里 `ROOT/"docs"/"API-使用说明.md"`），
+> 租户镜像（`Dockerfile.tenant` 的 `COPY docs ./docs`）也打包这一份；不另维护副本，改文档只改这里，跑 `./deploy.sh` 即对外生效。
+> **2026-12-10 同步**：端点清单与线上 `openapi.json` 对账（100 个路径 / 121 个方法）；新增满意度汇总表改版说明，补齐 `GET /api/public/api-doc.md`。
 > **2026-12-05 实测同步**：全站 84 个唯一端点已实跑验证；`require_admin` 接口（`/api/admin/*`、`/api/projects/{name}/permissions-audit`、`DELETE /api/docs/{token}`）显式拒绝 `api_key` 通道（返回 403），仅允许 Web 登录会话（`x-token`）。
 
 ## 1. 网络接入
@@ -786,14 +789,14 @@ curl -X POST -H "Authorization: Bearer sk-sw-xxx" -H "Content-Type: application/
 | `POST .../satisfaction/list` | write | 扫问卷照片生成/更新 `scores.json`（保留已录分数） |
 | `GET .../satisfaction` | 读 | 读 `scores.json` |
 | `PUT .../satisfaction` | write | 写回分数：`{"scores":[{"file","score","satisfied"}]}` |
-| `POST .../satisfaction/fill` | write | 把分数统计填进汇总表模板；成品返回里带 `明细`（按分前 4 份）与 `missing`（应为空列表） |
-
-**满意度测评汇总表**（2026-12-10 改版）：PowerBI 风格 A4 单页，白底深字、无深色底块、无机构 LOGO，
-黑白打印可读；版式：标题区 → 元信息 → 4 张 KPI 卡 → 4 张图卡（分数段 / 等第 / 5 维得分率 / 收获勾选率）
-→ 分数明细 + 测评概览 → 结论条。占位符全自动（`charts=4`、`missing=[]`），含 `明细1..4`（文件/得分/等第/差值/短板）、
-`收获份数`、`口径`；分数只录总分时「题项最低」显示 `—`。模板源文件由 `scripts/build_sat_summary_template.py` 生成。
+| `POST .../satisfaction/fill` | write | 把分数统计填进汇总表模板；返回 `明细`（按分前 4 份）与 `missing`（应为空列表） |
 | `GET .../trash` | 读 | 列回收站：`{trash,original,deleted_at,size,mtime}` |
 | `POST .../trash/restore` | write | 恢复：`{"trash":".trash/20261121-120000/01-计划书.docx"}`；同名 409 |
+
+> **满意度测评汇总表（2026-12-10 改版）**：PowerBI 风格 A4 单页，白底深字、无深色底块、无机构 LOGO，黑白打印可读。
+> 版式：标题区 → 元信息 → 4 张 KPI 卡 → 4 张图卡（分数段 / 等第 / 5 维得分率 / 收获勾选率）→ 分数明细 + 测评概览 → 结论条。
+> 占位符全自动（`charts=4`、`missing=[]`），含 `明细1..4`（文件 / 得分 / 等第 / 差值 / 短板，最多 4 行）、
+> `收获份数`、`口径`；问卷只录总分时「题项最低」显示 `—`。模板源文件：`scripts/build_sat_summary_template.py`。
 
 `POST .../fill` 的补充约定：
 
@@ -823,6 +826,9 @@ curl -X POST -H "Authorization: Bearer sk-sw-xxx" -H "Content-Type: application/
 | 总结报告 | `06-总结报告.docx` | 志愿者补贴领取表 | `24-...docx` |
 | 简报 | `07-简报.docx` | 物资领取表 | `25-...docx` |
 | 支出证明单 | `26-...xlsx` | 对公付款申请单 | `27-...docx` |
+
+模板存放路径是 **`<库根>/<模板套>/<模板名>.docx`**，默认套名 `益嘉仁`（`api/shared/domain.py` 的 `DEFAULT_TEMPLATE_SUITE`）；
+放在 `library/` 根下会被 `template_suite_dir()` 绕过，报「模板不存在」（2026-12-10 修过测试夹具）。
 
 活动目录 / 项目管理目录 是归档索引，不带序号。传了 `output` 就完全按它来。
 
@@ -1657,7 +1663,7 @@ POST /api/projects/{name}/activities/{dirname}/trash/restore  # 恢复（Web 端
 | 以为编号能手工指定任意值 | `POST /activities` 可传 `code`，但全项目必须唯一；不给则自动分配 |
 | 以为目录名可随意起 | 必须 `两位序号-活动名-期次或小区`，服务端 400 拒绝（§5.5.8） |
 
-## 14. 完整端点清单（2026-12-05 与代码对账）
+## 14. 完整端点清单（2026-12-10 与线上 openapi.json 对账）
 
 > 本节按 `api/routes/*.py`、`api/auth.py`、`api/admin.py` 里的 `@router` 装饰器逐条列出，
 > 共 **99 个路由**。鉴权列含义：
@@ -1757,6 +1763,12 @@ POST /api/projects/{name}/activities/{dirname}/trash/restore  # 恢复（Web 端
 
 另有项目级批量补编号：`POST /api/projects/{name}/activities/backfill-code`，
 鉴权「写」，请求体 `{dry_run?}`（默认 true）。
+
+### 14.5.1 公开端点（免鉴权）
+
+| 方法 | 路径 | 鉴权 | 用途 |
+|---|---|---|---|
+| GET | `/api/public/api-doc.md` | 免鉴权 | 返回本文档 Markdown 原文（即本文件，`text/markdown`） |
 
 ### 14.6 Agent（`/api/sw/*`）
 

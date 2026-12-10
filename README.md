@@ -109,7 +109,10 @@ config/              api.yaml / llm_style.yaml（含凭据，不入库）
 
 ## 文档
 
-- [API 使用说明](docs/API-使用说明.md) — 82 个端点、错误码、认证与权限、典型工作流
+> API 文档只有一份：`docs/API-使用说明.md`。`GET /api/public/api-doc.md`、`GET /api/docs`（含租户镜像）
+> 都读这个文件；改文档只改它，`./deploy.sh` 同步后对外生效。别再新建 `api-doc.md` 之类的副本。
+
+- [API 使用说明](docs/API-使用说明.md) — **全站唯一 API 文档**（`/sw-api/api/public/api-doc.md` 与 `/sw-api/docs` 都直接引用本文件，不另存副本）；端点清单、错误码、认证与权限、典型工作流、模板套路径
 - [照片上传协议](docs/照片上传协议.md) — 批量上传约定、三层防重复、压缩规格
 - [服务器部署](docs/服务器部署.md) — 服务清单、部署流程、数据库、排障、测试凭据隔离
 - [架构设计](docs/架构设计-v2.md) — 数据模型、权限矩阵、为什么这样拆

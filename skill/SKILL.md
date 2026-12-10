@@ -7,7 +7,7 @@ description: 社工工作助手：检索知识库（政策文件、项目资料�
 
 服务端 API：由 `SOCIALWORK_API` 指定（形如 `https://<host>/sw-api/api`，token 存 `~/.dsh/skills/social-work/.token`）。
 Web 界面是 `/app/`（2026-12 起由 `/sw/` 更名），API 前缀仍是 `/sw-api/`。
-完整端点见 [`docs/API-使用说明.md`](../docs/API-使用说明.md) §14。
+完整端点见 [`docs/API-使用说明.md`](../docs/API-使用说明.md) §14（全站唯一 API 文档，线上 `/sw-api/api/public/api-doc.md` 即本文件）。
 
 ## 命令
 
