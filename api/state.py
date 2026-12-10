@@ -42,7 +42,6 @@ _ALIAS_CACHE: dict[str, dict[str, list[str]]] = {}
 COGNEE_BASE = "http://127.0.0.1:8000"
 _COGNEE_CACHE: dict[str, tuple[float, list[dict] | None]] = {}
 _COGNEE_TTL = 15
-_SUGGEST_CACHE: dict[tuple[str, float, int], tuple[str, str]] = {}
 _SCRIPT_CACHE: dict[str, object] = {}
 
 # 登录失败限速：内存计数，key = 用户名|客户端 IP。

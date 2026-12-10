@@ -17,10 +17,3 @@ os.environ.setdefault("SOCIALWORK_DB_DSN",
 import app  # noqa: E402
 
 
-def test_suggest_project_uses_filename_rules(tmp_path):
-    f = tmp_path / "2026-11-11_惠民_活动计划书.docx"
-    f.write_bytes(b"")
-    project, why = app._suggest_project(f)
-    assert project == "huimin"
-    assert why == "文件名判定"
-

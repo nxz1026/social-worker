@@ -72,35 +72,35 @@ def _legacy_project_key(project: str) -> str:
     # label 形如「花都激励」「花都保障」「惠民」，项目全名形如
     # 「花都社区激励资金项目」。共同汉字前缀去掉后，剩下的特征词
     # （激励 / 保障 / 惠民）直接在全名里找。
-    # 项目根目录里的**中文全名**才是权威对照：projects/ 下三个目录
-    # 与 label 一一对应，全名相等就直接归到 key（2026-12-02 实测：
-    # 只靠 label 去字得不出「保障 / 激励」特征词，API 上传把中文全名
-    # 一路传给 scan-inbox，归档记成 key、飞书目录也对不上）。
-    try:
-        from engine import projects as _projects
-        for item in _projects.list_projects():
-            pname = str(item.get("name") or "")
-            if not pname or pname != raw:
-                continue
-            hits = [k for k, m in projs.items()
-                    if pname.endswith(str((m or {}).get("label") or ""))]
-            if len(hits) == 1:
-                return hits[0]
-    except Exception as exc:
-        log.debug("按项目全名匹配 key 失败 (%s): %s", raw, exc)
+    # 优先查显式全名映射（feishu-flow.yaml 中可配置 project_name 或 aliases 精确项），
+    # 避免退化为脆弱的单字猜词。
     for key, meta in projs.items():
-        label = str((meta or {}).get("label") or "")
+        if not isinstance(meta, dict):
+            continue
+        explicit = str(meta.get("project_name") or meta.get("name") or "").strip()
+        if explicit and explicit == raw:
+            return str(key)
+    # 其次按 label 精确包含或特征词（至少 2 字，禁止单字误匹配）匹配
+    label_hits: list[tuple[int, str]] = []
+    for key, meta in projs.items():
+        label = str((meta or {}).get("label") or "").strip()
         if not label:
             continue
-        # 去掉与项目全名重合的前缀字，剩下的就是特征词
+        if label in raw:
+            label_hits.append((len(label), str(key)))
+            continue
+        # 去掉共同前缀后，剩余特征词至少保留 2 个汉字才参与匹配
         core = label
         for ch in label:
-            if ch in raw and len(core) > 1 and core[0] == ch:
+            if ch in raw and len(core) > 2 and core[0] == ch:
                 core = core[1:]
             else:
                 break
-        if core and core in raw:
-            return str(key)
+        if len(core) >= 2 and core in raw:
+            label_hits.append((len(core), str(key)))
+    if label_hits:
+        label_hits.sort(reverse=True)
+        return label_hits[0][1]
 
     # 打分而非先到先得：两个「花都」项目共用「花都」这个泛词，
     # 谁排在前面谁通吃。改成「命中词越长、命中词越多，分越高」——

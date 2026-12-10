@@ -1,6 +1,7 @@
 """活动级端点（按指标建目录、改名、详情）。"""
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 import yaml
@@ -17,6 +18,7 @@ from engine import checks as _checks
 from engine import coding as _coding
 from engine import projects as _projects
 
+log = logging.getLogger("social-work.activities")
 router = APIRouter()
 
 # _count_files / _file_item 随 files/upload/download/delete 一起搬到 assets.py；
@@ -71,12 +73,14 @@ def api_create_activity(name: str, body: dict,
 
     # 编号：显式给了就用，否则按项目规则自动分配
     code = str((body or {}).get("code") or "").strip()
+    auto_allocated = False
     if not code:
         act_month, act_day = _activity_month_day(
             str((body or {}).get("fields", {}).get("活动时间") or ""))
         try:
             code = allocate_activity_code(conn, name, act_month=act_month,
                                           act_day=act_day, activity=dirname)
+            auto_allocated = True
         except ValueError as exc:
             raise HTTPException(400, f"自动分配编号失败：{exc}")
         except HTTPException:
@@ -84,7 +88,6 @@ def api_create_activity(name: str, body: dict,
         except Exception as exc:
             raise HTTPException(400, f"自动分配编号失败，请显式传 code：{exc}")
 
-    target.mkdir()
     from engine import ylock as _ylock
     payload: dict = {"code": code, "status": "created"}
     fields = (body or {}).get("fields")
@@ -93,10 +96,25 @@ def api_create_activity(name: str, body: dict,
             key = str(k).strip()
             if key and key not in ("code", "status"):
                 payload[key] = v
-    _ylock.atomic_write_text(
-        target / "activity.yaml",
-        yaml.safe_dump(payload, allow_unicode=True, sort_keys=False),
-    )
+    dir_created = False
+    try:
+        target.mkdir()
+        dir_created = True
+        _ylock.atomic_write_text(
+            target / "activity.yaml",
+            yaml.safe_dump(payload, allow_unicode=True, sort_keys=False),
+        )
+    except Exception:
+        if auto_allocated and code:
+            try:
+                from api import code_pool as _code_pool
+                _code_pool.release(conn, code)
+            except Exception as rel_exc:
+                log.warning("创建活动失败后释放编号 %s 失败: %s", code, rel_exc)
+        if dir_created and target.exists():
+            import shutil as _shutil
+            _shutil.rmtree(target, ignore_errors=True)
+        raise
 
     return {"ok": True, "dirname": dirname, "code": code, "warnings": warnings,
             "activity_yaml": payload}
@@ -135,6 +153,8 @@ def api_split_activities(name: str, body: dict,
 
     # 建目录时顺手写最小 activity.yaml（含 code），避免产出「无编号活动」——
     # 那种活动所有生成接口都会报 CODE_MISSING，且修复只能直接改磁盘。
+    code_errors: list[dict] = []
+
     def _code_maker(item: dict, used: set[str]) -> str | None:
         dirname = str(item.get("dirname") or "")
         act_month, act_day = _activity_month_day(
@@ -142,7 +162,9 @@ def api_split_activities(name: str, body: dict,
         try:
             return allocate_activity_code(conn, name, act_month=act_month,
                                           act_day=act_day, activity=dirname)
-        except Exception:
+        except Exception as exc:
+            log.warning("批量拆活动分配编号失败 (%s/%s): %s", name, dirname, exc)
+            code_errors.append({"dirname": dirname, "error": str(exc)})
             return None
 
     existing = _activities.list_existing_activities(project_dir)
@@ -151,11 +173,14 @@ def api_split_activities(name: str, body: dict,
     planned_to_build = [a for a in planned if a["dirname"] in set(to_create)]
     created = _activities.create_activity_dirs(project_dir, planned_to_build,
                                                code_maker=_code_maker)
-    return {
+    res = {
         "dry_run": False,
         "created": created,
         "skipped": to_skip,
     }
+    if code_errors:
+        res["code_errors"] = code_errors
+    return res
 
 
 @router.patch("/api/projects/{name}/activities/{dirname}")

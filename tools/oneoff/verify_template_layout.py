@@ -8,8 +8,8 @@
 - 超过 487pt 就报折行；前导空格 > 8 或档案编号 sz != 24 也报错
 
 用法：
-  python3 scripts/verify_template_layout.py
-  python3 scripts/verify_template_layout.py --template 计划书
+  python3 tools/oneoff/verify_template_layout.py
+  python3 tools/oneoff/verify_template_layout.py --template 计划书
 """
 
 from __future__ import annotations

@@ -23,7 +23,6 @@ import yaml
 _ENTITY_RE = re.compile(r"\[\[([^\]|]+)(?:\|[^\]]+)?\]\]")
 
 _MD5_CACHE: dict[tuple[str, int, int], str] = {}
-_ROSTER_CACHE: dict[tuple[str, int], dict[str, str]] = {}
 _TEMPLATE_CACHE: dict[tuple[str, int], str] = {}
 
 
@@ -60,29 +59,6 @@ def md5_of(path: Path, use_cache: bool = True) -> str:
 def sha256_of(path: Path) -> str:
     return _hash_file(Path(path), "sha256")
 
-
-def load_roster(path: Path) -> dict[str, str]:
-    """实体名册：名字 → 类型（projects/orgs/persons/places）。读不到返回空。"""
-    try:
-        st = Path(path).stat()
-    except OSError:
-        return {}
-    key = (str(path), st.st_mtime_ns)
-    if key in _ROSTER_CACHE:
-        return _ROSTER_CACHE[key]
-    try:
-        data = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
-    except Exception:
-        return {}
-    out: dict[str, str] = {}
-    if isinstance(data, dict):
-        for kind, names in data.items():
-            if isinstance(names, list):
-                for name in names:
-                    if isinstance(name, str) and name.strip():
-                        out[name.strip()] = str(kind)
-    _ROSTER_CACHE[key] = out
-    return out
 
 
 def load_feishu_url_template(path: Path) -> str:

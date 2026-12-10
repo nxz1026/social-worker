@@ -4,9 +4,9 @@
 
 规则见工单：页眉空格统一 8、档案编号 sz=24 空格 8。
 用法：
-  python3 scripts/fix_template_layout.py --dry-run    # 只报告会改什么
-  python3 scripts/fix_template_layout.py              # 实际改（先备份）
-  python3 scripts/fix_template_layout.py --template 计划书
+  python3 tools/oneoff/fix_template_layout.py --dry-run    # 只报告会改什么
+  python3 tools/oneoff/fix_template_layout.py              # 实际改（先备份）
+  python3 tools/oneoff/fix_template_layout.py --template 计划书
 
 设计要点：
 1. 按「同一段落内所有 w:t 拼接后的文本」判断，兼容 Word 把文字拆成多个 run。

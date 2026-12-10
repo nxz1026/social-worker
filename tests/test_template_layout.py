@@ -21,7 +21,7 @@ import pytest
 from lxml import etree
 
 REPO = Path(__file__).resolve().parent.parent
-SCRIPTS = REPO / "scripts"
+SCRIPTS = REPO / "tools" / "oneoff"
 TEMPLATES = Path(os.environ.get("SOCIAL_WORK_TEMPLATES",
                                 "/srv/social-work/templates/library/益嘉仁"))
 
@@ -294,4 +294,3 @@ def test_fix_handles_placeholder_split_across_runs(tmp_path):
     assert not text.startswith(" " * 9)
 
     assert fix.fix_file(target) == []
-

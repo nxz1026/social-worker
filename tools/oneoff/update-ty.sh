@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # 方案 A：从 Git 上游拉取最新代码，同步到 /srv/social-work 并重建 ty-app 容器
-REPO_DIR="/home/ubuntu/DSH/social-worker"
+REPO_DIR="${REPO_DIR:-$(cd "$(dirname "$0")/../.." && pwd)}"
 DEPLOY_DIR="/srv/social-work"
 
 echo "[1/3] 拉取最新代码 (${REPO_DIR})..."

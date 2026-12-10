@@ -7,8 +7,8 @@
 所以这里改用真实 API 调用做判定 —— 能读到文件才算有权限。
 
 用法：
-    python3 scripts/check_feishu_auth.py           # 检查，失败退出 1
-    python3 scripts/check_feishu_auth.py --json    # 机器可读
+    python3 tools/oneoff/check_feishu_auth.py           # 检查，失败退出 1
+    python3 tools/oneoff/check_feishu_auth.py --json    # 机器可读
 
 退出码：0 正常；1 失效（需要人工重新授权）；2 配置问题。
 """

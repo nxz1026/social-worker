@@ -456,37 +456,3 @@ def _load_index_cognee(root: Path):
         sys.modules.pop(spec.name, None)
         raise
     return module
-
-
-def index_project(root: Path, project: str = "") -> dict:
-    """扫描 projects/ 下的资料，逐条写入 pgvector。
-
-    与 scripts/index_cognee.py 共用扫描与转 md 逻辑（含 docx/xlsx/pdf 转换、
-    照片清单、导航文件排除），只是把终点从 Cognee 换成 kb_chunks。
-    """
-    mod = _load_index_cognee(root)
-    items = mod.scan(Path(root), project or None)
-    if not items:
-        return {"projects": [], "added": 0, "errors": [], "empty": True}
-
-    grouped: dict[str, list] = {}
-    for item in items:
-        grouped.setdefault(item.project, []).append(item)
-
-    errors: list[str] = []
-    added = 0
-    for proj, pitems in grouped.items():
-        for item in pitems:
-            try:
-                text = mod.item_text(item)
-            except Exception as exc:  # noqa: BLE001 - 单文件失败不中断整批
-                sys.stderr.write(f"[error] {item.rel} 转换失败：{exc}\n")
-                errors.append(item.rel)
-                continue
-            if not text.strip():
-                continue
-            doc_id = mod.upload_name(item)
-            _pg_index_document(proj, doc_id, doc_id.removesuffix(".md"), text)
-            added += 1
-    return {"projects": list(grouped), "added": added,
-            "errors": errors, "empty": False}

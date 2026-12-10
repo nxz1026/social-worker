@@ -2,8 +2,8 @@
 """把已解压的活动包归档进项目活动目录，并写入 activity.yaml。
 
 用法：
-    python3 scripts/ingest_activities.py            # 全部导入
-    python3 scripts/ingest_activities.py --dry-run  # 只看计划
+    python3 tools/oneoff/ingest_activities.py            # 全部导入
+    python3 tools/oneoff/ingest_activities.py --dry-run  # 只看计划
 
 流程：找活动目录（没有就按项目指标新建）→ 复制文件 → 读包内编号 → 写 yaml。
 """
@@ -14,7 +14,7 @@ import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-REPO = Path(__file__).resolve().parent.parent
+REPO = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(REPO))
 
 from engine import activities, ingest, projects  # noqa: E402

@@ -25,8 +25,11 @@ import yaml
 MANIFEST_REL = Path("state") / "manifest.yaml"
 
 
-class ManifestCorrupt(RuntimeError):
-    """台账存在但解析不了 —— 调用方应停下并告警，不能当空台账继续。"""
+try:
+    from engine.common import ManifestCorrupt  # noqa: F401
+except ImportError:
+    class ManifestCorrupt(RuntimeError):  # type: ignore[no-redef]
+        """台账存在但解析不了 —— 调用方应停下并告警，不能当空台账继续。"""
 
 
 def _lock_path(path: Path) -> Path:

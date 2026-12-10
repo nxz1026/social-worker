@@ -40,8 +40,18 @@ from api.settings import SETTINGS  # noqa: E402
 from api.deps import project_short  # noqa: E402
 from api.errors import ApiError  # noqa: E402
 from api.shared.audit import audit  # noqa: E402
+# 台账 / 别名 / 流程辅助：统一由 api.shared.domain 提供。
+# 必须放在顶部——下面的异常处理器和路由在模块导入期就要用到 ManifestCorrupt。
+from api.shared.domain import (  # noqa: E402,F401
+    ManifestCorrupt,
+    _flow,
+    _load_manifest,
+    _manifest_file,
+    _project_alias_maps,
+    check_api_upload_name,
+)
 from api.state import (  # noqa: E402
-    PG_DSN, REPO_ROOT, ROOT, SCRIPTS, _ALIAS_CACHE, _API_OCR_EXTS, _SUGGEST_CACHE)
+    PG_DSN, REPO_ROOT, ROOT, SCRIPTS, _ALIAS_CACHE, _API_OCR_EXTS)
 
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
@@ -162,6 +172,10 @@ async def _lifespan(_app):
     yield
 
 
+from engine import grounding as _grounding
+from api.routes.misc import search_datasets as _search_datasets
+_grounding.register_kb_searcher(_search_datasets)
+
 app.router.lifespan_context = _lifespan
 
 
@@ -206,6 +220,20 @@ async def http_error_handler(request: Request, exc: HTTPException):
                 "hint": "",
             }})
     return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
+
+
+@app.exception_handler(ManifestCorrupt)
+async def manifest_corrupt_handler(request: Request, exc: ManifestCorrupt):
+    """台账损坏：返回 503 结构化错误，不泄露未捕获 500。"""
+    if request.url.path.startswith("/api/sw/"):
+        return JSONResponse(status_code=503, content={
+            "error": {
+                "code": "MANIFEST_CORRUPT",
+                "message": f"台账文件损坏，请先核查并恢复 state/manifest.yaml：{exc}",
+                "hint": "检查最近备份或运行 scripts/reconcile.py",
+            }})
+    return JSONResponse(status_code=503,
+                        content={"detail": f"台账文件损坏：{exc}"})
 
 
 @app.exception_handler(RequestValidationError)
@@ -268,102 +296,6 @@ def _legacy_project_name(value: str) -> str:
         except Exception as exc:
             log.debug("按旧别名匹配项目名失败 (%s): %s", raw, exc)
     return raw
-
-
-# ---------- 台账 / Cognee / 状态辅助 ----------
-def _manifest_file() -> Path:
-    return ROOT / "state" / "manifest.yaml"
-
-class ManifestCorrupt(RuntimeError):
-    """台账内容无法解析。"""
-
-def _load_manifest() -> dict:
-    """读台账。不存在返回空结构；解析失败抛 ManifestCorrupt。"""
-    p = _manifest_file()
-    if not p.is_file():
-        return {"files": {}}
-    try:
-        data = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
-    except (yaml.YAMLError, OSError) as exc:
-        raise ManifestCorrupt(str(exc))
-    if not isinstance(data, dict):
-        raise ManifestCorrupt("台账根节点不是映射")
-    data.setdefault("files", {})
-    return data
-
-
-def _suggest_project(path: Path) -> tuple[str, str]:
-    """按文件名推荐项目：命中 project_aliases.yaml 就返回，判不了返回空。"""
-    try:
-        st = path.stat()
-        key = (str(path), st.st_mtime, st.st_size)
-        if key in _SUGGEST_CACHE:
-            return _SUGGEST_CACHE[key]
-        aliases, labels = _project_alias_maps()
-        info = _np.parse(path.name, aliases, labels)
-        out = (str(info.get("unit") or ""), "文件名判定" if info.get("unit") else "")
-        if len(_SUGGEST_CACHE) > 500:
-            _SUGGEST_CACHE.clear()
-        _SUGGEST_CACHE[key] = out
-        return out
-    except Exception as exc:
-        log.debug("解析文件名建议失败 (%s): %s", path.name, exc)
-        return "", ""
-
-
-def _project_alias_maps() -> tuple[dict, dict]:
-    """项目别名（config/project_aliases.yaml）+ 项目标签（feishu-flow.yaml）。"""
-    aliases: dict[str, list[str]] = {}
-    p = ROOT / "config" / "project_aliases.yaml"
-    if p.is_file():
-        try:
-            data = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
-            if isinstance(data, dict):
-                aliases = {str(k): [str(w) for w in (v or []) if w]
-                           for k, v in data.items() if isinstance(v, list)}
-        except Exception as exc:
-            log.warning("读取 project_aliases.yaml 失败 (%s): %s", p, exc)
-            aliases = {}
-    labels = {str(k): str(v.get("label"))
-              for k, v in (_flow().get("projects") or {}).items()
-              if isinstance(v, dict) and v.get("label")}
-    return aliases, labels
-
-def check_api_upload_name(filename: str) -> str:
-    """图片/PDF 命名护栏：缺日期 / 项目名称 / 图片描述任一 → 返回拒收原因。
-
-    只从文件名取信息（name_parse），不读正文、不 OCR、不调视觉模型；
-    合规返回空串。文档类（docx/xlsx/md 等）不在此列。
-    """
-    ext = Path(filename or "").suffix.lower()
-    if ext not in _API_OCR_EXTS:
-        return ""
-    aliases, labels = _project_alias_maps()
-    info = _np.parse(filename, aliases, labels)
-    missing = [label for key, label in
-               (("date", "日期"), ("unit", "项目名称"), ("content", "图片描述"))
-               if not info.get(key)]
-    if not missing:
-        return ""
-    return ("文件名不规范（缺少：" + "、".join(missing) + "）。"
-            "图片/PDF 经 API 上传必须按「日期-项目名称-图片描述」规范命名"
-            "（例：2026-11-05-花都-爱邻议事会第一期活动签到表.jpg）；"
-            "请客户端自行 OCR 并规范命名后重新上传，服务端不再对未规范命名的图片/PDF 做 OCR/识图。")
-
-
-# ---------- 文档（端点已拆到 api/routes/docs.py，此处只留共用辅助） ----------
-
-# ---------- 文档操作：关系 / 飞书 / 索引 / 待确认 / 回收站 ----------
-def _flow() -> dict:
-    p = ROOT / "feishu-flow.yaml"
-    if not p.is_file():
-        return {}
-    try:
-        data = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
-    except Exception as exc:
-        log.warning("读取 feishu-flow.yaml 失败 (%s): %s", p, exc)
-        return {}
-    return data if isinstance(data, dict) else {}
 
 
 if __name__ == "__main__":

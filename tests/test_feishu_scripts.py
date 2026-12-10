@@ -23,19 +23,25 @@ import pytest
 
 REPO = Path(__file__).resolve().parent.parent
 SCRIPTS = REPO / "scripts"
+ONEOFF = REPO / "tools" / "oneoff"
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
+if str(ONEOFF) not in sys.path:
+    sys.path.insert(0, str(ONEOFF))
 
 
 def _load(name: str):
-    """按文件路径加载 scripts/<name>.py。
+    """按文件路径加载 scripts/<name>.py 或 tools/oneoff/<name>.py。
 
     必须注册进 sys.modules：index_cognee 用 @dataclass，类注解求值时要按
     __module__ 回查模块字典，否则抛 AttributeError。
     """
-    spec = importlib.util.spec_from_file_location(f"sw_{name}", SCRIPTS / f"{name}.py")
+    path = next((d / f"{name}.py" for d in (SCRIPTS, ONEOFF)
+                 if (d / f"{name}.py").is_file()), None)
+    assert path is not None, f"找不到待测脚本 {name}.py"
+    spec = importlib.util.spec_from_file_location(f"sw_{name}", path)
     mod = importlib.util.module_from_spec(spec)
     sys.modules[f"sw_{name}"] = mod
     spec.loader.exec_module(mod)

@@ -77,19 +77,32 @@ def project_documents(project_root: Path,
     return out
 
 
+# 由上层应用（如 api/app.py）通过 register_kb_searcher 注入检索实现，
+# 彻底消除 engine → api.routes 的反向依赖。
+_KB_SEARCHER = None
+
+
+def register_kb_searcher(fn) -> None:
+    """注册知识库检索回调：fn(query, datasets, qtype=...) -> (ok, text, timeouts)。"""
+    global _KB_SEARCHER
+    _KB_SEARCHER = fn
+
+
 def knowledge_base(project_name: str, query: str,
-                   max_chars: int = MAX_KB_CHARS) -> str:
+                   max_chars: int = MAX_KB_CHARS,
+                   searcher=None) -> str:
     """按项目检索知识库（Cognee），返回合并后的片段文本。
 
-    项目级隔离：只查本项目的数据集，由 search_datasets 的 datasets 参数保证。
+    项目级隔离：只查本项目的数据集，由 searcher 的 datasets 参数保证。
     任何异常都吞掉返回空串——冷化是增强项，不能挡住生成。
     """
     if not query.strip() or not project_name:
         return ""
+    fn = searcher or _KB_SEARCHER
+    if fn is None:
+        return ""
     try:
-        from api.routes.misc import search_datasets
-        # 项目级隔离：数据集名就是项目名，只查自己那一个
-        ok, text, _timeouts = search_datasets(query, [project_name], qtype="CHUNKS")
+        ok, text, _timeouts = fn(query, [project_name], qtype="CHUNKS")
         if not ok:
             return ""
         return str(text or "")[:max_chars]
@@ -97,10 +110,11 @@ def knowledge_base(project_name: str, query: str,
         return ""
 
 
-def build_context(project_root: Path, project_name: str, query: str) -> dict:
+def build_context(project_root: Path, project_name: str, query: str,
+                  searcher=None) -> dict:
     """汇总冷化材料：{docs: [...], kb: str, summary: str}。"""
     docs = project_documents(project_root)
-    kb = knowledge_base(project_name, query)
+    kb = knowledge_base(project_name, query, searcher=searcher)
     return {"docs": docs, "kb": kb, "summary": summarize(docs, kb)}
 
 

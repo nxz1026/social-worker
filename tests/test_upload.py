@@ -30,6 +30,7 @@ os.environ.setdefault(
 
 import app  # noqa: E402
 from api.routes import docs as docs_routes  # noqa: E402
+from api.shared import domain as domain_mod  # noqa: E402
 
 HUADU = "花都社区保障资金项目"
 HUIMIN = "惠民社区保障资金项目"
@@ -257,9 +258,9 @@ def test_upload_naming_rule_does_not_apply_to_documents(monkeypatch):
 
 
 def test_check_api_upload_name_direct(monkeypatch):
-    # check_api_upload_name 留在 app.py，它内部的 _flow 也读 app 模块的同名函数；
-    # 直接调 app 的实现，patch 也应打在 app 上。
-    monkeypatch.setattr(app, "_flow",
+    # 2026-12-10 重构后 check_api_upload_name 落在 api.shared.domain，
+    # 内部读的是本模块的 _flow，patch 必须打在 domain 上（app 的只是再导出）。
+    monkeypatch.setattr(domain_mod, "_flow",
                         lambda: {"projects": {"huadu": {"label": "花都"},
                                               "huimin": {"label": "惠民"}}})
     assert docs_routes.check_api_upload_name("2026-11-05-花都-签到表.jpg") == ""

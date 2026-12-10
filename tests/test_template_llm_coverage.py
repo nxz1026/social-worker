@@ -30,7 +30,8 @@ import pytest
 REPO = Path(__file__).resolve().parent.parent
 TEMPLATES = Path(os.environ.get("SOCIAL_WORK_TEMPLATES",
                                 "/srv/social-work/templates/library"))
-APP_JS = REPO / "web" / "app.js"
+# 2026-12-10：web/app.js 拆成 ESM 后，LLM 任务映射随活动模板逻辑进了 activity.js
+APP_JS = REPO / "web" / "modules" / "activity.js"
 
 sys.path.insert(0, str(REPO))
 from engine import fill, llm  # noqa: E402

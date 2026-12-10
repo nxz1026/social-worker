@@ -463,7 +463,7 @@ def test_render_sidebar_does_not_force_show_app():
     用户输错密码却「登录进来了」。任何渲染函数都不该控制会话可见性。
     """
     from pathlib import Path
-    src = (Path(__file__).resolve().parent.parent / "web" / "app.js").read_text(
+    src = (Path(__file__).resolve().parent.parent / "web" / "modules" / "shell.js").read_text(
         encoding="utf-8")
     i = src.index("async function renderSidebar()")
     j = src.index("function updateActiveNav", i)
@@ -475,7 +475,7 @@ def test_render_sidebar_does_not_force_show_app():
 def test_login_failure_returns_to_login_page():
     """登录失败要回到登录页，防止残留主界面。"""
     from pathlib import Path
-    src = (Path(__file__).resolve().parent.parent / "web" / "app.js").read_text(
+    src = (Path(__file__).resolve().parent.parent / "web" / "modules" / "events.js").read_text(
         encoding="utf-8")
     i = src.index("$('loginForm').addEventListener")
     seg = src[i:i + 1200]

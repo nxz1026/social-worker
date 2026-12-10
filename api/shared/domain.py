@@ -119,19 +119,19 @@ def script(name: str):
 
 # ---------- 飞书流程 / 项目别名 / 上传命名 / 台账 ----------
 def _flow() -> dict:
-    """读取飞书流程配置。
+    """读取飞书流程配置（$ROOT/feishu-flow.yaml），读不到返回空。
 
-    注意 sys.modules 里可能同时存在 `app` 和 `api.app` 两个模块对象
-    （脚本模式 `python3 api/app.py` 是前者，测试 `import app` 也是前者，
-    `import api.app` 才是后者）。测试用 monkeypatch 打的是已加载的那个，
-    所以这里优先复用 sys.modules 里现成的模块，保证 patch 能生效。
+    注意：不再向 sys.modules 里的 app/api.app 转发同名函数。app.py 现在就是
+    从本模块再导出 `_flow`，转发会指向自己，触发无限递归（2026-12-10 实测）。
     """
-    for mod_name in ("app", "api.app"):
-        mod = sys.modules.get(mod_name)
-        fn = getattr(mod, "_flow", None) if mod is not None else None
-        if callable(fn):
-            return fn()
-    return {}
+    p = Path(ROOT) / "feishu-flow.yaml"
+    if not p.is_file():
+        return {}
+    try:
+        data = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+    except Exception:
+        return {}
+    return data if isinstance(data, dict) else {}
 
 
 def _project_alias_maps() -> tuple[dict, dict]:
@@ -174,28 +174,17 @@ def check_api_upload_name(filename: str) -> str:
             "请客户端自行 OCR 并规范命名后重新上传，服务端不再对未规范命名的图片/PDF 做 OCR/识图。")
 
 
-class ManifestCorrupt(RuntimeError):
-    """台账内容无法解析。"""
+from engine.common import ManifestCorrupt, load_manifest as _common_load_manifest, manifest_file as _common_manifest_file
 
 
 def _manifest_file() -> Path:
     """台账文件路径：state/manifest.yaml。"""
-    return ROOT / "state" / "manifest.yaml"
+    return _common_manifest_file(_root())
 
 
 def _load_manifest() -> dict:
     """读台账。不存在返回空结构；解析失败抛 ManifestCorrupt。"""
-    p = _manifest_file()
-    if not p.is_file():
-        return {"files": {}}
-    try:
-        data = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
-    except (yaml.YAMLError, OSError) as exc:
-        raise ManifestCorrupt(str(exc))
-    if not isinstance(data, dict):
-        raise ManifestCorrupt("台账根节点不是映射")
-    data.setdefault("files", {})
-    return data
+    return _common_load_manifest(_root())
 
 
 DEFAULT_TEMPLATE_SUITE = os.environ.get("SOCIALWORK_DEFAULT_SUITE", "益嘉仁").strip() or "益嘉仁"

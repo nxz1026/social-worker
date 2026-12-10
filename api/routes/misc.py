@@ -12,7 +12,6 @@ from pathlib import Path
 
 from fastapi import (APIRouter, BackgroundTasks, Depends, File, HTTPException,
                      Request, UploadFile)
-from fastapi.responses import PlainTextResponse
 from api.deps import (can_write, current_user, db, ensure_write, ledger_scopes, project_short,
                       require_admin, scopes_of)
 from api.errors import ApiError

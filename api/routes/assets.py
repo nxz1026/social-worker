@@ -24,7 +24,7 @@ from api.deps import current_user, db, require_write
 from api.shared import audit as _audit_mod
 from api.shared.domain import (activity_meta_or_404, activity_sub_dir,
                                activity_upload_filename, activity_yaml_data,
-                               project_year, script, template_library, template_suite_dir)
+                               project_year, script, template_suite_dir)
 from api.shared.paths import safe_rel_path
 from api.state import TZ, _root
 

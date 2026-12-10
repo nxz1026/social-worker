@@ -51,11 +51,12 @@ UA_STRING = re.compile(
 # 账号/口令对：admin/<口令>、账号：foo / bar（占位符 <...> 豁免）
 CRED_PAIR = re.compile(
     r"(?:账号|账户|用户名|user(?:name)?)\s*[:：=]?\s*"
-    r"(?!<)[A-Za-z0-9_.-]{2,}\s*[/／]\s*(?!<)[^\s`'\"]{6,}"
+    r"(?!<)[A-Za-z0-9_.-]{2,}\s*[/／]\s*(?!<)(?!(?:password|passwd|pwd)\b)[^\s`'\"]{6,}",
+    re.I,
 )
-# password: xxx / 密码：xxx（占位符 <...> 豁免）
+# password: xxx / 密码：xxx（占位符 <...> 与 compose 变量 ${...} 豁免）
 PASSWORD_LABEL = re.compile(
-    r"(?:password|passwd|pwd|密码|口令)\s*[:：=]\s*(?!<)[^\s`'\"]{6,}", re.I
+    r"(?:password|passwd|pwd|密码|口令)\s*[:：=]\s*(?!<)(?!\$\{)[^\s`'\"]{6,}", re.I
 )
 DOC_SUFFIXES = {".md", ".sh", ".yaml", ".yml", ".example", ".txt"}
 # 测试里写死的口令：password=<口令> / "PGPASSWORD": "xxx" / ADMIN_PW = "xxx"
@@ -108,11 +109,15 @@ def test_web_assets_are_split_and_present():
     """/sw/ 页面必须入仓，且 CSS/JS 外链（不再内联）。"""
     html = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
     assert '<link rel="stylesheet" href="app.css">' in html
-    assert '<script src="app.js" defer></script>' in html
+    assert '<script type="module" src="app.js"></script>' in html
     assert "<style>" not in html
-    assert "<script>" not in html
+    # 只允许一段内联脚本：首屏前套用暗色主题，避免闪烁；业务逻辑一律外链。
+    inline = re.findall(r"<script>(.*?)</script>", html, re.S)
+    assert len(inline) == 1, "除主题引导外，脚本必须外链"
+    assert "sw_theme" in inline[0] and len(inline[0]) < 2000
     assert (ROOT / "web" / "app.css").is_file()
     assert (ROOT / "web" / "app.js").is_file()
+    assert list((ROOT / "web" / "modules").glob("*.js")), "ESM 模块目录不能为空"
 
 
 def test_login_form_never_uses_get():
@@ -143,7 +148,9 @@ def test_web_js_syntax():
     node = shutil.which("node")
     if not node:
         return
-    subprocess.run([node, "--check", str(ROOT / "web" / "app.js")], check=True)
+    files = [ROOT / "web" / "app.js", *sorted((ROOT / "web" / "modules").glob("*.js"))]
+    for path in files:
+        subprocess.run([node, "--check", str(path)], check=True)
 
 
 def test_web_ids_referenced_by_js_exist():
@@ -203,11 +210,13 @@ def test_no_real_secrets_tracked():
         if path.suffix not in text_suffixes:
             continue
         text = path.read_text(encoding="utf-8", errors="replace")
+        # compose 变量引用 ${VAR:-default} 不是明文口令，扫之前先抹掉。
+        scan = re.sub(r"\$\{[^}]*\}", "", text)
         assert not SECRET.search(text), f"{rel} 含疑似密钥"
         assert not IPV4.search(UA_STRING.sub('""', text)), f"{rel} 含疑似生产 IP（文档请用 <host>）"
         if path.suffix in DOC_SUFFIXES:
-            assert not CRED_PAIR.search(text), f"{rel} 含疑似账号/口令对"
-            assert not PASSWORD_LABEL.search(text), f"{rel} 含疑似明文口令"
+            assert not CRED_PAIR.search(scan), f"{rel} 含疑似账号/口令对"
+            assert not PASSWORD_LABEL.search(scan), f"{rel} 含疑似明文口令"
         # 测试代码：口令不许写死，必须从环境变量读（审计 P0，2026-12-04）。
         # 只看「口令形态的赋值」，不碰测试里合法的 password 关键字参数示例。
         if path.suffix in TEST_SUFFIXES:

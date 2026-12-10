@@ -2,10 +2,10 @@
 """自动填写 计划书-填写表.xlsx：生成空表后直接把内容写进去，人只做审核修改。
 
 用法：
-    python3 scripts/autofill_plan_xlsx.py \
+    python3 tools/oneoff/autofill_plan_xlsx.py \
       --activity 惠民社区保障资金项目/11-共治行动-第一期 \
       --out /tmp/计划书-自动填写.xlsx
-    python3 scripts/autofill_plan_xlsx.py --activity ... --dry-run   # 只打印将写入的数据
+    python3 tools/oneoff/autofill_plan_xlsx.py --activity ... --dry-run   # 只打印将写入的数据
 
 数据来源：
   1. 活动目录已有 01-*.docx 计划书 → engine.plan_parse 确定性解析，不经 LLM
@@ -23,7 +23,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-REPO = Path(__file__).resolve().parent.parent
+REPO = Path(__file__).resolve().parent.parent.parent
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 # 复用已跑通的活动目录定位与 facts 提取，避免维护第二套解析
