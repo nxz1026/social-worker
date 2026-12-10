@@ -425,10 +425,16 @@ def api_activity_photos(name: str, dirname: str,
 
 @router.post("/api/projects/{name}/activities/{dirname}/satisfaction/list")
 def api_sat_list(name: str, dirname: str, user=Depends(require_write)):
-    """扫问卷照片，生成/更新 scores.json（保留已录分数）。"""
+    """扫 04-满意度调查表资料/ 下的问卷图片（.jpg/.jpeg/.png/.bmp/.webp），生成/更新 scores.json（保留已录分数）；无图片时返回 400。"""
     require_write(user)
     act_dir, _meta = activity_meta_or_404(name, dirname, user, write=True)
     entries, _path = script("satisfaction").write_scores(act_dir)
+    if not entries:
+        raise HTTPException(
+            400,
+            "04-满意度调查表资料/ 下未找到问卷照片（支持 .jpg/.jpeg/.png/.bmp/.webp），"
+            "请将问卷照片放入该目录后再扫描",
+        )
     return entries
 
 

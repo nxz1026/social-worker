@@ -786,7 +786,7 @@ curl -X POST -H "Authorization: Bearer sk-sw-xxx" -H "Content-Type: application/
 | `POST .../invoice/scan` | write | 三表校验（决算 / 报销 / 发票） |
 | `POST .../invoice/report` | write | 生成发票明细表：`{"output":"..."}`，返回 `{path,count,total}` |
 | `GET .../photos?sub=` | 读 | 列照片：文件名/大小/mtime/缩略图/是否默认选中 |
-| `POST .../satisfaction/list` | write | 扫问卷照片生成/更新 `scores.json`（保留已录分数） |
+| `POST .../satisfaction/list` | write | 仅扫描 `04-满意度调查表资料/` 下的图片（`.jpg`/`.jpeg`/`.png`/`.bmp`/`.webp`，不认 PDF、不看 `11-活动照片资料/` 或 `scene`；问卷请用 `POST .../upload` 传 `sub=04-满意度调查表资料`）；生成/更新 `scores.json`（保留已录分数），目录无图片时返回 `400` |
 | `GET .../satisfaction` | 读 | 读 `scores.json` |
 | `PUT .../satisfaction` | write | 写回分数：`{"scores":[{"file","score","satisfied"}]}` |
 | `POST .../satisfaction/fill` | write | 把分数统计填进汇总表模板；返回 `明细`（按分前 4 份）与 `missing`（应为空列表） |
