@@ -84,6 +84,52 @@ def cn_date(text) -> str | None:
     return _cn_date(text)
 
 
+# 活动编号里的活动日期：CDYJR{立项年}{立项月:03d}-C-{活动月}{活动日}{流水}
+# 例：CDYJR2026006-C-1209001 → 2026年12月9日
+_CODE_DATE_RE = re.compile(
+    r"^(?P<prefix>CDYJR)(?P<year>\d{4})\d{3}-[cC]-(?P<month>\d{2})(?P<day>\d{2})\d{3}$"
+)
+
+
+def _code_date_cn(code) -> str | None:
+    """从活动编号反推活动日期（activity.yaml 没写活动时间时的兜底）。
+
+    编号是建活动时按活动日期生成的，比「当天」可靠：归档件上的日期应当是
+    活动举办日。格式不匹配或月日非法返回 None，绝不猜。
+    """
+    raw = _text(code)
+    if raw is None:
+        return None
+    match = _CODE_DATE_RE.match(raw.upper())      # 编号小写也要能认
+    if not match:
+        return None
+    year, month, day = (int(match.group("year")), int(match.group("month")),
+                        int(match.group("day")))
+    try:
+        datetime(year, month, day)      # 校验月日是否真实存在
+    except ValueError:
+        return None
+    return f"{year}年{month}月{day}日"
+
+
+# 活动时间文本里的日期部分（丢弃「14:00-16:30」这类时段）
+_DATE_IN_TEXT_RE = re.compile(
+    r"(?P<year>\d{4})\s*[-/.年]\s*(?P<month>\d{1,2})\s*[-/.月]\s*(?P<day>\d{1,2})"
+)
+
+
+def _cn_date_only(text) -> str | None:
+    """活动时间 → 纯日期（2026-12-09 14:00 → 2026年12月9日）。"""
+    raw = _text(text)
+    if raw is None:
+        return None
+    match = _DATE_IN_TEXT_RE.search(raw)
+    if not match:
+        return None
+    return (f"{int(match.group('year'))}年{int(match.group('month'))}月"
+            f"{int(match.group('day'))}日")
+
+
 _ADMIN_PREFIX = re.compile(r"^(?:四川省|\d{2}省)?(?:成都市)?(?:[\u4e00-\u9fa5]{2,4}区)?(?:[\u4e00-\u9fa5]{2,4}(?:街道|镇))?")
 
 
@@ -402,6 +448,17 @@ def build_data(project_name: str, activity_dir: str,
     if template and Path(template).stem in ACTIVITY_DATED_FORMS:
         form_date = (_cn_date(activity.get("活动时间") or activity.get("time")
                               or activity.get("date")) or today)
+
+    # 活动日期三个来源，按可靠性排序：
+    # 1) activity.yaml 的 活动时间 / time / date
+    # 2) 01-计划书 / 06-总结报告 回读出来的活动时间
+    # 3) 活动编号里的月日（CDYJR2026006-C-1209001 → 2026年12月9日）
+    # 都没有就留 None，让模板空着，不拿「当天」冒充活动日期。
+    act_time_raw = (_text(activity.get("活动时间")) or _text(activity.get("time"))
+                    or _text(activity.get("date"))
+                    or _text(_backfill.get("活动时间")))
+    act_code = _text(activity.get("code")) or _text(activity.get("项目编号"))
+    activity_date_cn = _cn_date_only(act_time_raw) or _code_date_cn(act_code)
     data = {
         # 项目 yaml
         "项目名称": _text(proj.get("name")) or project_name,
@@ -428,11 +485,10 @@ def build_data(project_name: str, activity_dir: str,
         "活动编号": None,  # 往下统一填成项目编号
         "活动名称": (_text(activity.get("活动名称")) or _text(activity.get("name"))
                      or _name_from_dir(act_dir.name)),
-        "活动时间": (_text(activity.get("活动时间")) or _text(activity.get("time"))
-                     or _text(activity.get("date"))),
-        # 活动通知用：中文日期 + 活动简介（取自 activity.yaml，没有就留空让用户补）
-        "活动时间_cn": _cn_date(activity.get("活动时间") or activity.get("time")
-                                or activity.get("date")),
+        "活动时间": act_time_raw,
+        # 对外文书统一用中文日期：activity.yaml → 计划书回读 → 活动编号兜底。
+        # 简报机构行、监督记录日期栏都取这个字段，所以必须稳定，不能是 None。
+        "活动时间_cn": activity_date_cn,
         "活动简介": _text(activity.get("活动简介")) or _text(activity.get("简介")),
         "活动地点": (_text(activity.get("活动地点")) or _text(activity.get("place"))
                      or _text(_backfill.get("活动地点"))),

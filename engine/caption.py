@@ -125,3 +125,59 @@ def write_captions(photos: list[Path], facts: dict, *,
 def as_fill_data(captions: list[dict]) -> dict:
     """图注列表 → 填充数据：{"图注": ["图1 …", …]}，对应模板 {{图注_1}}…"""
     return {"图注": [item.get("caption", "") for item in captions]}
+
+
+# --------------------------------------------------------------------------
+# 插图：照片 → 模板占位符 key
+# --------------------------------------------------------------------------
+# 活动照片区可用两套占位符名，优先级按顺序：简报用 图注_N，监督记录用 活动图片_N
+ACTIVITY_IMAGE_PREFIXES = ("图注", "活动图片", "活动图注")
+# 物资照片区：简报物资图片用 物资图注_N，其他模板可能写 物资图片_N
+MATERIAL_IMAGE_PREFIXES = ("物资图注", "物资图片")
+
+
+def _keys_for(prefixes: tuple[str, ...], placeholders) -> list[str]:
+    """从模板占位符里挑出某类图位，按序号从小到大排。"""
+    picked: list[tuple[str, int]] = []
+    for raw in placeholders:
+        name = str(raw).strip().strip("{}").strip()
+        for prefix in prefixes:
+            match = re.fullmatch(rf"{prefix}_(?P<seq>\d+)", name)
+            if match:
+                picked.append((prefix, int(match.group("seq")), name))
+                break
+    picked.sort(key=lambda item: (item[0], item[1]))
+    return [item[2] for item in picked]
+
+
+def build_image_map(template, activity_photos: list[Path],
+                    material_photos: list[Path] | None = None) -> dict:
+    """把照片按顺序对到模板占位符：活动照 → 图注_N / 活动图片_N，物资照 → 物资图注_N。
+
+    只映射模板里真实存在的占位符，多出来的照片丢弃（不硬塞到没有图位的地方）。
+    返回 {占位符名: 图片路径}，可直接传给 engine.fill.render(images=...)。
+    """
+    from . import fill as _fill
+
+    names = [raw.strip("{}").strip() for raw in _fill.scan_placeholders(Path(template))]
+    activity_keys = _keys_for(ACTIVITY_IMAGE_PREFIXES, names)
+    material_keys = _keys_for(MATERIAL_IMAGE_PREFIXES, names)
+
+    images: dict[str, Path] = {}
+    for key, photo in zip(activity_keys, [Path(p) for p in activity_photos or []]):
+        images[key] = photo
+    for key, photo in zip(material_keys, [Path(p) for p in material_photos or []]):
+        images[key] = photo
+    return images
+
+
+def pick_material_photos(act_dir: Path, sub: str = PHOTO_SUBDIR,
+                         limit: int = 3) -> list[Path]:
+    """物资照：优先 11-活动照片资料 下名字带「物资/水果/手套」等关键词的图。"""
+    folder = Path(act_dir) / sub
+    if not folder.is_dir() or int(limit) <= 0:
+        return []
+    words = ("物资", "水果", "手套", "劳保", "物料", "奖品", "慰问")
+    photos = [path for path in folder.rglob("*")
+              if _is_image(path) and any(word in path.name for word in words)]
+    return sorted(photos, key=_rank)[:int(limit)]

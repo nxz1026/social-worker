@@ -2281,12 +2281,14 @@ async function applyCaptions() {
   if (!tpl) { toast('请先选择落盘模板（弹窗顶部「落盘模板」）', 'warn'); return; }
   el('#capMsg').innerHTML = '<span class="muted">落盘中…</span>';
   try {
+    // picked 用图注的顺序，照片与图注才会一张对一条（后端按序插图）
+    const picked = captions.map(c => c.file);
     const r = await api(actBase() + '/captions/fill', {
-      method: 'POST', body: { captions, template: tpl },
+      method: 'POST', body: { captions, template: tpl, picked },
     });
     const missing = r.missing || [];
     el('#capMsg').innerHTML = `<div class="notice green">已落盘 <b>${esc(r.path)}</b>，
-      填充 ${r.filled} 处${missing.length ? `；缺 ${missing.length} 个占位符：${esc(missing.join('、'))}` : ''}</div>`;
+      填充 ${r.filled} 处，插图 ${r.images || 0} 张${missing.length ? `；缺 ${missing.length} 个占位符：${esc(missing.join('、'))}` : ''}</div>`;
     toast('图注已应用：' + r.path, 'ok');
   } catch (e) {
     el('#capMsg').innerHTML = `<div class="notice">落盘失败：${esc(e.message)}</div>`;

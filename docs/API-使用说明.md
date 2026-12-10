@@ -774,7 +774,8 @@ curl -X POST -H "Authorization: Bearer sk-sw-xxx" -H "Content-Type: application/
 | `GET .../llm-cache?task=` | 读 | 读上次生成结果（留档在 `_llm/<task>.json`）。不传 task 列出全部留档 |
 | `POST .../llm-fill` | write | LLM 生成后合并进模板并落盘：`{"task","template","style"}` |
 | `POST .../captions` | write | 生成图注：`{"sub","style","picked"}`；`picked` 为空时按文件名挑图 |
-| `POST .../captions/fill` | write | 把图注填进模板 `{{图注_N}}`：`{"captions":[{file,caption}],"template"}` |
+| `POST .../captions/fill` | write | 把图注填进模板 `{{图注_N}}`：`{"captions":[{file,caption}],"template","picked"?}`。简报 / 监督记录会自动插图（`picked` 不给就按文件名挑图），返回多一个 `images`（插图张数） |
+| `POST .../images/fill` | write | 插图落盘：`{"template","picked"?,"materials"?,"captions"?,"data"?,"output"?}` → `{path,filled,missing,images}`。只有 docx 有图位的模板可用，xlsx → 400 |
 | `POST .../readme` | write | 重生成单个活动的索引 md；内容没变返回 `written=false` |
 | `GET .../files?sub=` | 读 | 列目录一级条目（`name/size/mtime/is_dir`） |
 | `POST .../upload` | write | multipart：`file`、`sub`（目标子目录）；返回 `{path,size,sha256}`，重名 409 |
@@ -802,6 +803,21 @@ curl -X POST -H "Authorization: Bearer sk-sw-xxx" -H "Content-Type: application/
 
 - **缺字段清空**（2026-11-23）：成品里绝不留 `{{占位符}}`；缺了什么只在 `missing` 里报告
 - **默认命名带序号**（2026-11-23）：不给 `output` 时按「序号-模板名」命名，如 `01-计划书.docx`
+
+**插图（2026-12-10）**：`fill` / `llm-fill` / `captions/fill` / `images/fill` 都接受 `images={占位符: 图片路径}`，
+规则只有一条——**段落整段就是一个占位符**时才插图，正文句子里夹的占位符仍走文字替换。
+
+| 项 | 取值 |
+|---|---|
+| 活动图位 | 简报 `图注_1..8`，监督记录 `活动图片_1..4` |
+| 物资图位 | 简报 `物资图注_1..3`（文件名带 物资/水果/手套/劳保 的图自动挑） |
+| 显示尺寸 | 正文最宽 12cm、最高 9cm；表格单元格最宽 6.5cm、最高 8cm（等比缩放） |
+| 图片来源 | `picked` / `materials` 传文件名或相对路径，解析不到直接跳过，不让整篇失败 |
+| 自动带图 | `captions/fill`、`llm-fill` 遇到 简报 / 监督记录 自动插图；其它模板没有图位，不传 |
+
+**活动日期兜底（2026-12-10）**：`activity.yaml` 没写活动时间时，`活动时间_cn` 由活动编号反推——
+`CDYJR2026006-C-1209001` → `2026年12月9日`（格式不对或月日非法则不猜，留空）。
+简报机构行、监督记录日期格都依赖这个字段，缺了就是空白。
 
 **不可生成的模板**（`api/shared/paths.py` 的 `NO_GENERATE`）：
 
@@ -1742,7 +1758,8 @@ POST /api/projects/{name}/activities/{dirname}/trash/restore  # 恢复（Web 端
 | GET | `llm-cache` | 登录 | 读生成留档 | `task?` |
 | POST | `llm-fill` | 写 | LLM 生成并落盘 | `{task,template,style?}` |
 | POST | `captions` | 写 | 生成图注 | `{sub?,style?,picked?}` |
-| POST | `captions/fill` | 写 | 图注填模板 | `{captions:[{file,caption}],template}` |
+| POST | `captions/fill` | 写 | 图注填模板（简报/监督记录自动带图） | `{captions:[{file,caption}],template,picked?}` |
+| POST | `images/fill` | 写 | 插图落盘（docx） | `{template,picked?,materials?,captions?,data?,output?}` |
 | POST | `readme` | 写 | 重生成活动索引 | — |
 | GET | `files` | 登录 | 列目录条目 | `sub?` |
 | POST | `upload` | 写 | 上传活动文件 | multipart `file`,`sub?` |

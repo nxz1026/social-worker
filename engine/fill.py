@@ -25,7 +25,10 @@ from pathlib import Path
 
 import openpyxl
 from docx import Document
+from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.image.image import Image as _DocxImage
 from docx.oxml.ns import qn
+from docx.shared import Cm
 from docx.table import _Cell
 
 PLACEHOLDER_RE = re.compile(r"\{\{([^{}]+)\}\}")
@@ -136,11 +139,78 @@ def _substitute(text: str, data: dict, acc: dict) -> str:
         # 缺了哪些仍然通过返回值的 missing 告诉调用方。
         return ""
 
-    return PLACEHOLDER_RE.sub(repl, text)
+    out = PLACEHOLDER_RE.sub(repl, text)
+    # 清理多层嵌套或残留的 {{ / }}，确保成品不留任何花括号残骸
+    if "{{" in out or "}}" in out:
+        out = out.replace("{{", "").replace("}}", "")
+    return out
 
 
-def _fill_para(para, data: dict, acc: dict) -> bool:
+def _placeholder_key(text: str) -> str | None:
+    """整段只有一个占位符时返回该 key（{{图注_1}} → 图注_1），否则 None。
+
+    只有「整段就是占位符」的段落才插图，避免把图片塞进正文中间。
+    """
+    match = PLACEHOLDER_RE.fullmatch((text or "").strip())
+    return match.group(1).strip() if match else None
+
+
+def _fit_width(image: Path, max_w: float, max_h: float) -> float:
+    """按原图长宽比算显示宽度：宽度不超 max_w、高度不超 max_h。
+
+    手机竖拍的 3:4 照片按 12cm 宽算会有 16cm 高，8 张就把简报撑到 10 页
+    （2026-12-10 实测），所以还要限高。
+    """
+    try:
+        info = _DocxImage.from_file(str(image))
+        ratio = info.px_width / info.px_height
+    except Exception:      # noqa: BLE001 —— 读不出尺寸就退回满宽
+        return max_w
+    width = float(max_w)
+    if ratio > 0 and width / ratio > max_h:
+        width = max_h * ratio
+    return width
+
+
+def _insert_image(para, image: Path, caption: str = "",
+                  width_cm: float | None = None) -> bool:
+    """把段落内容替换成「图片 +（可选）图注」，居中，等比缩放。
+
+    width_cm 不传时按位置自适应：正文里最宽 12cm、最高 9cm；
+    表格单元格里最宽 6.5cm、最高 8cm（监督记录的活动图片格实测 6.8cm 宽，
+    12cm 会撑破版面）。
+    图片文件不存在或损坏返回 False，调用方退化成只填文字。
+    """
+    image = Path(image)
+    if not image.is_file():
+        return False
+    if width_cm is None:
+        in_cell = bool(para._element.xpath("./ancestor::w:tc"))
+        max_w, max_h = (6.5, 8.0) if in_cell else (12.0, 9.0)
+        width_cm = _fit_width(image, max_w, max_h)
+    # 先删纯文本 run（保留 drawing/pict/object，避免误删模板自带元素）
+    for run in list(para.runs):
+        if _run_has_object(run):
+            continue
+        run._element.getparent().remove(run._element)
+    try:
+        para.add_run().add_picture(str(image), width=Cm(width_cm))
+    except Exception:      # noqa: BLE001 —— 图片损坏/格式不支持时不能拖垮整篇
+        return False
+    para.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    if caption:
+        para.add_run().add_break()
+        para.add_run(caption)
+    return True
+
+
+def _fill_para(para, data: dict, acc: dict,
+               images: dict | None = None) -> bool:
     """填充单个段落；没有占位符的段落直接跳过，保证幂等。
+
+    images 非空且本段整段是一个占位符、该 key 在 images 里时，改为插图：
+    - images[key] 是图片路径 → 插图片，图注取 data[key]
+    - images[key] 是 None      → 不插图，退化成普通文本替换
 
     返回 True 表示「这一段原本有内容，填完变空了」——调用方据此删掉空段，
     模板自带的空行不动。
@@ -148,29 +218,38 @@ def _fill_para(para, data: dict, acc: dict) -> bool:
     text = para.text
     if "{{" not in text:
         return False
+    if images:
+        key = _placeholder_key(text)
+        if key and key in images and images[key]:
+            caption = _to_text(data.get(key))
+            if _insert_image(para, images[key], caption):
+                acc["filled"] += 1
+                return False
     new = _substitute(text, data, acc)
     if new != text:
         _rewrite_para(para, new)
     return not new.strip()
 
 
-def _fill_table(table, data: dict, acc: dict) -> None:
+def _fill_table(table, data: dict, acc: dict,
+                images: dict | None = None) -> None:
     """填充一张表的所有物理单元格，并递归处理单元格里的嵌套表格。"""
     for row in table.rows:
         for tc in row._tr.tc_lst:
             cell = _Cell(tc, table)
             for para in cell.paragraphs:
-                _fill_para(para, data, acc)
+                _fill_para(para, data, acc, images)
             for inner in cell.tables:
-                _fill_table(inner, data, acc)
+                _fill_table(inner, data, acc, images)
 
 
-def _fill_story(part, data: dict, acc: dict) -> None:
+def _fill_story(part, data: dict, acc: dict,
+                images: dict | None = None) -> None:
     """填充页眉 / 页脚这类 story：段落 + 表格。"""
     for para in part.paragraphs:
-        _fill_para(para, data, acc)
+        _fill_para(para, data, acc, images)
     for table in part.tables:
-        _fill_table(table, data, acc)
+        _fill_table(table, data, acc, images)
 
 
 def _all_headers_footers(doc):
@@ -220,23 +299,27 @@ def _prune_emptied(paras: list) -> int:
     return removed
 
 
-def render_docx(src: Path, dst: Path, data: dict) -> dict:
+def render_docx(src: Path, dst: Path, data: dict, *,
+                images: dict | None = None) -> dict:
     """读 docx 模板，替换 {{字段}} 后写到 dst。
 
     覆盖正文段落、所有表格单元格、所有节的页眉页脚。
+    images 传入 {占位符名: 图片路径或 None} 时，整段是该占位符的段落改为插图，
+    图注取同名 data 值（简报 {{图注_1}}、监督记录 {{活动图片_1}} 等）。
     返回 {"filled": int, "missing": list[str]}。
     """
     src, dst = Path(src), Path(dst)
     data = _usable(data)
+    images = {str(k): v for k, v in (images or {}).items()}
     doc = Document(str(src))
     acc: dict = {"filled": 0, "missing": set()}
 
     emptied = [para for para in doc.paragraphs
-               if _fill_para(para, data, acc)]
+               if _fill_para(para, data, acc, images)]
     for table in doc.tables:
-        _fill_table(table, data, acc)
+        _fill_table(table, data, acc, images)
     for part in _all_headers_footers(doc):
-        _fill_story(part, data, acc)
+        _fill_story(part, data, acc, images)
     _prune_emptied(emptied)
 
     dst.parent.mkdir(parents=True, exist_ok=True)
@@ -271,11 +354,12 @@ def render_xlsx(src: Path, dst: Path, data: dict) -> dict:
     return {"filled": acc["filled"], "missing": sorted(acc["missing"])}
 
 
-def render(src: Path, dst: Path, data: dict) -> dict:
-    """按后缀分发到 render_docx / render_xlsx。"""
+def render(src: Path, dst: Path, data: dict, *,
+           images: dict | None = None) -> dict:
+    """按后缀分发到 render_docx / render_xlsx。images 仅 docx 支持。"""
     suffix = Path(src).suffix.lower()
     if suffix == ".docx":
-        return render_docx(src, dst, data)
+        return render_docx(src, dst, data, images=images)
     if suffix == ".xlsx":
         return render_xlsx(src, dst, data)
     raise ValueError(f"不支持的模板格式：{Path(src).name}")

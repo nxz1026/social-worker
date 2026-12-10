@@ -39,6 +39,52 @@ def _progress_key(name: str, dirname: str) -> str:
     return f"{name}/{dirname}"
 
 
+# 带图归档件：生成时自动把活动照片插进「活动图片/物资图片」区。
+# 其它模板（签到表、决算表等）没有图位，不插图。
+PHOTO_TEMPLATES = frozenset({"简报", "监督记录"})
+
+
+def _resolve_photos(act_dir: Path, names) -> list[Path]:
+    """把「文件名 / 相对路径」解析成活动目录里真实存在的图片。
+
+    先按活动目录相对路径试，再按文件名在照片目录里递归找；找不到就跳过，
+    不因为一张图缺失让整篇生成失败。
+    """
+    folder = act_dir / _caption.PHOTO_SUBDIR
+    out: list[Path] = []
+    for raw in names or []:
+        name = str(raw or "").strip()
+        if not name:
+            continue
+        try:
+            target = safe_rel_path(act_dir, name)
+        except Exception:      # noqa: BLE001 —— 非法路径当作文件名处理
+            target = None
+        if target is not None and target.is_file() \
+                and target.suffix.lower() in _caption.IMAGE_EXTS:
+            out.append(target)
+            continue
+        if folder.is_dir():
+            hits = [p for p in folder.rglob(Path(name).name)
+                    if p.is_file() and p.suffix.lower() in _caption.IMAGE_EXTS]
+            if hits:
+                out.append(sorted(hits)[0])
+    return out
+
+
+def _images_for_fill(act_dir: Path, template: Path, body: dict) -> dict:
+    """给带图模板准备 {占位符: 图片}：显式 picked / materials 优先，否则自动挑图。"""
+    picked = _resolve_photos(act_dir, body.get("picked"))
+    materials = _resolve_photos(act_dir, body.get("materials"))
+    if not picked:
+        picked = _caption.pick_photos(act_dir)
+    if not materials:
+        materials = _caption.pick_material_photos(act_dir)
+    if not picked and not materials:
+        return {}
+    return _caption.build_image_map(template, picked, materials)
+
+
 
 @router.get("/api/projects/{name}/activities/{dirname}/check")
 def api_check_activity(name: str, dirname: str, user=Depends(current_user)):
@@ -462,18 +508,28 @@ def api_activity_llm_fill(name: str, dirname: str, body: dict, request: Request,
 
     merged = _activity.build_data(name, dirname, extra=generated, user=user,
                                   template=tpl.stem)
+    # 带图模板（简报 / 监督记录）顺手插图：图注来自 generated["图注"]，
+    # 照片优先用 body.picked，没给就按文件名自动挑。
+    images = _images_for_fill(act_dir, tpl, body) \
+        if tpl.stem in PHOTO_TEMPLATES else {}
+    if images:
+        captions = generated.get("图注") if isinstance(generated, dict) else None
+        if isinstance(captions, list) and captions:
+            merged.update(_caption.as_fill_data(
+                [{"caption": str(c)} for c in captions]))
     try:
-        result = _fill.render(tpl, dst, merged)
+        result = _fill.render(tpl, dst, merged, images=images)
     except ValueError as exc:
         raise HTTPException(400, str(exc))
 
     rel = dst.relative_to(act_dir.resolve()).as_posix()
     _audit_mod.audit(conn, user["id"], "llm_fill", project=name, target=rel,
                      detail={"activity": dirname, "task": task,
-                             "template": tpl.stem},
+                             "template": tpl.stem, "images": len(images)},
                      ip=request.client.host)
     return {"path": rel, "filled": result["filled"],
-            "missing": result["missing"], "generated": generated}
+            "missing": result["missing"], "generated": generated,
+            "images": len(images)}
 
 
 @router.post("/api/projects/{name}/activities/{dirname}/captions")
@@ -513,7 +569,11 @@ def api_activity_captions(name: str, dirname: str, body: dict,
 @router.post("/api/projects/{name}/activities/{dirname}/captions/fill")
 def api_captions_fill(name: str, dirname: str, body: dict,
                       user=Depends(require_write)):
-    """把图注填进模板的 {{图注_N}}，返回 {path, filled, missing}。"""
+    """把图注（和照片）填进模板的 {{图注_N}}，返回 {path, filled, missing, images}。
+
+    带图模板（简报 / 监督记录）会顺带插图：body.picked 显式指定照片就用它们，
+    没指定就按文件名自动挑；图注与照片按顺序一一对应。
+    """
     require_write(user)
     act_dir, _meta = activity_meta_or_404(name, dirname, user, write=True)
 
@@ -529,10 +589,67 @@ def api_captions_fill(name: str, dirname: str, body: dict,
 
     tpl = find_template(body.get("template"), suite=body.get("suite"))
     dst = fill_output(act_dir, body, tpl)
+    data = _activity.build_data(name, dirname, user=user, template=tpl.stem)
+    data.update(_caption.as_fill_data(captions))
+    images = _images_for_fill(act_dir, tpl, body) \
+        if tpl.stem in PHOTO_TEMPLATES else {}
     try:
-        result = _fill.render(tpl, dst, _caption.as_fill_data(captions))
+        result = _fill.render(tpl, dst, data, images=images)
     except ValueError as exc:
         raise HTTPException(400, str(exc))
 
     return {"path": dst.relative_to(act_dir.resolve()).as_posix(),
-            "filled": result["filled"], "missing": result["missing"]}
+            "filled": result["filled"], "missing": result["missing"],
+            "images": len(images)}
+
+
+@router.post("/api/projects/{name}/activities/{dirname}/images/fill")
+def api_images_fill(name: str, dirname: str, body: dict, request: Request,
+                    user=Depends(require_write), conn=Depends(db)):
+    """插图落盘：build_data + 图注 + 照片 → 生成一份带图的 docx。
+
+    body：
+      template  模板名（简报 / 监督记录）
+      picked    活动照片，文件名或相对路径数组；留空自动按文件名挑
+      materials 物资照片（水果、劳保手套等），同上
+      captions  可选，[{"file","caption"}]，按顺序填 {{图注_N}}
+      output / force 同其它生成端点
+    返回 {path, filled, missing, images}。
+    """
+    require_write(user)
+    act_dir, _meta = activity_meta_or_404(name, dirname, user, write=True)
+    activity_require_code(act_dir)
+
+    tpl = find_template(body.get("template"), suite=body.get("suite"))
+    _reject_no_generate(tpl)
+    if tpl.suffix.lower() != ".docx":
+        raise HTTPException(400, "只有 docx 模板支持插图")
+    dst = fill_output(act_dir, body, tpl)
+
+    extra = body.get("data") or {}
+    if not isinstance(extra, dict):
+        raise HTTPException(400, "data 必须是对象")
+    data = _activity.build_data(name, dirname, extra=extra, user=user,
+                                template=tpl.stem)
+
+    raw_captions = body.get("captions") or []
+    captions = [{"file": str(item.get("file") or ""),
+                 "caption": str(item.get("caption") or "").strip()}
+                for item in raw_captions if isinstance(item, dict)]
+    captions = [item for item in captions if item["caption"]]
+    if captions:
+        data.update(_caption.as_fill_data(captions))
+
+    images = _images_for_fill(act_dir, tpl, body)
+    try:
+        result = _fill.render(tpl, dst, data, images=images)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+    rel = dst.relative_to(act_dir.resolve()).as_posix()
+    _audit_mod.audit(conn, user["id"], "fill_images", project=name, target=rel,
+                     detail={"activity": dirname, "template": tpl.stem,
+                             "images": len(images)},
+                     ip=request.client.host)
+    return {"path": rel, "filled": result["filled"],
+            "missing": result["missing"], "images": len(images)}

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import zipfile
 import sys
 import types
 from pathlib import Path
@@ -25,8 +26,9 @@ os.environ.setdefault(
 
 import app  # noqa: E402
 from api.routes.activities import api_activity_detail  # noqa: E402
-from api.routes.materials import (api_activity_fill, api_activity_llm,
-                                  api_activity_llm_fill, api_llm_progress)
+from api.routes.materials import (api_activity_fill, api_images_fill,
+                                  api_activity_llm, api_activity_llm_fill,
+                                  api_llm_progress)
 from api.routes.assets import (api_activity_delete_file, api_activity_download,  # noqa: E402
                                api_activity_files)
 from api.routes import misc as _misc  # noqa: E402
@@ -272,6 +274,76 @@ def test_fill_writes_output(tmp_path, projects_root, monkeypatch):
     assert out["filled"] >= 2
     assert "{{项目编号}}" not in "\n".join(p.text for p in Document(str(dst)).paragraphs)
     assert "1000" in "\n".join(p.text for p in Document(str(dst)).paragraphs)
+
+
+def test_images_fill_把照片插进监督记录(tmp_path, projects_root, monkeypatch):
+    """09-监督记录 的「活动图片」格要真的有图，不只是图注文字（2026-12-10）。"""
+    from PIL import Image
+    lib = _template_root(tmp_path) / "益嘉仁"
+    lib.mkdir()
+    _docx_template(lib / "监督记录.docx", ["活动图片_1", "活动图片_2"])
+    monkeypatch.setattr(app, "ROOT", tmp_path)
+    monkeypatch.setattr("api.state.ROOT", tmp_path)
+    act = _activity(projects_root, "惠民项目", "01-走访调研-第一期")
+    photos = act / "11-活动照片资料"
+    photos.mkdir()
+    for name in ("a.jpg", "b.jpg"):
+        Image.new("RGB", (200, 150), (10, 20, 30)).save(photos / name)
+
+    out = api_images_fill(
+        "惠民项目", "01-走访调研-第一期",
+        {"template": "监督记录", "output": "09-监督记录.docx"},
+        _Req(), ADMIN, None)
+
+    assert out["images"] == 2
+    dst = act / out["path"]
+    with zipfile.ZipFile(dst) as z:
+        xml = z.read("word/document.xml").decode("utf8")
+    assert xml.count("<w:drawing>") == 2
+
+
+def test_images_fill_按picked顺序插图(tmp_path, projects_root, monkeypatch):
+    from PIL import Image
+    lib = _template_root(tmp_path) / "益嘉仁"
+    lib.mkdir()
+    _docx_template(lib / "监督记录.docx", ["活动图片_1", "活动图片_2"])
+    monkeypatch.setattr(app, "ROOT", tmp_path)
+    monkeypatch.setattr("api.state.ROOT", tmp_path)
+    act = _activity(projects_root, "惠民项目", "01-走访调研-第一期")
+    photos = act / "11-活动照片资料"
+    photos.mkdir()
+    for name in ("a.jpg", "b.jpg"):
+        Image.new("RGB", (200, 150), (10, 20, 30)).save(photos / name)
+
+    seen = {}
+    real_build = app._caption.build_image_map
+    monkeypatch.setattr(app._caption, "build_image_map",
+                        lambda tpl, acts, mats=None: seen.update(
+                            acts=[p.name for p in acts]) or
+                        real_build(tpl, acts, mats))
+
+    api_images_fill(
+        "惠民项目", "01-走访调研-第一期",
+        {"template": "监督记录", "picked": ["b.jpg", "a.jpg"],
+         "output": "09-监督记录.docx"},
+        _Req(), ADMIN, None)
+
+    assert seen["acts"] == ["b.jpg", "a.jpg"]
+
+
+def test_images_fill_非docx模板400(tmp_path, projects_root, monkeypatch):
+    lib = _template_root(tmp_path) / "益嘉仁"
+    lib.mkdir()
+    (lib / "决算表.xlsx").write_bytes(b"")
+    monkeypatch.setattr(app, "ROOT", tmp_path)
+    monkeypatch.setattr("api.state.ROOT", tmp_path)
+    _activity(projects_root, "惠民项目", "01-走访调研-第一期")
+
+    with pytest.raises(app.HTTPException) as exc:
+        api_images_fill(
+            "惠民项目", "01-走访调研-第一期",
+            {"template": "决算表"}, _Req(), ADMIN, None)
+    assert exc.value.status_code == 400
 
 
 def test_fill_without_code_400(tmp_path, projects_root, monkeypatch):
