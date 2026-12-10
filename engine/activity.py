@@ -493,4 +493,23 @@ def build_data(project_name: str, activity_dir: str,
     else:
         body = re.sub(r"[。．.；;，,！!？?、\s]+$", "", str(data["活动简介"]))
         data["活动简介_suffix"] = "，" + body if body else ""
+
+    # 第二套模板（分水自主实施）纯代码别名与派生字段
+    data.setdefault("预计参与人数", data.get("预计人数"))
+    data.setdefault("签到人数", data.get("实际人数") or data.get("预计人数"))
+    data.setdefault("目标人群", data.get("服务对象"))
+    data.setdefault("负责人电话", data.get("联系电话"))
+    data.setdefault("计划目标", data.get("活动目标内容"))
+    if not data.get("监督开展情况"):
+        target_grp = data.get("服务对象") or "社区居民"
+        actual_cnt = data.get("实际人数") or data.get("预计人数") or ""
+        cnt_part = f"参与人数{actual_cnt}人，" if actual_cnt else ""
+        data["监督开展情况"] = (
+            f"1.本期活动服务对象为{target_grp}，{cnt_part}居民参与积极，现场秩序良好。\n"
+            "2.活动按计划顺利开展，物资发放与签到记录规范。"
+        )
+    for idx in range(1, 16):
+        if f"物资小计_{idx}" in data and f"金额_{idx}" not in data:
+            data[f"金额_{idx}"] = data[f"物资小计_{idx}"]
+
     return data

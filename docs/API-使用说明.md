@@ -1551,8 +1551,8 @@ python3 scripts/verify_assets.py
 | 端点 | 说明 |
 |---|---|
 | `GET  /api/dashboard` | 仪表盘：项目/活动数、完整性、最近活动（登录即可，不要求 admin） |
-| `GET  /api/template-suites` | 可用模板套列表与默认套（默认 `益嘉仁`） |
-| `GET  /api/templates?suite=<套名>` | 指定模板套下的模板清单：`name` / `suite` / `kind` / `placeholders` / `fillable` / `reason`（不传 `suite` 默认 `益嘉仁`） |
+| `GET  /api/template-suites` | 可用模板套列表与默认套（默认 `益嘉仁`，已内置第二套 `分水自主实施`、第三套 `昱辰`） |
+| `GET  /api/templates?suite=<套名>` | 指定模板套下的模板清单：`name` / `suite` / `kind` / `placeholders` / `fillable` / `reason`（不传 `suite` 默认 `益嘉仁`，支持 `分水自主实施`、`昱辰`） |
 | `POST /api/template-suites` | 新建模板套（仅 `admin`），body: `{"name": "第二套"}` |
 | `POST /api/template-suites/{suite}/templates` | 上传 `.docx`/`.xlsx` 模板到指定套（仅 `admin`），`multipart/form-data` 字段 `file` |
 | `POST /api/readme/refresh` | 全量重写所有活动索引 md。**有全局副作用**，耗时长 |
