@@ -683,10 +683,9 @@ def upload_doc(
         shutil.rmtree(tmpdir, ignore_errors=True)
 
 def _save_manifest(manifest: dict) -> None:
-    from api.shared.domain import _manifest_file
-    mf = _manifest_file()
-    mf.parent.mkdir(parents=True, exist_ok=True)
-    mf.write_text(yaml.safe_dump(manifest, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    from engine.common import save_manifest
+    from api.shared.domain import _root
+    save_manifest(_root(), manifest)
 
 
 def _vault_dir_for_project(proj_key: str) -> str:
