@@ -1541,7 +1541,7 @@ python3 scripts/verify_assets.py
 | `GET  /api/docs` | 登录 | 文档列表；query `project` / `category` / `q` |
 | `POST /api/docs` | write | multipart：`file`、`project`（可空）、`category`（可空）。同内容幂等返回原 token；**跨项目不泄露** |
 | `GET  /api/docs/{token}` | 登录 | 文档详情与 Markdown 正文（`content`） |
-| `PATCH /api/docs/{token}` | write | **只改 Markdown 正文**：`{"content":"…"}`，随后触发索引重建 |
+| `PATCH /api/docs/{token}` | write | 改正文与元数据（`content/title/summary/category/project`，改类别/项目自动迁移文件并复核权限），随后触发索引重建 |
 | `DELETE /api/docs/{token}?purge=true` | **仅 admin** | 下架（默认进回收站）或彻底删除 |
 | `GET  /api/docs/{token}/source` | 登录 | 下载原件 |
 | `GET  /api/docs/health` | 登录 | 各项目归档健康度；query `project` |
@@ -1859,7 +1859,7 @@ POST /api/projects/{name}/activities/{dirname}/trash/restore  # 恢复（Web 端
 | GET | `/api/docs/{token}` | 登录 | 文档详情 + 正文 | — |
 | GET | `/api/docs/{token}/source` | 登录 | 下载原件 | — |
 | POST | `/api/docs` | 写 | 上传归档 | multipart `file,project?,category?` |
-| PATCH | `/api/docs/{token}` | 写 | 改 Markdown 正文 | `{content}` |
+| PATCH | `/api/docs/{token}` | 写 | 改正文/标题/摘要/类别/项目 | `{content?,title?,summary?,category?,project?}` |
 | DELETE | `/api/docs/{token}` | **admin** | 下架/彻底删除 | query `purge?` |
 
 ### 14.8 检索、生成与运维
