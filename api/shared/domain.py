@@ -359,3 +359,29 @@ def _cached_project_aliases() -> dict[str, list[str]]:
     return _ALIAS_CACHE[key]
 
 
+
+
+def _legacy_project_name(value: str) -> str:
+    """把历史台账 / 归档回执里的 huimin、huadu 归一到中文项目名。"""
+    from engine import projects as _projects
+    raw = str(value or "").strip()
+    if not raw:
+        return ""
+    try:
+        for item in _projects.list_projects():
+            name = str(item.get("name") or "")
+            if raw in (name, project_short(item)):
+                return name
+    except Exception as exc:
+        log.debug("按项目列表归一旧项目名失败 (%s): %s", raw, exc)
+    group = _cached_project_aliases().get(raw) or []
+    if group:
+        try:
+            for item in _projects.list_projects():
+                name = str(item.get("name") or "")
+                short = project_short(item)
+                if any(word in name or word in short for word in group):
+                    return name
+        except Exception as exc:
+            log.debug("按旧别名匹配项目名失败 (%s): %s", raw, exc)
+    return raw
