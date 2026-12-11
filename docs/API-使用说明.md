@@ -7,7 +7,7 @@
 > **2026-12-11 同步**：重构后按 `openapi.json` 重新对账（**101 个路径 / 122 个方法**）；§14 就是完整清单，
 > 原先重复的「补充端点全量对齐」已并入 §14 删除。同日新增「动态项目归档」（§11.1.3）：
 > `projects/` 下新建的项目也能通过 `POST /api/docs` 归档，不再 500「未知项目」。
-> **2026-12-05 实测同步**：当时实跑验证了 84 个唯一端点；`require_admin` 接口（`/api/admin/*`、`/api/projects/{name}/permissions-audit`、`DELETE /api/docs/{token}`）显式拒绝 `api_key` 通道（返回 403），仅允许 Web 登录会话（`x-token`）。
+> **2026-12-11 实测同步**：当前服务共 102 条路由 / 123 个 OpenAPI 操作（全量实测无 500）；`require_admin` 接口（`/api/admin/*`、`/api/projects/{name}/permissions-audit`、`DELETE /api/docs/{token}`）显式拒绝 `api_key` 通道（返回 403），仅允许 Web 登录会话（`x-token`）。
 
 ## 1. 网络接入
 
