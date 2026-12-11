@@ -94,8 +94,29 @@ def _from_name(stem: str) -> dict:
         return {}
 
     amount_token = amount_match.group(0)
-    # 票种（电子发票 / 增值税发票）不是商户，先剔掉
-    kind = next((p for p in parts if "发票" in p), "")
+    # 票种（普票 / 专票 / 电子发票 / 增值税发票等）不是商户，按位置优先 + 词表兜底剔除
+    _kind_vocab = {
+        "普票", "专票", "电子普票", "电子专票",
+        "定额发票", "增值税普通发票", "增值税专用发票", "通用机打发票",
+    }
+    _kind_re = re.compile(r"^(电子|增值税)?(普通|专用)?发票$")
+
+    def _is_kind(seg: str) -> bool:
+        return seg in _kind_vocab or bool(_kind_re.match(seg))
+
+    date_idx = next((i for i, seg in enumerate(parts) if _date_of(seg) == date), None)
+    amt_idx = next((i for i, seg in enumerate(parts) if seg == amount_token), None)
+    kind = ""
+    if date_idx is not None and amt_idx is not None and date_idx + 1 < amt_idx:
+        cand = parts[date_idx + 1]
+        if cand not in (invoice_no, amount_token) and _is_kind(cand):
+            kind = cand
+    if not kind:
+        kind = next(
+            (seg for seg in parts
+             if seg not in (invoice_no, amount_token) and _date_of(seg) != date and _is_kind(seg)),
+            "",
+        )
     # middle 不能含日期段本身（真实票据日期段带序号前缀，与 date 不等）
     middle = [p for p in parts
               if p not in (invoice_no, amount_token, kind) and _date_of(p) != date]
