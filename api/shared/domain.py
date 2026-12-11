@@ -339,3 +339,23 @@ def activity_require_code(act_dir: Path) -> None:
     code = str(activity_yaml_data(act_dir).get("code") or "").strip()
     if not code:
         raise HTTPException(400, "activity.yaml 缺 code，无法生成材料")
+
+_ALIAS_CACHE: dict[str, dict[str, list[str]]] = {}
+
+# ---------- 项目别名 ----------
+def _cached_project_aliases() -> dict[str, list[str]]:
+    """项目别名表（config/project_aliases.yaml），按 _root() 缓存。
+
+    别名 key 是历史数据里的 huimin / huadu，值是「惠民 / 花都」等中文关键词；
+    用它把旧的英文项目键和真实项目目录名互相对应。
+    """
+    key = str(_root())
+    if key not in _ALIAS_CACHE:
+        try:
+            _ALIAS_CACHE[key] = _project_alias_maps()[0]
+        except Exception as exc:
+            log.warning("加载项目别名缓存失败: %s", exc)
+            _ALIAS_CACHE[key] = {}
+    return _ALIAS_CACHE[key]
+
+

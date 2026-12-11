@@ -251,21 +251,7 @@ async def validation_error_handler(request: Request, exc: RequestValidationError
 
 
 # ---------- 项目别名 ----------
-def _cached_project_aliases() -> dict[str, list[str]]:
-    """项目别名表（config/project_aliases.yaml），按 ROOT 缓存。
-
-    别名 key 是历史数据里的 huimin / huadu，值是「惠民 / 花都」等中文关键词；
-    用它把旧的英文项目键和真实项目目录名互相对应。
-    """
-    key = str(ROOT)
-    if key not in _ALIAS_CACHE:
-        try:
-            _ALIAS_CACHE[key] = _project_alias_maps()[0]
-        except Exception as exc:
-            log.warning("加载项目别名缓存失败: %s", exc)
-            _ALIAS_CACHE[key] = {}
-    return _ALIAS_CACHE[key]
-
+from api.shared.domain import _cached_project_aliases, _legacy_project_name  # noqa: E402,F401
 
 def _legacy_project_name(value: str) -> str:
     """把历史台账 / 归档回执里的 huimin、huadu 归一到中文项目名。

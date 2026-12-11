@@ -35,7 +35,7 @@ log = logging.getLogger(__name__)
 # 以下三个辅助仍留在 app.py（_sw / search 域也在用），这里做函数内延迟 import：
 # api.app 在 import 本模块时还没执行完，模块级 `from api.app import ...` 会循环。
 def _legacy_project_name(value: str) -> str:
-    from api.app import _legacy_project_name as _fn
+    from api.shared.domain import _legacy_project_name as _fn
     return _fn(value)
 
 
@@ -57,7 +57,7 @@ def _legacy_project_key(project: str) -> str:
     for key, meta in dyn.items():
         if str((meta or {}).get("label") or "") == raw:
             return key
-    from api.app import _cached_project_aliases as _aliases
+    from api.shared.domain import _cached_project_aliases as _aliases
     try:
         aliases = _aliases() or {}
     except Exception as exc:
