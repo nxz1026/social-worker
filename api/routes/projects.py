@@ -479,8 +479,8 @@ def _docx_grant_creator(conn, user: dict, name: str) -> None:
     except Exception:
         try:
             conn.rollback()
-        except Exception:
-            pass
+        except Exception as exc:
+            import logging; logging.getLogger(__name__).warning("ignored error: %s", exc)
 
 
 def _docx_result(name: str, short_value: str, target: Path, yaml_path: Path,

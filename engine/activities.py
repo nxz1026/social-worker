@@ -327,8 +327,8 @@ def create_activity_dirs(project_dir: Path, planned: list[dict],
                         target / "activity.yaml",
                         yaml.safe_dump(payload, allow_unicode=True, sort_keys=False),
                     )
-                except Exception:
-                    pass
+                except Exception as exc:
+                    import logging; logging.getLogger(__name__).warning("ignored error: %s", exc)
     return created
 
 

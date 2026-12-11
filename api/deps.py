@@ -144,8 +144,8 @@ def _project_keys(project: str) -> set[str]:
             if raw in (name, short):
                 keys.update({name, short})
                 break
-    except Exception:
-        pass
+    except Exception as exc:
+        import logging; logging.getLogger(__name__).warning("ignored error: %s", exc)
     return {k for k in keys if k}
 
 

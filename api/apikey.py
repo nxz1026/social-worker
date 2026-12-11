@@ -130,8 +130,8 @@ def _touch_last_used(key_id: int) -> None:
                         "UPDATE api_keys SET last_used_at = now() WHERE id = %s",
                         (key_id,))
                 conn.commit()
-        except Exception:
-            pass
+        except Exception as exc:
+            import logging; logging.getLogger(__name__).warning("ignored error: %s", exc)
         finally:
             with _touch_lock:
                 _touch_running -= 1

@@ -53,8 +53,8 @@ def _canonical_project(name: str) -> str:
             pname = str(item.get("name") or "")
             if raw in (pname, project_short(item)):
                 return pname
-    except Exception:
-        pass
+    except Exception as exc:
+        import logging; logging.getLogger(__name__).warning("ignored error: %s", exc)
     return ""
 
 
