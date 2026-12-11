@@ -682,6 +682,27 @@ def upload_doc(
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
 
+def _save_manifest(manifest: dict) -> None:
+    from api.shared.domain import _manifest_file
+    mf = _manifest_file()
+    mf.parent.mkdir(parents=True, exist_ok=True)
+    mf.write_text(yaml.safe_dump(manifest, allow_unicode=True, sort_keys=False), encoding="utf-8")
+
+
+def _vault_dir_for_project(proj_key: str) -> str:
+    flow_projs = (_flow().get("projects") or {})
+    if proj_key in flow_projs and isinstance(flow_projs[proj_key], dict):
+        v = str(flow_projs[proj_key].get("vault") or "").strip()
+        if v:
+            return v
+    dyn = _dynamic_projects()
+    if proj_key in dyn and isinstance(dyn[proj_key], dict):
+        v = str(dyn[proj_key].get("vault") or "").strip()
+        if v:
+            return v
+    return f"vault-{proj_key}"
+
+
 @router.patch("/api/docs/{token}")
 def update_doc(token: str, body: dict, request: Request,
                user=Depends(require_write), conn=Depends(db)):
@@ -689,14 +710,84 @@ def update_doc(token: str, body: dict, request: Request,
     e = (manifest.get("files") or {}).get(token)
     if not e:
         raise HTTPException(404, "文档不存在")
-    check_project(user, _project_name_of(str(e.get("project") or "")), write=True)
-    content = body.get("content")
-    if content is None:
-        raise HTTPException(400, "缺 content")
+    old_proj_key = str(e.get("project") or "")
+    check_project(user, _project_name_of(old_proj_key), write=True)
+
+    allowed_keys = {"content", "title", "summary", "category", "project"}
+    if not any(k in body for k in allowed_keys):
+        raise HTTPException(400, "至少提供一个可修改字段（content / title / summary / category / project）")
+
+    manifest_dirty = False
+    if "title" in body:
+        if not isinstance(body["title"], str) or not body["title"].strip():
+            raise HTTPException(400, "title 必须为非空字符串")
+        e["title"] = body["title"].strip()
+        manifest_dirty = True
+
+    if "summary" in body:
+        if not isinstance(body["summary"], str):
+            raise HTTPException(400, "summary 必须为字符串")
+        e["summary"] = body["summary"]
+        manifest_dirty = True
+
+    target_cat = str(e.get("category") or "")
+    if "category" in body:
+        if not isinstance(body["category"], str) or not body["category"].strip():
+            raise HTTPException(400, "category 非法")
+        target_cat = _upload_check_category(body["category"])
+
+    target_proj_key = old_proj_key
+    if "project" in body:
+        if not isinstance(body["project"], str) or not body["project"].strip():
+            raise HTTPException(400, "project 非法")
+        proj_raw = body["project"].strip()
+        proj_name = _project_name_of(proj_raw)
+        cand_key = _legacy_project_key(proj_name)
+        known = set((_flow().get("projects") or {}).keys()) | set(_dynamic_projects().keys())
+        if cand_key not in known and proj_raw not in known:
+            raise HTTPException(400, f"未知项目：{proj_raw}")
+        target_proj_key = cand_key if cand_key in known else proj_raw
+        check_project(user, _project_name_of(target_proj_key), write=True)
+
     md_path = _entry_md_path(e)
-    if not md_path or not md_path.is_file():
-        raise HTTPException(400, "该文档无 md，无法修改")
-    md_path.write_text(content, encoding="utf-8")
+    if "content" in body:
+        if not isinstance(body["content"], str):
+            raise HTTPException(400, "content 必须为字符串")
+        if not md_path or not md_path.is_file():
+            raise HTTPException(400, "该文档无 md，无法修改")
+        md_path.write_text(body["content"], encoding="utf-8")
+
+    if target_cat != str(e.get("category") or "") or target_proj_key != old_proj_key:
+        if md_path and md_path.is_file():
+            vault_dir = _vault_dir_for_project(target_proj_key)
+            new_md = ROOT / vault_dir / "md" / target_cat / md_path.name
+            if new_md.resolve() != md_path.resolve():
+                new_md.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(md_path), str(new_md))
+                rel_md = new_md.relative_to(ROOT).as_posix()
+                e["md"] = rel_md
+                if "md_path" in e:
+                    e["md_path"] = rel_md
+        src_rel = normalize_rel(e.get("source") or e.get("path") or "", root=ROOT)
+        if src_rel:
+            src_path = ROOT / src_rel
+            if src_path.is_file():
+                new_src = ROOT / "sources" / "projects" / target_proj_key / target_cat / src_path.name
+                if new_src.resolve() != src_path.resolve():
+                    new_src.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.move(str(src_path), str(new_src))
+                    rel_src = new_src.relative_to(ROOT).as_posix()
+                    if "source" in e or not e.get("path"):
+                        e["source"] = rel_src
+                    if "path" in e:
+                        e["path"] = rel_src
+        e["category"] = target_cat
+        e["project"] = target_proj_key
+        manifest_dirty = True
+
+    if manifest_dirty:
+        _save_manifest(manifest)
+
     # 改内容后触发索引重建；失败不阻断保存，但要把结果告诉调用方（不再静默 pass）
     reconcile_rc, reconcile_note = 0, ""
     try:
