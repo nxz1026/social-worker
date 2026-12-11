@@ -12,8 +12,8 @@
   <img alt="Python" src="https://img.shields.io/badge/Python-3.14-3776AB?logo=python&logoColor=white">
   <img alt="FastAPI" src="https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white">
   <img alt="PostgreSQL" src="https://img.shields.io/badge/PostgreSQL-18-4169E1?logo=postgresql&logoColor=white">
-  <img alt="tests" src="https://img.shields.io/badge/tests-1170%20passed-brightgreen">
-  <img alt="endpoints" src="https://img.shields.io/badge/API-82%20%E4%B8%AA%E7%AB%AF%E7%82%B9-blue">
+  <img alt="tests" src="https://img.shields.io/badge/tests-1256%20passed-brightgreen">
+  <img alt="endpoints" src="https://img.shields.io/badge/API-101%20%E4%B8%AA%E8%B7%AF%E5%BE%84%20%C2%B7%20122%20%E4%B8%AA%E6%96%B9%E6%B3%95-blue">
 </p>
 
 ---
@@ -56,7 +56,8 @@
 
 ```bash
 pip install -r requirements.txt
-python3 -m pytest tests/ -q      # 1170 passed
+python3 -m pytest tests/ -q      # 2026-12-11 基线：1256 passed / 73 skipped
+                                       # 另有 10 个模板套化前的老测试依赖生产模板，基线即红
 ./deploy.sh                      # 同步到生产并重启（内含两道门禁）
 ```
 
@@ -91,7 +92,8 @@ engine/              纯逻辑引擎（不依赖 FastAPI）
   project_docx.py    .docx 转换、表格/段落/标签抽取
   project_fields.py  项目书字段解析、活动清单/指标拆分
   photos.py          照片压缩、去重、索引（纯逻辑）
-web/                 原生 JS 单页应用（app.js / util.js / app.css）
+web/                 原生 JS 单页应用（ES Module：app.js 入口 + modules/*.js；
+                     core.js / admin-projects.js 等经典脚本经 window 桥接）
 scripts/             运维脚本（archive / cognee / reconcile / stats 等）
 tests/               pytest 回归
 config/              api.yaml / llm_style.yaml（含凭据，不入库）
@@ -109,9 +111,11 @@ config/              api.yaml / llm_style.yaml（含凭据，不入库）
 
 ## 文档
 
+> 文档按「接口 / 运维 / 设计」分类，入口见 [`docs/README.md`](docs/README.md)。
 > API 文档只有一份：`docs/API-使用说明.md`。`GET /api/public/api-doc.md`、`GET /api/docs`（含租户镜像）
 > 都读这个文件；改文档只改它，`./deploy.sh` 同步后对外生效。别再新建 `api-doc.md` 之类的副本。
 
+- [文档索引](docs/README.md) — 先看这一页，再按角色找文档
 - [API 使用说明](docs/API-使用说明.md) — **全站唯一 API 文档**（`/sw-api/api/public/api-doc.md` 与 `/sw-api/docs` 都直接引用本文件，不另存副本）；端点清单、错误码、认证与权限、典型工作流、模板套路径
 - [照片上传协议](docs/照片上传协议.md) — 批量上传约定、三层防重复、压缩规格
 - [服务器部署](docs/服务器部署.md) — 服务清单、部署流程、数据库、排障、测试凭据隔离

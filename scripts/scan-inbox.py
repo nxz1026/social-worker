@@ -54,6 +54,10 @@ import retry as _retry  # noqa: E402
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 
+# 仓库根在 scripts/ 的上一级；动态项目规则和 API/archive 共用 engine.dynamic_projects
+sys.path.insert(0, str(SCRIPT_DIR.parent))
+from engine import dynamic_projects as _dp_dyn  # noqa: E402
+
 
 def _load_convert_md():
     """convert-md.py 带连字符，不能直接 import，用 importlib 加载。"""
@@ -782,6 +786,9 @@ def _archive_feishu(entry: dict, project: str, category: str, decision: dict,
     dest_folder = (_proj.get("folder")
                    or (cfg.get("category_folders", {}).get(_proj["label"], {})
                        .get(category)))
+    if _proj.get("dynamic") and not dest_folder:
+        # 新项目还没配飞书目录：按约定只落本地，不能让整轮归档失败
+        no_feishu = True
     if not dest_folder and not no_feishu:
         raise RuntimeError(f"飞书目标目录未配置：项目 {project}")
     try:
@@ -1250,9 +1257,17 @@ def main() -> int:
         log(f"缺少配置 {CONFIG_PATH}")
         return 1
     projects = cfg["projects"]
-    project_labels = {k: v.get("label", k) for k, v in projects.items()}
     llm = load_llm()
     rules, image_policy = _load_rules_and_policy()
+
+    # D1：projects/ 下的新建项目也参与归档（只落本地、不推飞书）。
+    # key 与 API 判定、archive.py 校验三处一致，都来自 engine.dynamic_projects。
+    dynamic = _dp_dyn.dynamic_projects(ROOT, taken=set(projects))
+    if dynamic:
+        cfg["projects"] = {**projects, **dynamic}
+        projects = cfg["projects"]
+        rules.setdefault("projects", {}).update(_dp_dyn.keyword_rules(dynamic))
+    project_labels = {k: v.get("label", k) for k, v in projects.items()}
 
     # 整轮归档串行化：并发上传 / 15 分钟定时扫描同时进来时排队，不互相抢飞书目录
     lock_fd = flock_file(".archive.lock", args.lock_timeout, "归档")

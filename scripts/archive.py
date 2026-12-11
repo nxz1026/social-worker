@@ -28,6 +28,10 @@ import classify_rules as _cr
 import image_policy as _ip
 import manifest as _mf
 
+# 仓库根（archive.py 在 scripts/ 下）：动态项目规则在 engine/ 里，三处共用
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from engine import dynamic_projects as _dp  # noqa: E402
+
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".heic", ".bmp", ".tiff", ".tif"}
 
 
@@ -46,6 +50,19 @@ def cheap_preview(path, limit=2000):
         return (r.stdout or "")[:limit]
     except Exception:
         return ""
+
+
+def _resolve_project(value, rules, projects):
+    """显式项目名 → 归档 key：先认 key，再认规则表和动态项目里的中文名。"""
+    raw = str(value or "").strip()
+    if not raw:
+        return ""
+    if not projects or raw in projects:
+        return raw
+    for key, meta in (rules.get("projects") or {}).items():
+        if isinstance(meta, dict) and str(meta.get("label") or "") == raw:
+            return key
+    return raw
 
 
 def decide_project(name, path, rules, projects, explicit):
@@ -211,8 +228,18 @@ def main(argv=None):
                            else root / "config")
     policy = _ip.load_policy(CFG.path.parent if getattr(CFG, "path", None)
                              else root / "config")
+    # D1：把 projects/ 下的动态项目也并进归档规则，否则新项目永远「未知项目」
+    _legacy_projects = dict(rules.get("projects") or {})
+    dynamic = _dp.dynamic_projects(root, taken=set(_legacy_projects))
+    if dynamic:
+        rules["projects"] = _dp.merged_projects(_legacy_projects, root,
+                                               taken=set(_legacy_projects))
     projects = sorted(rules["projects"]) if isinstance(rules.get("projects"), dict) else None
     categories = sorted(rules["categories"]) if isinstance(rules.get("categories"), dict) else None
+
+    # 显式项目允许传 key 或中文项目名；统一解析成 key（台账 / meta.json 里只存 key）
+    if args.project:
+        args.project = _resolve_project(args.project, rules, projects)
 
     # 审计 P2：显式 --project/--category 原先完全绕过校验（非法值 dry-run 也成功），
     # 写盘前必须拒绝未知值；dry-run 走同一套检查。
@@ -232,7 +259,7 @@ def main(argv=None):
     project, decision = decide_project(src.name, src, rules, projects, args.project)
     if not project:
         print(f"✗ 定不了项目（文件名和正文里都没有项目线索）")
-        print(f"  请加 --project huadu|huimin")
+        print(f"  请加 --project <项目 key 或项目名>")
         return 3
     print(f"· 项目：{project}" + ("（规则判定）" if decision else "（指定）"))
 

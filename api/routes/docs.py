@@ -50,6 +50,13 @@ def _legacy_project_key(project: str) -> str:
     raw = str(project or "").strip()
     if not raw:
         return ""
+    # D1：projects/ 下的新建项目先查动态规则（短 key 或目录名都能认）
+    dyn = _dynamic_projects()
+    if raw in dyn:
+        return raw
+    for key, meta in dyn.items():
+        if str((meta or {}).get("label") or "") == raw:
+            return key
     from api.app import _cached_project_aliases as _aliases
     try:
         aliases = _aliases() or {}
@@ -148,6 +155,43 @@ def _cognee_get(path: str, key: str, timeout: float = 6.0):
         return json.loads(resp.read().decode("utf-8"))
 
 _LABELS_CACHE: dict = {"mtime": None, "labels": {}}
+_DYN_CACHE: dict = {"mtime": None, "projects": {}}
+
+
+def _static_project_keys() -> set[str]:
+    """config/feishu-flow.yaml 里手写的 key（不含动态项目）。"""
+    p = ROOT / "config" / "feishu-flow.yaml"
+    try:
+        data = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError):
+        return set()
+    return {str(k) for k in (data.get("projects") or {})}
+
+
+def _dynamic_projects() -> dict:
+    """projects/ 下的动态项目（key → {label, vault, folder:"", dynamic:True}）。"""
+    try:
+        mtime = (ROOT / "projects").stat().st_mtime
+    except OSError:
+        return {}
+    if _DYN_CACHE["mtime"] == mtime:
+        return _DYN_CACHE["projects"]
+    from engine import dynamic_projects as _dp
+    projs = _dp.dynamic_projects(ROOT, taken=_static_project_keys() | {"共享参考资料"})
+    _DYN_CACHE.update(mtime=mtime, projects=projs)
+    return projs
+
+
+def _dynamic_labels() -> dict:
+    return {k: str((v or {}).get("label") or k) for k, v in _dynamic_projects().items()}
+
+
+def _project_name_of(value: str) -> str:
+    """台账 key / 历史别名 → 中文项目名（动态项目也认）。"""
+    raw = str(value or "").strip()
+    if not raw:
+        return ""
+    return (_project_labels().get(raw) or _legacy_project_name(raw))
 
 # 项目特征词：唯一标识一个项目的那个词。台账里的 key（huimin /
 # huadu_baozhang / huadu_jili）和中文全名都靠它对齐。
@@ -167,9 +211,9 @@ def _project_labels() -> dict:
     """
     p = ROOT / "config" / "feishu-flow.yaml"
     try:
-        mtime = p.stat().st_mtime
+        mtime = (p.stat().st_mtime, (ROOT / "projects").stat().st_mtime)
     except OSError:
-        return {}
+        mtime = (0.0, 0.0)
     if _LABELS_CACHE["mtime"] == mtime:
         return _LABELS_CACHE["labels"]
     try:
@@ -179,6 +223,8 @@ def _project_labels() -> dict:
         data = {}
     labels = {str(k): str((v or {}).get("label") or "")
               for k, v in (data.get("projects") or {}).items()}
+    # D1：动态项目也进 key→中文名表，_scope_project 才能把 key 和全名对齐
+    labels.update(_dynamic_labels())
     _LABELS_CACHE.update(mtime=mtime, labels=labels)
     return labels
 
@@ -356,7 +402,8 @@ def list_docs(project: str = "", category: str = "", q: str = "",
         out.append({
             "token": token,
             "name": e.get("name"),
-            "project": e.get("project"),
+            "project": _project_name_of(e.get("project")),
+            "project_key": e.get("project"),
             "category": e.get("category"),
             "md": e.get("md"),
             "original": e.get("original"),
@@ -407,7 +454,7 @@ def get_doc(token: str, user=Depends(current_user)):
         raise HTTPException(404, "文档不存在")
     if e.get("status") == "deleted":
         raise HTTPException(404, "文档已删除")
-    check_project(user, _legacy_project_name(str(e.get("project") or "")))
+    check_project(user, _project_name_of(str(e.get("project") or "")))
     content = ""
     md_path = _entry_md_path(e)
     if md_path and md_path.is_file():
@@ -426,7 +473,7 @@ def download_source(token: str, request: Request,
         raise HTTPException(404, "文档不存在")
     if e.get("status") == "deleted":
         raise HTTPException(404, "文档已删除")
-    check_project(user, _legacy_project_name(str(e.get("project") or "")))
+    check_project(user, _project_name_of(str(e.get("project") or "")))
     rel = normalize_rel(str(e.get("original") or ""), root=ROOT)
     if not rel:
         raise HTTPException(404, "台账没有原件路径")
@@ -544,7 +591,7 @@ def _upload_timeout_response(conn, user: dict, request: Request, project: str,
     return JSONResponse(status_code=202, content={
         "ok": False, "accepted": True, "token": token_hint, "status": "unknown",
         "message": ("归档超时，已终止整个进程组。用该 token 查 "
-                    "/api/docs/{token}/status；同一内容重复提交不会重复建档"),
+                    "/api/docs/{token}；同一内容重复提交不会重复建档"),
     })
 
 
@@ -562,7 +609,7 @@ def _upload_audit_create(conn, user: dict, request: Request, project: str,
 
 def _upload_check_archived_project(user: dict, receipt: dict) -> None:
     """归档实际落到的项目必须可写，否则 403。"""
-    archived_project = _legacy_project_name(str(receipt.get("project") or ""))
+    archived_project = _project_name_of(str(receipt.get("project") or ""))
     # 2026-12-05 审计 P1-B：只拒「完全无权限」会放过 readonly 项目，
     # 归档完成后才发现权限不足。现在按写权限判定。
     if archived_project and user.get("role") != "admin":
@@ -630,6 +677,7 @@ def upload_doc(
             raise HTTPException(500, f"归档结果未通过校验：{(out or err)[-300:]}")
 
         _upload_check_archived_project(user, receipt)
+        receipt["project"] = _project_name_of(receipt.get("project") or "")
         return {"ok": True, **receipt, "output": (out or "")[-800:]}
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
@@ -641,7 +689,7 @@ def update_doc(token: str, body: dict, request: Request,
     e = (manifest.get("files") or {}).get(token)
     if not e:
         raise HTTPException(404, "文档不存在")
-    check_project(user, _legacy_project_name(str(e.get("project") or "")), write=True)
+    check_project(user, _project_name_of(str(e.get("project") or "")), write=True)
     content = body.get("content")
     if content is None:
         raise HTTPException(400, "缺 content")
@@ -678,7 +726,7 @@ def delete_doc(token: str, request: Request, user=Depends(require_admin),
     # 待确认条目 project 为空（不属于任何项目），admin 端点直接放行；
     # 否则 check_project("") 会因 admin 的 projects 不含空串而 403
     if e.get("project"):
-        check_project(user, _legacy_project_name(str(e.get("project") or "")))
+        check_project(user, _project_name_of(str(e.get("project") or "")))
     mode = "purge" if purge else "trash"
     try:
         proc = subprocess.run(

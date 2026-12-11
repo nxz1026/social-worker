@@ -4,8 +4,10 @@
 > 所有示例均为实跑验证过的输出。
 > **本文档是全站唯一 API 文档**：公开端点 `GET /sw-api/api/public/api-doc.md` 直接把本文件原文吐出来（`api/app.py` 里 `ROOT/"docs"/"API-使用说明.md"`），
 > 租户镜像（`Dockerfile.tenant` 的 `COPY docs ./docs`）也打包这一份；不另维护副本，改文档只改这里，跑 `./deploy.sh` 即对外生效。
-> **2026-12-10 同步**：端点清单与线上 `openapi.json` 对账（100 个路径 / 121 个方法）；新增满意度汇总表改版说明，补齐 `GET /api/public/api-doc.md`。
-> **2026-12-05 实测同步**：全站 84 个唯一端点已实跑验证；`require_admin` 接口（`/api/admin/*`、`/api/projects/{name}/permissions-audit`、`DELETE /api/docs/{token}`）显式拒绝 `api_key` 通道（返回 403），仅允许 Web 登录会话（`x-token`）。
+> **2026-12-11 同步**：重构后按 `openapi.json` 重新对账（**101 个路径 / 122 个方法**）；§14 就是完整清单，
+> 原先重复的「补充端点全量对齐」已并入 §14 删除。同日新增「动态项目归档」（§11.1.3）：
+> `projects/` 下新建的项目也能通过 `POST /api/docs` 归档，不再 500「未知项目」。
+> **2026-12-05 实测同步**：当时实跑验证了 84 个唯一端点；`require_admin` 接口（`/api/admin/*`、`/api/projects/{name}/permissions-audit`、`DELETE /api/docs/{token}`）显式拒绝 `api_key` 通道（返回 403），仅允许 Web 登录会话（`x-token`）。
 
 ## 1. 网络接入
 
@@ -1562,6 +1564,30 @@ python3 scripts/verify_assets.py
 `sources/projects/<中文项目名>/<类别>/`。查询类端点（`GET /api/docs`、`/api/docs/health`）
 的项目过滤同样两种写法都认。
 
+**动态项目归档（2026-12-11 起，D1 修复）**：`projects/<目录名>/<目录名>.yaml` 里的
+**任何新建项目**都自动获得归档规则，不必先改 `config/feishu-flow.yaml`：
+
+| 项 | 规则 |
+|---|---|
+| 归档 key | 项目 yaml 的 `project.short`（缺省用目录名） |
+| 中文名 / 台账 `project` | 目录名（即项目全名） |
+| 原件目录 | `sources/projects/<项目名>/<类别>/` |
+| Markdown | `vault-<short>/md/<类别>/…` |
+| 飞书 | **不推**（新项目没配目录；只落本地，`feishu_token` 为 null） |
+
+上传示例：
+
+```bash
+curl -X POST -H "X-Token: $TOKEN" \
+  -F "file=@项目计划-20261211-走访调研.docx" \
+  -F "project=E2E-A主链路" -F "category=项目计划" \
+  https://<host>/sw-api/api/docs
+```
+
+返回里 `project` 是中文项目名，`md` 指向 `vault-<short>/…`。`GET /api/docs` 的列表项
+同时给出 `project`（中文名）与 `project_key`（归档 key），项目过滤传中文名即可。
+动态项目与历史项目（huimin / huadu_*）可以并存，历史项目的行为不变。
+
 #### 11.1.4 系统维护（仅 admin，`dashboard` 除外）
 
 | 端点 | 说明 |
@@ -1682,7 +1708,7 @@ POST /api/projects/{name}/activities/{dirname}/trash/restore  # 恢复（Web 端
 ## 14. 完整端点清单（2026-12-10 与线上 openapi.json 对账）
 
 > 本节按 `api/routes/*.py`、`api/auth.py`、`api/admin.py` 里的 `@router` 装饰器逐条列出，
-> 共 **99 个路由**。鉴权列含义：
+> 共 **101 个路径 / 122 个方法**（2026-12-11 与 `openapi.json` 对账）。鉴权列含义：
 >
 > - **公开**：无需认证；
 > - **登录**：已认证（`x-token` 或 API Key 均可）；项目级读写仍按各端点要求校验；
@@ -1703,6 +1729,7 @@ POST /api/projects/{name}/activities/{dirname}/trash/restore  # 恢复（Web 端
 | POST | `/api/sw/keys` | **admin（仅 Web）** | 签发 API Key | `{user?,name,expires_days?,scopes?}` |
 | GET | `/api/sw/keys` | **仅 Web** | 列 Key（`secret` 恒 null） | — |
 | DELETE | `/api/sw/keys/{key_id}` | **仅 Web** | 吊销 Key | — |
+| POST | `/api/sw/keys/{key_id}/reveal` | **admin（仅 Web）** | 查看 Key 明文（需二次确认） | body 可空 |
 
 ### 14.2 用户管理（仅 Web admin）
 
@@ -1730,6 +1757,7 @@ POST /api/projects/{name}/activities/{dirname}/trash/restore  # 恢复（Web 端
 | GET | `/api/projects/{name}/activities` | 登录 | 计划/已有/缺失/多余活动 | — |
 | POST | `/api/projects` | **admin** | 建空项目骨架 | `{name,short?,code_rules?}` |
 | PUT | `/api/projects/{name}` | **admin** | 整体覆盖项目 yaml | 完整 yaml 对象 |
+| DELETE | `/api/projects/{name}` | **admin** | 删项目（整目录移入 `.trash/projects/`，可手工恢复） | query `confirm=<项目名>`，必须相等 |
 | POST | `/api/projects/from-docx` | **editor/admin** | 按项目书建项目（建者自动获 write） | multipart `file`；query `project_name?`,`short?`,`dry_run?` |
 | GET | `/api/projects/{name}/permissions-audit` | **admin** | 授权缺口清单 | — |
 | GET | `/api/projects/{name}/check` | 登录 | 项目级 19 项核对 | — |
@@ -1848,64 +1876,15 @@ POST /api/projects/{name}/activities/{dirname}/trash/restore  # 恢复（Web 端
 | POST | `/api/cognee/index` | **admin** | 后台 Cognee 入库 | `{project?}` |
 | GET | `/api/cognee/datasets` | 登录 | 数据集列表 | — |
 | GET | `/api/dashboard` | 登录 | 仪表盘 | — |
-
-> ⚠️ **代码提示与实际路由不一致**：`POST /api/docs` 超时响应里提示
-> 「用该 token 查 `/api/docs/{token}/status`」，但代码中并没有 `/status` 路由；
-> 实际应查 `GET /api/docs/{token}`。这是代码提示文案的问题，文档按实际路由写。
+| POST | `/api/ai-tone/detect` | 登录 | AI 腔调检测（单文本） | `{text,doc_type}` |
+| POST | `/api/ai-tone/rewrite` | 登录 | AI 腔调改写（单文本） | `{text,doc_type,findings}` |
+| POST | `/api/materials/ai-tone/detect` | 登录 | 材料级腔调检测（带项目/活动上下文） | `{text,doc_type,project,activity}` |
+| POST | `/api/materials/ai-tone/rewrite` | 登录 | 材料级腔调改写 | `{text,doc_type,findings,project,activity}` |
+| POST | `/api/materials/ai-tone/adopt` | 写 | 采纳改写结果并落盘 | `{choice,text,doc_type,project,activity}` |
+| GET | `/api/backup/plan` | **admin** | 备份计划（项目清单 / 估算） | `projects?,skip_top?` |
+| GET | `/api/backup/remote` | **admin** | 远端存储状态 | — |
+| POST | `/api/backup/run` | **admin** | 触发备份 | body 可空 |
+| GET | `/api/backup/runs` | **admin** | 备份历史 | `limit` |
+| GET | `/api/backup/status` | **admin** | 备份状态 | — |
 
 ---
-
-## 补充端点全量对齐（2026-12-09 对照 OpenAPI 117 端点）
-
-> 以下端点由线上 `openapi.json` 自动核对补齐，覆盖近期新增的 AI 腔调改写、备份管理、活动材料/LLM/图注/满意度及 Key 明文查看接口。
-
-### AI 腔调检测与改写
-
-| 方法 | 路径 | 说明 | 请求体/参数 |
-|---|---|---|---|
-| `POST` | `/api/ai-tone/detect` | Api Ai Tone Detect | JSON `DetectRequest` (text, doc_type) |
-| `POST` | `/api/ai-tone/rewrite` | Api Ai Tone Rewrite | JSON `RewriteRequest` (text, doc_type, findings) |
-| `POST` | `/api/materials/ai-tone/adopt` | Api Materials Ai Tone Adopt | JSON `MaterialAdoptRequest` (choice, text, doc_type, project, activity) |
-| `POST` | `/api/materials/ai-tone/detect` | Api Materials Ai Tone Detect | JSON `MaterialDetectRequest` (text, doc_type, project, activity) |
-| `POST` | `/api/materials/ai-tone/rewrite` | Api Materials Ai Tone Rewrite | JSON `MaterialRewriteRequest` (text, doc_type, findings, project, activity) |
-
-### 备份与同步状态
-
-| 方法 | 路径 | 说明 | 请求体/参数 |
-|---|---|---|---|
-| `GET` | `/api/backup/plan` | Api Backup Plan | projects, skip_top |
-| `GET` | `/api/backup/remote` | Api Backup Remote | - |
-| `POST` | `/api/backup/run` | Api Backup Run | JSON |
-| `GET` | `/api/backup/runs` | Api Backup Runs | limit |
-| `GET` | `/api/backup/status` | Api Backup Status | - |
-
-### 活动材料、LLM、图注与满意度（Web/管理端）
-
-| 方法 | 路径 | 说明 | 请求体/参数 |
-|---|---|---|---|
-| `POST` | `/api/projects/{name}/activities/{dirname}/captions` | Api Activity Captions | name, dirname；JSON |
-| `POST` | `/api/projects/{name}/activities/{dirname}/captions/fill` | Api Captions Fill | name, dirname；JSON |
-| `GET` | `/api/projects/{name}/activities/{dirname}/check` | Api Check Activity | name, dirname |
-| `PATCH` | `/api/projects/{name}/activities/{dirname}/check` | Api Set Na | name, dirname；JSON |
-| `GET` | `/api/projects/{name}/activities/{dirname}/download` | Api Activity Download | name, dirname, path |
-| `GET` | `/api/projects/{name}/activities/{dirname}/files` | Api Activity Files | name, dirname, sub |
-| `DELETE` | `/api/projects/{name}/activities/{dirname}/files` | Api Activity Delete File | name, dirname；JSON |
-| `POST` | `/api/projects/{name}/activities/{dirname}/fill` | Api Activity Fill | name, dirname；JSON |
-| `POST` | `/api/projects/{name}/activities/{dirname}/llm` | Api Activity Llm | name, dirname；JSON |
-| `GET` | `/api/projects/{name}/activities/{dirname}/llm-cache` | Api Llm Cache | name, dirname, task |
-| `POST` | `/api/projects/{name}/activities/{dirname}/llm-fill` | Api Activity Llm Fill | name, dirname；JSON |
-| `GET` | `/api/projects/{name}/activities/{dirname}/llm-progress` | Api Llm Progress | name, dirname |
-| `GET` | `/api/projects/{name}/activities/{dirname}/photos` | Api Activity Photos | name, dirname, sub |
-| `GET` | `/api/projects/{name}/activities/{dirname}/preview` | Api Activity Preview | name, dirname, path |
-| `POST` | `/api/projects/{name}/activities/{dirname}/readme` | Api Regen Readme | name, dirname |
-| `POST` | `/api/projects/{name}/activities/{dirname}/review` | Api Set Review | name, dirname；JSON |
-| `GET` | `/api/projects/{name}/activities/{dirname}/satisfaction` | Api Sat Get | name, dirname |
-| `PUT` | `/api/projects/{name}/activities/{dirname}/satisfaction` | Api Sat Put | name, dirname；JSON |
-| `POST` | `/api/projects/{name}/activities/{dirname}/satisfaction/fill` | Api Sat Fill | name, dirname |
-| `POST` | `/api/projects/{name}/activities/{dirname}/satisfaction/list` | Api Sat List | name, dirname |
-
-### API Key 管理补充
-
-| 方法 | 路径 | 说明 | 请求体/参数 |
-|---|---|---|---|
-| `POST` | `/api/sw/keys/{key_id}/reveal` | Api Reveal Key | key_id |
