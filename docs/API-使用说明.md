@@ -1792,6 +1792,7 @@ POST /api/projects/{name}/activities/{dirname}/trash/restore  # 恢复（Web 端
 | GET | `files` | 登录 | 列目录条目 | `sub?` |
 | POST | `upload` | 写 | 上传活动文件 | multipart `file`,`sub?` |
 | GET | `download` | 登录 | 下载文件 | `path` |
+| GET | `export` | 登录 | 整活动打包 ZIP 流式下载 | — |
 | GET | `preview` | 登录 | 预览（Office 转 PDF） | `path` |
 | DELETE | `files` | 写 | 软删到回收站 | `{path}`（Web 端不需 confirm） |
 | GET | `tidy` | 登录 | 整理方案 | — |

@@ -279,3 +279,37 @@ def api_activity_detail(name: str, dirname: str, user=Depends(current_user)):
         "check": _checks.merge_review_status(_checks.check(act_dir),
                                             _checks.read_reviews(act_dir)),
     }
+
+
+@router.get("/api/projects/{name}/activities/{dirname}/export")
+def api_export_activity(name: str, dirname: str, user=Depends(current_user)):
+    """整活动目录打包 ZIP 流式下载（跳过回收站与临时文件）。"""
+    import io
+    import os
+    import urllib.parse
+    import zipfile
+    from datetime import datetime
+    from fastapi.responses import StreamingResponse
+
+    act_dir, _meta = activity_meta_or_404(name, dirname, user)
+    buf = io.BytesIO()
+    skip_dirs = {".trash", "__pycache__", ".git"}
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for root_p, dirs, files in os.walk(act_dir):
+            dirs[:] = sorted(d for d in dirs if d not in skip_dirs and not d.startswith("."))
+            for fname in sorted(files):
+                if fname.startswith((".", "~")) or fname.endswith((".tmp", ".swp")):
+                    continue
+                fpath = Path(root_p) / fname
+                if not fpath.is_file():
+                    continue
+                arcname = fpath.relative_to(act_dir).as_posix()
+                zf.write(fpath, arcname=arcname)
+    buf.seek(0)
+    date_str = datetime.now().strftime("%Y%m%d")
+    dl_name = f"{name}-{dirname}-{date_str}.zip"
+    quoted = urllib.parse.quote(dl_name)
+    headers = {
+        "Content-Disposition": f"attachment; filename*=UTF-8''{quoted}"
+    }
+    return StreamingResponse(buf, media_type="application/zip", headers=headers)
