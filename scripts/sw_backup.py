@@ -273,7 +273,7 @@ def run_upload(projects=None, include_top=True, top_groups=None,
         dest = f"{dest_root}/{year}/{name}"
         _log(log, f"\n=== {name} → {DEFAULT_DEST}/{year}/{name}（{len(items)} 个）===")
         if verify and not dry_run:
-            rc |= check_one(pdir, dest, items, log=log)
+            check_one(pdir, dest, items, log=log)  # 上传前仅记录差异，不计入失败
         rc |= copy_one(pdir, dest, items, dry_run=dry_run,
                        transfers=transfers, log=log)
         if verify and not dry_run:
