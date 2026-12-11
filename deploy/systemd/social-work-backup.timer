@@ -1,0 +1,10 @@
+[Unit]
+Description=每天 22:30 备份社工文档到 Google Drive
+
+[Timer]
+OnCalendar=*-*-* 22:30:00 Asia/Shanghai
+Persistent=true
+Unit=social-work-backup.service
+
+[Install]
+WantedBy=timers.target

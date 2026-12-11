@@ -1,0 +1,14 @@
+[Unit]
+Description=每天 22:30 备份社工文档到 Google Drive（上传前后各校验一次）
+After=network-online.target
+OnFailure=social-work-alert@%n.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/srv/social-work
+Environment=PATH=/home/ubuntu/bin:/usr/local/bin:/usr/bin:/bin:/home/ubuntu/.nvm/versions/node/v24.22.3/bin
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 /srv/social-work/scripts/sw_backup_job.py --mode upload
+StandardOutput=append:/srv/social-work/state/backup.log
+StandardError=append:/srv/social-work/state/backup.log
+TimeoutStartSec=3600
