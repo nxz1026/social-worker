@@ -1769,7 +1769,7 @@ POST /api/projects/{name}/activities/{dirname}/trash/restore  # 恢复（Web 端
 |---|---|---|---|---|
 | POST | `/api/projects/{name}/activities` | 写 | 新建活动目录 | `{dirname,code?,fields?}` |
 | POST | `/api/projects/{name}/activities/split` | 写 | 按指标批量建目录 | `{dry_run?}`（默认 true） |
-| PATCH | `/api/projects/{name}/activities/{dirname}` | 写 | **重命名**（不是改编号） | `{new_name}` |
+| PATCH | `/api/projects/{name}/activities/{dirname}` | 写 | **重命名 / 改字段**（写入 `activity.yaml`） | `{new_name?, fields?}`（至少传其一） |
 | GET | `/api/projects/{name}/activities/{dirname}` | 登录 | 活动详情 + 核对 | — |
 
 ### 14.5 活动材料（`/api/projects/{p}/activities/{a}/…`）

@@ -186,29 +186,67 @@ def api_split_activities(name: str, body: dict,
 @router.patch("/api/projects/{name}/activities/{dirname}")
 def api_rename_activity(name: str, dirname: str, body: dict,
                         user=Depends(current_user)):
-    """重命名活动目录。body: {"new_name": "..."}。"""
+    """重命名活动目录和/或更新 activity.yaml 字段。body: {"new_name": "...", "fields": {...}}。"""
     meta = project_meta_or_404(name)
     require_project_write(user, meta)
-    new_name = str(body.get("new_name") or "").strip()
-    if not new_name:
-        raise HTTPException(400, "new_name 不能为空")
+    if not isinstance(body, dict):
+        raise HTTPException(400, "请求体必须为 JSON 对象")
+    unknown = set(body.keys()) - {"new_name", "fields"}
+    if unknown:
+        raise HTTPException(400, f"未知字段：{', '.join(sorted(unknown))}")
+
+    has_new_name = "new_name" in body and body["new_name"] is not None
+    has_fields = "fields" in body and body["fields"] is not None
+    if not has_new_name and not has_fields:
+        raise HTTPException(400, "至少提供 new_name 或 fields")
+
     project_dir = Path(_projects.PROJECTS_ROOT) / name
-    # 改名同样受命名规范约束（跳过自己，避免把自己判成重名）
-    others = [n for n in _activities.list_existing_activities(project_dir)
-              if n != dirname]
-    try:
-        _activities.validate_activity_dirname(new_name, existing=others)
-    except _activities.DuplicateActivityError as exc:
-        raise HTTPException(409, str(exc))
-    except ValueError as exc:
-        raise HTTPException(400, f"目录名不合规：{exc}")
-    try:
-        _activities.rename_activity_dir(project_dir, dirname, new_name)
-    except FileNotFoundError:
-        raise HTTPException(404, f"活动目录不存在：{dirname}")
-    except ValueError as exc:
-        raise HTTPException(400, str(exc))
-    return {"ok": True, "old": dirname, "new": new_name}
+    target_dirname = dirname
+    if has_new_name:
+        new_name = str(body.get("new_name") or "").strip()
+        if not new_name:
+            raise HTTPException(400, "new_name 不能为空")
+        # 改名同样受命名规范约束（跳过自己，避免把自己判成重名）
+        others = [n for n in _activities.list_existing_activities(project_dir)
+                  if n != dirname]
+        try:
+            _activities.validate_activity_dirname(new_name, existing=others)
+        except _activities.DuplicateActivityError as exc:
+            raise HTTPException(409, str(exc))
+        except ValueError as exc:
+            raise HTTPException(400, f"目录名不合规：{exc}")
+        try:
+            _activities.rename_activity_dir(project_dir, dirname, new_name)
+        except FileNotFoundError:
+            raise HTTPException(404, f"活动目录不存在：{dirname}")
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+        target_dirname = new_name
+
+    updated_fields: list[str] = []
+    if has_fields:
+        fields = body.get("fields")
+        if not isinstance(fields, dict):
+            raise HTTPException(400, "fields 必须为对象")
+        act_dir = (project_dir / "活动") / target_dirname
+        if not act_dir.is_dir():
+            raise HTTPException(404, f"活动目录不存在：{target_dirname}")
+        act = activity_yaml_data(act_dir)
+        for k, v in fields.items():
+            key = str(k).strip()
+            if key and key not in ("code", "status"):
+                act[key] = v
+                updated_fields.append(key)
+        from engine import ylock as _ylock
+        _ylock.atomic_write_text(
+            act_dir / "activity.yaml",
+            yaml.safe_dump(act, allow_unicode=True, sort_keys=False),
+        )
+
+    res: dict = {"ok": True, "old": dirname, "new": target_dirname}
+    if has_fields:
+        res["fields"] = updated_fields
+    return res
 
 
 @router.get("/api/projects/{name}/activities/{dirname}")
