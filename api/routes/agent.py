@@ -67,7 +67,7 @@ def api_sw_capabilities():
              "params": {"action": "check|generate|upload", "project": "可选",
                         "activities": "可选", "params": "动作参数"}},
             {"method": "GET", "path": "/api/sw/tasks/{id}",
-             "desc": "异步任务状态（未实现，返回 501）",
+             "desc": "查询异步任务状态（pending/running/done/failed）",
              "params": {}},
             {"method": "GET", "path": "/api/sw/search", "desc": "检索",
              "params": {"q": "关键词", "project": "可选", "limit": "默认 10"}},
@@ -133,7 +133,14 @@ def api_sw_activity_detail(p: str, a: str, user=Depends(current_user)):
 @router.post("/api/sw/run")
 def api_sw_run(body: dict, request: Request, conn=Depends(db),
                user=Depends(current_user)):
-    """一步生成：template 走模板填充，task 走 LLM 生成后填充。"""
+    """一步生成：template 走模板填充，task 走 LLM 生成后填充。支持 async=true 后台执行。"""
+    if body.get("async"):
+        from fastapi.responses import JSONResponse
+        from api.shared.sw_tasks import submit_task
+
+        task_id = submit_task(_sw_run_impl, dict(body), request, None, user)
+        return JSONResponse(status_code=202,
+                            content={"task_id": task_id, "status": "pending"})
     try:
         return _sw_run_impl(body, request, conn, user)
     except ApiError:
@@ -163,10 +170,13 @@ def api_sw_batch(body: dict, request: Request, conn=Depends(db),
 
 @router.get("/api/sw/tasks/{task_id}")
 def api_sw_task(task_id: str, user=Depends(current_user)):
-    """异步任务状态。当前尚未接入任务表。"""
-    raise ApiError(501, "TASKS_NOT_IMPLEMENTED",
-                   "异步任务尚未接入",
-                   "本机所有操作都是同步完成，无需轮询；此端点保留给未来长任务")
+    """查询异步任务状态。"""
+    from api.shared.sw_tasks import get_task
+
+    task = get_task(task_id)
+    if task is None:
+        raise ApiError(404, "TASK_NOT_FOUND", f"任务不存在：{task_id}")
+    return task
 
 
 @router.get("/api/sw/search")

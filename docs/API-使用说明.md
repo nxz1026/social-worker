@@ -1833,7 +1833,7 @@ POST /api/projects/{name}/activities/{dirname}/trash/restore  # 恢复（Web 端
 | GET | `/api/sw/projects/{p}/activities/{a}` | 登录 | 活动详情 + 核对 | — |
 | POST | `/api/sw/run` | 写 | 一步生成（template / task） | `{project,activity,template?,task?,style?,data?,output?,dry_run?,force?}` |
 | POST | `/api/sw/batch` | 登录 | 批量 check/generate/upload | `{action,project?,activities?,params?}` |
-| GET | `/api/sw/tasks/{task_id}` | 登录 | 异步任务（固定 501） | — |
+| GET | `/api/sw/tasks/{task_id}` | 登录 | 查询异步任务状态（`pending` / `running` / `done` / `failed`） | — |
 | GET | `/api/sw/search` | 登录 | 文档 + Cognee 检索 | `q,project?,limit?`（≤50） |
 | POST | `/api/sw/project-files/upload` | 写 | 项目级资料上传 | multipart `project`,`file` |
 | POST | `/api/sw/photos/precheck` | 登录 | 照片哈希预检 | `{project,activity,hashes,shot_date?,scene?}` |

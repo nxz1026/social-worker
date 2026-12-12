@@ -272,6 +272,14 @@ def activity_meta_or_404(name: str, dirname: str, user, write: bool = False):
     except ValueError as exc:
         raise HTTPException(400, str(exc))
     if not act_dir.is_dir():
+        from engine import activities as _activities
+        existing = _activities.list_existing_activities(
+            Path(_projects.PROJECTS_ROOT) / name)
+        key = _activities.activity_key(dirname)
+        matched = next((d for d in existing if _activities.activity_key(d) == key), None)
+        if matched:
+            act_dir = _projects.activity_dir(name, matched)
+    if not act_dir.is_dir():
         raise HTTPException(404, f"活动目录不存在：{dirname}")
     return act_dir, meta
 

@@ -191,6 +191,36 @@ def _sw_run_impl(body: dict, request: Request, conn, user) -> dict:
     except FileNotFoundError as exc:
         raise ApiError(404, "PROJECT_NOT_FOUND", str(exc))
 
+    images: dict = {}
+    with_images = bool(body.get("with_images", False))
+    if with_images and tpl.stem in PHOTO_TEMPLATES and tpl.suffix.lower() == ".docx":
+        from api.routes.materials import _images_for_fill
+        from engine import caption as _caption
+
+        photo_body = dict(body)
+        if body.get("photo_sub") and not body.get("picked"):
+            sub_dir = act_dir / str(body.get("photo_sub"))
+            if sub_dir.is_dir():
+                photo_body["picked"] = [
+                    p.relative_to(act_dir).as_posix()
+                    for p in sorted(sub_dir.iterdir())
+                    if p.is_file() and p.suffix.lower() in {".jpg", ".jpeg", ".png", ".webp"}
+                ]
+        images = _images_for_fill(act_dir, tpl, photo_body)
+
+        raw_captions = body.get("captions") or []
+        captions = [{"file": str(item.get("file") or ""),
+                     "caption": str(item.get("caption") or "").strip()}
+                    for item in raw_captions if isinstance(item, dict)]
+        captions = [item for item in captions if item["caption"]]
+        if not captions and images:
+            photo_paths = [p for p in images.values() if isinstance(p, Path) and p.is_file()]
+            if photo_paths:
+                facts = _activity.build_data(project, activity, user=user, template=tpl.stem)
+                captions = _caption.write_captions(photo_paths, facts, style=style)
+        if captions:
+            merged.update(_caption.as_fill_data(captions))
+
     tmpdir: Path | None = None
     target = dst_rel
     if dry_run:
@@ -199,7 +229,7 @@ def _sw_run_impl(body: dict, request: Request, conn, user) -> dict:
         target = tmpdir / dst_rel.name
     try:
         try:
-            result = _fill.render(tpl, target, merged)
+            result = _fill.render(tpl, target, merged, images=images)
         except ValueError as exc:
             raise ApiError(400, "VALIDATION", str(exc))
         preview = _sw_preview(target)
@@ -213,8 +243,9 @@ def _sw_run_impl(body: dict, request: Request, conn, user) -> dict:
         detail["template"] = tpl.stem
     if task:
         detail["task"] = task
-    _audit_mod.audit(conn, user["id"], "sw_run", project=meta["name"], target=rel,
-                     detail=detail, ip=request.client.host)
+    if conn is not None:
+        _audit_mod.audit(conn, user["id"], "sw_run", project=meta["name"], target=rel,
+                         detail=detail, ip=request.client.host)
 
     out = {
         "ok": True,

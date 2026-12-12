@@ -606,13 +606,20 @@ def api_captions_fill(name: str, dirname: str, body: dict,
         raise HTTPException(400, "captions 里没有有效图注")
 
     tpl = find_template(body.get("template"), suite=body.get("suite"))
-    dst = fill_output(act_dir, body, tpl)
-    data = _activity.build_data(name, dirname, user=user, template=tpl.stem)
-    data.update(_caption.as_fill_data(captions))
+    merge = bool(body.get("merge", True))
+    dst = fill_output(act_dir, body, tpl, check_overwrite=not merge)
+    use_existing = merge and dst.is_file() and dst.suffix.lower() == ".docx"
+    if use_existing:
+        data = _caption.as_fill_data(captions)
+        src_tpl = dst
+    else:
+        data = _activity.build_data(name, dirname, user=user, template=tpl.stem)
+        data.update(_caption.as_fill_data(captions))
+        src_tpl = tpl
     images = _images_for_fill(act_dir, tpl, body) \
         if tpl.stem in PHOTO_TEMPLATES else {}
     try:
-        result = _fill.render(tpl, dst, data, images=images)
+        result = _fill.render(src_tpl, dst, data, images=images)
     except ValueError as exc:
         raise HTTPException(400, str(exc))
 

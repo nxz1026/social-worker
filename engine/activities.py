@@ -164,6 +164,7 @@ def pair_planned(planned: list[dict], existing: list[str],
         planned_keys.add(key)
         actual = by_key.get(key)
         item["existing"] = actual
+        item["actual_dirname"] = actual
         if not actual:
             missing.append(dirname)
         planned_out.append(item)
