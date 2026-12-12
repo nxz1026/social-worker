@@ -74,6 +74,8 @@ if [ -n "$DRY" ]; then
     exit 0
 fi
 
+git -C "$REPO" rev-parse --short HEAD > "$PROD/.git-sha" 2>/dev/null || true
+
 echo "== 重启服务 =="
 export DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1001/bus
 export XDG_RUNTIME_DIR=/run/user/1001

@@ -1,8 +1,41 @@
 """Agent 接口 /api/sw/*：能力自述、项目活动查询、一步生成、批量、检索、照片、项目资料。"""
 from __future__ import annotations
 
+import os
+import subprocess
+import time
+from pathlib import Path
+
 from fastapi import (APIRouter, Depends, File, Form, HTTPException, Request,
                      UploadFile)
+
+_STARTED_AT = time.time()
+
+
+def _detect_git_sha() -> str:
+    env = (os.environ.get("SOCIALWORK_GIT_SHA") or "").strip()
+    if env:
+        return env
+    repo_root = Path(__file__).resolve().parents[2]
+    sha_file = repo_root / ".git-sha"
+    if sha_file.is_file():
+        val = sha_file.read_text(encoding="utf-8").strip()
+        if val:
+            return val
+    try:
+        res = subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"],
+            capture_output=True, text=True, timeout=2,
+            cwd=str(repo_root),
+        )
+        if res.returncode == 0 and res.stdout.strip():
+            return res.stdout.strip()
+    except Exception:
+        pass
+    return "unknown"
+
+
+_GIT_SHA = _detect_git_sha()
 
 from api.deps import (can_write, current_user, db, ensure_write,
                       require_delete)
@@ -42,6 +75,8 @@ def api_sw_capabilities():
     """能力自描述。不需要认证：Agent 先探能力，再拿 Key 干活。"""
     return {
         "version": SW_VERSION,
+        "git_sha": _GIT_SHA,
+        "started_at": _STARTED_AT,
         "auth": {
             "header": "Authorization: Bearer sk-sw-xxx",
             "alt": "x-api-key: sk-sw-xxx",
@@ -138,7 +173,25 @@ def api_sw_run(body: dict, request: Request, conn=Depends(db),
         from fastapi.responses import JSONResponse
         from api.shared.sw_tasks import submit_task
 
-        task_id = submit_task(_sw_run_impl, dict(body), request, None, user)
+        client_ip = request.client.host if (request and request.client) else ""
+        payload = dict(body)
+
+        def _bg_run():
+            bg_conn = None
+            try:
+                from api.deps import PG_DSN
+                import psycopg
+                if PG_DSN and not PG_DSN.startswith("sqlite"):
+                    bg_conn = psycopg.connect(PG_DSN)
+            except Exception:
+                bg_conn = None
+            try:
+                return _sw_run_impl(payload, None, bg_conn, user, client_ip=client_ip)
+            finally:
+                if bg_conn is not None:
+                    bg_conn.close()
+
+        task_id = submit_task(_bg_run, owner_user_id=user.get("id"))
         return JSONResponse(status_code=202,
                             content={"task_id": task_id, "status": "pending"})
     try:
@@ -170,12 +223,15 @@ def api_sw_batch(body: dict, request: Request, conn=Depends(db),
 
 @router.get("/api/sw/tasks/{task_id}")
 def api_sw_task(task_id: str, user=Depends(current_user)):
-    """查询异步任务状态。"""
+    """查询异步任务状态（仅 admin 或任务发起人可见）。"""
     from api.shared.sw_tasks import get_task
 
     task = get_task(task_id)
     if task is None:
         raise ApiError(404, "TASK_NOT_FOUND", f"任务不存在：{task_id}")
+    owner_id = task.get("owner_user_id")
+    if user.get("role") != "admin" and owner_id is not None and owner_id != user.get("id"):
+        raise ApiError(403, "FORBIDDEN", "无权查看该任务")
     return task
 
 

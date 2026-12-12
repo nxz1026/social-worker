@@ -42,6 +42,19 @@ def load_manifest(root: Path) -> dict:
     return data
 
 
+def save_manifest(root: Path, data: dict) -> Path:
+    """原子写回台账：<root>/state/manifest.yaml。"""
+    p = manifest_file(root)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(".yaml.tmp")
+    tmp.write_text(
+        yaml.safe_dump(data, allow_unicode=True, sort_keys=False),
+        encoding="utf-8",
+    )
+    tmp.replace(p)
+    return p
+
+
 def sha256_of(path: Path, chunk_size: int = 1 << 16) -> str:
     """分块计算文件 SHA-256 十六进制摘要。"""
     h = hashlib.sha256()

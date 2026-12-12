@@ -35,22 +35,36 @@ def test_activity_meta_or_404_fallback_by_key(tmp_path, monkeypatch):
 
 
 def test_sw_run_async_and_task_polling(monkeypatch):
-    monkeypatch.setattr("api.routes.agent._sw_run_impl", lambda body, req, conn, user: {"ok": True, "echo": body.get("activity")})
+    monkeypatch.setattr("api.routes.agent._sw_run_impl", lambda body, req, conn, user, **kw: {"ok": True, "echo": body.get("activity")})
 
-    resp = api_sw_run({"project": "p", "activity": "a", "async": True}, None, None, {"id": 1})
+    resp = api_sw_run({"project": "p", "activity": "a", "async": True}, None, None, {"id": 1, "role": "editor"})
     assert resp.status_code == 202
     import json
     data = json.loads(resp.body)
     task_id = data["task_id"]
 
+    # 其他非 admin 用户查询必须 403（P0-1 IDOR 防护）
+    import pytest
+    from api.errors import ApiError
+    with pytest.raises(ApiError) as exc:
+        api_sw_task(task_id, {"id": 2, "role": "editor"})
+    assert exc.value.status_code == 403
+
     for _ in range(20):
-        t = api_sw_task(task_id, {"id": 1})
+        t = api_sw_task(task_id, {"id": 1, "role": "editor"})
         if t["status"] == "done":
             assert t["result"] == {"ok": True, "echo": "a"}
             break
         time.sleep(0.05)
     else:
         raise AssertionError("async task did not finish in time")
+
+
+def test_sw_capabilities_exposes_git_sha_and_started_at():
+    from api.routes.agent import api_sw_capabilities
+    caps = api_sw_capabilities()
+    assert "git_sha" in caps and isinstance(caps["git_sha"], str)
+    assert "started_at" in caps and isinstance(caps["started_at"], float)
 
 
 def test_captions_fill_merge_preserves_existing_body(tmp_path, monkeypatch):
@@ -79,7 +93,7 @@ def test_captions_fill_merge_preserves_existing_body(tmp_path, monkeypatch):
     doc2.save(dst_path)
 
     monkeypatch.setattr(_projects, "PROJECTS_ROOT", str(tmp_path / "projects"))
-    monkeypatch.setattr(_domain, "find_template", lambda name, suite=None: tpl_path)
+    monkeypatch.setattr("api.routes.materials.find_template", lambda name, suite=None: tpl_path)
 
     admin = {"id": 1, "role": "admin", "projects": {}}
     out = api_captions_fill(

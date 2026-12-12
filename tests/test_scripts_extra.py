@@ -512,7 +512,7 @@ def fake_sw_root(tmp_path, monkeypatch):
 
 
 def _full_assets(root: Path) -> None:
-    t = root / "templates" / "library"
+    t = root / "templates" / "library" / "益嘉仁"
     t.mkdir(parents=True)
     for i in range(10):
         (t / f"t{i}.docx").write_text("x", encoding="utf-8")
@@ -535,7 +535,7 @@ def test_check_assets_missing_dirs(fake_sw_root):
 def test_check_assets_too_few_templates(fake_sw_root):
     mod, root = fake_sw_root
     _full_assets(root)
-    (root / "templates" / "library" / "t9.docx").unlink()   # 只剩 9 个
+    (root / "templates" / "library" / "益嘉仁" / "t9.docx").unlink()   # 只剩 9 个
     missing = mod.check_assets()
     assert any("模板数量异常" in m and "9" in m for m in missing)
 

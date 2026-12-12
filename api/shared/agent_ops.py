@@ -127,7 +127,8 @@ def _sw_preview(path: Path, limit: int = 500) -> str:
         return ""
 
 
-def _sw_run_impl(body: dict, request: Request, conn, user) -> dict:
+def _sw_run_impl(body: dict, request: Request | None, conn, user,
+                 *, client_ip: str = "") -> dict:
     """一步生成的核心实现，/run 与 /batch generate 共用。"""
     project = str(body.get("project") or "").strip()
     activity = str(body.get("activity") or "").strip()
@@ -135,6 +136,7 @@ def _sw_run_impl(body: dict, request: Request, conn, user) -> dict:
         raise ApiError(400, "VALIDATION", "project 与 activity 必填")
 
     act_dir, meta = _sw_activity_dir(project, activity, user, write=True)
+    actual_activity = act_dir.name
 
     template = str(body.get("template") or "").strip()
     suite = body.get("suite")
@@ -172,15 +174,15 @@ def _sw_run_impl(body: dict, request: Request, conn, user) -> dict:
 
     try:
         if task:
-            facts = _activity.build_data(project, activity, user=user,
+            facts = _activity.build_data(project, actual_activity, user=user,
                                          template=tpl.stem)
             generated = _llm.write(task, facts, style=style)
             self_check = (generated or {}).get("_check")
             merged = _activity.build_data(
-                project, activity, extra={**generated, **extra}, user=user,
+                project, actual_activity, extra={**generated, **extra}, user=user,
                 template=tpl.stem)
         else:
-            merged = _activity.build_data(project, activity, extra=extra, user=user,
+            merged = _activity.build_data(project, actual_activity, extra=extra, user=user,
                                           template=tpl.stem)
     except HTTPException:
         raise
@@ -193,33 +195,35 @@ def _sw_run_impl(body: dict, request: Request, conn, user) -> dict:
 
     images: dict = {}
     with_images = bool(body.get("with_images", False))
-    if with_images and tpl.stem in PHOTO_TEMPLATES and tpl.suffix.lower() == ".docx":
-        from api.routes.materials import _images_for_fill
-        from engine import caption as _caption
+    if with_images and tpl.suffix.lower() == ".docx":
+        from api.routes.materials import PHOTO_TEMPLATES, _images_for_fill
+        if tpl.stem in PHOTO_TEMPLATES:
+            from api.shared.paths import safe_rel_path
+            from api.shared.photos import parse_captions
+            from engine import caption as _caption
 
-        photo_body = dict(body)
-        if body.get("photo_sub") and not body.get("picked"):
-            sub_dir = act_dir / str(body.get("photo_sub"))
-            if sub_dir.is_dir():
-                photo_body["picked"] = [
-                    p.relative_to(act_dir).as_posix()
-                    for p in sorted(sub_dir.iterdir())
-                    if p.is_file() and p.suffix.lower() in {".jpg", ".jpeg", ".png", ".webp"}
-                ]
-        images = _images_for_fill(act_dir, tpl, photo_body)
+            photo_body = dict(body)
+            if body.get("photo_sub") and not body.get("picked"):
+                try:
+                    sub_dir = safe_rel_path(act_dir, str(body.get("photo_sub")).strip())
+                except HTTPException as exc:
+                    raise ApiError(400, "VALIDATION", str(exc.detail))
+                if sub_dir.is_dir():
+                    photo_body["picked"] = [
+                        p.relative_to(act_dir).as_posix()
+                        for p in sorted(sub_dir.iterdir())
+                        if p.is_file() and p.suffix.lower() in {".jpg", ".jpeg", ".png", ".webp"}
+                    ]
+            images = _images_for_fill(act_dir, tpl, photo_body)
 
-        raw_captions = body.get("captions") or []
-        captions = [{"file": str(item.get("file") or ""),
-                     "caption": str(item.get("caption") or "").strip()}
-                    for item in raw_captions if isinstance(item, dict)]
-        captions = [item for item in captions if item["caption"]]
-        if not captions and images:
-            photo_paths = [p for p in images.values() if isinstance(p, Path) and p.is_file()]
-            if photo_paths:
-                facts = _activity.build_data(project, activity, user=user, template=tpl.stem)
-                captions = _caption.write_captions(photo_paths, facts, style=style)
-        if captions:
-            merged.update(_caption.as_fill_data(captions))
+            captions = parse_captions(body.get("captions") or [])
+            if not captions and images:
+                photo_paths = [p for p in images.values() if isinstance(p, Path) and p.is_file()]
+                if photo_paths:
+                    facts = _activity.build_data(project, actual_activity, user=user, template=tpl.stem)
+                    captions = _caption.write_captions(photo_paths, facts, style=style)
+            if captions:
+                merged.update(_caption.as_fill_data(captions))
 
     tmpdir: Path | None = None
     target = dst_rel
@@ -237,21 +241,24 @@ def _sw_run_impl(body: dict, request: Request, conn, user) -> dict:
         if tmpdir is not None:
             shutil.rmtree(tmpdir, ignore_errors=True)
 
-    rel = (Path("活动") / act_dir.name / dst_rel.name).as_posix()
-    detail = {"activity": activity, "filled": result["filled"], "dry_run": dry_run}
+    rel = (Path("活动") / actual_activity / dst_rel.name).as_posix()
+    detail = {"activity": actual_activity, "filled": result["filled"], "dry_run": dry_run}
     if template:
         detail["template"] = tpl.stem
     if task:
         detail["task"] = task
+    ip = client_ip or (request.client.host if (request and request.client) else "")
     if conn is not None:
         _audit_mod.audit(conn, user["id"], "sw_run", project=meta["name"], target=rel,
-                         detail=detail, ip=request.client.host)
+                         detail=detail, ip=ip)
 
     out = {
         "ok": True,
+        "activity": actual_activity,
         "path": rel,
         "filled": result["filled"],
         "missing": result["missing"],
+        "images": len(images),
         "preview": preview,
         "dry_run": dry_run,
     }

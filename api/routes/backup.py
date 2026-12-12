@@ -140,7 +140,7 @@ def _start_job(mode: str, projects: list[str] | None, include_top: bool,
             fh.flush()
             env = os.environ.copy()
             env.setdefault("PYTHONUNBUFFERED", "1")
-            env.setdefault("HOME", "/home/ubuntu")
+            env.setdefault("HOME", os.environ.get("HOME") or str(Path.home()))
             env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
             cmd = [sys.executable, str(script), "--mode", mode]
             if projects:

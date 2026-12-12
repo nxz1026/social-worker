@@ -37,7 +37,11 @@ _SOCIAL_WORK_COLON_WHITELIST = (
 
 def _upstream_dir() -> Path:
     env = os.environ.get("AI_TONE_DIR")
-    return Path(env).expanduser() if env else DEFAULT_AI_TONE_DIR
+    if env:
+        return Path(env).expanduser()
+    if os.environ.get("SOCIALWORK_IN_CONTAINER") == "1" or Path("/.dockerenv").exists():
+        raise FileNotFoundError("容器环境下必须通过环境变量 AI_TONE_DIR 指定上游目录")
+    return DEFAULT_AI_TONE_DIR
 
 
 @lru_cache(maxsize=2)

@@ -577,7 +577,17 @@ def api_activity_captions(name: str, dirname: str, body: dict,
     if not photos:
         raise HTTPException(404, f"没有可用的照片：{sub}")
 
-    facts = _activity.build_data(name, dirname, user=user)
+    facts = _activity.build_data(name, act_dir.name, user=user)
+    if body.get("async"):
+        from fastapi.responses import JSONResponse
+        from api.shared.sw_tasks import submit_task
+
+        task_id = submit_task(
+            _caption.write_captions, photos, facts,
+            owner_user_id=user.get("id"), style=style,
+        )
+        return JSONResponse(status_code=202,
+                            content={"task_id": task_id, "status": "pending"})
     try:
         return _caption.write_captions(photos, facts, style=style)
     except _llm.LLMError as exc:
@@ -595,13 +605,11 @@ def api_captions_fill(name: str, dirname: str, body: dict,
     require_write(user)
     act_dir, _meta = activity_meta_or_404(name, dirname, user, write=True)
 
+    from api.shared.photos import parse_captions
     raw = body.get("captions")
     if not isinstance(raw, list) or not raw:
         raise HTTPException(400, "captions 不能为空")
-    captions = [{"file": str(item.get("file") or ""),
-                 "caption": str(item.get("caption") or "").strip()}
-                for item in raw if isinstance(item, dict)]
-    captions = [item for item in captions if item["caption"]]
+    captions = parse_captions(raw)
     if not captions:
         raise HTTPException(400, "captions 里没有有效图注")
 
@@ -613,7 +621,7 @@ def api_captions_fill(name: str, dirname: str, body: dict,
         data = _caption.as_fill_data(captions)
         src_tpl = dst
     else:
-        data = _activity.build_data(name, dirname, user=user, template=tpl.stem)
+        data = _activity.build_data(name, act_dir.name, user=user, template=tpl.stem)
         data.update(_caption.as_fill_data(captions))
         src_tpl = tpl
     images = _images_for_fill(act_dir, tpl, body) \
@@ -654,14 +662,11 @@ def api_images_fill(name: str, dirname: str, body: dict, request: Request,
     extra = body.get("data") or {}
     if not isinstance(extra, dict):
         raise HTTPException(400, "data 必须是对象")
-    data = _activity.build_data(name, dirname, extra=extra, user=user,
+    from api.shared.photos import parse_captions
+    data = _activity.build_data(name, act_dir.name, extra=extra, user=user,
                                 template=tpl.stem)
 
-    raw_captions = body.get("captions") or []
-    captions = [{"file": str(item.get("file") or ""),
-                 "caption": str(item.get("caption") or "").strip()}
-                for item in raw_captions if isinstance(item, dict)]
-    captions = [item for item in captions if item["caption"]]
+    captions = parse_captions(body.get("captions") or [])
     if captions:
         data.update(_caption.as_fill_data(captions))
 

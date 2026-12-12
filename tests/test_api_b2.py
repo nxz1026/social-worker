@@ -98,7 +98,9 @@ def _invoice_set(act: Path) -> None:
 
 def _report_template(projects_root: Path) -> Path:
     """发票明细表模板：表头 + 20 行数据行（与线上模板同结构）。"""
-    path = projects_root.parent / "templates" / "library" / "发票明细表.xlsx"
+    lib = projects_root.parent / "templates" / "library" / "益嘉仁"
+    lib.mkdir(parents=True, exist_ok=True)
+    path = lib / "发票明细表.xlsx"
     workbook = openpyxl.Workbook()
     sheet = workbook.active
     for col, title in enumerate(
@@ -249,7 +251,7 @@ def test_captions_fill_writes_template(projects_root):
     # 模板按模板套存放：template_suite_dir() 会自动拼上默认套名（益嘉仁），
     # 模板直接放在 library/ 根下会绕过套目录，导致「模板不存在」。
     from api.shared.domain import DEFAULT_TEMPLATE_SUITE
-    lib = projects_root.parent / "templates" / "library" / DEFAULT_TEMPLATE_SUITE
+    lib = projects_root.parent / "templates" / "library" / "益嘉仁"
     lib.mkdir(parents=True, exist_ok=True)
     doc = Document()
     doc.add_paragraph("{{图注_1}}")
@@ -349,7 +351,7 @@ def test_sat_fill_writes_summary(projects_root, monkeypatch):
     # 模板按模板套存放：template_suite_dir() 会自动拼上默认套名（益嘉仁），
     # 模板直接放在 library/ 根下会绕过套目录，导致「模板不存在」。
     from api.shared.domain import DEFAULT_TEMPLATE_SUITE
-    lib = projects_root.parent / "templates" / "library" / DEFAULT_TEMPLATE_SUITE
+    lib = projects_root.parent / "templates" / "library" / "益嘉仁"
     lib.mkdir(parents=True, exist_ok=True)
     doc = Document()
     doc.add_paragraph("{{项目名称}}{{活动名称}}")

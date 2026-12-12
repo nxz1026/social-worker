@@ -388,3 +388,15 @@ def upload_photos_archive(meta: dict, archive: UploadFile, shot_date: str,
         shutil.rmtree(tmp_root, ignore_errors=True)
         with contextlib.suppress(OSError):
             tmp_path.unlink()
+
+
+def parse_captions(raw) -> list[dict[str, str]]:
+    """规范化图注数组，过滤空项。"""
+    if not isinstance(raw, list):
+        return []
+    out = [
+        {"file": str(item.get("file") or ""),
+         "caption": str(item.get("caption") or "").strip()}
+        for item in raw if isinstance(item, dict)
+    ]
+    return [item for item in out if item["caption"]]

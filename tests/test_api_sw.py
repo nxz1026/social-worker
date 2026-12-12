@@ -122,7 +122,7 @@ def env(tmp_path, monkeypatch):
         yaml.safe_dump({"code": "CDYJR2026008-C-16110001", "status": "imported"},
                        allow_unicode=True, sort_keys=False),
         encoding="utf-8")
-    lib = tmp_path / "templates" / "library"
+    lib = tmp_path / "templates" / "library" / "益嘉仁"
     lib.mkdir(parents=True)
     doc = Document()
     doc.add_paragraph("项目：{{项目名称}}")
@@ -324,12 +324,12 @@ def test_batch_check(env):
     assert out["results"][0]["status"] == "ok"
 
 
-def test_sw_task_stub_returns_501():
-    """审计 C-04：不再假装 done，明确回 501。"""
+def test_sw_task_missing_returns_404():
+    """任务不存在时明确回 404 TASK_NOT_FOUND。"""
     with pytest.raises(app.ApiError) as exc:
-        agent_routes.api_sw_task("t-1", ADMIN)
-    assert exc.value.status_code == 501
-    assert exc.value.code == "TASKS_NOT_IMPLEMENTED"
+        agent_routes.api_sw_task("t-not-exist", ADMIN)
+    assert exc.value.status_code == 404
+    assert exc.value.code == "TASK_NOT_FOUND"
 
 
 # ---------------- 审计修复回归（2026-11-20） ----------------

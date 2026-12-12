@@ -239,7 +239,8 @@ def test_editor_foreign_project_403(projects_root):
 # ---------------- C. 材料生成 ----------------
 
 def test_templates_returns_15(tmp_path, monkeypatch):
-    lib = _template_root(tmp_path)
+    lib = _template_root(tmp_path) / "益嘉仁"
+    lib.mkdir(parents=True, exist_ok=True)
     for seq in range(1, 16):
         suffix = ".xlsx" if seq % 3 == 0 else ".docx"
         (lib / f"模板{seq:02d}{suffix}").write_bytes(b"")
@@ -248,7 +249,7 @@ def test_templates_returns_15(tmp_path, monkeypatch):
     monkeypatch.setattr(app._fill, "scan_placeholders",
                         lambda p: ["{{项目名称}}", "{{活动名称}}"])
 
-    out = api_templates(ADMIN)
+    out = api_templates(user=ADMIN)
     assert len(out) == 15
     assert out[0]["name"] == "模板01"
     assert out[0]["kind"] == "docx"
@@ -257,7 +258,8 @@ def test_templates_returns_15(tmp_path, monkeypatch):
 
 
 def test_fill_writes_output(tmp_path, projects_root, monkeypatch):
-    lib = _template_root(tmp_path)
+    lib = _template_root(tmp_path) / "益嘉仁"
+    lib.mkdir(parents=True, exist_ok=True)
     _docx_template(lib / "简报.docx", [])
     monkeypatch.setattr(app, "ROOT", tmp_path)
     monkeypatch.setattr("api.state.ROOT", tmp_path)
@@ -394,7 +396,8 @@ def test_llm_returns_result_without_writing(projects_root, monkeypatch):
 
 
 def test_llm_fill_writes_output(tmp_path, projects_root, monkeypatch):
-    lib = _template_root(tmp_path)
+    lib = _template_root(tmp_path) / "益嘉仁"
+    lib.mkdir(parents=True, exist_ok=True)
     _docx_template(lib / "简报.docx", ["导语"])
     monkeypatch.setattr(app, "ROOT", tmp_path)
     monkeypatch.setattr("api.state.ROOT", tmp_path)
