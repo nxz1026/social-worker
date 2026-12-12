@@ -136,6 +136,7 @@ _TPL_TO_TASK = {
 
 def save_fill_cache(act_dir: Path, dst: Path, data: dict) -> None:
     """缓存本次渲染落盘的正文字段到 _llm/<dst.stem>.merged.json，供 captions/fill 增量合并。"""
+    import json
     try:
         cache_dir = act_dir / "_llm"
         cache_dir.mkdir(parents=True, exist_ok=True)
@@ -151,6 +152,7 @@ def save_fill_cache(act_dir: Path, dst: Path, data: dict) -> None:
 
 def load_fill_cache(act_dir: Path, dst: Path, tpl_stem: str = "") -> dict:
     """读取已缓存的正文字段：优先 _llm/<dst.stem>.merged.json，其次 _llm/<task>.json。"""
+    import json
     candidates = [act_dir / "_llm" / f"{dst.stem}.merged.json"]
     task = _TPL_TO_TASK.get(tpl_stem, "")
     if task:
