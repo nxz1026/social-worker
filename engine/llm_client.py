@@ -91,6 +91,62 @@ def _llm_settings() -> dict:
     }
 
 
+def decision_llm_settings() -> dict:
+    """decision_llm 段 + 环境变量覆盖；未启用或未填 model_id 时回退到默认 llm。"""
+    cfg = _api_config().get("decision_llm")
+    if not isinstance(cfg, dict) or not cfg.get("enabled"):
+        return _llm_settings()
+
+    def pick(key: str, *env_names: str) -> str:
+        for name in env_names:
+            value = os.environ.get(name)
+            if value:
+                return value.strip()
+        return str(cfg.get(key) or "").strip()
+
+    model_id = pick("model_id", "DECISION_LLM_MODEL_ID", "DECISION_LLM_MODEL").split("/")[-1]
+    base_url = pick("base_url", "DECISION_LLM_BASE_URL", "DECISION_LLM_ENDPOINT")
+    if not model_id or not base_url:
+        return _llm_settings()
+
+    return {
+        "base_url": base_url,
+        "api_key": pick("api_key", "DECISION_LLM_API_KEY"),
+        "model_id": model_id,
+        "max_tokens": int(cfg.get("max_tokens") or 4096),
+        "timeout_seconds": int(cfg.get("timeout_seconds") or 120),
+        "temperature": float(cfg.get("temperature") if cfg.get("temperature") is not None else 0.1),
+    }
+
+
+def decide(state: dict, questions: dict, *, timeout: int | None = None) -> dict:
+    """调用决策模型 /v1/systemone 接口，返回结构化决策结果。"""
+    cfg = decision_llm_settings()
+    url = cfg["base_url"].rstrip("/") + "/systemone"
+    payload = {
+        "model": cfg["model_id"],
+        "state": state,
+        "questions": questions,
+    }
+    headers = {"Content-Type": "application/json"}
+    if cfg.get("api_key"):
+        headers["Authorization"] = f"Bearer {cfg['api_key']}"
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+        headers=headers,
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout or cfg["timeout_seconds"]) as resp:
+            return json.loads(resp.read().decode("utf-8", "replace"))
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", "replace")
+        raise LLMError(f"决策模型 HTTP {exc.code}：{detail[:500]}") from exc
+    except Exception as exc:
+        raise LLMError(f"决策模型调用失败：{exc}") from exc
+
+
 def _chat(prompt: str, max_tokens: int | None = None) -> str:
     """调上游 /chat/completions，返回正文。
 

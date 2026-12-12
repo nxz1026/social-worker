@@ -309,3 +309,34 @@ def to_markdown(result: dict) -> str:
                  f"缺 {result['missing_count']} 项、"
                  f"不适用 {result['na_count']} 项；{verdict}")
     return "\n".join(lines) + "\n"
+
+
+def decide_missing_items(dir_path: Path, result: dict, *, min_confidence: float = 0.8) -> dict:
+    """用决策模型对规则判为 missing 的条目做二次判定（是否属于不适用 na）。"""
+    missing = [it for it in result.get("items", []) if it.get("status") == "missing"]
+    if not missing:
+        return result
+
+    from .llm_client import decide
+
+    files = [f.name for f in _visible_files_under(Path(dir_path))]
+    state = {"activity_dir": Path(dir_path).name, "existing_files": files[:40]}
+    questions = {
+        f"item_{it['no']}": {
+            "type": "choice",
+            "instructions": f"结合活动目录和已有文件，归档项「{it['no']:02d}-{it['name']}」是否可判定为不适用(na)？",
+            "criteria": {
+                "na": "该活动类型无需此项材料，可判定为不适用",
+                "missing": "该活动需要此项材料，确实缺失",
+            },
+        }
+        for it in missing
+    }
+    resp = decide(state, questions)
+    answers = resp.get("answers") or {}
+    for it in missing:
+        ans = answers.get(f"item_{it['no']}") or {}
+        if ans.get("choice") == "na" and float(ans.get("confidence") or 0) >= min_confidence:
+            it["status"] = "na"
+            it["detail"] = f"决策模型判定不适用（置信度 {ans['confidence']:.2f}）"
+    return result
