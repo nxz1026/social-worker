@@ -766,7 +766,7 @@ curl -X POST -H "Authorization: Bearer sk-sw-xxx" -H "Content-Type: application/
 
 | 端点 | 权限 | 说明 / 请求体 |
 |---|---|---|
-| `GET .../check` | 读 | 15 项核对结果（已合并人工签字） |
+| `GET .../check` | 读 | 15 项核对结果（已合并人工签字）；支持 `?ai_decide=true` 开启决策模型二次判定（带 3 层失效兜底，返回 `decision_meta`） |
 | `PATCH .../check` | write | 标记不适用：`{"not_applicable":[15,3]}`（序号 1–15） |
 | `POST .../review` | write | 标记核对/签字：`{"item":1,"note":"","signed":false,"scan":"","clear":false}` |
 | `PATCH .../code` | write | 补写编号：`{"code":"CDYJR…"}` 或 `{"auto":true}` |
@@ -776,7 +776,7 @@ curl -X POST -H "Authorization: Bearer sk-sw-xxx" -H "Content-Type: application/
 | `GET .../llm-cache?task=` | 读 | 读上次生成结果（留档在 `_llm/<task>.json`）。不传 task 列出全部留档 |
 | `POST .../llm-fill` | write | LLM 生成后合并进模板并落盘：`{"task","template","style"}` |
 | `POST .../captions` | write | 生成图注：`{"sub","style","picked"}`；`picked` 为空时按文件名挑图 |
-| `POST .../captions/fill` | write | 把图注填进模板 `{{图注_N}}`：`{"captions":[{file,caption}],"template","picked"?}`。简报 / 监督记录会自动插图（`picked` 不给就按文件名挑图），返回多一个 `images`（插图张数） |
+| `POST .../captions/fill` | write | 把图注填进模板 `{{图注_N}}`：`{"captions":[{file,caption}],"template","picked"?,"merge"?:true}`。默认 `merge=true` 时自动加载 `_llm/<stem>.merged.json` 缓存，保留已有正文并完整填充图注与插图（简报/监督记录自动插图） |
 | `POST .../images/fill` | write | 插图落盘：`{"template","picked"?,"materials"?,"captions"?,"data"?,"output"?}` → `{path,filled,missing,images}`。只有 docx 有图位的模板可用，xlsx → 400 |
 | `POST .../readme` | write | 重生成单个活动的索引 md；内容没变返回 `written=false` |
 | `GET .../files?sub=` | 读 | 列目录一级条目（`name/size/mtime/is_dir`） |
@@ -1528,8 +1528,8 @@ python3 scripts/verify_assets.py
 | `PATCH /api/admin/users/{uid}` | 改 `real_name` / `role` / `enabled` / `password` / `projects`；改密会清掉该用户全部会话 |
 | `DELETE /api/admin/users/{uid}` | 删用户（不能删自己、不能删最后一个 admin） |
 | `DELETE /api/admin/users/{uid}/sessions` | 踢掉该用户全部会话 |
-| `GET /api/admin/users/{uid}/credentials` | 读取用户级凭据（`llm` / `ima` / `feishu`，敏感字段脱敏），仅 admin |
-| `PUT /api/admin/users/{uid}/credentials` | 更新用户级凭据（`llm` / `ima` / `feishu`，加密存储；未配默认回退 admin），仅 admin |
+| `GET /api/admin/users/{uid}/credentials` | 读取用户级凭据（`llm` / `decision_llm` / `embedding` / `ima` / `feishu`，敏感字段脱敏），仅 admin |
+| `PUT /api/admin/users/{uid}/credentials` | 更新用户级凭据（`llm` / `decision_llm` / `embedding` / `ima` / `feishu`，加密存储；未配默认回退 admin），仅 admin |
 | `DELETE /api/admin/users/{uid}/credentials/{provider}` | 清空指定用户凭据（恢复回退 admin），仅 admin |
 | `GET  /api/admin/audit` | 审计日志查询，`limit` 1–500（默认 100） |
 
@@ -1748,10 +1748,10 @@ POST /api/projects/{name}/activities/{dirname}/trash/restore  # 恢复（Web 端
 | DELETE | `/api/admin/users/{uid}` | 删用户 | — |
 | DELETE | `/api/admin/users/{uid}/sessions` | 踢会话 | — |
 | GET | `/api/admin/users/{uid}/credentials` | 读用户凭据（脱敏） | — |
-| PUT | `/api/admin/users/{uid}/credentials` | 改用户凭据 | `{llm?,ima?,feishu?}` |
+| PUT | `/api/admin/users/{uid}/credentials` | 改用户凭据 | `{llm?,decision_llm?,embedding?,ima?,feishu?}` |
 | DELETE | `/api/admin/users/{uid}/credentials/{provider}` | 清空用户凭据 | — |
 | GET | `/api/me/credentials` | 读当前用户自己的凭据（脱敏） | — |
-| PUT | `/api/me/credentials` | 改当前用户自己的凭据 | `{llm?,ima?,feishu?}` |
+| PUT | `/api/me/credentials` | 改当前用户自己的凭据 | `{llm?,decision_llm?,embedding?,ima?,feishu?}` |
 | DELETE | `/api/me/credentials/{provider}` | 清空当前用户自己的凭据（回退 admin） | — |
 | GET | `/api/admin/audit` | 审计日志 | `limit` 1–500 |
 
@@ -1793,7 +1793,7 @@ POST /api/projects/{name}/activities/{dirname}/trash/restore  # 恢复（Web 端
 | GET | `llm-cache` | 登录 | 读生成留档 | `task?` |
 | POST | `llm-fill` | 写 | LLM 生成并落盘 | `{task,template,style?}` |
 | POST | `captions` | 写 | 生成图注 | `{sub?,style?,picked?}` |
-| POST | `captions/fill` | 写 | 图注填模板（简报/监督记录自动带图） | `{captions:[{file,caption}],template,picked?}` |
+| POST | `captions/fill` | 写 | 图注增量合并填模板（默认 `merge=true` 保留正文，简报/监督记录自动带图） | `{captions:[{file,caption}],template,picked?,merge?}` |
 | POST | `images/fill` | 写 | 插图落盘（docx） | `{template,picked?,materials?,captions?,data?,output?}` |
 | POST | `readme` | 写 | 重生成活动索引 | — |
 | GET | `files` | 登录 | 列目录条目 | `sub?` |
@@ -1827,13 +1827,13 @@ POST /api/projects/{name}/activities/{dirname}/trash/restore  # 恢复（Web 端
 
 | 方法 | 路径 | 鉴权 | 用途 | 请求体 / 参数 |
 |---|---|---|---|---|
-| GET | `/api/sw/capabilities` | **公开** | 能力自述 | — |
+| GET | `/api/sw/capabilities` | **公开** | 能力自述（含 `git_sha`、`started_at`） | — |
 | GET | `/api/sw/projects` | 登录 | 列可见项目 + `access` | — |
 | GET | `/api/sw/projects/{p}/activities` | 登录 | 列活动 | — |
 | GET | `/api/sw/projects/{p}/activities/{a}` | 登录 | 活动详情 + 核对 | — |
-| POST | `/api/sw/run` | 写 | 一步生成（template / task） | `{project,activity,template?,task?,style?,data?,output?,dry_run?,force?}` |
+| POST | `/api/sw/run` | 写 | 一步生成（支持一键配图 `with_images` 与后台异步 `async: true` 返回 202） | `{project,activity,template?,task?,style?,data?,output?,dry_run?,force?,with_images?,photo_sub?,picked?,captions?,async?}` |
 | POST | `/api/sw/batch` | 登录 | 批量 check/generate/upload | `{action,project?,activities?,params?}` |
-| GET | `/api/sw/tasks/{task_id}` | 登录 | 查询异步任务状态（`pending` / `running` / `done` / `failed`） | — |
+| GET | `/api/sw/tasks/{task_id}` | 登录 | 查询 SQLite 持久化异步任务状态（仅 admin 或发起人可见，越权 403、不存在 404） | — |
 | GET | `/api/sw/search` | 登录 | 文档 + Cognee 检索 | `q,project?,limit?`（≤50） |
 | POST | `/api/sw/project-files/upload` | 写 | 项目级资料上传 | multipart `project`,`file` |
 | POST | `/api/sw/photos/precheck` | 登录 | 照片哈希预检 | `{project,activity,hashes,shot_date?,scene?}` |
