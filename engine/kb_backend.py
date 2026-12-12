@@ -218,6 +218,8 @@ def search_kb(
         except Exception as exc:
             primary_err = f"pgvector 检索失败：{exc}"
             _log.warning("%s，降级为关键词检索", primary_err)
+            from .alert import emit_alert
+            emit_alert("embedding_fallback", "向量检索失效，已降级为关键词检索", primary_err, level="warn")
     elif backend == "pgvector":
         primary_err = "pgvector 未配置完整的 EMBEDDING_* 或数据库连接"
 

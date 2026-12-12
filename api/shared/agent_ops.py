@@ -127,6 +127,47 @@ def _sw_preview(path: Path, limit: int = 500) -> str:
         return ""
 
 
+_TPL_TO_TASK = {
+    "简报": "brief",
+    "计划书": "plan",
+    "总结": "summary",
+}
+
+
+def save_fill_cache(act_dir: Path, dst: Path, data: dict) -> None:
+    """缓存本次渲染落盘的正文字段到 _llm/<dst.stem>.merged.json，供 captions/fill 增量合并。"""
+    try:
+        cache_dir = act_dir / "_llm"
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        clean = {
+            str(k): v for k, v in (data or {}).items()
+            if not str(k).startswith("_") and isinstance(v, (str, int, float, bool, list))
+        }
+        p = cache_dir / f"{dst.stem}.merged.json"
+        p.write_text(json.dumps(clean, ensure_ascii=False, indent=2), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def load_fill_cache(act_dir: Path, dst: Path, tpl_stem: str = "") -> dict:
+    """读取已缓存的正文字段：优先 _llm/<dst.stem>.merged.json，其次 _llm/<task>.json。"""
+    candidates = [act_dir / "_llm" / f"{dst.stem}.merged.json"]
+    task = _TPL_TO_TASK.get(tpl_stem, "")
+    if task:
+        candidates.append(act_dir / "_llm" / f"{task}.json")
+    for p in candidates:
+        if p.is_file():
+            try:
+                raw = json.loads(p.read_text(encoding="utf-8"))
+                if isinstance(raw, dict):
+                    if isinstance(raw.get("generated"), dict):
+                        return {k: v for k, v in raw["generated"].items() if not str(k).startswith("_")}
+                    return {k: v for k, v in raw.items() if not str(k).startswith("_")}
+            except Exception:
+                continue
+    return {}
+
+
 def _sw_run_impl(body: dict, request: Request | None, conn, user,
                  *, client_ip: str = "") -> dict:
     """一步生成的核心实现，/run 与 /batch generate 共用。"""
@@ -237,6 +278,8 @@ def _sw_run_impl(body: dict, request: Request | None, conn, user,
         except ValueError as exc:
             raise ApiError(400, "VALIDATION", str(exc))
         preview = _sw_preview(target)
+        if not dry_run:
+            save_fill_cache(act_dir, dst_rel, merged)
     finally:
         if tmpdir is not None:
             shutil.rmtree(tmpdir, ignore_errors=True)

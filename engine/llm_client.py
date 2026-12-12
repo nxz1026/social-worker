@@ -295,6 +295,8 @@ def decide(
         except Exception as exc:
             primary_err = str(exc)
             _log.warning("decision_llm 调用失败，准备降级：%s", primary_err)
+            from .alert import emit_alert
+            emit_alert("decision_llm_fallback", "决策模型调用失败，已自动降级", primary_err, level="warn")
             if not allow_fallback:
                 raise LLMError(f"决策模型调用失败：{primary_err}") from exc
     else:
@@ -358,9 +360,13 @@ def _chat(prompt: str, max_tokens: int | None = None) -> str:
             raw = response.read().decode("utf-8", errors="replace")
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", errors="replace")
+        from .alert import emit_alert
+        emit_alert("llm_chat_error", f"主 LLM 接口异常（HTTP {exc.code}）", detail[:400], level="error")
         raise LLMError(f"上游返回 HTTP {exc.code}：{detail[:2000]}") from exc
     except Exception as exc:                      # 含 socket.timeout / URLError
         reason = getattr(exc, "reason", exc)
+        from .alert import emit_alert
+        emit_alert("llm_chat_error", "主 LLM 调用超时或网络异常", str(exc)[:400], level="error")
         if isinstance(reason, socket.timeout) or isinstance(exc, TimeoutError):
             raise LLMError(f"上游超时：{exc}") from exc
         raise LLMError(f"调用上游失败：{exc}") from exc

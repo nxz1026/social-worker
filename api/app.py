@@ -69,6 +69,27 @@ from engine import llm as _llm  # noqa: E402
 app = FastAPI(title="社工文档服务", version="0.1")
 
 log = logging.getLogger("socialwork.api")
+
+
+@app.exception_handler(Exception)
+async def _unhandled_exception_handler(request: Request, exc: Exception):
+    """未捕获的线上 500 异常：打日志并通过飞书 Bot 及时推送告警。"""
+    import traceback
+    from fastapi.responses import JSONResponse
+    from engine.alert import emit_alert
+
+    tb = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))[-600:]
+    log.exception("Unhandled 500 on %s %s", request.method, request.url.path)
+    emit_alert(
+        f"http500:{request.url.path}",
+        f"接口发生未捕获 500 异常：{request.method} {request.url.path}",
+        f"{type(exc).__name__}: {exc}\n{tb}",
+        level="critical",
+    )
+    return JSONResponse(
+        status_code=500,
+        content={"error": {"code": "INTERNAL", "message": "服务内部错误"}},
+    )
 app.add_middleware(
     CORSMiddleware,
     allow_origins=SETTINGS.cors_origins,

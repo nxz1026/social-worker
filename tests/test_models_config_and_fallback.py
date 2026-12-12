@@ -92,3 +92,21 @@ def test_kb_backend_fallback_to_keyword(tmp_path):
     assert res["degraded"] is True
     assert len(res["hits"]) == 1
     assert "尚西花郡" in res["hits"][0]["snippet"]
+
+
+def test_alert_cooldown_and_pytest_silence(monkeypatch):
+    from engine import alert
+    # pytest 下默认静默
+    assert alert.emit_alert("k1", "title", "detail") is False
+
+    # 关闭 PYTEST_CURRENT_TEST 并 mock _notify_send，验证冷却去重生效
+    sent = []
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+    monkeypatch.setenv("SOCIALWORK_ALERT_ENABLED", "1")
+    monkeypatch.setattr(alert, "_LAST_SENT", {})
+    monkeypatch.setattr(alert, "_SUPPRESSED", {})
+    monkeypatch.setattr(alert, "_notify_send", lambda text, root: sent.append(text) or True)
+
+    assert alert.emit_alert("emb_err", "向量失败", "timeout", cooldown=60) is True
+    assert alert.emit_alert("emb_err", "向量失败", "timeout", cooldown=60) is False
+    assert alert._SUPPRESSED.get("emb_err") == 1

@@ -117,8 +117,9 @@ def knowledge_base(project_name: str, query: str,
                 for h in hits if h.get("snippet")
             )
             return joined[:max_chars]
-    except Exception:
-        pass
+    except Exception as exc:
+        from .alert import emit_alert
+        emit_alert("grounding_failed", "文书冷化检索全部失效，已降级为空上下文", f"project={project_name} err={exc}", level="info")
     return ""
 
 

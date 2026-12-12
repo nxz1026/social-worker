@@ -121,6 +121,8 @@ def submit_task(
                     (str(err_msg), time.time(), task_id),
                 )
                 conn.commit()
+            from engine.alert import emit_alert
+            emit_alert("sw_task_failed", f"异步后台任务失败（task_id={task_id}）", str(err_msg), level="error")
 
     _EXECUTOR.submit(_runner)
     return task_id

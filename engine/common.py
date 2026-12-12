@@ -31,6 +31,8 @@ def load_manifest(root: Path) -> dict:
     try:
         data = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
     except (yaml.YAMLError, OSError) as exc:
+        from .alert import emit_alert
+        emit_alert("manifest_corrupt", "台账文件 manifest.yaml 损坏", f"{p}：{exc}", level="critical")
         raise ManifestCorrupt(f"台账解析失败 {p}：{exc}") from exc
     if not isinstance(data, dict):
         raise ManifestCorrupt(f"台账根节点不是映射：{p}")

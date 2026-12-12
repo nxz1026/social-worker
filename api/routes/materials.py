@@ -609,11 +609,19 @@ def api_captions_fill(name: str, dirname: str, body: dict,
     if not captions:
         raise HTTPException(400, "captions 里没有有效图注")
 
+    from api.shared.agent_ops import load_fill_cache, save_fill_cache
+
     tpl = find_template(body.get("template"), suite=body.get("suite"))
     merge = bool(body.get("merge", True))
     dst = fill_output(act_dir, body, tpl, check_overwrite=not merge)
-    use_existing = merge and dst.is_file() and dst.suffix.lower() == ".docx"
-    if use_existing:
+    cached = load_fill_cache(act_dir, dst, tpl.stem) if merge else {}
+    if cached:
+        # 优先用空白模板 + 缓存正文 + 新图注合并渲染：既保留正文，又完整保留 {{图注_N}} 与插图槽位
+        data = _activity.build_data(name, act_dir.name, user=user, template=tpl.stem)
+        data.update(cached)
+        data.update(_caption.as_fill_data(captions))
+        src_tpl = tpl
+    elif merge and dst.is_file() and dst.suffix.lower() == ".docx":
         data = _caption.as_fill_data(captions)
         src_tpl = dst
     else:
@@ -626,6 +634,8 @@ def api_captions_fill(name: str, dirname: str, body: dict,
         result = _fill.render(src_tpl, dst, data, images=images)
     except ValueError as exc:
         raise HTTPException(400, str(exc))
+    if cached or not (merge and src_tpl == dst):
+        save_fill_cache(act_dir, dst, data)
 
     return {"path": dst.relative_to(act_dir.resolve()).as_posix(),
             "filled": result["filled"], "missing": result["missing"],
