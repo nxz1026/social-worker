@@ -38,6 +38,23 @@ def _progress_key(name: str, dirname: str) -> str:
     return f"{name}/{dirname}"
 
 
+def _mark_generated(act_dir: Path) -> None:
+    """生成落盘后把活动状态推进到 generated（覆盖保护依赖该状态判断）。
+
+    只从 created（或空）起步，不倒退其它状态；活动锁内合并写，
+    与 checks/ingest 等其它写者共用 .activity.lock（审计 R-02）。
+    """
+    from engine import ylock as _ylock
+
+    def _mutate(data: dict):
+        status = str(data.get("status") or "").strip().lower()
+        if status not in ("", "created"):
+            return None
+        data["status"] = "generated"
+        return data
+
+    _ylock.update_yaml(act_dir / _ingest.ACTIVITY_YAML, _mutate, lock_dir=act_dir)
+
 # 带图归档件：生成时自动把活动照片插进「活动图片/物资图片」区。
 # 其它模板（签到表、决算表等）没有图位，不插图。
 PHOTO_TEMPLATES = frozenset({"简报", "监督记录"})
@@ -345,7 +362,8 @@ def api_activity_fill(name: str, dirname: str, body: dict, request: Request,
     rel = dst.relative_to(act_dir.resolve()).as_posix()
     _audit_mod.audit(conn, user["id"], "fill_template", project=name, target=rel,
                      detail={"activity": dirname, "template": tpl.stem,
-                             "filled": result["filled"]}, ip=request.client.host)
+                              "filled": result["filled"]}, ip=request.client.host)
+    _mark_generated(act_dir)
     return {"path": rel, "filled": result["filled"],
             "missing": result["missing"]}
 
@@ -524,8 +542,9 @@ def api_activity_llm_fill(name: str, dirname: str, body: dict, request: Request,
     rel = dst.relative_to(act_dir.resolve()).as_posix()
     _audit_mod.audit(conn, user["id"], "llm_fill", project=name, target=rel,
                      detail={"activity": dirname, "task": task,
-                             "template": tpl.stem, "images": len(images)},
+                              "template": tpl.stem, "images": len(images)},
                      ip=request.client.host)
+    _mark_generated(act_dir)
     return {"path": rel, "filled": result["filled"],
             "missing": result["missing"], "generated": generated,
             "images": len(images)}
@@ -650,5 +669,6 @@ def api_images_fill(name: str, dirname: str, body: dict, request: Request,
                      detail={"activity": dirname, "template": tpl.stem,
                              "images": len(images)},
                      ip=request.client.host)
+    _mark_generated(act_dir)
     return {"path": rel, "filled": result["filled"],
             "missing": result["missing"], "images": len(images)}

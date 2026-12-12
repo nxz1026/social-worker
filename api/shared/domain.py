@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import importlib.util
+import logging
 import os
 import sys
 from datetime import datetime
@@ -16,7 +17,7 @@ from fastapi import HTTPException
 
 from .. import apikey  # noqa: F401  # 凭据模块随 app 一起加载，保持原有初始化顺序
 
-from ..deps import project_access, require_project_write
+from ..deps import project_access, project_short, require_project_write
 from ..state import (REPO_ROOT, ROOT, SCRIPTS, TZ, _API_OCR_EXTS,
                      _SCRIPT_CACHE, _root)
 
@@ -26,6 +27,8 @@ if str(SCRIPTS) not in sys.path:
 import name_parse as _np  # noqa: E402
 
 # engine 是仓库根下的包；这里按需延迟导入，避免与 api.app 互相 import。
+
+log = logging.getLogger("socialwork.api")
 
 # 活动上传文件名校验用的扩展名/字符集常量，与 app.py 原值一致。
 _ACTIVITY_UPLOAD_EXTS = {

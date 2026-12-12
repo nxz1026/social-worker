@@ -172,7 +172,7 @@ def test_write_rewrites_once_when_check_fails(monkeypatch):
     assert result["_check"]["ok"] is True
     # 重写 prompt 带上了自检意见
     assert "【上一次生成不合格，请修正后重新生成】" in prompts[1]
-    assert "低于下限 550" in prompts[1]
+    assert "低于下限 240 字" in prompts[1]
     assert "请严格按文风要求重写，其余内容保持不变。" in prompts[1]
 
 
@@ -254,6 +254,36 @@ def test_notice_self_check_rejects_too_short():
     assert any("低于下限 40 字" in issue for issue in check["issues"])
 
 
+def test_brief_self_check_caps_length():
+    """简报要「只讲清事情」：超过 700 字（含标点）算不合格，触发重写。"""
+    long_brief = {field: "社工与居民一起把通道疏通，把公约贴到墙上。" * 12
+                  for field in ("简报导语", "诉求描述", "达到目标")}
+    check = llm.self_check("brief", long_brief, "务实")
+
+    assert check["chars"] > 700
+    assert check["ok"] is False
+    assert any("超过上限 700 字" in issue for issue in check["issues"])
+
+
+def test_brief_self_check_passes_concise_draft():
+    """260~460 字的精简稿应当直接过自检，不被要求扩写。"""
+    text = ("民乐北巷电瓶车乱停乱放长期挤占通道，沿线居民多次反映推车绕行、"
+            "老人轮椅过不去。本次活动旨在以「公约落地、共同行动」为主题，"
+            "通过居民与志愿者亲手挪车、划定临时停放区，把纸面公约变成看得见的街面改变，"
+            "消除通道安全隐患，同时回应居民对出行通畅的诉求。")
+    body = ("活动伊始，全体人员在巷口集合签到，宣读公约与本次行动范围，"
+            "明确「只挪不损、拍照留痕」的要求；随后分组，一组逐户上门提醒车主挪车，"
+            "一组在通道两侧张贴禁停提示，一组把长期占道的废旧车辆登记后统一转运；"
+            "最后合力把通道清空，并在路面上标出临时停放区与消防通道边界。")
+    result = ("通过此次活动开展，原本被挤占的通道恢复通行，居民推车、老人轮椅可正常通过，"
+              "公约条款从文本落到街面；居民在共同劳动中看到自身行动对公共环境的实际影响。")
+    check = llm.self_check("brief", {"简报导语": text, "诉求描述": body,
+                                     "达到目标": result}, "务实")
+
+    assert 240 <= check["chars"] <= 700
+    assert check["ok"] is True, check["issues"]
+
+
 def test_task_check_merges_style_and_task_rules():
     """文风 check 打底，任务级 chars 覆盖 word 口径（避免 900 字宽区间盖掉 120 字）。"""
     check = llm.task_check("notice", "务实")
@@ -261,6 +291,13 @@ def test_task_check_merges_style_and_task_rules():
     assert "min_words" not in check and "max_words" not in check
     assert "浓厚氛围" in check["forbidden"], "文风的违禁词仍然生效"
 
-    # 没有任务级硬约束的任务，保持文风原样
+    # 简报也有任务级硬约束（用户要求「精简」）：chars 口径盖掉文风的 word 区间
     brief_check = llm.task_check("brief", "务实")
-    assert brief_check["min_words"] == 550 and "max_chars" not in brief_check
+    assert brief_check["max_chars"] == 700 and brief_check["min_chars"] == 240
+    assert "min_words" not in brief_check and "max_words" not in brief_check
+
+    # 没有任务级硬约束的任务，保持文风原样（计划书写作长度不受简报区间影响）
+    plan_check = llm.task_check("plan", "务实")
+    style_check = llm.load_style_config()["styles"]["务实"]["check"]
+    assert plan_check["min_words"] == style_check["min_words"]
+    assert "max_chars" not in plan_check

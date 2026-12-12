@@ -20,6 +20,8 @@
 """
 from __future__ import annotations
 
+import copy
+import json
 import re
 from pathlib import Path
 
@@ -155,6 +157,30 @@ def _placeholder_key(text: str) -> str | None:
     return match.group(1).strip() if match else None
 
 
+# 图片显示尺寸上限（宽, 高，单位 cm）。模板旁放 <模板名>.layout.json 可覆盖，
+# 用来把图片排成「一页 6 张 / 4 张」这类网格，不用改代码。
+DEFAULT_IMAGE_LIMITS = {
+    "body_w_cm": 12.0, "body_h_cm": 9.0,
+    "cell_w_cm": 6.5, "cell_h_cm": 8.0,
+}
+
+
+def _load_image_limits(src: Path) -> dict:
+    """读模板旁的 <stem>.layout.json；没有或写坏就退回默认值。"""
+    limits = dict(DEFAULT_IMAGE_LIMITS)
+    cfg = Path(src).with_name(Path(src).stem + ".layout.json")
+    if cfg.is_file():
+        try:
+            data = json.loads(cfg.read_text(encoding="utf-8"))
+            for key in limits:
+                value = data.get(key)
+                if isinstance(value, (int, float)) and value > 0:
+                    limits[key] = float(value)
+        except (OSError, ValueError):      # noqa: BLE001 —— 配置坏了不能拖垮出件
+            pass
+    return limits
+
+
 def _fit_width(image: Path, max_w: float, max_h: float) -> float:
     """按原图长宽比算显示宽度：宽度不超 max_w、高度不超 max_h。
 
@@ -173,7 +199,8 @@ def _fit_width(image: Path, max_w: float, max_h: float) -> float:
 
 
 def _insert_image(para, image: Path, caption: str = "",
-                  width_cm: float | None = None) -> bool:
+                  width_cm: float | None = None,
+                  limits: dict | None = None) -> bool:
     """把段落内容替换成「图片 +（可选）图注」，居中，等比缩放。
 
     width_cm 不传时按位置自适应：正文里最宽 12cm、最高 9cm；
@@ -184,23 +211,37 @@ def _insert_image(para, image: Path, caption: str = "",
     image = Path(image)
     if not image.is_file():
         return False
+    limits = limits or DEFAULT_IMAGE_LIMITS
     if width_cm is None:
         in_cell = bool(para._element.xpath("./ancestor::w:tc"))
-        max_w, max_h = (6.5, 8.0) if in_cell else (12.0, 9.0)
+        if in_cell:
+            max_w, max_h = limits["cell_w_cm"], limits["cell_h_cm"]
+        else:
+            max_w, max_h = limits["body_w_cm"], limits["body_h_cm"]
         width_cm = _fit_width(image, max_w, max_h)
     # 先删纯文本 run（保留 drawing/pict/object，避免误删模板自带元素）
+    # 删之前留一份 rPr：图片和图注都沿用它，保证图注字体字号跟模板一致。
+    run_rpr = None
     for run in list(para.runs):
         if _run_has_object(run):
             continue
+        if run_rpr is None and run._element.rPr is not None:
+            run_rpr = copy.deepcopy(run._element.rPr)
         run._element.getparent().remove(run._element)
     try:
-        para.add_run().add_picture(str(image), width=Cm(width_cm))
+        pic_run = para.add_run()
+        if run_rpr is not None:
+            pic_run._element.insert(0, copy.deepcopy(run_rpr))
+        pic_run.add_picture(str(image), width=Cm(width_cm))
     except Exception:      # noqa: BLE001 —— 图片损坏/格式不支持时不能拖垮整篇
         return False
     para.alignment = WD_ALIGN_PARAGRAPH.CENTER
     if caption:
-        para.add_run().add_break()
-        para.add_run(caption)
+        cap_run = para.add_run()
+        if run_rpr is not None:
+            cap_run._element.insert(0, copy.deepcopy(run_rpr))
+        cap_run.add_break()
+        cap_run.add_text(caption)
     return True
 
 
@@ -222,7 +263,8 @@ def _fill_para(para, data: dict, acc: dict,
         key = _placeholder_key(text)
         if key and key in images and images[key]:
             caption = _to_text(data.get(key))
-            if _insert_image(para, images[key], caption):
+            if _insert_image(para, images[key], caption,
+                             limits=acc.get("limits")):
                 acc["filled"] += 1
                 return False
     new = _substitute(text, data, acc)
@@ -312,7 +354,8 @@ def render_docx(src: Path, dst: Path, data: dict, *,
     data = _usable(data)
     images = {str(k): v for k, v in (images or {}).items()}
     doc = Document(str(src))
-    acc: dict = {"filled": 0, "missing": set()}
+    acc: dict = {"filled": 0, "missing": set(),
+                 "limits": _load_image_limits(src)}
 
     emptied = [para for para in doc.paragraphs
                if _fill_para(para, data, acc, images)]

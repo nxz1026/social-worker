@@ -107,7 +107,7 @@ def test_build_prompt_renders_facts_and_skeleton():
     assert "- 活动地点：民乐北巷" in prompt
     assert "- 活动目标：清理乱停车辆、划定临时停放区" in prompt   # 列表用顿号连接
     assert '"简报导语"' in prompt and '"达到目标"' in prompt
-    assert "全文合计 500~800 字" in prompt
+    assert "正文合计 260~460 字（Word 口径，含标点）" in prompt
 
 
 def test_build_prompt_rejects_unknown_style():

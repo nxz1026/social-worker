@@ -5,12 +5,14 @@
 """
 from __future__ import annotations
 
+import re
 import sys
 import zipfile
 from pathlib import Path
 
 import pytest
 from docx import Document
+from docx.oxml.ns import qn
 from docx.shared import Cm
 from PIL import Image
 
@@ -152,3 +154,46 @@ def test_真实模板带图生成_字体字号规范(stem, tmp_path):
     assert fonts <= {"仿宋_GB2312", "宋体"}, fonts
     assert sizes <= {"32", "44"}, sizes
     assert xml.count("<w:drawing>") >= 1
+
+
+def test_模板旁layout配置改图幅尺寸(tmp_path):
+    """2026-12-11：图片尺寸由 <模板名>.layout.json 决定，用来把简报排成网格。"""
+    src = _docx(tmp_path, ["{{图注_1}}"])
+    (tmp_path / "tpl.layout.json").write_text(
+        '{"body_w_cm": 6.0, "body_h_cm": 4.0, "cell_w_cm": 3.0, "cell_h_cm": 2.0}',
+        encoding="utf8")
+    img = _photo(tmp_path / "a.jpg", size=(400, 300))       # 4:3
+    dst = tmp_path / "out.docx"
+
+    fill.render(src, dst, {"图注_1": "图1"}, images={"图注_1": img})
+
+    xml = _doc_xml(dst)
+    extent = re.search(r'<wp:extent cx="(\d+)" cy="(\d+)"', xml)
+    assert extent, xml[:500]
+    cx, cy = int(extent.group(1)), int(extent.group(2))
+    # 6cm 宽会算出 4.5cm 高，超过配置的 4cm 上限 → 按高反推宽 = 4cm × 4/3
+    assert abs(cx / 360000 - 4.0 * 4 / 3) < 0.05, cx / 360000
+    assert abs(cy / 360000 - 4.0) < 0.05, cy / 360000
+
+
+def test_图注沿用占位符字体(tmp_path):
+    """2026-12-11：插图后图片和图注都沿用模板占位符的 rPr，不能掉回默认字体。"""
+    doc = Document()
+    para = doc.add_paragraph()
+    run = para.add_run("{{图注_1}}")
+    run.font.name = "仿宋_GB2312"
+    rpr = run._element.get_or_add_rPr()
+    rfonts = rpr.get_or_add_rFonts()
+    rfonts.set(qn("w:eastAsia"), "仿宋_GB2312")
+    size = rpr.makeelement(qn("w:sz"), {qn("w:val"): "28"})
+    rpr.append(size)
+    src = tmp_path / "tpl.docx"
+    doc.save(src)
+    img = _photo(tmp_path / "a.jpg")
+    dst = tmp_path / "out.docx"
+
+    fill.render(src, dst, {"图注_1": "图1 现场"}, images={"图注_1": img})
+
+    xml = _doc_xml(dst)
+    assert xml.count('w:eastAsia="仿宋_GB2312"') == 2       # 图片 run + 图注 run
+    assert xml.count('<w:sz w:val="28"') == 2
