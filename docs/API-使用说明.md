@@ -814,6 +814,8 @@ curl -X POST -H "Authorization: Bearer sk-sw-xxx" -H "Content-Type: application/
 | 活动图位 | 简报 `图注_1..8`，监督记录 `活动图片_1..4` |
 | 物资图位 | 简报 `物资图注_1..3`（文件名带 物资/水果/手套/劳保 的图自动挑） |
 | 显示尺寸 | 正文最宽 12cm、最高 9cm；表格单元格最宽 6.5cm、最高 8cm（等比缩放） |
+| 尺寸配置 | 模板旁放 `<模板名>.layout.json` 可覆盖上表（`body_w_cm`/`body_h_cm`/`cell_w_cm`/`cell_h_cm`），改尺寸不用改代码 |
+| 图示 | 简报图片区是 2 列网格表（活动 4 行 × 2 列、物资 2 行 × 2 列），`简报.layout.json` 的 `cell_h_cm` 5.6 ≈ 一页 6 张，7.2 ≈ 一页 4 张 |
 | 图片来源 | `picked` / `materials` 传文件名或相对路径，解析不到直接跳过，不让整篇失败 |
 | 自动带图 | `captions/fill`、`llm-fill` 遇到 简报 / 监督记录 自动插图；其它模板没有图位，不传 |
 
@@ -1730,6 +1732,11 @@ POST /api/projects/{name}/activities/{dirname}/trash/restore  # 恢复（Web 端
 | GET | `/api/sw/keys` | **仅 Web** | 列 Key（`secret` 恒 null） | — |
 | DELETE | `/api/sw/keys/{key_id}` | **仅 Web** | 吊销 Key | — |
 | POST | `/api/sw/keys/{key_id}/reveal` | **admin（仅 Web）** | 查看 Key 明文（需二次确认） | body 可空 |
+
+> `reveal` 的两个 409（前端据此把格子换成「重新签发」）：
+> `LEGACY_KEY`＝加密改造前签发、`secret_enc` 为空；`SECRET_UNREADABLE`＝
+> 加密所用的 `ROOT/.apikey-secret` 已更换，库里密文解不开。两者都只影响
+> 「查看明文」，认证仍走 `key_hash`，客户端手里的 Key 照常可用。
 
 ### 14.2 用户管理（仅 Web admin）
 
