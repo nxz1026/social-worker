@@ -1,0 +1,94 @@
+"""决策模型与向量模型的配置（含 Web 凭据）与 3 层失效兜底单元测试。"""
+from pathlib import Path
+from api import user_creds
+from engine import checks, kb_backend, llm_client
+
+
+def test_user_creds_supports_decision_and_embedding():
+    assert "decision_llm" in user_creds.PROVIDERS
+    assert "embedding" in user_creds.PROVIDERS
+    masked_dec = user_creds.mask_config("decision_llm", {
+        "enabled": "true",
+        "protocol": "systemone",
+        "base_url": "http://127.0.0.1:4001/v1",
+        "api_key": "sk-secret-1234567890",
+        "model_id": "decision-model-preview",
+    })
+    assert masked_dec["has_api_key"] is True
+    assert "1234567890" not in masked_dec["api_key"]
+    assert masked_dec["protocol"] == "systemone"
+
+    masked_emb = user_creds.mask_config("embedding", {
+        "backend": "pgvector",
+        "base_url": "http://127.0.0.1:4001/v1",
+        "api_key": "sk-emb-abcdef1234",
+        "model_id": "nvidia-embed-8b",
+        "dimensions": "4096",
+    })
+    assert masked_emb["has_api_key"] is True
+    assert masked_emb["dimensions"] == "4096"
+
+
+def test_decide_3tier_fallback_to_rule(monkeypatch):
+    # 主通道配置一个不可达地址，主 LLM 也不配置 → 自动降级到 rule_fallback，不抛异常
+    monkeypatch.setattr(llm_client, "_api_config", lambda: {})
+    with llm_client.decision_override_ctx({
+        "enabled": "true",
+        "protocol": "systemone",
+        "base_url": "http://127.0.0.1:1",
+        "model_id": "broken-decision",
+    }), llm_client.llm_override_ctx({"base_url": "", "api_key": "", "model_id": ""}):
+        res = llm_client.decide({"activity_dir": "01-测试"}, {"q1": {"type": "choice"}}, timeout=1)
+    assert res["answers"] == {}
+    assert res["_meta"]["fallback"] is True
+    assert res["_meta"]["source"] == "rule_fallback"
+
+
+def test_decide_missing_items_recalculates_counts(tmp_path, monkeypatch):
+    act = tmp_path / "01-线上宣讲"
+    act.mkdir()
+    (act / "activity.yaml").write_text("name: 线上宣讲\nbudget: 0\n", encoding="utf-8")
+
+    result = {
+        "items": [
+            {"no": 1, "name": "签到表", "status": "ok", "detail": ""},
+            {"no": 12, "name": "发票", "status": "missing", "detail": ""},
+        ],
+        "ok_count": 1,
+        "partial_count": 0,
+        "missing_count": 1,
+        "na_count": 0,
+        "complete": False,
+    }
+    monkeypatch.setattr(
+        llm_client, "decide",
+        lambda state, questions, **kw: {
+            "answers": {"item_12": {"choice": "na", "confidence": 0.92, "reason": "预算为0无支出"}},
+            "_meta": {"source": "decision_llm:systemone", "fallback": False},
+        },
+    )
+    out = checks.decide_missing_items(act, result)
+    assert out["items"][1]["status"] == "na"
+    assert out["missing_count"] == 0
+    assert out["na_count"] == 1
+    assert out["complete"] is True
+    assert out["decision_meta"]["source"] == "decision_llm:systemone"
+
+
+def test_kb_backend_fallback_to_keyword(tmp_path):
+    proj_dir = tmp_path / "projects" / "惠民项目" / "方案"
+    proj_dir.mkdir(parents=True)
+    (proj_dir / "安全排查方案.md").write_text(
+        "本次消防安全隐患排查覆盖尚西花郡社区全部 12 栋楼宇。", encoding="utf-8"
+    )
+    with llm_client.embedding_override_ctx({
+        "backend": "pgvector",
+        "base_url": "http://127.0.0.1:1",
+        "model_id": "broken-embed",
+        "dimensions": "1024",
+    }):
+        res = kb_backend.search_kb("尚西花郡 消防安全", project="惠民项目", root=tmp_path, dsn="")
+    assert res["backend"] == "keyword_fallback"
+    assert res["degraded"] is True
+    assert len(res["hits"]) == 1
+    assert "尚西花郡" in res["hits"][0]["snippet"]

@@ -103,24 +103,20 @@ def _images_for_fill(act_dir: Path, template: Path, body: dict) -> dict:
 
 
 @router.get("/api/projects/{name}/activities/{dirname}/check")
-def api_check_activity(name: str, dirname: str, user=Depends(current_user)):
-    """15 项核对。返回 check() 的结果。权限同其它 activity 端点。"""
-    try:
-        data = _projects.load_project(name)
-    except FileNotFoundError:
-        raise HTTPException(404, f"项目不存在：{name}")
-    except ValueError as exc:
-        raise HTTPException(400, str(exc))
-    if user["role"] != "admin" and project_access(user, name) is None:
-        raise HTTPException(403, f"无项目 {name} 权限")
-    try:
-        act_dir = _projects.activity_dir(name, dirname)
-    except ValueError as exc:
-        raise HTTPException(400, str(exc))
-    if not act_dir.is_dir():
-        raise HTTPException(404, f"活动目录不存在：{dirname}")
-    return _checks.merge_review_status(_checks.check(act_dir),
-                                       _checks.read_reviews(act_dir))
+def api_check_activity(name: str, dirname: str, user=Depends(current_user),
+                       ai_decide: bool = False, conn=Depends(db)):
+    """15 项核对。返回 check() 的结果；ai_decide=true 时触发决策模型二次判定（带 3 层兜底）。"""
+    act_dir, _meta = activity_meta_or_404(name, dirname, user, write=False)
+    res = _checks.merge_review_status(_checks.check(act_dir),
+                                      _checks.read_reviews(act_dir))
+    if ai_decide:
+        from api import user_creds as _uc
+        from engine import llm_client as _llm_client
+        dec_cfg = _uc.resolve_for_user(user["id"], "decision_llm", conn=conn) if conn is not None else None
+        llm_cfg = _uc.resolve_for_user(user["id"], "llm", conn=conn) if conn is not None else None
+        with _llm_client.decision_override_ctx(dec_cfg), _llm_client.llm_override_ctx(llm_cfg):
+            res = _checks.decide_missing_items(act_dir, res)
+    return res
 
 
 @router.post("/api/projects/{name}/activities/{dirname}/readme")

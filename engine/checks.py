@@ -312,31 +312,71 @@ def to_markdown(result: dict) -> str:
 
 
 def decide_missing_items(dir_path: Path, result: dict, *, min_confidence: float = 0.8) -> dict:
-    """用决策模型对规则判为 missing 的条目做二次判定（是否属于不适用 na）。"""
+    """用决策模型对规则判为 missing 的条目做二次判定（是否属于不适用 na）。
+
+    内置 3 层兜底：决策模型失效自动降级主 LLM JSON 模式 → 再失效保留纯规则结果不抛错。
+    修改 status 后同步重算 missing_count / na_count / complete。
+    """
     missing = [it for it in result.get("items", []) if it.get("status") == "missing"]
     if not missing:
         return result
 
     from .llm_client import decide
 
+    act_meta: dict = {}
+    act_yaml = Path(dir_path) / "activity.yaml"
+    if act_yaml.is_file():
+        try:
+            loaded = yaml.safe_load(act_yaml.read_text(encoding="utf-8")) or {}
+            if isinstance(loaded, dict):
+                act_meta = {
+                    k: loaded.get(k)
+                    for k in ("name", "type", "category", "date", "location", "budget", "participants", "target")
+                    if loaded.get(k) not in (None, "")
+                }
+        except Exception:
+            act_meta = {}
+
     files = [f.name for f in _visible_files_under(Path(dir_path))]
-    state = {"activity_dir": Path(dir_path).name, "existing_files": files[:40]}
+    state = {
+        "activity_dir": Path(dir_path).name,
+        "activity_meta": act_meta,
+        "existing_files": files[:40],
+    }
     questions = {
         f"item_{it['no']}": {
             "type": "choice",
-            "instructions": f"结合活动目录和已有文件，归档项「{it['no']:02d}-{it['name']}」是否可判定为不适用(na)？",
+            "instructions": f"结合活动信息与已有文件，归档项「{it['no']:02d}-{it['name']}」是否可判定为不适用(na)？",
             "criteria": {
-                "na": "该活动类型无需此项材料，可判定为不适用",
+                "na": "该活动类型/预算/形式无需此项材料，可判定为不适用",
                 "missing": "该活动需要此项材料，确实缺失",
             },
         }
         for it in missing
     }
-    resp = decide(state, questions)
+    resp = decide(state, questions, allow_fallback=True)
     answers = resp.get("answers") or {}
+    changed = False
     for it in missing:
         ans = answers.get(f"item_{it['no']}") or {}
-        if ans.get("choice") == "na" and float(ans.get("confidence") or 0) >= min_confidence:
+        try:
+            conf = float(ans.get("confidence") or 0)
+        except (TypeError, ValueError):
+            conf = 0.0
+        if ans.get("choice") == "na" and conf >= min_confidence:
             it["status"] = "na"
-            it["detail"] = f"决策模型判定不适用（置信度 {ans['confidence']:.2f}）"
+            reason = str(ans.get("reason") or "").strip()
+            suffix = f"：{reason}" if reason else ""
+            it["detail"] = f"决策模型判定不适用（置信度 {conf:.2f}{suffix}）"
+            changed = True
+
+    if changed:
+        items = result.get("items", [])
+        result["ok_count"] = sum(1 for x in items if x.get("status") == "ok")
+        result["partial_count"] = sum(1 for x in items if x.get("status") == "partial")
+        result["missing_count"] = sum(1 for x in items if x.get("status") == "missing")
+        result["na_count"] = sum(1 for x in items if x.get("status") == "na")
+        result["complete"] = result["missing_count"] == 0 and result["partial_count"] == 0
+
+    result["decision_meta"] = resp.get("_meta") or {"source": "unknown", "fallback": False}
     return result

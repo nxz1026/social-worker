@@ -99,15 +99,27 @@ def knowledge_base(project_name: str, query: str,
     if not query.strip() or not project_name:
         return ""
     fn = searcher or _KB_SEARCHER
-    if fn is None:
-        return ""
+    if fn is not None:
+        try:
+            ok, text, _timeouts = fn(query, [project_name], qtype="CHUNKS")
+            if ok and str(text or "").strip():
+                return str(text)[:max_chars]
+        except Exception:
+            pass
+    # 兜底：走统一 kb_backend（pgvector → 关键词检索）
     try:
-        ok, text, _timeouts = fn(query, [project_name], qtype="CHUNKS")
-        if not ok:
-            return ""
-        return str(text or "")[:max_chars]
+        from .kb_backend import search_kb
+        res = search_kb(query, project=project_name, top_k=5)
+        hits = res.get("hits") or []
+        if hits:
+            joined = "\n\n".join(
+                f"【{h.get('title') or h.get('path')}】{h.get('snippet') or ''}"
+                for h in hits if h.get("snippet")
+            )
+            return joined[:max_chars]
     except Exception:
-        return ""
+        pass
+    return ""
 
 
 def build_context(project_root: Path, project_name: str, query: str,

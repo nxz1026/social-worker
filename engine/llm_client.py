@@ -50,8 +50,13 @@ def _api_config() -> dict:
 
 from contextlib import contextmanager
 from contextvars import ContextVar
+import logging
+
+_log = logging.getLogger("social-work.llm_client")
 
 _LLM_OVERRIDE: ContextVar[dict | None] = ContextVar("sw_llm_override", default=None)
+_DECISION_OVERRIDE: ContextVar[dict | None] = ContextVar("sw_decision_override", default=None)
+_EMBEDDING_OVERRIDE: ContextVar[dict | None] = ContextVar("sw_embedding_override", default=None)
 
 
 @contextmanager
@@ -62,6 +67,26 @@ def llm_override_ctx(cfg: dict | None):
         yield
     finally:
         _LLM_OVERRIDE.reset(token)
+
+
+@contextmanager
+def decision_override_ctx(cfg: dict | None):
+    """在当前执行上下文临时覆盖决策模型配置。"""
+    token = _DECISION_OVERRIDE.set(cfg if isinstance(cfg, dict) and any(cfg.values()) else None)
+    try:
+        yield
+    finally:
+        _DECISION_OVERRIDE.reset(token)
+
+
+@contextmanager
+def embedding_override_ctx(cfg: dict | None):
+    """在当前执行上下文临时覆盖向量模型配置。"""
+    token = _EMBEDDING_OVERRIDE.set(cfg if isinstance(cfg, dict) and any(cfg.values()) else None)
+    try:
+        yield
+    finally:
+        _EMBEDDING_OVERRIDE.reset(token)
 
 
 def _llm_settings() -> dict:
@@ -91,60 +116,217 @@ def _llm_settings() -> dict:
     }
 
 
+def _as_bool(val, default: bool = False) -> bool:
+    if isinstance(val, bool):
+        return val
+    s = str(val or "").strip().lower()
+    if s in ("1", "true", "yes", "on"):
+        return True
+    if s in ("0", "false", "no", "off"):
+        return False
+    return default
+
+
 def decision_llm_settings() -> dict:
-    """decision_llm 段 + 环境变量覆盖；未启用或未填 model_id 时回退到默认 llm。"""
+    """decision_llm 配置：用户 Web 凭据 > 环境变量 > config/api.yaml。
+
+    不再错误回退到普通 llm 的 base_url 拼 /systemone；未启用时明确返回 enabled=False。
+    """
     cfg = _api_config().get("decision_llm")
-    if not isinstance(cfg, dict) or not cfg.get("enabled"):
-        return _llm_settings()
+    if not isinstance(cfg, dict):
+        cfg = {}
+    ov = _DECISION_OVERRIDE.get() or {}
 
     def pick(key: str, *env_names: str) -> str:
+        ov_val = str(ov.get(key) or "").strip()
+        if ov_val:
+            return ov_val
         for name in env_names:
             value = os.environ.get(name)
             if value:
                 return value.strip()
         return str(cfg.get(key) or "").strip()
 
-    model_id = pick("model_id", "DECISION_LLM_MODEL_ID", "DECISION_LLM_MODEL").split("/")[-1]
-    base_url = pick("base_url", "DECISION_LLM_BASE_URL", "DECISION_LLM_ENDPOINT")
-    if not model_id or not base_url:
-        return _llm_settings()
+    enabled_raw = ov.get("enabled")
+    if enabled_raw in (None, ""):
+        enabled_raw = os.environ.get("DECISION_LLM_ENABLED")
+    if enabled_raw in (None, ""):
+        enabled_raw = cfg.get("enabled")
+    enabled = _as_bool(enabled_raw, default=False)
+
+    protocol = (pick("protocol", "DECISION_LLM_PROTOCOL") or "systemone").lower()
+    if protocol not in ("systemone", "openai"):
+        protocol = "systemone"
 
     return {
-        "base_url": base_url,
+        "enabled": enabled,
+        "protocol": protocol,
+        "base_url": pick("base_url", "DECISION_LLM_BASE_URL", "DECISION_LLM_ENDPOINT"),
         "api_key": pick("api_key", "DECISION_LLM_API_KEY"),
-        "model_id": model_id,
+        "model_id": pick("model_id", "DECISION_LLM_MODEL_ID", "DECISION_LLM_MODEL").split("/")[-1],
         "max_tokens": int(cfg.get("max_tokens") or 4096),
         "timeout_seconds": int(cfg.get("timeout_seconds") or 120),
         "temperature": float(cfg.get("temperature") if cfg.get("temperature") is not None else 0.1),
     }
 
 
-def decide(state: dict, questions: dict, *, timeout: int | None = None) -> dict:
-    """调用决策模型 /v1/systemone 接口，返回结构化决策结果。"""
-    cfg = decision_llm_settings()
-    url = cfg["base_url"].rstrip("/") + "/systemone"
-    payload = {
+def embedding_settings() -> dict:
+    """embedding 向量模型配置：用户 Web 凭据 > 环境变量 > config/api.yaml。"""
+    cfg = _api_config().get("embedding")
+    if not isinstance(cfg, dict):
+        cfg = {}
+    ov = _EMBEDDING_OVERRIDE.get() or {}
+
+    def pick(key: str, *env_names: str) -> str:
+        ov_val = str(ov.get(key) or "").strip()
+        if ov_val:
+            return ov_val
+        for name in env_names:
+            value = os.environ.get(name)
+            if value:
+                return value.strip()
+        return str(cfg.get(key) or "").strip()
+
+    dim_raw = pick("dimensions", "EMBEDDING_DIMENSIONS")
+    try:
+        dimensions = int(dim_raw) if dim_raw else 1024
+    except ValueError:
+        dimensions = 1024
+
+    return {
+        "backend": (pick("backend", "KB_BACKEND") or "auto").lower(),
+        "base_url": pick("base_url", "EMBEDDING_BASE_URL", "EMBEDDING_ENDPOINT"),
+        "api_key": pick("api_key", "EMBEDDING_API_KEY"),
+        "model_id": pick("model_id", "EMBEDDING_MODEL", "EMBEDDING_MODEL_ID"),
+        "dimensions": dimensions,
+        "timeout_seconds": int(cfg.get("timeout_seconds") or 30),
+    }
+
+
+def _extract_json_obj(text: str) -> dict:
+    s = (text or "").strip()
+    if s.startswith("```"):
+        s = re.sub(r"^```(?:json)?\s*", "", s)
+        s = re.sub(r"\s*```$", "", s)
+    start = s.find("{")
+    end = s.rfind("}")
+    if start != -1 and end != -1 and end > start:
+        s = s[start : end + 1]
+    obj = json.loads(s)
+    if not isinstance(obj, dict):
+        raise ValueError("JSON root is not object")
+    return obj
+
+
+def _decide_via_openai(cfg: dict, state: dict, questions: dict, *, timeout: int | None = None) -> dict:
+    """通过标准 OpenAI /chat/completions 接口模拟结构化决策输出。"""
+    if not (cfg.get("base_url") and cfg.get("model_id")):
+        raise LLMError("OpenAI 兼容决策/主 LLM 未配置 base_url 或 model_id")
+    prompt = (
+        "你是严格的社工业务结构化决策引擎。根据下面的 state 与 questions，为每个问题做出选择。\n"
+        "必须且只能输出合法 JSON，格式为：\n"
+        '{"answers": {"<question_key>": {"choice": "<选项key>", "confidence": 0.0~1.0, "reason": "简短理由"}}}\n'
+        f"state:\n{json.dumps(state, ensure_ascii=False)}\n"
+        f"questions:\n{json.dumps(questions, ensure_ascii=False)}\n"
+    )
+    body = {
         "model": cfg["model_id"],
-        "state": state,
-        "questions": questions,
+        "messages": [{"role": "user", "content": prompt}],
+        "temperature": min(float(cfg.get("temperature", 0.1)), 0.2),
+        "max_tokens": int(cfg.get("max_tokens") or 2048),
     }
     headers = {"Content-Type": "application/json"}
     if cfg.get("api_key"):
         headers["Authorization"] = f"Bearer {cfg['api_key']}"
     req = urllib.request.Request(
-        url,
-        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+        cfg["base_url"].rstrip("/") + "/chat/completions",
+        data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
         headers=headers,
         method="POST",
     )
+    with urllib.request.urlopen(req, timeout=timeout or cfg.get("timeout_seconds") or 60) as resp:
+        data = json.loads(resp.read().decode("utf-8", "replace"))
+    content = (((data.get("choices") or [{}])[0].get("message") or {}).get("content")) or ""
+    parsed = _extract_json_obj(content)
+    if "answers" not in parsed or not isinstance(parsed["answers"], dict):
+        parsed = {"answers": parsed if isinstance(parsed, dict) else {}}
+    return parsed
+
+
+def decide(
+    state: dict,
+    questions: dict,
+    *,
+    timeout: int | None = None,
+    allow_fallback: bool = True,
+) -> dict:
+    """调用决策模型返回结构化结果，内置 3 层失效兜底：
+    1) 专用决策模型（systemone 或 openai 协议）；
+    2) 失效/未启用时降级到主 LLM（标准 /chat/completions JSON 模式）；
+    3) 全失效时安全降级返回空 answers + _meta.source='rule_fallback'，不阻断主流程。
+    """
+    cfg = decision_llm_settings()
+    primary_err = ""
+
+    if cfg.get("enabled") and cfg.get("base_url") and cfg.get("model_id"):
+        try:
+            if cfg["protocol"] == "openai":
+                res = _decide_via_openai(cfg, state, questions, timeout=timeout)
+            else:
+                url = cfg["base_url"].rstrip("/") + "/systemone"
+                payload = {
+                    "model": cfg["model_id"],
+                    "state": state,
+                    "questions": questions,
+                }
+                headers = {"Content-Type": "application/json"}
+                if cfg.get("api_key"):
+                    headers["Authorization"] = f"Bearer {cfg['api_key']}"
+                req = urllib.request.Request(
+                    url,
+                    data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                    headers=headers,
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=timeout or cfg["timeout_seconds"]) as resp:
+                    res = json.loads(resp.read().decode("utf-8", "replace"))
+            res.setdefault("_meta", {"source": f"decision_llm:{cfg['protocol']}", "fallback": False})
+            return res
+        except Exception as exc:
+            primary_err = str(exc)
+            _log.warning("decision_llm 调用失败，准备降级：%s", primary_err)
+            if not allow_fallback:
+                raise LLMError(f"决策模型调用失败：{primary_err}") from exc
+    else:
+        primary_err = "decision_llm 未启用或配置不完整"
+        if not allow_fallback:
+            raise LLMError(primary_err)
+
+    # 一级兜底：降级到主 LLM 的标准 OpenAI Chat Completions JSON 模式
     try:
-        with urllib.request.urlopen(req, timeout=timeout or cfg["timeout_seconds"]) as resp:
-            return json.loads(resp.read().decode("utf-8", "replace"))
-    except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", "replace")
-        raise LLMError(f"决策模型 HTTP {exc.code}：{detail[:500]}") from exc
+        main_cfg = _llm_settings()
+        if main_cfg.get("base_url") and main_cfg.get("api_key") and main_cfg.get("model_id"):
+            res = _decide_via_openai(main_cfg, state, questions, timeout=timeout)
+            res["_meta"] = {
+                "source": "llm_fallback",
+                "fallback": True,
+                "reason": primary_err,
+            }
+            return res
+        fallback_err = "主 LLM 未配置完整"
     except Exception as exc:
-        raise LLMError(f"决策模型调用失败：{exc}") from exc
+        fallback_err = str(exc)
+        _log.warning("决策一级兜底（主 LLM）失败，降级为纯规则：%s", fallback_err)
+
+    # 二级兜底：安全返回空决策，由业务层保留纯规则判定
+    return {
+        "answers": {},
+        "_meta": {
+            "source": "rule_fallback",
+            "fallback": True,
+            "reason": f"{primary_err}; {fallback_err}",
+        },
+    }
 
 
 def _chat(prompt: str, max_tokens: int | None = None) -> str:

@@ -31,8 +31,13 @@
 
     const c = data.credentials || {};
     const llm = c.llm || {};
+    const dec = c.decision_llm || {};
+    const emb = c.embedding || {};
     const ima = c.ima || {};
     const fs = c.feishu || {};
+    const decEnabled = String(dec.enabled || '').toLowerCase() === 'true' || dec.enabled === '1';
+    const decProto = dec.protocol || 'systemone';
+    const embBackend = emb.backend || 'auto';
     const isAdminUser = data.role === 'admin';
     const hint = isAdminUser
       ? '当前编辑的是 admin 凭据：其他未单独配置的用户将默认回退使用此套配置。'
@@ -53,6 +58,55 @@
             <input id="ucLlmModel" value="${escHtml(llm.model_id || '')}" placeholder="例如 deepseek-chat / gpt-4o">
           </label>
           <button class="btn ghost sm" type="button" data-clear-prov="llm">清空 LLM（回退默认）</button>
+        </fieldset>
+
+        <fieldset style="border:1px solid var(--border,#e5e7eb);border-radius:8px;padding:12px">
+          <legend style="padding:0 6px;font-weight:600">决策模型（Decision LLM · 失效自动降级主 LLM / 纯规则）</legend>
+          <label class="field" style="display:flex;align-items:center;gap:8px">
+            <input id="ucDecEnabled" type="checkbox" ${decEnabled ? 'checked' : ''} style="width:auto">
+            <span>启用决策模型</span>
+          </label>
+          <label class="field"><span>协议类型</span>
+            <select id="ucDecProto">
+              <option value="systemone" ${decProto === 'systemone' ? 'selected' : ''}>systemone（/v1/systemone）</option>
+              <option value="openai" ${decProto === 'openai' ? 'selected' : ''}>openai（/v1/chat/completions JSON）</option>
+            </select>
+          </label>
+          <label class="field"><span>Base URL</span>
+            <input id="ucDecBase" value="${escHtml(dec.base_url || '')}" placeholder="http://127.0.0.1:4001/v1">
+          </label>
+          <label class="field"><span>API Key ${dec.has_api_key ? '<small class="muted">(已配置)</small>' : ''}</span>
+            <input id="ucDecKey" type="password" value="${escHtml(dec.api_key || '')}" placeholder="留空不改或输入新 Key">
+          </label>
+          <label class="field"><span>Model ID</span>
+            <input id="ucDecModel" value="${escHtml(dec.model_id || '')}" placeholder="例如 decision-model-preview">
+          </label>
+          <button class="btn ghost sm" type="button" data-clear-prov="decision_llm">清空决策模型（回退默认）</button>
+        </fieldset>
+
+        <fieldset style="border:1px solid var(--border,#e5e7eb);border-radius:8px;padding:12px">
+          <legend style="padding:0 6px;font-weight:600">向量模型（Embedding · 失效自动降级关键词检索）</legend>
+          <label class="field"><span>检索后端</span>
+            <select id="ucEmbBackend">
+              <option value="auto" ${embBackend === 'auto' ? 'selected' : ''}>auto（自动）</option>
+              <option value="pgvector" ${embBackend === 'pgvector' ? 'selected' : ''}>pgvector（轻量向量库）</option>
+              <option value="cognee" ${embBackend === 'cognee' ? 'selected' : ''}>cognee（图谱知识库）</option>
+              <option value="keyword" ${embBackend === 'keyword' ? 'selected' : ''}>keyword（仅关键词兜底）</option>
+            </select>
+          </label>
+          <label class="field"><span>Base URL</span>
+            <input id="ucEmbBase" value="${escHtml(emb.base_url || '')}" placeholder="https://api.openai.com/v1">
+          </label>
+          <label class="field"><span>API Key ${emb.has_api_key ? '<small class="muted">(已配置)</small>' : ''}</span>
+            <input id="ucEmbKey" type="password" value="${escHtml(emb.api_key || '')}" placeholder="留空不改或输入新 Key">
+          </label>
+          <label class="field"><span>Model ID</span>
+            <input id="ucEmbModel" value="${escHtml(emb.model_id || '')}" placeholder="例如 nvidia-embed-8b / bge-m3">
+          </label>
+          <label class="field"><span>向量维度</span>
+            <input id="ucEmbDim" type="number" value="${escHtml(emb.dimensions || '')}" placeholder="例如 1024 或 4096">
+          </label>
+          <button class="btn ghost sm" type="button" data-clear-prov="embedding">清空向量模型（回退默认）</button>
         </fieldset>
 
         <fieldset style="border:1px solid var(--border,#e5e7eb);border-radius:8px;padding:12px">
@@ -111,6 +165,20 @@
               base_url: document.getElementById('ucLlmBase').value.trim(),
               api_key: document.getElementById('ucLlmKey').value.trim(),
               model_id: document.getElementById('ucLlmModel').value.trim(),
+            },
+            decision_llm: {
+              enabled: document.getElementById('ucDecEnabled').checked ? 'true' : 'false',
+              protocol: document.getElementById('ucDecProto').value.trim(),
+              base_url: document.getElementById('ucDecBase').value.trim(),
+              api_key: document.getElementById('ucDecKey').value.trim(),
+              model_id: document.getElementById('ucDecModel').value.trim(),
+            },
+            embedding: {
+              backend: document.getElementById('ucEmbBackend').value.trim(),
+              base_url: document.getElementById('ucEmbBase').value.trim(),
+              api_key: document.getElementById('ucEmbKey').value.trim(),
+              model_id: document.getElementById('ucEmbModel').value.trim(),
+              dimensions: document.getElementById('ucEmbDim').value.trim(),
             },
             ima: {
               client_id: document.getElementById('ucImaId').value.trim(),

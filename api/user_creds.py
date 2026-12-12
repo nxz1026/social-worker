@@ -10,10 +10,12 @@ from . import state as _state
 
 log = logging.getLogger("social-work.user_creds")
 
-PROVIDERS = ("llm", "ima", "feishu")
+PROVIDERS = ("llm", "decision_llm", "embedding", "ima", "feishu")
 
 PROVIDER_FIELDS: dict[str, tuple[str, ...]] = {
     "llm": ("base_url", "api_key", "model_id"),
+    "decision_llm": ("enabled", "protocol", "base_url", "api_key", "model_id"),
+    "embedding": ("backend", "base_url", "api_key", "model_id", "dimensions"),
     "ima": ("client_id", "api_key"),
     "feishu": ("app_id", "app_secret"),
 }
