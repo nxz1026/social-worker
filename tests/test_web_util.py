@@ -50,7 +50,7 @@ def test_util_file_exists_and_mounts_functions():
         "projectShort", "statusBadge", "checkBadge", "projectCodeHint",
         "reviewText", "checkSummary", "reviewSummary", "todayIso",
         "activityNameFromDir", "pickTemplate", "SAT_GRADE",
-        "parseSearchOutput", "permText", "maskSecret",
+        "parseSearchOutput", "permText", "maskSecret", "apiErrorInfo",
     ]
     assert _node("typeof globalThis.esc") == "function"
     for name in names:
@@ -142,7 +142,7 @@ def test_project_short_empty():
 
 @pytest.mark.parametrize("status,expected", [
     ("imported", '<span class="badge info">已入库</span>'),
-    ("generated", '<span class="badge ok">已生成</span>'),
+    ("generated", '<span class="badge ok">已生成（未核对）</span>'),
     ("edited", '<span class="badge warn">人工修改</span>'),
     ("reviewed", '<span class="badge ok">已核对</span>'),
     ("signed", '<span class="badge ok">已签字</span>'),
@@ -439,6 +439,38 @@ def test_mask_secret_keeps_first_12_chars():
 def test_mask_secret_empty():
     assert _node("maskSecret('')") == "••••••••"
     assert _node("maskSecret(null)") == "••••••••"
+
+
+# ---------------- apiErrorInfo：两种错误体都要认 ----------------
+
+def test_api_error_info_reads_sw_envelope():
+    """回归：/api/sw/* 的 409 曾被读成「HTTP 409」，导致 Key 复制只报错。"""
+    got = _node_json(
+        "apiErrorInfo({error:{code:'SECRET_UNREADABLE',"
+        "message:'该 Key 的加密明文无法解密（密钥文件已更换），请重新签发',"
+        "hint:''}},409)")
+    assert got == {
+        "status": 409,
+        "code": "SECRET_UNREADABLE",
+        "hint": "",
+        "message": "该 Key 的加密明文无法解密（密钥文件已更换），请重新签发",
+    }
+
+
+def test_api_error_info_reads_detail_shape():
+    got = _node_json("apiErrorInfo({detail:'用户名已存在'},409)")
+    assert got["status"] == 409 and got["message"] == "用户名已存在"
+    assert got["code"] == "" and got["hint"] == ""
+
+
+def test_api_error_info_falls_back_to_status_text():
+    assert _node("apiErrorInfo(null,502).message") == "HTTP 502"
+    assert _node("apiErrorInfo('<html>oops</html>',500).message") == "<html>oops</html>"
+
+
+def test_api_error_info_stringifies_object_detail():
+    got = _node_json("apiErrorInfo({error:{code:'X',message:{a:1}}},400)")
+    assert got["message"] == '{"a":1}' and got["code"] == "X"
 
 
 def test_project_code_hint():

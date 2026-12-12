@@ -14,7 +14,7 @@ const STATUS_TEXT = {
   // （2026-11-25 补：原来没有这个键，界面上显示成「未知状态（created）」）
   created: '新建（待上传）',
   imported: '已入库',
-  generated: '已生成',
+  generated: '已生成（未核对）',
   edited: '人工修改',
   reviewed: '已核对',
   signed: '已签字',
@@ -197,6 +197,26 @@ function maskSecret(secret) {
   return String(secret || '').slice(0, 12) + '••••••••';
 }
 
+/* ---------------- API 错误体解析 ---------------- */
+/* /api/sw/* 的错误体是 {"error": {code, message, hint}}，其余端点是
+ * {"detail": ...}。api() 必须两种都认，并且保留 HTTP 状态码 —— 用户管理页
+ * 的「显示 / 复制」只有在拿到 409 时才能把格子换成「重新签发」，
+ * 否则就只剩一句「复制失败：HTTP 409」（2026-12-12 实测）。*/
+function apiErrorInfo(data, status) {
+  const body = data && typeof data === 'object' ? data : null;
+  const err = body && body.error && typeof body.error === 'object' ? body.error : null;
+  let msg = (err && err.message) || (body && body.detail)
+    || (typeof data === 'string' ? data : '');
+  if (msg && typeof msg !== 'string') msg = JSON.stringify(msg);
+  if (!msg) msg = 'HTTP ' + status;
+  return {
+    status: Number(status) || 0,
+    code: String((err && err.code) || ''),
+    hint: String((err && err.hint) || ''),
+    message: String(msg),
+  };
+}
+
 /* ---------------- 挂载到全局 ---------------- */
 /* app.js 是经典脚本，直接用全局名调用；这里显式挂到 globalThis，
  * 既保证浏览器里 app.js 能取到，也让 Node 单测 require 后能访问。 */
@@ -222,3 +242,4 @@ globalThis.SAT_GRADE = SAT_GRADE;
 globalThis.parseSearchOutput = parseSearchOutput;
 globalThis.permText = permText;
 globalThis.maskSecret = maskSecret;
+globalThis.apiErrorInfo = apiErrorInfo;

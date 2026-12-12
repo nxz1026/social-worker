@@ -82,13 +82,20 @@ async function api(path, opts = {}) {
     localStorage.removeItem('sw_token');
     me = null;
     if (typeof showLogin === 'function') showLogin('登录已失效，请重新登录');
-    throw new Error('未登录');
+    const e401 = new Error('未登录');
+    e401.status = 401;
+    throw e401;
   }
   const ct = res.headers.get('content-type') || '';
   const data = ct.includes('application/json') ? await res.json() : await res.text();
   if (!res.ok) {
-    const msg = (data && data.detail) || (typeof data === 'string' && data) || ('HTTP ' + res.status);
-    throw new Error(typeof msg === 'string' ? msg : JSON.stringify(msg));
+    const info = apiErrorInfo(data, res.status);
+    const err = new Error(info.message);
+    err.status = info.status;   // 调用方按 409 走「重新签发」引导
+    err.code = info.code;
+    err.hint = info.hint;
+    err.data = data;
+    throw err;
   }
   return data;
 }
