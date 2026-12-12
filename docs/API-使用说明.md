@@ -1768,7 +1768,7 @@ POST /api/projects/{name}/activities/{dirname}/trash/restore  # 恢复（Web 端
 | POST | `/api/projects/from-docx` | **editor/admin** | 按项目书建项目（建者自动获 write） | multipart `file`；query `project_name?`,`short?`,`dry_run?` |
 | GET | `/api/projects/{name}/permissions-audit` | **admin** | 授权缺口清单 | — |
 | GET | `/api/projects/{name}/check` | 登录 | 项目级 19 项核对 | — |
-| GET | `/api/projects/{name}/code` | 登录 | 生成项目编号 | query `act_type,act_month,act_year?,serial?` |
+| GET | `/api/projects/{name}/code` | 登录 | 生成项目编号（只算不占号） | query `act_month,act_day`（**必填**，缺一即 422）、`serial?`（0/缺省=从全机构号池取当天下一号）；项目没配 `code_rules.establish_month` 时 400 |
 
 ### 14.4 活动目录
 
@@ -1894,5 +1894,10 @@ POST /api/projects/{name}/activities/{dirname}/trash/restore  # 恢复（Web 端
 | POST | `/api/backup/run` | **admin** | 触发备份 | body 可空 |
 | GET | `/api/backup/runs` | **admin** | 备份历史 | `limit` |
 | GET | `/api/backup/status` | **admin** | 备份状态 | — |
+
+> 备份接口一律 `require_admin`：**只用 Web 登录会话**，API Key（含 admin 的）
+> 会被 403 挡掉 —— 它们会列出全部项目的文件清单、云端目录与服务端路径，
+> 按「管理接口不认 Key」的统一规则处理。2026-12-12 之前这五个端点只挂了
+> `current_user`/`require_write`，editor 的会话或任意 Key 都能读，属于实现漏挂。
 
 ---

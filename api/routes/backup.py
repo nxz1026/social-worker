@@ -15,7 +15,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
-from api.deps import current_user, db, require_write
+from api.deps import db, require_admin
 from api.shared import audit as _audit_mod
 from api.state import REPO_ROOT, ROOT, TZ
 from scripts import sw_backup
@@ -164,24 +164,26 @@ _LOCK = threading.Lock()
 
 @router.get("/api/backup/plan")
 def api_backup_plan(projects: str = "", skip_top: bool = False,
-                    user=Depends(current_user)):
+                    user=Depends(require_admin)):
     """备份预览：项目/顶层各多少文件、多大、传到哪。只读，不碰云端。"""
+    require_admin(user)
     only = _split_projects(projects) if projects else None
     return sw_backup.plan_dict(only_projects=only, include_top=not skip_top)
 
 
 @router.get("/api/backup/remote")
-def api_backup_remote(user=Depends(current_user)):
+def api_backup_remote(user=Depends(require_admin)):
     """云端现状：配额 + 已备份文件清单。"""
+    require_admin(user)
     return {"about": sw_backup.remote_about(), "tree": sw_backup.remote_tree()}
 
 
 @router.post("/api/backup/run")
-def api_backup_run(body: dict, request: Request, user=Depends(require_write),
+def api_backup_run(body: dict, request: Request, user=Depends(require_admin),
                    conn=Depends(db)):
     """起后台备份任务。body: {mode?: "upload"|"check", projects?: [...],
     include_top?: bool, top?: [...], dry_run?: bool}。已在跑 → 409。"""
-    require_write(user)
+    require_admin(user)
     if not isinstance(body, dict):
         raise HTTPException(400, "请求体必须是 JSON 对象")
     mode = str(body.get("mode") or "upload")
@@ -206,8 +208,9 @@ def api_backup_run(body: dict, request: Request, user=Depends(require_write),
 
 @router.get("/api/backup/runs")
 def api_backup_runs(limit: int = Query(20, ge=1, le=100),
-                    user=Depends(current_user)):
+                    user=Depends(require_admin)):
     """最近若干次备份运行（从日志切块，含 EXIT 码与摘要行）。"""
+    require_admin(user)
     text = _log_file().read_text(encoding="utf-8", errors="replace") \
         if _log_file().is_file() else ""
     items = []
@@ -222,7 +225,8 @@ def api_backup_runs(limit: int = Query(20, ge=1, le=100),
 
 
 @router.get("/api/backup/status")
-def api_backup_status(user=Depends(current_user)):
+def api_backup_status(user=Depends(require_admin)):
     """当前任务状态：是否在跑、pid、日志尾。"""
+    require_admin(user)
     pid = _running_pid()
     return {"running": pid is not None, "pid": pid, "tail": _tail(_log_file())}
