@@ -159,10 +159,3 @@ config/              api.yaml / llm_style.yaml（含凭据，不入库）
 
 - **引擎实现**：[`engine/ai_tone.py`](engine/ai_tone.py) 通过 `AI_TONE_DIR`（默认 `/home/ubuntu/opt/lieflat-less-ai-tone`）直接引用上游 `scripts/detect.py`，并做社工公文白名单过滤。
 - **双层接口**：[`api/routes/ai_tone.py`](api/routes/ai_tone.py) 提供单点 API（`/api/ai-tone/*`）与工作台封装 API（`/api/materials/ai-tone/*`），支持“只检测、点击才改写、对比后选择采纳”。
-
-## 2026-12-12 实施记录（API 易用性改进）
-
-- **`captions/fill` 增量合并**：[`api/routes/materials.py`](api/routes/materials.py) 新增 `merge` 参数（默认 `true`），目标 `.docx` 已存在时保留已有正文，仅做图注与插图合并。
-- **`/api/sw/run` 一键配图**：[`api/shared/agent_ops.py`](api/shared/agent_ops.py) 新增 `with_images`、`photo_sub`、`picked`、`captions` 参数，支持一次生成正文并完成配图。
-- **活动目录名统一与兼容**：[`engine/activities.py`](engine/activities.py) 返回 `actual_dirname` 字段；[`api/shared/domain.py`](api/shared/domain.py) 在精确目录不存在时自动按活动名兜底匹配。
-- **异步任务与轮询**：新增 [`api/shared/sw_tasks.py`](api/shared/sw_tasks.py)，`/api/sw/run` 支持 `async: true` 返回 `202` + `task_id`，`GET /api/sw/tasks/{task_id}` 开放状态轮询。
