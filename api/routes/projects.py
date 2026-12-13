@@ -33,17 +33,29 @@ router = APIRouter()
 
 # ---------- 项目 ----------
 
-# 社区名从 funder 全称里取：四川省成都市温江区公平街道惠民社区居民委员会 → 惠民
-_COMMUNITY_RE = re.compile(r"(?:街道)?([\u4e00-\u9fa5]{2,4})社区居民委员会")
+# 社区/村名从 funder（自主实施项目回退 executer）全称里取：
+#   四川省成都市温江区公平街道惠民社区居民委员会 → 惠民
+#   四川省成都市温江区公平街道分水惠和村村民委员会 → 分水惠和
+_COMMUNITY_WITH_TOWN_RE = re.compile(
+    r"(?:街道|镇|乡)([\u4e00-\u9fa5]{2,6})(?:社区居民委员会|村村民委员会)"
+)
+_COMMUNITY_RE = re.compile(
+    r"([\u4e00-\u9fa5]{2,6})(?:社区居民委员会|村村民委员会)"
+)
 
 
 def project_community(item: dict) -> str:
-    """项目所属社区（侧边栏分组用）。取不到返回「未分组」。"""
+    """项目所属社区/村（侧边栏分组用）。优先取 funder，自主实施项目回退 executer；取不到返回「未分组」。"""
     data = item.get("data") or {}
     parties = data.get("parties") or {}
-    funder = (parties.get("funder") or {}).get("name") or ""
-    m = _COMMUNITY_RE.search(str(funder))
-    return m.group(1) if m else "未分组"
+    for role in ("funder", "executer"):
+        raw = str((parties.get(role) or {}).get("name") or "").strip()
+        if not raw:
+            continue
+        m = _COMMUNITY_WITH_TOWN_RE.search(raw) or _COMMUNITY_RE.search(raw)
+        if m:
+            return m.group(1)
+    return "未分组"
 
 
 @router.get("/api/projects")
