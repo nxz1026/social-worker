@@ -30,29 +30,49 @@ export async function pageActivity(name, dirname, params) {
     .concat(paths.map((p, i) => `<a href="#" data-act="go-sub" data-sub="${esc(paths.slice(0, i + 1).join('/'))}">${esc(p)}</a>`))
     .join(' / ');
 
+  const applicable = (check.ok_count || 0) + (check.partial_count || 0) + (check.missing_count || 0);
+  const readyPct = applicable ? Math.round(((check.ok_count || 0) / applicable) * 100) : 0;
+
   $('view').innerHTML = `
-    <div class="crumb"><a href="#/dashboard">仪表盘</a> /
+    <div class="crumb"><a href="#/dashboard">工作台总览</a> /
       <a href="#/project/${enc(name)}">${esc(projectShort(proj))}</a> /
-      <a href="#/project/${enc(name)}/activities">活动</a> / ${esc(dirname)}</div>
-    <div class="page-head">
-      <div>
-        <h2>${esc(dirname)}</h2>
-        <div class="sub">
-          ${detail.code ? `编号 <span class="mono">${esc(detail.code)}</span> · ` : ''}
-          ${statusBadge(detail.status)} ${checkBadge(check)}
+      <a href="#/project/${enc(name)}/activities">活动列表</a> / ${esc(dirname)}</div>
+    <div class="card act-header-card">
+      <div class="act-header-top">
+        <div>
+          <h2>${esc(dirname)}</h2>
+          <div class="sub" style="margin-top:6px;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            ${detail.code ? `<span class="pill">编号 <span class="mono">${esc(detail.code)}</span></span>` : ''}
+            ${statusBadge(detail.status)} ${checkBadge(check)}
+          </div>
+        </div>
+        <div class="act-progress-box">
+          <div class="act-progress-meta"><span>材料完备度</span><b>${readyPct}%</b></div>
+          <div class="bar"><i style="width:${readyPct}%"></i></div>
+          <div class="muted" style="font-size:11.5px;margin-top:4px">已齐 ${check.ok_count || 0} · 待补 ${check.partial_count || 0} · 缺失 ${check.missing_count || 0}</div>
         </div>
       </div>
-      <div class="actions">
-        <button class="btn" data-act="open-invoice" ${canWrite() ? '' : 'disabled title="需 editor/admin"'}>报销校验</button>
-        <button class="btn" data-act="open-caption" ${canWrite() ? '' : 'disabled title="需 editor/admin"'}>生成图注</button>
-        <button class="btn" data-act="open-sat" ${canWrite() ? '' : 'disabled title="需 editor/admin"'}>满意度统计</button>
-        <button class="btn primary" data-act="open-fill" ${canWrite() ? '' : 'disabled title="需 editor/admin"'}>生成材料</button>
-        <button class="btn" data-act="open-photo-upload" ${canWrite() ? '' : 'disabled title="需 editor/admin"'}>上传照片</button>
-        <button class="btn" data-act="act-upload" ${canWrite() ? '' : 'disabled title="需 editor/admin"'}>上传文件</button>
-        <button class="btn" data-act="open-tidy" ${canWrite() ? '' : 'disabled title="需 editor/admin"'}>自动整理</button>
-        <button class="btn" data-act="do-check">核对</button>
-        <button class="btn" data-act="open-trash">回收站</button>
-        <button class="btn" data-act="sync-feishu" ${isAdmin() ? '' : 'disabled title="需 admin"'}>同步飞书</button>
+
+      <div class="act-toolbar">
+        <div class="action-group">
+          <span class="action-group-label">AI 与文书</span>
+          <button class="btn primary sm" data-act="open-fill" ${canWrite() ? '' : 'disabled title="需 editor/admin"'}>✨ 生成材料</button>
+          <button class="btn sm" data-act="open-caption" ${canWrite() ? '' : 'disabled title="需 editor/admin"'}>生成图注</button>
+          <button class="btn sm" data-act="open-sat" ${canWrite() ? '' : 'disabled title="需 editor/admin"'}>满意度统计</button>
+          <button class="btn sm" data-act="open-invoice" ${canWrite() ? '' : 'disabled title="需 editor/admin"'}>报销校验</button>
+        </div>
+        <div class="action-group">
+          <span class="action-group-label">照片与文件</span>
+          <button class="btn sm" data-act="open-photo-upload" ${canWrite() ? '' : 'disabled title="需 editor/admin"'}>📷 上传照片</button>
+          <button class="btn sm" data-act="act-upload" ${canWrite() ? '' : 'disabled title="需 editor/admin"'}>上传文件</button>
+          <button class="btn sm" data-act="open-tidy" ${canWrite() ? '' : 'disabled title="需 editor/admin"'}>自动整理</button>
+        </div>
+        <div class="action-group">
+          <span class="action-group-label">核对与同步</span>
+          <button class="btn sm" data-act="do-check">重新核对</button>
+          <button class="btn ghost sm" data-act="open-trash">回收站</button>
+          <button class="btn ghost sm" data-act="sync-feishu" ${isAdmin() ? '' : 'disabled title="需 admin"'}>同步飞书</button>
+        </div>
       </div>
     </div>
     <div class="act-layout">

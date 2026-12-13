@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>社工管理 · 项目材料</title>
-<link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="app.css?v=20261213b">
 </head>
 <body>
 <!-- 登录 -->
@@ -51,7 +51,8 @@
       </button>
       <h1 id="pageTitle">仪表盘</h1>
       <div class="topbar-right">
-        <span class="muted">项目 → 活动 → 材料</span>
+        <a class="btn ghost sm" href="#/search">知识检索</a>
+        <a class="btn ghost sm" href="#/settings/credentials">参数与凭据</a>
         <button class="theme-toggle" type="button" data-theme-toggle title="切换亮/暗色主题">🌙 暗色</button>
       </div>
     </header>
@@ -74,11 +75,11 @@
 <!-- 提示 -->
 <div id="toasts" class="toasts" aria-live="polite"></div>
 
-<script src="util.js" defer></script>
-<script src="core.js" defer></script>
-<script type="module" src="app.js"></script>
-<script src="admin-projects.js" defer></script>
-<script src="admin-user-creds.js" defer></script>
+<script src="util.js?v=20261213b" defer></script>
+<script src="core.js?v=20261213b" defer></script>
+<script type="module" src="app.js?v=20261213b"></script>
+<script src="admin-projects.js?v=20261213b" defer></script>
+<script src="admin-user-creds.js?v=20261213b" defer></script>
 <script>
 (function () {
   var key = 'sw_theme';

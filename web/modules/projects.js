@@ -6,47 +6,102 @@ import { canWrite, openModal, pageHead, setTitle } from './shell.js';
  * 1. 仪表盘
  * ============================================================ */
 export async function pageDashboard() {
-  setTitle('仪表盘');
+  setTitle('工作台总览');
   $('view').innerHTML = loading();
   const d = await api('/dashboard');
   const ps = d.projects || [];
   const total = ps.reduce((s, p) => s + Number(p.activity_total || 0), 0);
   const done = ps.reduce((s, p) => s + Number(p.activity_complete || 0), 0);
+  const pending = Math.max(0, total - done);
+  const overallPct = total ? Math.round(done / total * 100) : 0;
 
   const cards = ps.map(p => {
     const t = Number(p.activity_total || 0);
     const c = Number(p.activity_complete || 0);
     const pct = t ? Math.round(c / t * 100) : 0;
-    return `<a class="proj-card" href="#/project/${enc(p.name)}/activities">
-      <div class="name">${esc(projectShort(p))}</div>
-      <div class="meta">${esc(p.name)}</div>
+    const pillCls = pct === 100 && t > 0 ? 'ok' : pct >= 50 ? 'warn' : '';
+    return `<div class="proj-card-v2">
+      <div class="proj-card-top">
+        <div>
+          <a class="name" href="#/project/${enc(p.name)}/activities">${esc(projectShort(p))}</a>
+          <div class="meta">${esc(p.name)}</div>
+        </div>
+        <span class="pill ${pillCls}">${pct}%</span>
+      </div>
       <div class="bar"><i style="width:${pct}%"></i></div>
-      <div class="foot"><span>活动 ${c} / ${t}</span><span>${pct}%</span></div>
-    </a>`;
+      <div class="proj-card-foot">
+        <span class="muted">完整活动 <b>${c}</b> / ${t}</span>
+        <div class="proj-card-links">
+          <a class="btn ghost sm" href="#/project/${enc(p.name)}">概览</a>
+          <a class="btn sm" href="#/project/${enc(p.name)}/activities">活动列表 →</a>
+        </div>
+      </div>
+    </div>`;
   }).join('');
 
-  const recent = (d.recent || []).map(r => `<a class="recent-item" href="#/project/${enc(r.project)}/activity/${enc(r.activity)}">
+  const recent = (d.recent || []).slice(0, 8).map(r => `<a class="recent-item" href="#/project/${enc(r.project)}/activity/${enc(r.activity)}">
       <div class="t"><b>${esc(r.activity)}</b><span>${esc(projectShort(ps.find(p => p.name === r.project) || { name: r.project }))}</span></div>
       ${statusBadge(r.status)}
       <div class="when">${esc(fmtTime(r.mtime))}</div>
     </a>`).join('');
 
   $('view').innerHTML = `
-    ${canWrite() ? `<div class="row" style="justify-content:flex-end;margin-bottom:10px">
-      <button class="btn primary" data-act="open-newproject">+ 新建项目</button>
-    </div>` : ''}
-    <div class="stats">
-      <div class="stat"><div class="k">项目数</div><div class="v">${ps.length}</div></div>
-      <div class="stat"><div class="k">活动总数</div><div class="v">${total}</div></div>
-      <div class="stat"><div class="k">已完整活动</div><div class="v">${done}<small>/ ${total}</small></div></div>
+    <div class="dash-hero card">
+      <div>
+        <div class="dash-kicker">社工项目材料工作台</div>
+        <h2>欢迎回来，${esc(me ? me.username : '')}</h2>
+        <p class="muted">当前共管理 ${ps.length} 个项目、${total} 场活动，整体材料完备率 ${overallPct}%。</p>
+      </div>
+      <div class="dash-hero-actions">
+        ${canWrite() ? '<button class="btn primary" data-act="open-newproject">+ 新建项目</button>' : ''}
+        <a class="btn" href="#/kb">公共知识库</a>
+        <a class="btn" href="#/settings/credentials">参数与凭据</a>
+      </div>
     </div>
-    <div class="card">
-      <div class="card-head"><h3>项目进度</h3><span class="muted">点卡片进入活动列表</span></div>
-      ${cards ? `<div class="proj-grid">${cards}</div>` : empty('还没有项目')}
+
+    <div class="kpi-grid">
+      <div class="kpi-card">
+        <div class="kpi-ico jade">项</div>
+        <div><div class="k">在手项目</div><div class="v">${ps.length}</div></div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-ico teal">活</div>
+        <div><div class="k">活动总数</div><div class="v">${total}</div></div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-ico ok">齐</div>
+        <div><div class="k">已完整活动</div><div class="v">${done}<small> (${overallPct}%)</small></div></div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-ico warn">补</div>
+        <div><div class="k">待完善活动</div><div class="v">${pending}</div></div>
+      </div>
     </div>
-    <div class="card">
-      <div class="card-head"><h3>最近改动</h3><span class="muted">按活动目录最近修改时间</span></div>
-      ${recent ? `<div class="recent-list">${recent}</div>` : empty('暂无改动记录')}
+
+    <div class="dash-grid">
+      <div class="card">
+        <div class="card-head">
+          <h3>活跃项目与进度</h3>
+          <span class="muted">点击项目进入活动材料工作台</span>
+        </div>
+        ${cards ? `<div class="proj-grid-v2">${cards}</div>` : empty('还没有项目')}
+      </div>
+
+      <div class="dash-side">
+        <div class="card">
+          <div class="card-head"><h3>快捷入口</h3></div>
+          <div class="quick-tiles">
+            <a class="quick-tile" href="#/templates"><b>模板库</b><span>管理机构文书模板</span></a>
+            <a class="quick-tile" href="#/kb"><b>公共知识库</b><span>政策/案例/入库</span></a>
+            <a class="quick-tile" href="#/sync"><b>同步与备份</b><span>飞书 / Drive 状态</span></a>
+            <a class="quick-tile" href="#/settings/credentials"><b>参数与凭据</b><span>个人模型与密钥</span></a>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h3>最近活动动态</h3><span class="muted">最新修改</span></div>
+          ${recent ? `<div class="recent-list">${recent}</div>` : empty('暂无改动记录')}
+        </div>
+      </div>
     </div>`;
 }
 
