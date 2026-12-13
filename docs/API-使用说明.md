@@ -1528,7 +1528,7 @@ python3 scripts/verify_assets.py
 | `PATCH /api/admin/users/{uid}` | 改 `real_name` / `role` / `enabled` / `password` / `projects`；改密会清掉该用户全部会话 |
 | `DELETE /api/admin/users/{uid}` | 删用户（不能删自己、不能删最后一个 admin） |
 | `DELETE /api/admin/users/{uid}/sessions` | 踢掉该用户全部会话 |
-| `GET /api/admin/users/{uid}/credentials` | 读取用户级凭据（`llm` / `decision_llm` / `embedding` / `ima` / `feishu`，敏感字段脱敏），仅 admin |
+| `GET /api/admin/users/{uid}/credentials` | 读取用户级凭据（`llm` / `decision_llm` / `embedding` / `ima` / `feishu`，敏感字段脱敏，含生效来源 `sources`: `user`/`admin`/`empty`），仅 admin |
 | `PUT /api/admin/users/{uid}/credentials` | 更新用户级凭据（`llm` / `decision_llm` / `embedding` / `ima` / `feishu`，加密存储；未配默认回退 admin），仅 admin |
 | `DELETE /api/admin/users/{uid}/credentials/{provider}` | 清空指定用户凭据（恢复回退 admin），仅 admin |
 | `GET  /api/admin/audit` | 审计日志查询，`limit` 1–500（默认 100） |
@@ -1750,7 +1750,7 @@ POST /api/projects/{name}/activities/{dirname}/trash/restore  # 恢复（Web 端
 | GET | `/api/admin/users/{uid}/credentials` | 读用户凭据（脱敏） | — |
 | PUT | `/api/admin/users/{uid}/credentials` | 改用户凭据 | `{llm?,decision_llm?,embedding?,ima?,feishu?}` |
 | DELETE | `/api/admin/users/{uid}/credentials/{provider}` | 清空用户凭据 | — |
-| GET | `/api/me/credentials` | 读当前用户自己的凭据（脱敏） | — |
+| GET | `/api/me/credentials` | 读当前用户自己的凭据（脱敏，含 `sources`） | — |
 | PUT | `/api/me/credentials` | 改当前用户自己的凭据 | `{llm?,decision_llm?,embedding?,ima?,feishu?}` |
 | DELETE | `/api/me/credentials/{provider}` | 清空当前用户自己的凭据（回退 admin） | — |
 | GET | `/api/admin/audit` | 审计日志 | `limit` 1–500 |
