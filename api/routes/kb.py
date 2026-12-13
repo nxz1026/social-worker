@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import logging
 import re
 import subprocess
 import sys
@@ -288,14 +289,15 @@ def kb_ingest(payload: dict | None = Body(default=None),
     except _wx_ingest.ArchiveError as exc:
         raise ApiError(503, "ARCHIVE_FAILED", str(exc)) from exc
     except Exception as exc:  # noqa: BLE001 - 端点不留裸异常
-        raise ApiError(500, "INGEST_FAILED", f"入库失败：{exc}") from exc
+        logging.getLogger(__name__).exception("kb_ingest failed")
+        raise ApiError(500, "INGEST_FAILED", "入库失败，请稍后重试") from exc
 
     try:
         if conn is not None:
             audit(conn, user.get("id"), "kb_ingest", project=SHARED, target=url,
                   detail={"title": result.get("title") or ""})
-    except Exception:  # noqa: BLE001 - 审计失败不影响主流程
-        pass
+    except Exception as exc:  # noqa: BLE001 - 审计失败不影响主流程
+        logging.getLogger(__name__).warning("kb_ingest audit failed: %s", exc)
     return result
 
 
@@ -327,7 +329,8 @@ def kb_text_ingest(payload: dict | None = Body(default=None),
     except ArchiveError as exc:
         raise ApiError(503, "ARCHIVE_FAILED", str(exc)) from exc
     except Exception as exc:  # noqa: BLE001 - 端点不留裸异常
-        raise ApiError(500, "INGEST_FAILED", f"入库失败：{exc}") from exc
+        logging.getLogger(__name__).exception("kb_text_ingest failed")
+        raise ApiError(500, "INGEST_FAILED", "入库失败，请稍后重试") from exc
 
     try:
         if conn is not None:
@@ -335,8 +338,8 @@ def kb_text_ingest(payload: dict | None = Body(default=None),
                   target=result.get("title"),
                   detail={"title": result.get("title") or "",
                           "chars": len(str(data.get("content") or "").strip())})
-    except Exception:  # noqa: BLE001 - 审计失败不影响主流程
-        pass
+    except Exception as exc:  # noqa: BLE001 - 审计失败不影响主流程
+        logging.getLogger(__name__).warning("kb_text_ingest audit failed: %s", exc)
     return result
 
 

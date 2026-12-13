@@ -34,6 +34,7 @@ config/notify.yaml
 # API 部署配置（本地值）：模板是 config/api.simple.yaml / config/tenant.yaml.sample
 config/api.yaml
 config/tenant.yaml
+config/wechat-news.yaml
 .env.tenant
 
 # ---------- Python ----------
