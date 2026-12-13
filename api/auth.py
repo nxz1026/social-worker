@@ -360,6 +360,7 @@ def me_get_credentials(conn=Depends(db), user=Depends(current_user)):
         "username": user["username"],
         "role": user["role"],
         "credentials": _uc.get_user_masked_creds(conn, user["id"]),
+        "sources": _uc.get_user_cred_sources(conn, user["id"]),
     }
 
 
@@ -373,7 +374,11 @@ def me_put_credentials(body: dict, request: Request,
             updated[prov] = _uc.upsert_user_cred(conn, user["id"], prov, body[prov])
     audit(conn, user["id"], "update_my_credentials", target=str(user["id"]),
           detail={"providers": list(updated.keys())}, ip=request.client.host)
-    return {"ok": True, "credentials": _uc.get_user_masked_creds(conn, user["id"])}
+    return {
+        "ok": True,
+        "credentials": _uc.get_user_masked_creds(conn, user["id"]),
+        "sources": _uc.get_user_cred_sources(conn, user["id"]),
+    }
 
 
 @router.delete("/api/me/credentials/{provider}")
@@ -385,4 +390,8 @@ def me_delete_credential(provider: str, request: Request,
     _uc.delete_user_cred(conn, user["id"], provider)
     audit(conn, user["id"], "delete_my_credential", target=f"{user['id']}:{provider}",
           ip=request.client.host)
-    return {"ok": True, "credentials": _uc.get_user_masked_creds(conn, user["id"])}
+    return {
+        "ok": True,
+        "credentials": _uc.get_user_masked_creds(conn, user["id"]),
+        "sources": _uc.get_user_cred_sources(conn, user["id"]),
+    }

@@ -80,6 +80,7 @@ function icon(name) {
     users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/>',
     audit: '<path d="M8 6h13M8 12h13M8 18h13"/><circle cx="3.5" cy="6" r="1"/><circle cx="3.5" cy="12" r="1"/><circle cx="3.5" cy="18" r="1"/>',
     docs: '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>',
+    key: '<circle cx="7.5" cy="15.5" r="4.5"/><path d="M21 2l-9.6 9.6"/><path d="M15.5 7.5l3 3L22 7l-3-3"/>',
   };
   return `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${paths[name] || ''}</svg>`;
 }
@@ -186,6 +187,7 @@ export async function renderSidebar() {
        <a class="nav-link" data-nav="docs" href="#/docs"><span>文档库</span></a>`,
       '#/search')}
     <a class="nav-link" data-nav="kb" href="#/kb">${icon('docs')}<span>公共知识库</span></a>
+    <a class="nav-link" data-nav="credentials" href="#/settings/credentials">${icon('key')}<span>参数与凭据</span></a>
     ${me && me.role === 'admin' ? group('admin', 'users', '管理',
       `<a class="nav-link" data-nav="admin-projects" href="#/admin/projects"><span>项目</span></a>
        <a class="nav-link" data-nav="users" href="#/admin/users"><span>用户</span></a>
@@ -209,6 +211,7 @@ export function updateActiveNav(parts) {
   else if (parts[0] === 'search') key = 'search';
   else if (parts[0] === 'docs' || parts[0] === 'doc') key = 'docs';
   else if (parts[0] === 'kb') key = 'kb';
+  else if (parts[0] === 'settings' && parts[1] === 'credentials') key = 'credentials';
   else if (parts[0] === 'admin' && parts[1] === 'users') key = 'users';
   else if (parts[0] === 'admin' && parts[1] === 'audit') key = 'audit';
   else if (parts[0] === 'admin' && parts[1] === 'projects') key = 'admin-projects';

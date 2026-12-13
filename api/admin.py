@@ -234,6 +234,7 @@ def admin_get_user_credentials(uid: int, conn=Depends(db), user=Depends(require_
         "username": row[1],
         "role": row[2],
         "credentials": _uc.get_user_masked_creds(conn, uid),
+        "sources": _uc.get_user_cred_sources(conn, uid),
     }
 
 
@@ -251,7 +252,11 @@ def admin_put_user_credentials(uid: int, body: dict, request: Request,
             updated[prov] = _uc.upsert_user_cred(conn, uid, prov, body[prov])
     audit(conn, user["id"], "update_user_credentials", target=str(uid),
           detail={"providers": list(updated.keys())}, ip=request.client.host)
-    return {"ok": True, "credentials": _uc.get_user_masked_creds(conn, uid)}
+    return {
+        "ok": True,
+        "credentials": _uc.get_user_masked_creds(conn, uid),
+        "sources": _uc.get_user_cred_sources(conn, uid),
+    }
 
 
 @router.delete("/api/admin/users/{uid}/credentials/{provider}")
@@ -263,4 +268,8 @@ def admin_delete_user_credential(uid: int, provider: str, request: Request,
     _uc.delete_user_cred(conn, uid, provider)
     audit(conn, user["id"], "delete_user_credential", target=f"{uid}:{provider}",
           ip=request.client.host)
-    return {"ok": True, "credentials": _uc.get_user_masked_creds(conn, uid)}
+    return {
+        "ok": True,
+        "credentials": _uc.get_user_masked_creds(conn, uid),
+        "sources": _uc.get_user_cred_sources(conn, uid),
+    }

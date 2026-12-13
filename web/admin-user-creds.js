@@ -213,7 +213,7 @@
   const btnMyCreds = document.getElementById('btnMyCreds');
   if (btnMyCreds) {
     btnMyCreds.addEventListener('click', () => {
-      window.openMyCredsModal();
+      location.hash = '#/settings/credentials';
     });
   }
 })();

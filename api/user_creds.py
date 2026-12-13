@@ -93,6 +93,22 @@ def get_user_masked_creds(conn, user_id: int) -> dict[str, dict[str, Any]]:
     return {p: mask_config(p, raw.get(p, {})) for p in PROVIDERS}
 
 
+def get_user_cred_sources(conn, user_id: int) -> dict[str, str]:
+    """返回各 provider 当前生效来源：'user'（本人覆盖）| 'admin'（继承 admin）| 'empty'（均未配）。"""
+    own = get_user_raw_creds(conn, user_id)
+    admin_id = _get_admin_user_id(conn)
+    adm = get_user_raw_creds(conn, admin_id) if (admin_id is not None and admin_id != user_id) else {}
+    sources: dict[str, str] = {}
+    for p in PROVIDERS:
+        if any(own.get(p, {}).values()):
+            sources[p] = "user"
+        elif any(adm.get(p, {}).values()):
+            sources[p] = "admin"
+        else:
+            sources[p] = "empty"
+    return sources
+
+
 def upsert_user_cred(conn, user_id: int, provider: str, payload: dict[str, Any]) -> dict[str, Any]:
     if provider not in PROVIDERS:
         raise ValueError(f"不支持的 provider: {provider}")
