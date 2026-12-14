@@ -321,6 +321,104 @@ def _legacy_project_name(value: str) -> str:
     return raw
 
 
+def _collect_dep_names(dep) -> set[str]:
+    names: set[str] = set()
+    if dep is None:
+        return names
+    call = getattr(dep, "call", None)
+    if call is not None:
+        names.add(getattr(call, "__name__", ""))
+    for sub in getattr(dep, "dependencies", None) or ():
+        names |= _collect_dep_names(sub)
+    return names
+
+
+def _iter_api_routes(routes):
+    from fastapi.routing import APIRoute
+
+    for r in routes or ():
+        if isinstance(r, APIRoute):
+            yield r
+        orig = getattr(r, "original_router", None)
+        if orig is not None:
+            yield from _iter_api_routes(getattr(orig, "routes", None))
+        sub = getattr(r, "routes", None)
+        if sub:
+            yield from _iter_api_routes(sub)
+
+
+def _custom_openapi():
+    """补齐 OpenAPI 3.x components.securitySchemes 与全量 operation.security 标注。"""
+    if app.openapi_schema:
+        return app.openapi_schema
+    from fastapi.openapi.utils import get_openapi
+
+    schema = get_openapi(
+        title=app.title,
+        version=app.version,
+        routes=app.routes,
+    )
+    comps = schema.setdefault("components", {})
+    comps["securitySchemes"] = {
+        "BearerAuth": {
+            "type": "http",
+            "scheme": "bearer",
+            "bearerFormat": "sk-sw-*",
+            "description": "社工工作台 API Key（Authorization: Bearer sk-sw-...）",
+        },
+        "ApiKeyHeader": {
+            "type": "apiKey",
+            "in": "header",
+            "name": "x-api-key",
+            "description": "社工工作台或公共知识库 API Key（x-api-key 头）",
+        },
+        "WebSessionToken": {
+            "type": "apiKey",
+            "in": "header",
+            "name": "x-token",
+            "description": "Web 登录会话令牌（x-token 头；/api/admin/* 与飞书绑定仅允许此方式）",
+        },
+        "FeishuCallbackToken": {
+            "type": "apiKey",
+            "in": "header",
+            "name": "X-Feishu-Verification-Token",
+            "description": "飞书事件/卡片回调校验令牌（实际位于请求体 token / header.token）",
+        },
+    }
+
+    paths = schema.get("paths") or {}
+    for route in _iter_api_routes(app.routes):
+        path_item = paths.get(route.path)
+        if not isinstance(path_item, dict):
+            continue
+        dep_names = _collect_dep_names(getattr(route, "dependant", None))
+        if route.path in ("/api/feishu/events", "/api/feishu/card"):
+            sec = [{"FeishuCallbackToken": []}]
+        elif (
+            "require_web_session" in dep_names
+            or "require_admin" in dep_names
+            or route.path.startswith("/api/admin/")
+        ):
+            sec = [{"WebSessionToken": []}]
+        elif dep_names & {"current_user", "require_write", "require_delete"}:
+            sec = [{"BearerAuth": []}, {"ApiKeyHeader": []}, {"WebSessionToken": []}]
+        elif route.path.startswith("/api/kb/public/"):
+            sec = [{"ApiKeyHeader": []}]
+        else:
+            sec = []
+
+        for method in route.methods or ():
+            op = path_item.get(method.lower())
+            if isinstance(op, dict):
+                op["security"] = sec
+
+    app.openapi_schema = schema
+    return schema
+
+
+app.openapi = _custom_openapi
+
+
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run(app, host=SETTINGS.server["host"], port=int(SETTINGS.server["port"]))

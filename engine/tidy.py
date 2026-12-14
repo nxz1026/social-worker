@@ -205,6 +205,8 @@ def apply(act_dir: Path, actions: list[dict]) -> dict:
     done: list[dict] = []
     errors: list[dict] = []
     for act in actions:
+        if not isinstance(act, dict) or not isinstance(act.get("from"), str) or not isinstance(act.get("to"), str):
+            raise ValueError(f"非法整理动作：{act!r}（必须是含 from/to 字符串的对象）")
         src = act_dir / act["from"]
         dst = act_dir / act["to"]
         try:

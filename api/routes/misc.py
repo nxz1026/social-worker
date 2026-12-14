@@ -170,7 +170,12 @@ def generate(body: dict, request: Request, user=Depends(current_user),
 
     tpl_path = TEMPLATES_DIR / f"{tpl_key}.md"
     if not tpl_path.is_file():
-        raise HTTPException(500, f"模板缺失：{tpl_path}")
+        from api.state import REPO_ROOT
+        fallback_tpl = REPO_ROOT / "config" / "md_templates" / f"{tpl_key}.md"
+        if fallback_tpl.is_file():
+            tpl_path = fallback_tpl
+        else:
+            raise HTTPException(404, f"文书模板未配置：{tpl_key}")
     template = tpl_path.read_text(encoding="utf-8")
 
     # 检索素材：显式 project 优先，否则合并全部授权项目

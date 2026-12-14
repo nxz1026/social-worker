@@ -85,6 +85,13 @@ def current_user(request: Request, conn=Depends(db)):
     return u
 
 
+def require_web_session(user=Depends(current_user)):
+    """仅允许 Web 登录会话（x-token）操作，拒绝 API Key。"""
+    if user.get("auth_type") == "api_key":
+        raise HTTPException(403, "该操作仅允许 Web 登录会话执行")
+    return user
+
+
 def require_write(user=Depends(current_user)):
     """全局写权限（editor/admin）。
 

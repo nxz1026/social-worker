@@ -15,8 +15,9 @@ import os
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, ConfigDict, Field
 
-from api.deps import current_user, db, require_write
+from api.deps import current_user, db, require_web_session, require_write
 from api.shared import audit as _audit_mod
 from api.shared import feishu_field as _ff
 from api.shared.domain import activity_meta_or_404
@@ -24,6 +25,49 @@ from engine import field_notes as _field_notes
 
 log = logging.getLogger("socialwork.feishu_routes")
 router = APIRouter()
+
+
+class FeishuEventCallbackBody(BaseModel):
+    """飞书事件订阅回调请求体（兼容 url_verification 与动态事件字段）。"""
+
+    model_config = ConfigDict(extra="allow")
+
+    schema_: str | None = Field(default=None, alias="schema", description="事件协议版本，如 2.0")
+    type: str | None = Field(default=None, description="回调类型，如 url_verification")
+    challenge: str | None = Field(default=None, description="飞书 URL 校验 challenge")
+    token: str | None = Field(default=None, description="飞书事件校验 token（v1）")
+    header: dict[str, Any] | None = Field(default=None, description="事件头（含 event_type、token 等）")
+    event: dict[str, Any] | None = Field(default=None, description="事件载荷")
+
+
+class FeishuCardCallbackBody(BaseModel):
+    """飞书互动卡片按钮回调请求体（兼容动态交互字段）。"""
+
+    model_config = ConfigDict(extra="allow")
+
+    type: str | None = Field(default=None, description="回调类型，如 url_verification")
+    challenge: str | None = Field(default=None, description="飞书 URL 校验 challenge")
+    token: str | None = Field(default=None, description="回调校验 token")
+    open_id: str | None = Field(default=None, description="点击用户的飞书 open_id")
+    action: dict[str, Any] | None = Field(default=None, description="卡片按钮动作载荷")
+    header: dict[str, Any] | None = Field(default=None, description="回调头（v2 卡片回调）")
+    event: dict[str, Any] | None = Field(default=None, description="回调事件体（v2 卡片回调）")
+
+
+class FeishuBindBody(BaseModel):
+    """绑定当前工作台账号与飞书 open_id（二选一：token 或 open_id）。"""
+
+    token: str = Field(default="", description="飞书机器人下发的一次性临时绑定 token")
+    open_id: str = Field(default="", description="飞书应用内用户 open_id（ou_xxx）")
+    tenant_key: str = Field(default="", description="可选飞书租户标识 tenant_key")
+
+
+class FieldNoteCreateBody(BaseModel):
+    """追加活动现场速记请求体。"""
+
+    text: str = Field(..., min_length=1, description="现场速记正文（人数、居民反馈、过程细节等）")
+    source: str = Field(default="web", description="来源标识：web / feishu_text / feishu_voice")
+    tag: str = Field(default="", description="可选标签")
 
 
 def _verify_feishu_token(body: dict[str, Any]) -> None:
@@ -41,24 +85,26 @@ def _verify_feishu_token(body: dict[str, Any]) -> None:
 
 
 @router.post("/api/feishu/events")
-def api_feishu_events(body: dict[str, Any], conn=Depends(db)):
+def api_feishu_events(body: FeishuEventCallbackBody, conn=Depends(db)):
     """飞书事件订阅回调（支持 url_verification 与 im.message.receive_v1）。"""
-    _verify_feishu_token(body)
-    if body.get("type") == "url_verification" and "challenge" in body:
-        return {"challenge": body["challenge"]}
-    event_type = str((body.get("header") or {}).get("event_type") or "")
+    payload = body.model_dump(by_alias=True, exclude_none=True)
+    _verify_feishu_token(payload)
+    if payload.get("type") == "url_verification" and "challenge" in payload:
+        return {"challenge": payload["challenge"]}
+    event_type = str((payload.get("header") or {}).get("event_type") or "")
     if event_type == "im.message.receive_v1":
-        return _ff.handle_message_event(body, conn=conn)
+        return _ff.handle_message_event(payload, conn=conn)
     return {"ok": True, "ignored": event_type or "unknown"}
 
 
 @router.post("/api/feishu/card")
-def api_feishu_card(body: dict[str, Any], conn=Depends(db)):
+def api_feishu_card(body: FeishuCardCallbackBody, conn=Depends(db)):
     """飞书互动卡片回调（支持 url_verification 与按钮交互）。"""
-    _verify_feishu_token(body)
-    if body.get("type") == "url_verification" and "challenge" in body:
-        return {"challenge": body["challenge"]}
-    return _ff.handle_card_action(body, conn=conn)
+    payload = body.model_dump(by_alias=True, exclude_none=True)
+    _verify_feishu_token(payload)
+    if payload.get("type") == "url_verification" and "challenge" in payload:
+        return {"challenge": payload["challenge"]}
+    return _ff.handle_card_action(payload, conn=conn)
 
 
 @router.get("/api/feishu/binding")
@@ -68,14 +114,19 @@ def api_get_feishu_binding(user=Depends(current_user), conn=Depends(db)):
 
 
 @router.post("/api/feishu/bind")
-def api_bind_feishu(body: dict[str, Any], request: Request,
-                    user=Depends(current_user), conn=Depends(db)):
-    """将当前工作台账号与飞书 open_id 绑定（支持卡片临时 token 或显式 open_id）。"""
+def api_bind_feishu(
+    request: Request,
+    user=Depends(require_web_session),
+    conn=Depends(db),
+    body: FeishuBindBody | None = None,
+):
+    """将当前工作台账号与飞书 open_id 绑定（支持卡片临时 token 或显式 open_id，仅允许 Web 会话）。"""
     if user.get("auth_type") == "api_key":
         raise HTTPException(403, "飞书账号绑定仅允许 Web 登录会话操作")
-    token = str(body.get("token") or "").strip()
-    open_id = str(body.get("open_id") or "").strip()
-    tenant_key = str(body.get("tenant_key") or "").strip()
+    data = body.model_dump() if isinstance(body, FeishuBindBody) else (body or {})
+    token = str(data.get("token") or "").strip()
+    open_id = str(data.get("open_id") or "").strip()
+    tenant_key = str(data.get("tenant_key") or "").strip()
 
     if token:
         rec = _ff.consume_bind_token(token)
@@ -98,9 +149,13 @@ def api_bind_feishu(body: dict[str, Any], request: Request,
 
 
 @router.delete("/api/feishu/binding")
-def api_unbind_feishu(open_id: str = "", request: Request = None,
-                      user=Depends(current_user), conn=Depends(db)):
-    """解绑当前用户的飞书 open_id。"""
+def api_unbind_feishu(
+    open_id: str = "",
+    request: Request = None,
+    user=Depends(require_web_session),
+    conn=Depends(db),
+):
+    """解绑当前用户的飞书 open_id（仅允许 Web 会话）。"""
     if user.get("auth_type") == "api_key":
         raise HTTPException(403, "飞书账号解绑仅允许 Web 登录会话操作")
     removed = _ff.delete_user_binding(conn, user["id"], open_id=open_id.strip())
@@ -123,15 +178,22 @@ def api_list_field_notes(name: str, dirname: str, user=Depends(current_user)):
 
 
 @router.post("/api/projects/{name}/activities/{dirname}/field-notes")
-def api_add_field_note(name: str, dirname: str, body: dict[str, Any], request: Request,
-                       user=Depends(require_write), conn=Depends(db)):
+def api_add_field_note(
+    name: str,
+    dirname: str,
+    body: FieldNoteCreateBody,
+    request: Request,
+    user=Depends(require_write),
+    conn=Depends(db),
+):
     """手动追加一条活动现场速记。"""
     act_dir, meta = activity_meta_or_404(name, dirname, user, write=True)
-    text = str((body or {}).get("text") or "").strip()
+    data = body.model_dump() if isinstance(body, FieldNoteCreateBody) else (body or {})
+    text = str(data.get("text") or "").strip()
     if not text:
         raise HTTPException(400, "速记内容 text 不能为空")
-    tag = str((body or {}).get("tag") or "").strip()
-    source = str((body or {}).get("source") or "web").strip() or "web"
+    tag = str(data.get("tag") or "").strip()
+    source = str(data.get("source") or "web").strip() or "web"
     note = _field_notes.append_field_note(
         act_dir,
         text,

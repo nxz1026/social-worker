@@ -238,9 +238,27 @@ def api_activity_tidy_apply(name: str, dirname: str, body: dict,
     """
     require_write(user)
     act_dir, _meta = activity_meta_or_404(name, dirname, user, write=True)
-    actions = body.get("actions")
-    if not isinstance(actions, list):
+    actions = body.get("actions") if isinstance(body, dict) else None
+    if actions is None:
         actions = _tidy.plan(act_dir)["actions"]
+    elif not isinstance(actions, list):
+        raise HTTPException(400, "actions 必须是数组")
+    else:
+        act_root = act_dir.resolve()
+        for idx, item in enumerate(actions):
+            if not isinstance(item, dict):
+                raise HTTPException(400, f"actions[{idx}] 必须是包含 from/to 字段的对象")
+            src_rel = item.get("from")
+            dst_rel = item.get("to")
+            if not isinstance(src_rel, str) or not src_rel.strip() or not isinstance(dst_rel, str) or not dst_rel.strip():
+                raise HTTPException(400, f"actions[{idx}] 缺少有效的 from 或 to 路径")
+            try:
+                src_p = (act_root / src_rel).resolve()
+                dst_p = (act_root / dst_rel).resolve()
+                src_p.relative_to(act_root)
+                dst_p.relative_to(act_root)
+            except ValueError:
+                raise HTTPException(400, f"actions[{idx}] 路径不允许越出活动目录") from None
     if not actions:
         return {"moved": 0, "errors": [], "actions": []}
     result = _tidy.apply(act_dir, actions)

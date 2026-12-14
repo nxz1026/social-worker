@@ -8,6 +8,7 @@ import yaml
 
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, Field
 
 from api.deps import current_user, db, require_project_write, require_write
 from api.shared import audit as _audit_mod
@@ -305,9 +306,20 @@ def api_get_activity_workflow(name: str, dirname: str, user=Depends(current_user
     return _workflow_state(activity_yaml_data(act_dir))
 
 
+class WorkflowTransitionBody(BaseModel):
+    """督导审阅状态流转请求体。"""
+
+    action: str = Field(
+        ...,
+        description="流转动作：submit（提交审阅）/ approve（督导通过）/ request_changes（驳回批注）/ reopen（退回草稿）",
+    )
+    comment: str = Field(default="", description="审阅批注（action=request_changes 时必填）")
+    ai_precheck: bool = Field(default=False, description="仅 action=submit 时有效，是否开启 AI 质检预审")
+
+
 @router.post("/api/projects/{name}/activities/{dirname}/workflow")
 def api_transition_activity_workflow(
-    name: str, dirname: str, body: dict, request: Request,
+    name: str, dirname: str, body: WorkflowTransitionBody, request: Request,
     user=Depends(require_write), conn=Depends(db),
 ):
     """督导审阅流转：submit（提交审阅）/ approve（督导通过）/ request_changes（驳回批注）/ reopen（退回草稿）。"""
@@ -316,8 +328,9 @@ def api_transition_activity_workflow(
     from engine import ylock as _ylock
 
     act_dir, meta = activity_meta_or_404(name, dirname, user, write=True)
-    action = str((body or {}).get("action") or "").strip().lower()
-    comment = str((body or {}).get("comment") or "").strip()
+    data = body.model_dump() if isinstance(body, WorkflowTransitionBody) else (body or {})
+    action = str(data.get("action") or "").strip().lower()
+    comment = str(data.get("comment") or "").strip()
 
     if action not in ("submit", "approve", "request_changes", "reopen"):
         raise HTTPException(400, f"未知审阅动作：{action}（可选 submit / approve / request_changes / reopen）")
@@ -390,7 +403,7 @@ def api_transition_activity_workflow(
         threading.Thread(target=_notify_reject, daemon=True).start()
 
     out: dict = {"ok": True, "workflow": result_box["workflow"]}
-    if action == "submit" and bool((body or {}).get("ai_precheck", False)):
+    if action == "submit" and bool(data.get("ai_precheck", False)):
         try:
             chk = _checks.merge_review_status(_checks.check(act_dir), _checks.read_reviews(act_dir))
             out["precheck"] = _checks.precheck_for_review(act_dir, chk)
