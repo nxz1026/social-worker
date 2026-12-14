@@ -1438,18 +1438,20 @@ curl -X POST -H "Authorization: Bearer sk-sw-xxx" -H "Content-Type: application/
 
 ## 9. 异步任务
 
+长耗时生成（如带图简报、LLM 写作）支持在 `POST /api/sw/run` 传入 `"async": true`，服务端立即返回 `202` 与 `task_id`，任务持久化至 PostgreSQL `sw_tasks` 表（单元测试回退 SQLite）：
+
 ```bash
+# 1) 提交异步任务
+curl -X POST -H "Authorization: Bearer sk-sw-xxx" -H "Content-Type: application/json" \
+  -d '{"project":"惠民社区保障资金项目","activity":"11-共治行动-第一期","task":"brief","with_images":true,"async":true}' \
+  https://<host>/sw-api/api/sw/run
+# → HTTP 202: {"task_id": "6ff1361cfaad", "status": "pending"}
+
+# 2) 轮询任务状态（仅 admin 或任务发起人可见）
 curl -H "Authorization: Bearer sk-sw-xxx" https://<host>/sw-api/api/sw/tasks/{task_id}
 ```
 
-**当前未实现，固定返回 501 `TASKS_NOT_IMPLEMENTED`。** 本机所有操作（生成、上传、
-批量）都是同步完成，不需要轮询任务状态；此端点只为将来接入飞书同步、Cognee 入库
-等长任务保留。
-
-```json
-{"error":{"code":"TASKS_NOT_IMPLEMENTED","message":"异步任务尚未接入",
-          "hint":"本机所有操作都是同步完成，无需轮询；此端点保留给未来长任务"}}
-```
+返回包含 `task_id`、`status`（`pending` / `running` / `done` / `failed`）、`stage`（中文阶段说明）、`percent`（`0–100`）、`result`、`error`、`created_at`、`updated_at`。服务重启时自动回收遗留的 `pending`/`running` 孤儿任务；超时任务自动收敛为 `failed`。
 
 ## 10. 典型工作流
 
@@ -1711,10 +1713,10 @@ POST /api/projects/{name}/activities/{dirname}/trash/restore  # 恢复（Web 端
 | 以为编号能手工指定任意值 | `POST /activities` 可传 `code`，但全项目必须唯一；不给则自动分配 |
 | 以为目录名可随意起 | 必须 `两位序号-活动名-期次或小区`，服务端 400 拒绝（§5.5.8） |
 
-## 14. 完整端点清单（2026-12-10 与线上 openapi.json 对账）
+## 14. 完整端点清单（2026-12-14 v3 与线上 openapi.json 对账）
 
 > 本节按 `api/routes/*.py`、`api/auth.py`、`api/admin.py` 里的 `@router` 装饰器逐条列出，
-> 共 **101 个路径 / 122 个方法**（2026-12-11 与 `openapi.json` 对账）。鉴权列含义：
+> 共 **111 个路径 / 135 个操作**（2026-12-14 v3 与线上 `openapi.json` 对账）。鉴权列含义：
 >
 > - **公开**：无需认证；
 > - **登录**：已认证（`x-token` 或 API Key 均可）；项目级读写仍按各端点要求校验；
@@ -1903,5 +1905,24 @@ POST /api/projects/{name}/activities/{dirname}/trash/restore  # 恢复（Web 端
 > 会被 403 挡掉 —— 它们会列出全部项目的文件清单、云端目录与服务端路径，
 > 按「管理接口不认 Key」的统一规则处理。2026-12-12 之前这五个端点只挂了
 > `current_user`/`require_write`，editor 的会话或任意 Key 都能读，属于实现漏挂。
+
+### 14.9 v3 新增端点（现场速记、督导审阅、验收包、飞书现场与质量账本）
+
+| 方法 | 路径 | 鉴权 | 用途 | 请求体 / 参数 |
+|---|---|---|---|---|
+| GET | `/api/projects/{name}/export-pack` | 登录 | 导出整项目评估验收包 ZIP（含《00-项目材料完备度自评报告.md》） | — |
+| GET | `/api/projects/{name}/activities/{dirname}/workflow` | 登录 | 查询活动督导审阅状态与批注历史 | — |
+| POST | `/api/projects/{name}/activities/{dirname}/workflow` | 写 / **admin** | 督导审阅流转（`approve`/`request_changes` 需 admin） | `{action,comment?}` |
+| GET | `/api/projects/{name}/activities/{dirname}/field-notes` | 登录 | 读取活动一线现场速记列表 | — |
+| POST | `/api/projects/{name}/activities/{dirname}/field-notes` | 写 | 追加活动一线现场速记（自动反哺 LLM 写作） | `{text,source?,tag?}` |
+| GET | `/api/template-suites/{suite}/schema` | 登录 | 查询模板套 `suite.yaml` 配置、校验结果与占位符清单 | — |
+| GET | `/api/admin/llm-metrics` | **admin** | LLM 调用质量、耗时与自检分汇总 | `days`（默认 30） |
+| POST | `/api/feishu/events` | 回调令牌 | 飞书事件订阅回调（`url_verification` / `im.message.receive_v1`） | 飞书事件 JSON |
+| POST | `/api/feishu/card` | 回调令牌 | 飞书互动卡片按钮回调 | 飞书卡片 JSON |
+| GET | `/api/feishu/binding` | 登录 | 查询当前用户已绑定的飞书 `open_id` | — |
+| POST | `/api/feishu/bind` | **仅 Web** | 绑定当前用户与飞书 `open_id` | `{token?\|open_id?,tenant_key?}` |
+| DELETE | `/api/feishu/binding` | **仅 Web** | 解绑飞书 `open_id` | `open_id?` |
+
+> `/api/sw/run` 同步新增质量防护参数与字段：纯模板填充叙事类模板缺核心正文时返回 `incomplete_content: true` 与 `warnings`，传 `strict_content: true` 则返回 `400 INCOMPLETE_CONTENT` 拒落盘；活动编号机构前缀或立项月与项目规则不一致时自动写入 `warnings`。
 
 ---
