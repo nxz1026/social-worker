@@ -132,7 +132,7 @@ def test_yuchen_templates_aligned_with_yijiaren():
                 txt = "".join(t.text or "" for t in root.iter("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}t")).strip()
                 assert "永宁路" not in txt, f"{docx_path.name} {h} 残留永宁路"
                 assert txt != "2019", f"{docx_path.name} {h} 残留 2019"
-                # T1: 页眉无 <w:u> 下划线，{{项目名称}} 所在段 right 对齐且不为 both
+                # T1: 页眉无 <w:u> 下划线，{{项目名称}} 所在段单行右对齐制表位（非 both）
                 assert not list(root.iter("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}u")), \
                     f"{docx_path.name} {h} 仍存在下划线 <w:u>"
                 for hp in root.iter("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}p"):
@@ -140,7 +140,13 @@ def test_yuchen_templates_aligned_with_yijiaren():
                     if "{{项目名称}}" in htxt:
                         hpPr = hp.find("w:pPr", ns)
                         hjc = hpPr.find("w:jc", ns).attrib.get("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}val") if (hpPr is not None and hpPr.find("w:jc", ns) is not None) else None
-                        assert hjc == "right", f"{docx_path.name} {h} {{项目名称}} 未右对齐: {hjc}"
+                        assert hjc != "both", f"{docx_path.name} {h} {{项目名称}} 不应为 both"
+                        tabs_el = hpPr.find("w:tabs", ns) if hpPr is not None else None
+                        has_right_tab = (tabs_el is not None and any(
+                            tb.attrib.get("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}val") == "right"
+                            for tb in tabs_el.findall("w:tab", ns)
+                        ))
+                        assert hjc == "right" or has_right_tab, f"{docx_path.name} {h} {{项目名称}} 未右对齐"
 
             # 编号行右对齐 + 小四 (sz=24)
             doc_root = ET.fromstring(z.read("word/document.xml"))
