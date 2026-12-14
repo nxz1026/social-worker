@@ -289,10 +289,20 @@ def _sw_run_impl(body: dict, request: Request | None, conn, user,
 
             captions = parse_captions(body.get("captions") or [])
             if not captions and images:
-                photo_paths = [p for p in images.values() if isinstance(p, Path) and p.is_file()]
-                if photo_paths:
-                    facts = _activity.build_data(project, actual_activity, user=user, template=tpl.stem)
-                    captions = _caption.write_captions(photo_paths, facts, style=style)
+                act_img_paths = [
+                    p for k, p in images.items()
+                    if not k.startswith("物资") and isinstance(p, Path) and p.is_file()
+                ]
+                mat_img_paths = [
+                    p for k, p in images.items()
+                    if k.startswith("物资") and isinstance(p, Path) and p.is_file()
+                ]
+                facts = _activity.build_data(project, actual_activity, user=user, template=tpl.stem)
+                if act_img_paths:
+                    captions = _caption.write_captions(act_img_paths, facts, style=style)
+                if mat_img_paths:
+                    mat_caps = _caption.write_captions(mat_img_paths, facts, style=style)
+                    merged["物资图注"] = [item.get("caption", "") for item in mat_caps]
             if captions:
                 merged.update(_caption.as_fill_data(captions))
 

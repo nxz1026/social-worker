@@ -262,7 +262,8 @@ def _fill_para(para, data: dict, acc: dict,
     if images:
         key = _placeholder_key(text)
         if key and key in images and images[key]:
-            caption = _to_text(data.get(key))
+            found, cap_val = _lookup(key, data)
+            caption = _to_text(cap_val) if found else ""
             if _insert_image(para, images[key], caption,
                              limits=acc.get("limits")):
                 acc["filled"] += 1

@@ -16,8 +16,9 @@ from pathlib import Path
 
 from . import llm
 
-# 活动照片目录
+# 活动照片目录与物资照片目录
 PHOTO_SUBDIR = "11-活动照片资料"
+MATERIAL_PHOTO_SUBDIR = "10-物资照片资料"
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
 
 # 规范命中词：名字里带这些词的优先（顺序即优先级，全景 / 合影这类更适合做首图）
@@ -176,13 +177,39 @@ def build_image_map(template, activity_photos: list[Path],
     return images
 
 
-def pick_material_photos(act_dir: Path, sub: str = PHOTO_SUBDIR,
+def pick_material_photos(act_dir: Path, sub: str | None = None,
                          limit: int = 3) -> list[Path]:
-    """物资照：优先 11-活动照片资料 下名字带「物资/水果/手套」等关键词的图。"""
-    folder = Path(act_dir) / sub
-    if not folder.is_dir() or int(limit) <= 0:
+    """物资照：优先读取 10-物资照片资料 目录，不足时再从 11-活动照片资料 按关键词补足。"""
+    lim = int(limit)
+    if lim <= 0:
         return []
-    words = ("物资", "水果", "手套", "劳保", "物料", "奖品", "慰问")
-    photos = [path for path in folder.rglob("*")
-              if _is_image(path) and any(word in path.name for word in words)]
-    return sorted(photos, key=_rank)[:int(limit)]
+    words = ("物资", "水果", "手套", "劳保", "物料", "奖品", "慰问", "实物", "横幅", "矿泉水", "签字笔")
+    picked: list[Path] = []
+    seen: set[Path] = set()
+
+    # 1. 优先读专用目录 10-物资照片资料（除非调用方显式指定了其他 sub）
+    if sub is None:
+        mat_dir = Path(act_dir) / MATERIAL_PHOTO_SUBDIR
+        if mat_dir.is_dir():
+            mat_all = [p for p in mat_dir.rglob("*") if _is_image(p)]
+            mat_kw = [p for p in mat_all if any(w in p.name for w in words)]
+            mat_other = [p for p in mat_all if p not in set(mat_kw)]
+            for p in sorted(mat_kw, key=_rank) + sorted(mat_other, key=_rank):
+                if p not in seen:
+                    seen.add(p)
+                    picked.append(p)
+                    if len(picked) >= lim:
+                        return picked
+
+    # 2. 兜底/补足：从指定目录或 11-活动照片资料 按物资关键词筛选
+    fallback_dir = Path(act_dir) / (sub if sub is not None else PHOTO_SUBDIR)
+    if fallback_dir.is_dir():
+        kw_photos = [
+            p for p in fallback_dir.rglob("*")
+            if _is_image(p) and any(w in p.name for w in words) and p not in seen
+        ]
+        for p in sorted(kw_photos, key=_rank):
+            picked.append(p)
+            if len(picked) >= lim:
+                break
+    return picked[:lim]
