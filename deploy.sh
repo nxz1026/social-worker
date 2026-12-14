@@ -13,7 +13,8 @@ set -euo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROD="/srv/social-work"
 # landing 以前靠手工 rsync，官网文案改了部署不带过去 → 线上与仓库不一致。
-DIRS=(api engine scripts config web landing docs)
+DIRS=(api engine scripts config web landing docs migrations)
+MIN_ROUTES=90
 DRY=""
 [ "${1:-}" = "--dry-run" ] && DRY="--dry-run"
 
@@ -27,6 +28,39 @@ if ! SOCIAL_WORK_TEST_REPO="${TEST_REPO:-$REPO}" \
     echo "  ! 资产验收未通过，已中止部署（生产未改动）"
     exit 1
 fi
+
+STAMP="$(date +%Y%m%d-%H%M%S)"
+BACKUP_DIR="$PROD/.deploy-backups"
+SNAPSHOT="$BACKUP_DIR/pre-$STAMP.tar.gz"
+ROLLBACK_DIRS=(api engine scripts web landing docs migrations)
+
+if [ -z "$DRY" ]; then
+    mkdir -p "$BACKUP_DIR"
+    EXISTING_DIRS=()
+    for d in "${ROLLBACK_DIRS[@]}"; do
+        [ -d "$PROD/$d" ] && EXISTING_DIRS+=("$d")
+    done
+    if [ "${#EXISTING_DIRS[@]}" -gt 0 ]; then
+        echo "== 备份当前生产代码快照 → $SNAPSHOT =="
+        tar -czf "$SNAPSHOT" -C "$PROD" \
+            --exclude='__pycache__' --exclude='*.pyc' \
+            "${EXISTING_DIRS[@]}"
+        # 只保留最近 5 份快照
+        ls -1t "$BACKUP_DIR"/pre-*.tar.gz 2>/dev/null | tail -n +6 | xargs -r rm -f
+    fi
+fi
+
+rollback_prod() {
+    echo "!! 部署健康检查未通过，开始自动回滚生产代码..."
+    if [ -f "$SNAPSHOT" ]; then
+        tar -xzf "$SNAPSHOT" -C "$PROD"
+        systemctl --user restart social-work-api.service || true
+        sleep 2
+        echo "!! 已回滚至快照 $SNAPSHOT，服务状态：$(systemctl --user is-active social-work-api.service || true)"
+    else
+        echo "!! 未找到回滚快照 $SNAPSHOT，请人工介入排查"
+    fi
+}
 
 echo "== 同步 $REPO → $PROD =="
 for d in "${DIRS[@]}"; do
@@ -46,9 +80,16 @@ done
 
 # 静态文件权限：rsync 会连权限一起覆盖。开发仓里被脚本重写过的文件可能是 600，
 # 同步过去 nginx 直接 403（2026-12-08 实测 core.js 变 600 导致前端白屏）。
-if [ -z "$DRY" ] && [ -d "$PROD/web" ]; then
-    find "$PROD/web" -maxdepth 1 -type f \
-        \( -name '*.js' -o -name '*.css' -o -name '*.html' \) -exec chmod 644 {} +
+# 递归修复 web/ 与 landing/（含 web/modules/*.js 子目录），避免漏修。
+if [ -z "$DRY" ]; then
+    for sdir in "$PROD/web" "$PROD/landing"; do
+        if [ -d "$sdir" ]; then
+            find "$sdir" -type d -exec chmod 755 {} +
+            find "$sdir" -type f \
+                \( -name '*.js' -o -name '*.css' -o -name '*.html' -o -name '*.svg' -o -name '*.png' \) \
+                -exec chmod 644 {} +
+        fi
+    done
 fi
 
 # 2026-12-05 审计：rsync 不带 --delete，开发仓删掉的模块会永远滞留在生产。
@@ -58,7 +99,6 @@ RETIRED_FILES=(
     "engine/doc_mirror.py"
     "tests/test_engine_doc_mirror.py"
 )
-STAMP="$(date +%Y%m%d-%H%M%S)"
 for f in "${RETIRED_FILES[@]}"; do
     if [ -f "$PROD/$f" ]; then
         echo "-- 退役文件 $f"
@@ -79,14 +119,27 @@ git -C "$REPO" rev-parse --short HEAD > "$PROD/.git-sha" 2>/dev/null || true
 echo "== 重启服务 =="
 export DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1001/bus
 export XDG_RUNTIME_DIR=/run/user/1001
-systemctl --user restart social-work-api.service
-sleep 4
-systemctl --user is-active social-work-api.service
+if ! systemctl --user restart social-work-api.service; then
+    rollback_prod
+    exit 1
+fi
 
-echo "== 端点数校验 =="
-n=$(curl -s http://127.0.0.1:8001/openapi.json \
-    | python3 -c "import sys,json;print(len(json.load(sys.stdin)['paths']))" 2>/dev/null || echo 0)
-echo "  路由数: $n"
-[ "$n" -ge 30 ] || { echo "  ! 路由数异常，服务可能没起来"; exit 1; }
+echo "== 端点数与健康校验 =="
+n=0
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+    n=$(curl -sf http://127.0.0.1:8001/openapi.json \
+        | python3 -c "import sys,json;print(len(json.load(sys.stdin)['paths']))" 2>/dev/null || echo 0)
+    if [ "$n" -ge "$MIN_ROUTES" ]; then
+        break
+    fi
+    sleep 1
+done
+echo "  服务状态: $(systemctl --user is-active social-work-api.service || true)"
+echo "  路由数: $n（基线 >= $MIN_ROUTES）"
+if ! systemctl --user is-active --quiet social-work-api.service || [ "$n" -lt "$MIN_ROUTES" ]; then
+    echo "  ! 服务未就绪或路由数异常（$n < $MIN_ROUTES）"
+    rollback_prod
+    exit 1
+fi
 
-echo "== 完成：https://<host>/sw/ =="
+echo "== 完成：https://<host>/app/ =="

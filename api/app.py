@@ -189,8 +189,22 @@ def _ensure_api_key_secret_column() -> None:
 # 的注册不受影响。
 @contextlib.asynccontextmanager
 async def _lifespan(_app):
+    from api import db as _db
+    from api.shared import sw_tasks as _sw_tasks
+
     _ensure_api_key_secret_column()
-    yield
+    try:
+        _db.run_migrations(PG_DSN)
+    except Exception as exc:
+        log.warning("启动编号 SQL 迁移失败：%s: %s", type(exc).__name__, exc)
+    try:
+        _sw_tasks.recover_orphaned_tasks()
+    except Exception as exc:
+        log.warning("启动回收孤儿异步任务失败：%s: %s", type(exc).__name__, exc)
+    try:
+        yield
+    finally:
+        _db.close_pools()
 
 
 from engine import grounding as _grounding

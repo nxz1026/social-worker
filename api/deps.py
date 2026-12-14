@@ -19,11 +19,13 @@ from engine import projects as _projects
 
 # ---------- DB ----------
 def db():
-    conn = psycopg.connect(PG_DSN)
+    from .db import checkout_conn, return_conn
+
+    conn = checkout_conn(PG_DSN)
     try:
         yield conn
     finally:
-        conn.close()
+        return_conn(PG_DSN, conn)
 
 
 # ---------- 身份 ----------

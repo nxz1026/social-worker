@@ -26,6 +26,7 @@ COPY engine ./engine
 COPY scripts ./scripts
 COPY web ./web
 COPY docs ./docs
+COPY migrations ./migrations
 COPY config/config.yaml ./config/config.yaml
 
 RUN mkdir -p /app/data/state /app/data/projects /app/data/inbox /app/data/templates
