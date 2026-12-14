@@ -78,22 +78,30 @@ def project_year(name: str) -> int:
 
 
 def allocate_activity_code(conn, name: str, *, act_month: int, act_day: int,
-                           activity: str = "") -> str:
+                           activity: str = "", suite: str | None = None) -> str:
     """按全机构号池分配一个活动编号（流水跨项目连续，见 api/code_pool.py）。
 
     conn 为 None 时退回「只算磁盘、不占号」，供直调端点的测试使用。
     项目缺 code_rules.establish_month 抛 ValueError。
     """
+    from engine import coding as _coding
+    from engine import projects as _projects
     from .. import code_pool as _code_pool
 
     meta = project_meta_or_404(name)
     establish_month = meta.get("establish_month")
     if not establish_month:
         raise ValueError("项目没有配置 code_rules.establish_month")
+    try:
+        proj_data = _projects.load_project(name)
+    except Exception:
+        proj_data = {}
+    prefix = _coding.prefix_for_project(proj_data, suite=suite)
     return _code_pool.allocate(conn, project=name, activity=activity,
                                year=project_year(name),
                                establish_month=establish_month,
-                               act_month=act_month, act_day=act_day)
+                               act_month=act_month, act_day=act_day,
+                               prefix=prefix)
 
 
 def _load_script(name: str):
@@ -225,11 +233,46 @@ def list_template_suites() -> list[str]:
     )
 
 
+# 各模板套的逻辑名 → 实际模板文件 stem 映射（供 /api/sw/run 的 task 及逻辑名查找）
+SUITE_TEMPLATE_ALIASES: dict[str, dict[str, str]] = {
+    "昱辰": {
+        "计划书": "01计划书",
+        "活动通知": "02活动通知",
+        "签到表": "03签到表",
+        "服务对象满意度调查表": "06服务对象满意度调查表",
+        "简报": "08新闻稿模板",
+        "总结报告": "09总结报告",
+        "监督记录": "10监督记录表",
+        "决算表": "11决算表",
+        "活动目录": "目录",
+    },
+}
+
+# 实际模板 stem → 逻辑名（反向归一，供 PHOTO_TEMPLATES / NO_GENERATE / _TPL_TO_TASK 等使用）
+_CANONICAL_STEM_MAP: dict[str, str] = {
+    actual: logical
+    for mapping in SUITE_TEMPLATE_ALIASES.values()
+    for logical, actual in mapping.items()
+}
+
+
+def canonical_template_name(stem: str) -> str:
+    """把带序号/机构专属模板名归一成标准逻辑名（如 08新闻稿模板 → 简报）。"""
+    import re
+    raw = str(stem or "").strip()
+    if raw in _CANONICAL_STEM_MAP:
+        return _CANONICAL_STEM_MAP[raw]
+    stripped = re.sub(r"^\d+[-_.\s]*", "", raw).strip()
+    return _CANONICAL_STEM_MAP.get(stripped, stripped or raw)
+
+
 def find_template(name: str, suite: str | None = None) -> Path:
     """按模板名（不含扩展名）在指定模板套里找 docx/xlsx。
 
-    名字非法（带路径分隔符 / 通配符 / ..）→ 400；找不到 → 404。
+    支持先精确匹配，再按模板套逻辑名映射（如 suite=昱辰 时「活动通知」→「02活动通知」），
+    最后按去掉前导数字序号兜底。名字非法 → 400；找不到 → 404。
     """
+    import re
     raw = str(name or "").strip()
     if (not raw or "/" in raw or "\\" in raw or ".." in raw
             or any(ch in raw for ch in "*?[]")):
@@ -238,17 +281,29 @@ def find_template(name: str, suite: str | None = None) -> Path:
     suite_dir = template_library() / suite_name
     if not suite_dir.is_dir():
         raise HTTPException(404, f"模板套不存在：{suite_name}")
-    hits = sorted(p for p in suite_dir.glob(f"{raw}.*")
-                  if p.is_file() and p.suffix.lower() in (".docx", ".xlsx"))
-    if not hits:
+    candidates = [raw]
+    alias = SUITE_TEMPLATE_ALIASES.get(suite_name, {}).get(raw)
+    if alias and alias not in candidates:
+        candidates.append(alias)
+    for cand in candidates:
+        hits = sorted(p for p in suite_dir.glob(f"{cand}.*")
+                      if p.is_file() and p.suffix.lower() in (".docx", ".xlsx"))
+        if hits:
+            return hits[0]
         # 真实模板库里存在「名字尾部多一个空格」的文件（如 `对公付款申请单 .docx`），
         # 精确 glob 匹配不到，但列表接口用 glob("*") 能看到——按 stem 去空格兜底。
         hits = sorted(p for p in suite_dir.glob("*")
                       if p.is_file() and p.suffix.lower() in (".docx", ".xlsx")
-                      and p.stem.strip() == raw)
-    if not hits:
-        raise HTTPException(404, f"模板不存在：{suite_name}/{raw}")
-    return hits[0]
+                      and p.stem.strip() == cand)
+        if hits:
+            return hits[0]
+    # 兜底：忽略模板文件名前导数字序号（如 02活动通知 ↔ 活动通知）
+    hits = sorted(p for p in suite_dir.glob("*")
+                  if p.is_file() and p.suffix.lower() in (".docx", ".xlsx")
+                  and re.sub(r"^\d+[-_.\s]*", "", p.stem.strip()) == raw)
+    if hits:
+        return hits[0]
+    raise HTTPException(404, f"模板不存在：{suite_name}/{raw}")
 
 
 def activity_meta_or_404(name: str, dirname: str, user, write: bool = False):

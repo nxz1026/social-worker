@@ -97,8 +97,13 @@ def _check_activity_code_owner(name: str, act_dir: Path) -> None:
 
     expected: set[str] = set()
     month = _projects.project_meta(name).get("establish_month")
+    try:
+        proj_data = _projects.load_project(name)
+    except Exception:
+        proj_data = {}
+    org_prefix = _coding.prefix_for_project(proj_data)
     if month:
-        expected.add(f"{_coding.ORG_PREFIX}{project_year(name)}{int(month):03d}".upper())
+        expected.add(f"{org_prefix}{project_year(name)}{int(month):03d}".upper())
     project_dir = Path(_projects.PROJECTS_ROOT) / name
     for other_name, other_dir in _activities.activity_dirs(project_dir).items():
         if other_name == act_dir.name:

@@ -326,8 +326,10 @@ def _reject_no_generate(tpl: Path) -> None:
     只在界面过滤不够：/fill 与 /api/sw/run 仍能生成空壳，
     用户拿去归档就是一份废纸（2026-11-24 审计实测）。
     """
+    from api.shared.domain import canonical_template_name
     from api.shared.paths import NO_GENERATE
-    reason = NO_GENERATE.get(tpl.stem)
+    canon = canonical_template_name(tpl.stem)
+    reason = NO_GENERATE.get(tpl.stem) or NO_GENERATE.get(canon)
     if reason:
         raise HTTPException(400, f"该模板不支持生成：{tpl.stem} —— {reason}")
 
@@ -335,7 +337,14 @@ def _reject_no_generate(tpl: Path) -> None:
 @router.post("/api/projects/{name}/activities/{dirname}/fill")
 def api_activity_fill(name: str, dirname: str, body: dict, request: Request,
                       user=Depends(require_write), conn=Depends(db)):
-    """模板填充：build_data → 合并 data → render → 写到活动目录。"""
+    """模板填充：build_data → 合并 data → render → 写到活动目录。
+
+    支持 dry_run=true：写到临时目录拿到 preview/filled/missing 后即删，不落盘。
+    """
+    import shutil
+    import tempfile
+    from api.shared.agent_ops import _sw_preview
+
     require_write(user)
     act_dir, _meta = activity_meta_or_404(name, dirname, user, write=True)
     activity_require_code(act_dir)
@@ -345,23 +354,47 @@ def api_activity_fill(name: str, dirname: str, body: dict, request: Request,
     extra = body.get("data") or {}
     if not isinstance(extra, dict):
         raise HTTPException(400, "data 必须是对象")
-    dst = fill_output(act_dir, body, tpl)
+    dry_run = bool(body.get("dry_run", False))
+    dst = fill_output(act_dir, body, tpl, check_overwrite=not dry_run)
 
     # 传模板名：满意度调查表/汇总表的「年月日」取活动日期，不取打印日
     merged = _activity.build_data(name, dirname, extra=extra, user=user,
                                   template=tpl.stem)
+    unused = _fill.unused_data_keys(tpl, extra)
+    warnings = [f"模板 {tpl.stem} 不存在占位符：{k}" for k in unused]
+
+    tmpdir: Path | None = None
+    target = dst
+    if dry_run:
+        tmpdir = Path(tempfile.mkdtemp())
+        target = tmpdir / dst.name
     try:
-        result = _fill.render(tpl, dst, merged)
-    except ValueError as exc:
-        raise HTTPException(400, str(exc))
+        try:
+            result = _fill.render(tpl, target, merged)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+        preview = _sw_preview(target) if dry_run else ""
+    finally:
+        if tmpdir is not None:
+            shutil.rmtree(tmpdir, ignore_errors=True)
 
     rel = dst.relative_to(act_dir.resolve()).as_posix()
+    if dry_run:
+        out = {"dry_run": True, "path": rel, "filled": result["filled"],
+               "missing": result["missing"], "preview": preview}
+        if warnings:
+            out["warnings"] = warnings
+        return out
+
     _audit_mod.audit(conn, user["id"], "fill_template", project=name, target=rel,
                      detail={"activity": dirname, "template": tpl.stem,
                               "filled": result["filled"]}, ip=request.client.host)
     _mark_generated(act_dir)
-    return {"path": rel, "filled": result["filled"],
-            "missing": result["missing"]}
+    out = {"path": rel, "filled": result["filled"],
+           "missing": result["missing"]}
+    if warnings:
+        out["warnings"] = warnings
+    return out
 
 
 @router.post("/api/projects/{name}/activities/{dirname}/llm")
@@ -492,7 +525,15 @@ def api_llm_progress(name: str, dirname: str, user=Depends(current_user)):
 @router.post("/api/projects/{name}/activities/{dirname}/llm-fill")
 def api_activity_llm_fill(name: str, dirname: str, body: dict, request: Request,
                           user=Depends(require_write), conn=Depends(db)):
-    """LLM 生成 + 落盘：llm.write() → 合并进 build_data() → fill.render()。"""
+    """LLM 生成 + 落盘：llm.write() → 合并进 build_data() → fill.render()。
+
+    支持 dry_run=true：写到临时目录拿到 preview/filled/missing 后即删，不落盘。
+    """
+    import shutil
+    import tempfile
+    from api.shared.agent_ops import _sw_preview
+    from api.shared.domain import canonical_template_name
+
     require_write(user)
     act_dir, _meta = activity_meta_or_404(name, dirname, user, write=True)
 
@@ -502,9 +543,10 @@ def api_activity_llm_fill(name: str, dirname: str, body: dict, request: Request,
     tpl = find_template(body.get("template"), suite=body.get("suite"))
     _reject_no_generate(tpl)
     style = str(body.get("style") or "")
-    dst = fill_output(act_dir, body, tpl)
+    dry_run = bool(body.get("dry_run", False))
+    dst = fill_output(act_dir, body, tpl, check_overwrite=not dry_run)
 
-    facts = _activity.build_data(name, dirname, user=user)
+    facts = _activity.build_data(name, dirname, user=user, template=tpl.stem)
     ctx = _grounding.build_context(
         Path(_projects.PROJECTS_ROOT) / name, name,
         str(facts.get("活动名称") or task))
@@ -521,21 +563,38 @@ def api_activity_llm_fill(name: str, dirname: str, body: dict, request: Request,
 
     merged = _activity.build_data(name, dirname, extra=generated, user=user,
                                   template=tpl.stem)
-    # 带图模板（简报 / 监督记录）顺手插图：图注来自 generated["图注"]，
+    # 带图模板（简报 / 监督记录 / 昱辰 08新闻稿模板等）顺手插图：图注来自 generated["图注"]，
     # 照片优先用 body.picked，没给就按文件名自动挑。
+    canon_stem = canonical_template_name(tpl.stem)
     images = _images_for_fill(act_dir, tpl, body) \
-        if tpl.stem in PHOTO_TEMPLATES else {}
+        if (tpl.stem in PHOTO_TEMPLATES or canon_stem in PHOTO_TEMPLATES) else {}
     if images:
         captions = generated.get("图注") if isinstance(generated, dict) else None
         if isinstance(captions, list) and captions:
             merged.update(_caption.as_fill_data(
                 [{"caption": str(c)} for c in captions]))
+
+    tmpdir: Path | None = None
+    target = dst
+    if dry_run:
+        tmpdir = Path(tempfile.mkdtemp())
+        target = tmpdir / dst.name
     try:
-        result = _fill.render(tpl, dst, merged, images=images)
-    except ValueError as exc:
-        raise HTTPException(400, str(exc))
+        try:
+            result = _fill.render(tpl, target, merged, images=images)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+        preview = _sw_preview(target) if dry_run else ""
+    finally:
+        if tmpdir is not None:
+            shutil.rmtree(tmpdir, ignore_errors=True)
 
     rel = dst.relative_to(act_dir.resolve()).as_posix()
+    if dry_run:
+        return {"dry_run": True, "path": rel, "filled": result["filled"],
+                "missing": result["missing"], "generated": generated,
+                "images": len(images), "preview": preview}
+
     _audit_mod.audit(conn, user["id"], "llm_fill", project=name, target=rel,
                      detail={"activity": dirname, "task": task,
                               "template": tpl.stem, "images": len(images)},
@@ -628,8 +687,10 @@ def api_captions_fill(name: str, dirname: str, body: dict,
         data = _activity.build_data(name, act_dir.name, user=user, template=tpl.stem)
         data.update(_caption.as_fill_data(captions))
         src_tpl = tpl
+    from api.shared.domain import canonical_template_name
+    canon_stem = canonical_template_name(tpl.stem)
     images = _images_for_fill(act_dir, tpl, body) \
-        if tpl.stem in PHOTO_TEMPLATES else {}
+        if (tpl.stem in PHOTO_TEMPLATES or canon_stem in PHOTO_TEMPLATES) else {}
     try:
         result = _fill.render(src_tpl, dst, data, images=images)
     except ValueError as exc:

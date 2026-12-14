@@ -26,17 +26,61 @@ from datetime import date
 
 ORG_PREFIX = "CDYJR"
 
-# 新格式：4 位立项年 + 3 位立项月 + -C- + 2 位活动月 + 2 位活动日 + 3 位流水
+# 模板套 / 承接机构 → 编号前缀映射（默认 CDYJR，昱辰为 CDYC）
+SUITE_PREFIX_MAP = {
+    "益嘉仁": "CDYJR",
+    "昱辰": "CDYC",
+}
+_PREFIX_RE = re.compile(r"^[A-Z]{2,10}$")
+
+# 新格式：前缀 + 4 位立项年 + 3 位立项月 + -C- + 2 位活动月 + 2 位活动日 + 3 位流水
 _CODE_RE = re.compile(
-    r"^(?P<prefix>CDYJR)(?P<year>\d{4})(?P<establish_month>\d{3})"
+    r"^(?P<prefix>[A-Z]{2,10})(?P<year>\d{4})(?P<establish_month>\d{3})"
     r"-[cC]-(?P<act_month>\d{2})(?P<act_day>\d{2})(?P<serial>\d{3})$"
 )
 
 # 历史格式（2026-11-18 方案 B）：8 位尾巴 = 类型1 + 活动年个位1 + 月2 + 流水4
 _LEGACY_CODE_RE = re.compile(
-    r"^(?P<prefix>CDYJR)(?P<year>\d{4})(?P<establish_month>\d{3})"
+    r"^(?P<prefix>[A-Z]{2,10})(?P<year>\d{4})(?P<establish_month>\d{3})"
     r"-[cC]-(?P<act_type>\d)(?P<act_year>\d)(?P<act_month>\d{2})(?P<serial>\d{4})$"
 )
+
+
+def normalize_prefix(prefix: str | None) -> str:
+    """规范化机构编号前缀：空值回落 ORG_PREFIX，非法格式抛 ValueError。"""
+    raw = str(prefix or "").strip().upper()
+    if not raw:
+        return ORG_PREFIX
+    if not _PREFIX_RE.match(raw):
+        raise ValueError(f"编号前缀格式不符（需 2~10 位大写字母）：{prefix!r}")
+    return raw
+
+
+def prefix_for_project(project_data: dict | None = None,
+                       suite: str | None = None) -> str:
+    """按项目配置 / 模板套 / 承接机构推导编号前缀。
+
+    优先级：project.code_rules.prefix > suite 显式映射 > parties.executer.name > ORG_PREFIX。
+    """
+    proj_dict = project_data if isinstance(project_data, dict) else {}
+    proj = proj_dict.get("project") if isinstance(proj_dict.get("project"), dict) else {}
+    code_rules = proj.get("code_rules") if isinstance(proj.get("code_rules"), dict) else {}
+    explicit = str(code_rules.get("prefix") or "").strip().upper()
+    if explicit and _PREFIX_RE.match(explicit):
+        return explicit
+
+    suite_name = str(suite or "").strip()
+    if suite_name in SUITE_PREFIX_MAP:
+        return SUITE_PREFIX_MAP[suite_name]
+
+    parties = proj_dict.get("parties") if isinstance(proj_dict.get("parties"), dict) else {}
+    executer = parties.get("executer") if isinstance(parties.get("executer"), dict) else {}
+    exec_name = str(executer.get("name") or "")
+    if "昱辰" in exec_name:
+        return "CDYC"
+    if "益嘉仁" in exec_name:
+        return "CDYJR"
+    return ORG_PREFIX
 
 # 活动时间里的日期：2026-12-08 / 2026/12/08 / 2026年12月8日
 _DATE_RE = re.compile(
@@ -79,12 +123,14 @@ def activity_date(text) -> tuple[int, int] | None:
 
 
 def make_code(*, year: int, establish_month: int,
-              act_month: int, act_day: int, serial: int) -> str:
+              act_month: int, act_day: int, serial: int,
+              prefix: str = ORG_PREFIX) -> str:
     """生成完整编号，任一参数越界或活动日期不存在抛 ValueError。
 
     year 2000..2100（立项年）、establish_month 1..12、act_month 1..12、
     act_day 1..31（且必须是真实日期）、serial 1..999。
     """
+    org_prefix = normalize_prefix(prefix)
     year = _check_int("year", year, 2000, 2100)
     establish_month = _check_int("establish_month", establish_month, 1, 12)
     act_month = _check_int("act_month", act_month, 1, 12)
@@ -95,7 +141,7 @@ def make_code(*, year: int, establish_month: int,
         date(2000, act_month, act_day)
     except ValueError:
         raise ValueError(f"活动日期不存在：{act_month:02d} 月 {act_day:02d} 日")
-    return (f"{ORG_PREFIX}{year}{establish_month:03d}-C-"
+    return (f"{org_prefix}{year}{establish_month:03d}-C-"
             f"{act_month:02d}{act_day:02d}{serial:03d}")
 
 

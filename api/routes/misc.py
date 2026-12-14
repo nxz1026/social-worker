@@ -293,7 +293,10 @@ def api_templates(suite: str | None = None, user=Depends(current_user)):
         except Exception:
             # 单个模板损坏不该让整个列表 500
             placeholders = []
+        from api.shared.domain import canonical_template_name
         name = p.stem
+        canon = canonical_template_name(name)
+        reason = _NO_GENERATE.get(name) or _NO_GENERATE.get(canon, "")
         out.append({"name": name,
                     "suite": suite_name,
                     "kind": p.suffix.lower().lstrip("."),
@@ -301,8 +304,8 @@ def api_templates(suite: str | None = None, user=Depends(current_user)):
                     # 有些模板只用于「上传后校验」，不该出现在生成列表里：
                     # 决算表与报销单必须由人按实际票据填写，系统生成出来的一次性
                     # 都是空壳（2026-11-24 用户明确要求）。
-                    "fillable": name not in _NO_GENERATE,
-                    "reason": _NO_GENERATE.get(name, "")})
+                    "fillable": not bool(reason),
+                    "reason": reason})
     return out
 
 
@@ -344,7 +347,10 @@ async def api_upload_template(suite: str, file: UploadFile = File(...),
         placeholders = _fill.scan_placeholders(dest)
     except Exception:
         placeholders = []
+    from api.shared.domain import canonical_template_name
     name = dest.stem
+    canon = canonical_template_name(name)
+    reason = _NO_GENERATE.get(name) or _NO_GENERATE.get(canon, "")
     _audit_mod.audit(conn, user["id"], "upload_template", target=f"{suite_name}/{filename}")
     return {
         "ok": True,
@@ -352,8 +358,8 @@ async def api_upload_template(suite: str, file: UploadFile = File(...),
         "name": name,
         "kind": suffix.lstrip("."),
         "placeholders": placeholders,
-        "fillable": name not in _NO_GENERATE,
-        "reason": _NO_GENERATE.get(name, ""),
+        "fillable": not bool(reason),
+        "reason": reason,
     }
 
 

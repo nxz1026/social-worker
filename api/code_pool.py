@@ -102,14 +102,16 @@ def _same_day(parsed: dict, year: int, act_month: int, act_day: int) -> bool:
 
 
 def used_serials(conn, *, year: int, act_month: int, act_day: int,
+                 prefix: str = _coding.ORG_PREFIX,
                  rows: list[tuple[str, str, str]] | None = None) -> set[int]:
-    """当天已用的流水号（跨项目，不含 establish_month 维度）。"""
+    """当天已用的流水号（同机构前缀内跨项目，不含 establish_month 维度）。"""
+    org_prefix = _coding.normalize_prefix(prefix)
     codes: list[str] = []
     if conn is not None:
         ensure_table(conn)
         with conn.cursor() as cur:
             cur.execute("SELECT code FROM activity_codes WHERE code LIKE %s",
-                        (f"{_coding.ORG_PREFIX}{year}%",))
+                        (f"{org_prefix}{year}%",))
             codes = [r[0] for r in cur.fetchall()]
     else:
         codes = [c for c, _p, _a in (rows if rows is not None else disk_codes())]
@@ -119,12 +121,15 @@ def used_serials(conn, *, year: int, act_month: int, act_day: int,
             parsed = _coding.parse_code(code)
         except ValueError:
             continue
+        if parsed.get("prefix") != org_prefix:
+            continue
         if _same_day(parsed, year, act_month, act_day):
             used.add(parsed["serial"])
     return used
 
 
 def next_serial(conn, *, year: int, act_month: int, act_day: int,
+                prefix: str = _coding.ORG_PREFIX,
                 rows: list[tuple[str, str, str]] | None = None) -> int:
     """下一个可用流水（只算不占号，预览用）。
 
@@ -135,7 +140,7 @@ def next_serial(conn, *, year: int, act_month: int, act_day: int,
         ensure_table(conn)
         sync(conn, rows)
     used = used_serials(conn, year=year, act_month=act_month, act_day=act_day,
-                        rows=rows)
+                        prefix=prefix, rows=rows)
     serial = 1
     while serial in used:
         serial += 1
@@ -144,6 +149,7 @@ def next_serial(conn, *, year: int, act_month: int, act_day: int,
 
 def allocate(conn, *, project: str, activity: str, year: int,
              establish_month: int, act_month: int, act_day: int,
+             prefix: str = _coding.ORG_PREFIX,
              rows: list[tuple[str, str, str]] | None = None) -> str:
     """分配并占号，返回完整编号。
 
@@ -152,16 +158,18 @@ def allocate(conn, *, project: str, activity: str, year: int,
 
     当天已用 > 999 场会抛 ValueError——编号格式只有 3 位流水，不能扩。
     """
+    org_prefix = _coding.normalize_prefix(prefix)
     if conn is None:
         serial = next_serial(None, year=year, act_month=act_month,
-                             act_day=act_day, rows=rows)
+                             act_day=act_day, prefix=org_prefix, rows=rows)
         return _coding.make_code(year=year, establish_month=establish_month,
                                  act_month=act_month, act_day=act_day,
-                                 serial=serial)
+                                 serial=serial, prefix=org_prefix)
 
     ensure_table(conn)
     sync(conn, rows)
-    used = used_serials(conn, year=year, act_month=act_month, act_day=act_day)
+    used = used_serials(conn, year=year, act_month=act_month, act_day=act_day,
+                        prefix=org_prefix)
     serial = 1
     with conn.cursor() as cur:
         while serial <= 999:
@@ -170,7 +178,7 @@ def allocate(conn, *, project: str, activity: str, year: int,
                 continue
             code = _coding.make_code(year=year, establish_month=establish_month,
                                      act_month=act_month, act_day=act_day,
-                                     serial=serial)
+                                     serial=serial, prefix=org_prefix)
             cur.execute(
                 "INSERT INTO activity_codes(code, project, activity) VALUES(%s, %s, %s) "
                 "ON CONFLICT (code) DO NOTHING RETURNING code",

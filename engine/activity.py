@@ -84,10 +84,10 @@ def cn_date(text) -> str | None:
     return _cn_date(text)
 
 
-# 活动编号里的活动日期：CDYJR{立项年}{立项月:03d}-C-{活动月}{活动日}{流水}
-# 例：CDYJR2026006-C-1209001 → 2026年12月9日
+# 活动编号里的活动日期：{机构前缀}{立项年}{立项月:03d}-C-{活动月}{活动日}{流水}
+# 例：CDYJR2026006-C-1209001 / CDYC2026008-C-1209001 → 2026年12月9日
 _CODE_DATE_RE = re.compile(
-    r"^(?P<prefix>CDYJR)(?P<year>\d{4})\d{3}-[cC]-(?P<month>\d{2})(?P<day>\d{2})\d{3}$"
+    r"^(?P<prefix>[A-Z]{2,10})(?P<year>\d{4})\d{3}-[cC]-(?P<month>\d{2})(?P<day>\d{2})\d{3}$"
 )
 
 
@@ -319,18 +319,39 @@ def _material_total(rows, limit: int) -> str:
     return f"{total:.2f}".rstrip("0").rstrip(".") if total != int(total) else str(int(total))
 
 
+# 昱辰 01计划书 等扩展行数模板（默认益嘉仁仍保持 5 行，避免改变原有截断契约）
+_EXTENDED_PLAN_ROWS = {
+    "01计划书": {"环节": 10, "物资": 11},
+}
+
+# 环节 → 安排 别名映射（兼容昱辰套 {{安排阶段/时间/内容/物资/人员/备注_N}}）
+_STAGE_ALIAS_COLS = {
+    "阶段": "安排阶段",
+    "时间": "安排时间",
+    "内容": "安排内容",
+    "物资": "安排物资",
+    "人员": "安排人员",
+    "备注": "安排备注",
+}
+
+
 def expand_plan_rows(data: dict, plan: dict,
-                     notes: list[str] | None = None) -> None:
-    """把 plan 的 环节 / 预计困难 展开成 环节内容_1… 这类带序号的值。
+                     notes: list[str] | None = None,
+                     template: str | None = None) -> None:
+    """把 plan 的 环节 / 预计困难 / 物资 展开成 环节内容_1… 这类带序号的值。
 
     就地写入 data：模板每行都占位，所以行数固定——条目不足补空串（避免文档里
     留下 {{环节内容_4}} 这类原始占位符），超出模板行数的截断并把说明追加到 notes。
+    同时写入昱辰套「安排*_N」别名，两套模板无缝兼容。
     """
+    tpl_stem = Path(template).stem.strip() if template else ""
+    ext_limits = _EXTENDED_PLAN_ROWS.get(tpl_stem, {})
+
     for key, spec in PLAN_ROW_SPECS.items():
         rows = plan.get(key)
         if not isinstance(rows, (list, tuple)):
             continue
-        limit = spec["rows"]
+        limit = ext_limits.get(key, spec["rows"])
         if len(rows) > limit:
             note = (f"{key}共 {len(rows)} 条，模板只有 {limit} 行，"
                     f"已截断后 {len(rows) - limit} 条")
@@ -344,7 +365,11 @@ def expand_plan_rows(data: dict, plan: dict,
             if not isinstance(item, dict):
                 item = {}
             for src, prefix in spec["columns"].items():
-                data[f"{prefix}_{seq}"] = _text(item.get(src)) or ""
+                val = _text(item.get(src)) or ""
+                data[f"{prefix}_{seq}"] = val
+                if key == "环节" and src in _STAGE_ALIAS_COLS:
+                    alias_key = f"{_STAGE_ALIAS_COLS[src]}_{seq}"
+                    data.setdefault(alias_key, val)
             # 派生列（物资小计 = 单价 × 规格里的数量）由代码算，不让模型算。
             for out_prefix in spec.get("computed", {}).values():
                 data[f"{out_prefix}_{seq}"] = _material_subtotal(item)
@@ -359,7 +384,8 @@ _BACKFILL_LABELS = {
     "预计人数": ("预计参与人数", "预计人数", "参与人数"),
     "实际人数": ("实际人数", "人数"),
     "活动背景内容": ("活动背景",),
-    "活动目的内容": ("活动目的",),
+    "活动目的内容": ("活动目的", "目的"),
+    "活动目标内容": ("活动目标", "目标"),
 }
 
 
@@ -379,7 +405,7 @@ def backfill_from_materials(act_dir: Path) -> dict:
     out: dict[str, object] = {}
     # 计划书优先（计划数据），总结报告补实际人数
     sources = [
-        (".docx", ("活动计划",), ("活动地点", "服务对象", "预计人数", "活动背景内容", "活动目的内容")),
+        (".docx", ("活动计划",), ("活动地点", "服务对象", "预计人数", "活动背景内容", "活动目的内容", "活动目标内容")),
         (".docx", ("总结报告",), ("实际人数",)),
     ]
     for _ext, item_names, keys in sources:
@@ -445,7 +471,8 @@ def build_data(project_name: str, activity_dir: str,
     today = _today_text()
     # 满意度调查表/测评汇总表的日期栏是活动举办日（对外归档件），其余模板用当天
     form_date = today
-    if template and Path(template).stem in ACTIVITY_DATED_FORMS:
+    tpl_norm = re.sub(r"^\d+[-_.\s]*", "", Path(template).stem.strip()) if template else ""
+    if tpl_norm in ACTIVITY_DATED_FORMS:
         form_date = (_cn_date(activity.get("活动时间") or activity.get("time")
                               or activity.get("date")) or today)
 
@@ -532,13 +559,21 @@ def build_data(project_name: str, activity_dir: str,
             if isinstance(value, (list, tuple)):
                 for seq, item in enumerate(value, start=1):
                     data.setdefault(f"{key}_{seq}", item)
-        expand_plan_rows(data, extra, notes)
+        expand_plan_rows(data, extra, notes, template=template)
+
+    # 回填计划书回读的背景/目的/目标（仅在 extra 与 yaml 均未提供时兜底）
+    for _bk in ("活动背景内容", "活动目的内容", "活动目标内容"):
+        if not data.get(_bk) and _backfill.get(_bk):
+            data[_bk] = _backfill[_bk]
 
     # 人手分配要用到 extra / activity.yaml 里的社工人数与网格数，所以放在合并之后推导；
     # extra 显式给了就尊重显式值
     data["人手分配"] = data.get("人手分配") or _staffing_text(staff, data)
-    # 活动编号 = 项目编号（同一个 code 字段）
-    data["活动编号"] = data.get("项目编号")
+    # 执行社工未显式填写时回落到项目社工，避免昱辰模板 {{执行社工}} 留空
+    data["执行社工"] = data.get("执行社工") or data.get("项目社工")
+    # 活动编号默认等同项目编号，但尊重调用方在 extra 里显式传入的「活动编号」
+    if not data.get("活动编号"):
+        data["活动编号"] = data.get("项目编号")
 
     # 活动简介是可选的：有内容才补「，」前缀，避免生成「…进行X活动，。现进行…」
     # 简介自带句末标点时（LLM 生成的都是一整句），要先去掉再接「，」，

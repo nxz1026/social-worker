@@ -76,6 +76,7 @@ def _sw_activity_dir(project: str, activity: str, user, *, write: bool) -> tuple
 
 
 def _sw_template(name: str, suite: str | None = None) -> Path:
+    from api.shared.domain import canonical_template_name
     from api.shared.paths import NO_GENERATE
 
     try:
@@ -86,7 +87,8 @@ def _sw_template(name: str, suite: str | None = None) -> Path:
                            "调 GET /api/templates 查看可用模板")
         raise ApiError(400, "VALIDATION", str(exc.detail))
     # 决算表/报销单必须人工按实际票据填，生成出来是空壳
-    reason = NO_GENERATE.get(tpl.stem)
+    canon = canonical_template_name(tpl.stem)
+    reason = NO_GENERATE.get(tpl.stem) or NO_GENERATE.get(canon)
     if reason:
         raise ApiError(400, "TEMPLATE_NOT_GENERATABLE",
                        f"该模板不支持生成：{tpl.stem}", reason)
@@ -153,8 +155,10 @@ def save_fill_cache(act_dir: Path, dst: Path, data: dict) -> None:
 def load_fill_cache(act_dir: Path, dst: Path, tpl_stem: str = "") -> dict:
     """读取已缓存的正文字段：优先 _llm/<dst.stem>.merged.json，其次 _llm/<task>.json。"""
     import json
+    from api.shared.domain import canonical_template_name
     candidates = [act_dir / "_llm" / f"{dst.stem}.merged.json"]
-    task = _TPL_TO_TASK.get(tpl_stem, "")
+    canon = canonical_template_name(tpl_stem)
+    task = _TPL_TO_TASK.get(tpl_stem) or _TPL_TO_TASK.get(canon, "")
     if task:
         candidates.append(act_dir / "_llm" / f"{task}.json")
     for p in candidates:
@@ -240,7 +244,8 @@ def _sw_run_impl(body: dict, request: Request | None, conn, user,
     with_images = bool(body.get("with_images", False))
     if with_images and tpl.suffix.lower() == ".docx":
         from api.routes.materials import PHOTO_TEMPLATES, _images_for_fill
-        if tpl.stem in PHOTO_TEMPLATES:
+        from api.shared.domain import canonical_template_name
+        if tpl.stem in PHOTO_TEMPLATES or canonical_template_name(tpl.stem) in PHOTO_TEMPLATES:
             from api.shared.paths import safe_rel_path
             from api.shared.photos import parse_captions
             from engine import caption as _caption
@@ -307,6 +312,9 @@ def _sw_run_impl(body: dict, request: Request | None, conn, user,
         "preview": preview,
         "dry_run": dry_run,
     }
+    unused = _fill.unused_data_keys(tpl, extra)
+    if unused:
+        out["warnings"] = [f"模板 {tpl.stem} 不存在占位符：{k}" for k in unused]
     if task:
         out["self_check"] = self_check
         out["generated"] = {k: v for k, v in generated.items()
