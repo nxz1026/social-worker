@@ -669,10 +669,11 @@ curl -X POST -H "Authorization: Bearer sk-sw-xxx" -H "Content-Type: application/
 |---|---|
 | `project` | 项目名（必填） |
 | `activity` | 活动目录名（必填） |
-| `template` | 模板名，如 `活动目录`、`决算表`、`简报` |
-| `task` | LLM 任务：`brief`（简报）/`plan`（计划书）/`summary`（总结报告）/`supervision`（监督记录）/`notice`（活动通知正文）。各 task 的输出字段见 5.3 |
+| `template` | 模板名，如 `活动目录`、`计划书`、`简报`（配合 `suite` 支持逻辑名自动映射，如 `suite=昱辰` 时 `活动通知`→`02活动通知`、`简报`→`08新闻稿模板`） |
+| `suite` | 模板套名（默认 `益嘉仁`，可选 `昱辰`、`分水自主实施`） |
+| `task` | LLM 任务：`brief`（简报）/`plan`（计划书）/`summary`（总结报告）/`supervision`（监督记录）/`notice`（活动通知正文）。支持与 `suite` 组合按套解析模板，各 task 的输出字段见 5.3 |
 | `style` | 文风：`务实`（默认）/`平实`/`党建` |
-| `data` | 覆盖字段，key 就是占位符名，不带 `{{}}` |
+| `data` | 覆盖字段，key 就是占位符名，不带 `{{}}`（显式传 `活动编号` 不会被覆盖；模板不存在的 key 会记入 `warnings`） |
 | `output` | 输出文件名；默认按「序号-模板名」命名（如 `01-计划书.docx`），无序号登记时退回 `<模板名>.docx` |
 | `dry_run` | `true` 不落盘，只返回预览 |
 | `force` | `true` 允许覆盖已存在且可能被人工改过的文件（见下） |
@@ -687,6 +688,7 @@ curl -X POST -H "Authorization: Bearer sk-sw-xxx" -H "Content-Type: application/
 ```
 
 - `missing`：模板里没被填上的占位符（**不报错，只提示**）
+- `warnings`：仅在 `data` 传入了模板不存在的占位符 key 时返回，便于调用方核对字段名
 - `self_check`：仅 `task` 模式有，**文风**自检（用词、字数）
 - `delivery`：仅 `task` 模式有，**交付完整性**。以 task 的字段清单为白名单：
 
@@ -769,12 +771,12 @@ curl -X POST -H "Authorization: Bearer sk-sw-xxx" -H "Content-Type: application/
 | `GET .../check` | 读 | 15 项核对结果（已合并人工签字）；支持 `?ai_decide=true` 开启决策模型二次判定（带 3 层失效兜底，返回 `decision_meta`） |
 | `PATCH .../check` | write | 标记不适用：`{"not_applicable":[15,3]}`（序号 1–15） |
 | `POST .../review` | write | 标记核对/签字：`{"item":1,"note":"","signed":false,"scan":"","clear":false}` |
-| `PATCH .../code` | write | 补写编号：`{"code":"CDYJR…"}` 或 `{"auto":true}` |
-| `POST .../fill` | write | 模板填充：`{"template":"决算表","data":{...}}` → 写盘，返回 `{path,filled,missing}` |
+| `PATCH .../code` | write | 补写编号：`{"code":"CDYJR…"}` / `{"code":"CDYC…"}` 或 `{"auto":true}`（按项目 `code_rules.prefix` 或承接机构自动分配前缀） |
+| `POST .../fill` | write | 模板填充：`{"template":"计划书","suite"?,"data":{...},"dry_run"?:false}` → 写盘，返回 `{path,filled,missing,warnings?}`；`dry_run:true` 不落盘并附 `preview` |
 | `POST .../llm` | write | LLM 生成，**只返回不落盘**：`{"task":"summary","style":"务实"}`。实测 2–4 分钟 |
 | `GET .../llm-progress` | 读 | 生成进度：`{running, stage, percent}`。前端轮询它显示阶段 |
 | `GET .../llm-cache?task=` | 读 | 读上次生成结果（留档在 `_llm/<task>.json`）。不传 task 列出全部留档 |
-| `POST .../llm-fill` | write | LLM 生成后合并进模板并落盘：`{"task","template","style"}` |
+| `POST .../llm-fill` | write | LLM 生成后合并进模板并落盘：`{"task","template","suite"?,"style"?,"dry_run"?:false}`；`dry_run:true` 不落盘并附 `preview` |
 | `POST .../captions` | write | 生成图注：`{"sub","style","picked"}`；`picked` 为空时按文件名挑图 |
 | `POST .../captions/fill` | write | 把图注填进模板 `{{图注_N}}`：`{"captions":[{file,caption}],"template","picked"?,"merge"?:true}`。默认 `merge=true` 时自动加载 `_llm/<stem>.merged.json` 缓存，保留已有正文并完整填充图注与插图（简报/监督记录自动插图） |
 | `POST .../images/fill` | write | 插图落盘：`{"template","picked"?,"materials"?,"captions"?,"data"?,"output"?}` → `{path,filled,missing,images}`。只有 docx 有图位的模板可用，xlsx → 400 |
@@ -805,6 +807,8 @@ curl -X POST -H "Authorization: Bearer sk-sw-xxx" -H "Content-Type: application/
 
 - **缺字段清空**（2026-11-23）：成品里绝不留 `{{占位符}}`；缺了什么只在 `missing` 里报告
 - **默认命名带序号**（2026-11-23）：不给 `output` 时按「序号-模板名」命名，如 `01-计划书.docx`
+- **统一 `dry_run` 语义与字段告警（2026-12-14）**：`fill`、`llm-fill`、`/api/sw/run` 三入口传 `dry_run: true` 均渲染到临时目录后删除、**不写盘也不改状态**，返回 `preview`/`filled`/`missing`；若 `data` 中传入了模板不存在的 key，返回 `warnings` 列表；显式传入 `data.活动编号` 时不会被 `build_data` 覆盖。
+- **多模板套兼容（2026-12-14）**：`suite=昱辰` 支持按逻辑名（`计划书`/`活动通知`/`简报`/`总结报告`/`监督记录`）自动映射到带序号模板文件（`01计划书`/`02活动通知`/`08新闻稿模板`/`09总结报告`/`10监督记录表`）；计划书同时展开 `环节*_N` 与 `安排*_N`（`01计划书` 支持 10 行安排、11 行物资）。
 
 **插图（2026-12-10）**：`fill` / `llm-fill` / `captions/fill` / `images/fill` 都接受 `images={占位符: 图片路径}`，
 规则只有一条——**段落整段就是一个占位符**时才插图，正文句子里夹的占位符仍走文字替换。
@@ -817,10 +821,10 @@ curl -X POST -H "Authorization: Bearer sk-sw-xxx" -H "Content-Type: application/
 | 尺寸配置 | 模板旁放 `<模板名>.layout.json` 可覆盖上表（`body_w_cm`/`body_h_cm`/`cell_w_cm`/`cell_h_cm`），改尺寸不用改代码 |
 | 图示 | 简报图片区是 2 列网格表（活动 4 行 × 2 列、物资 2 行 × 2 列），`简报.layout.json` 的 `cell_h_cm` 5.6 ≈ 一页 6 张，7.2 ≈ 一页 4 张 |
 | 图片来源 | `picked` / `materials` 传文件名或相对路径，解析不到直接跳过，不让整篇失败 |
-| 自动带图 | `captions/fill`、`llm-fill` 遇到 简报 / 监督记录 自动插图；其它模板没有图位，不传 |
+| 自动带图 | `captions/fill`、`llm-fill` 遇到 简报 / 监督记录（含昱辰 `08新闻稿模板` / `10监督记录表`）自动插图；其它模板没有图位，不传 |
 
-**活动日期兜底（2026-12-10）**：`activity.yaml` 没写活动时间时，`活动时间_cn` 由活动编号反推——
-`CDYJR2026006-C-1209001` → `2026年12月9日`（格式不对或月日非法则不猜，留空）。
+**活动日期兜底（2026-12-10，2026-12-14 扩展多机构前缀）**：`activity.yaml` 没写活动时间时，`活动时间_cn` 由活动编号反推——
+`CDYJR2026006-C-1209001` / `CDYC2026008-C-1209001` → `2026年12月9日`（格式不对或月日非法则不猜，留空）。
 简报机构行、监督记录日期格都依赖这个字段，缺了就是空白。
 
 **不可生成的模板**（`api/shared/paths.py` 的 `NO_GENERATE`）：
@@ -1791,7 +1795,7 @@ POST /api/projects/{name}/activities/{dirname}/trash/restore  # 恢复（Web 端
 | POST | `llm` | 写 | LLM 生成（不落盘） | `{task,style?}` |
 | GET | `llm-progress` | 登录 | 生成进度 | — |
 | GET | `llm-cache` | 登录 | 读生成留档 | `task?` |
-| POST | `llm-fill` | 写 | LLM 生成并落盘 | `{task,template,style?}` |
+| POST | `llm-fill` | 写 | LLM 生成并落盘（支持 `dry_run:true` 不落盘） | `{task,template,suite?,style?,dry_run?}` |
 | POST | `captions` | 写 | 生成图注 | `{sub?,style?,picked?}` |
 | POST | `captions/fill` | 写 | 图注增量合并填模板（默认 `merge=true` 保留正文，简报/监督记录自动带图） | `{captions:[{file,caption}],template,picked?,merge?}` |
 | POST | `images/fill` | 写 | 插图落盘（docx） | `{template,picked?,materials?,captions?,data?,output?}` |
@@ -1831,7 +1835,7 @@ POST /api/projects/{name}/activities/{dirname}/trash/restore  # 恢复（Web 端
 | GET | `/api/sw/projects` | 登录 | 列可见项目 + `access` | — |
 | GET | `/api/sw/projects/{p}/activities` | 登录 | 列活动 | — |
 | GET | `/api/sw/projects/{p}/activities/{a}` | 登录 | 活动详情 + 核对 | — |
-| POST | `/api/sw/run` | 写 | 一步生成（支持一键配图 `with_images` 与后台异步 `async: true` 返回 202） | `{project,activity,template?,task?,style?,data?,output?,dry_run?,force?,with_images?,photo_sub?,picked?,captions?,async?}` |
+| POST | `/api/sw/run` | 写 | 一步生成（支持 `suite` 套名逻辑映射、一键配图 `with_images` 与后台异步 `async: true` 返回 202） | `{project,activity,template?,suite?,task?,style?,data?,output?,dry_run?,force?,with_images?,photo_sub?,picked?,captions?,async?}` |
 | POST | `/api/sw/batch` | 登录 | 批量 check/generate/upload | `{action,project?,activities?,params?}` |
 | GET | `/api/sw/tasks/{task_id}` | 登录 | 查询 SQLite 持久化异步任务状态（仅 admin 或发起人可见，越权 403、不存在 404） | — |
 | GET | `/api/sw/search` | 登录 | 文档 + Cognee 检索 | `q,project?,limit?`（≤50） |
