@@ -319,12 +319,7 @@ def _material_total(rows, limit: int) -> str:
     return f"{total:.2f}".rstrip("0").rstrip(".") if total != int(total) else str(int(total))
 
 
-# 昱辰 01计划书 等扩展行数模板（默认益嘉仁仍保持 5 行，避免改变原有截断契约）
-_EXTENDED_PLAN_ROWS = {
-    "01计划书": {"环节": 10, "物资": 11},
-}
-
-# 环节 → 安排 别名映射（兼容昱辰套 {{安排阶段/时间/内容/物资/人员/备注_N}}）
+# 环节 → 安排 别名映射（兼容「安排阶段/时间/内容/物资/人员/备注_N」类模板）
 _STAGE_ALIAS_COLS = {
     "阶段": "安排阶段",
     "时间": "安排时间",
@@ -342,10 +337,12 @@ def expand_plan_rows(data: dict, plan: dict,
 
     就地写入 data：模板每行都占位，所以行数固定——条目不足补空串（避免文档里
     留下 {{环节内容_4}} 这类原始占位符），超出模板行数的截断并把说明追加到 notes。
-    同时写入昱辰套「安排*_N」别名，两套模板无缝兼容。
+    扩展行数上限从 suite.yaml 的 `extended_plan_rows` 动态读取。
     """
+    from .suites import extended_plan_rows_for
+
     tpl_stem = Path(template).stem.strip() if template else ""
-    ext_limits = _EXTENDED_PLAN_ROWS.get(tpl_stem, {})
+    ext_limits = extended_plan_rows_for(tpl_stem)
 
     for key, spec in PLAN_ROW_SPECS.items():
         rows = plan.get(key)

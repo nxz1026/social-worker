@@ -14,8 +14,10 @@ from pathlib import Path
 
 import yaml
 
-# 包内编号，兼容旧数据的小写 c
-CODE_RE = re.compile(r"CDYJR\d{4}\d{3}-[Cc]-\d{6,7}")
+from .suites import GENERIC_CODE_RE
+
+# 包内编号，兼容任意机构前缀（CDYJR / CDYC / 新机构）及旧数据小写 c
+CODE_RE = GENERIC_CODE_RE
 
 ACTIVITY_YAML = "activity.yaml"
 

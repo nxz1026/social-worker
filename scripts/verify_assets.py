@@ -59,6 +59,28 @@ def check_assets() -> list[str]:
     else:
         if not list(PROJECTS.glob("*/活动")):
             missing.append(f"项目下没有「活动」目录：{PROJECTS}")
+
+    # 校验所有内置及模板库内的 suite.yaml 配置契约
+    if str(REPO) not in sys.path:
+        sys.path.insert(0, str(REPO))
+    try:
+        import yaml
+        from engine.suites import BUILTIN_SUITES_DIR, validate_suite_config
+
+        lib_dir = ROOT / "templates" / "library"
+        yaml_paths: list[Path] = []
+        if BUILTIN_SUITES_DIR.is_dir():
+            yaml_paths.extend(sorted(BUILTIN_SUITES_DIR.glob("*.yaml")))
+        if lib_dir.is_dir():
+            for d in sorted(lib_dir.iterdir()):
+                if d.is_dir() and not d.name.startswith(".") and (d / "suite.yaml").is_file():
+                    yaml_paths.append(d / "suite.yaml")
+        for yp in yaml_paths:
+            raw = yaml.safe_load(yp.read_text(encoding="utf-8"))
+            for err in validate_suite_config(raw):
+                missing.append(f"suite.yaml 校验失败（{yp}）：{err}")
+    except Exception as exc:
+        missing.append(f"suite.yaml 校验异常：{exc}")
     return missing
 
 

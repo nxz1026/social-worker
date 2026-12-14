@@ -233,53 +233,21 @@ def list_template_suites() -> list[str]:
     )
 
 
-# 各模板套的逻辑名 → 实际模板文件 stem 映射（供 /api/sw/run 的 task 及逻辑名查找）
-SUITE_TEMPLATE_ALIASES: dict[str, dict[str, str]] = {
-    "昱辰": {
-        "计划书": "01计划书",
-        "活动通知": "02活动通知",
-        "签到表": "03签到表",
-        "服务对象满意度调查表": "06服务对象满意度调查表",
-        "简报": "08新闻稿模板",
-        "总结报告": "09总结报告",
-        "监督记录": "10监督记录表",
-        "决算表": "11决算表",
-        "活动目录": "目录",
-    },
-    "分水自主实施": {
-        "计划书": "01活动计划书",
-        "签到表": "02活动签到表",
-        "物资领取表": "03物品领取表",
-        "服务对象满意度调查表": "04活动满意度调查表",
-        "简报": "05活动简报",
-        "总结报告": "06活动总结",
-        "决算表": "07活动决算表",
-        "监督记录": "09活动监督纪律表",
-    },
-}
+from engine import suites as _suites
 
-# 实际模板 stem → 逻辑名（反向归一，供 PHOTO_TEMPLATES / NO_GENERATE / _TPL_TO_TASK 等使用）
-_CANONICAL_STEM_MAP: dict[str, str] = {
-    actual: logical
-    for mapping in SUITE_TEMPLATE_ALIASES.values()
-    for logical, actual in mapping.items()
-}
+# 各模板套的逻辑名 → 实际模板文件 stem 映射（由 config/suites/*.yaml 及模板套内 suite.yaml 加载）
+SUITE_TEMPLATE_ALIASES: dict[str, dict[str, str]] = _suites.all_suite_aliases()
 
 
 def canonical_template_name(stem: str) -> str:
     """把带序号/机构专属模板名归一成标准逻辑名（如 08新闻稿模板 → 简报）。"""
-    import re
-    raw = str(stem or "").strip()
-    if raw in _CANONICAL_STEM_MAP:
-        return _CANONICAL_STEM_MAP[raw]
-    stripped = re.sub(r"^\d+[-_.\s]*", "", raw).strip()
-    return _CANONICAL_STEM_MAP.get(stripped, stripped or raw)
+    return _suites.canonical_template_name(stem, library_dir=template_library())
 
 
 def find_template(name: str, suite: str | None = None) -> Path:
     """按模板名（不含扩展名）在指定模板套里找 docx/xlsx。
 
-    支持先精确匹配，再按模板套逻辑名映射（如 suite=昱辰 时「活动通知」→「02活动通知」），
+    支持先精确匹配，再按模板套 suite.yaml 逻辑名映射（如 suite=昱辰 时「活动通知」→「02活动通知」），
     最后按去掉前导数字序号兜底。名字非法 → 400；找不到 → 404。
     """
     import re
@@ -288,11 +256,12 @@ def find_template(name: str, suite: str | None = None) -> Path:
             or any(ch in raw for ch in "*?[]")):
         raise HTTPException(400, f"模板名非法：{raw}")
     suite_name = validate_suite_name(suite)
-    suite_dir = template_library() / suite_name
+    lib = template_library()
+    suite_dir = lib / suite_name
     if not suite_dir.is_dir():
         raise HTTPException(404, f"模板套不存在：{suite_name}")
     candidates = [raw]
-    alias = SUITE_TEMPLATE_ALIASES.get(suite_name, {}).get(raw)
+    alias = _suites.suite_template_aliases(suite_name, library_dir=lib).get(raw)
     if alias and alias not in candidates:
         candidates.append(alias)
     for cand in candidates:

@@ -409,22 +409,19 @@ def _load_examples(paths: list[str]) -> list[str]:
     return texts
 
 
-_DEFAULT_ORG_NAME = "成都市益嘉仁社会工作服务中心"
-_KNOWN_OTHER_ORGS = (
-    ("成都市益嘉仁社会工作服务中心", "益嘉仁社工", "益嘉仁"),
-    ("成都市昱辰社会工作服务中心", "昱辰社工", "昱辰"),
-)
+from .suites import default_org_name as _default_org_name
+from .suites import known_orgs as _known_orgs
 
 
 def executer_org_name(facts: dict | None) -> str:
-    """从 facts 提取本项目承办机构名称；未配置时回落默认机构名。"""
+    """从 facts 提取本项目承办机构名称；未配置时回落默认模板套机构名。"""
     if not isinstance(facts, dict):
-        return _DEFAULT_ORG_NAME
+        return _default_org_name()
     for key in ("承办机构", "收款单位"):
         val = str(facts.get(key) or "").strip()
         if val:
             return val
-    return _DEFAULT_ORG_NAME
+    return _default_org_name()
 
 
 def _org_short_name(full_name: str) -> str:
@@ -443,11 +440,12 @@ def sanitize_org_names(value, expected_org: str):
         return value, False
     short_target = _org_short_name(target)
     changed = False
+    orgs = _known_orgs()
 
     def _fix_str(s: str) -> str:
         nonlocal changed
         out = s
-        for full, short, brand in _KNOWN_OTHER_ORGS:
+        for full, short, brand in orgs:
             if brand in target:
                 continue
             if full in out:
@@ -554,11 +552,13 @@ def build_prompt(task: str, facts: dict, style: str,
         "",
         "硬性要求：",
     ]
-    blocks += [f"- {rule}" for rule in spec["rules"]]
+    other_brands = "、".join(b for _, _, b in _known_orgs() if b not in org_name)
+    avoid_hint = f"（如{other_brands}等非本项目机构）" if other_brands else "（严禁照抄非本项目机构）"
     blocks.append(
         f"- 本项目承办机构为「{org_name}」，凡正文提及社工机构一律使用该名称，"
-        "严禁照抄参考样例中的其他机构名（如益嘉仁、昱辰等非本项目机构）"
+        f"严禁照抄参考样例中的其他机构名{avoid_hint}"
     )
+    blocks += [f"- {rule}" for rule in spec["rules"]]
     # 文风要求覆盖骨架时：把「禁止…开头」这类与文风冲突的规则压掉，
     # 并把 extra 里的硬性要求在末尾再强调一次（长上下文中末位权重更高）
     if style_spec.get("overwrite_skeleton"):
