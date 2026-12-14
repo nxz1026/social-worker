@@ -273,10 +273,22 @@ def _sw_run_impl(body: dict, request: Request | None, conn, user,
             if captions:
                 merged.update(_caption.as_fill_data(captions))
 
+    # 叙事类模板核心正文字段校验：避免纯模板填充（未传 task 且未给正文）静默产出空壳文档
+    _REQUIRED_NARRATIVE: dict[str, tuple[str, tuple[str, ...]]] = {
+        "计划书": ("plan", ("活动背景内容", "活动目的内容", "活动目标内容")),
+        "简报": ("brief", ("导语", "过程正文")),
+        "总结报告": ("summary", ("活动背景与目标", "活动实施过程")),
+        "监督记录": ("supervision", ("监督内容",)),
+    }
+    from api.shared.domain import canonical_template_name as _canon_tpl
+    canon_name = _canon_tpl(tpl.stem)
+    req_spec = _REQUIRED_NARRATIVE.get(canon_name) or _REQUIRED_NARRATIVE.get(tpl.stem)
+    strict_content = bool(body.get("strict_content", False))
+
     tmpdir: Path | None = None
     target = dst_rel
-    if dry_run:
-        # 预演：写到临时目录，拿到真实的 filled/missing 和预览后即删
+    if dry_run or strict_content:
+        # 预演或严格内容校验：先渲染到临时文件，检查通过后再落盘
         tmpdir = Path(tempfile.mkdtemp())
         target = tmpdir / dst_rel.name
     try:
@@ -284,8 +296,25 @@ def _sw_run_impl(body: dict, request: Request | None, conn, user,
             result = _fill.render(tpl, target, merged, images=images)
         except ValueError as exc:
             raise ApiError(400, "VALIDATION", str(exc))
+
+        missing_narrative: list[str] = []
+        if req_spec:
+            suggested_task, req_fields = req_spec
+            missing_set = set(result.get("missing") or [])
+            missing_narrative = [f for f in req_fields if f in missing_set]
+            if missing_narrative and strict_content:
+                raise ApiError(
+                    400,
+                    "INCOMPLETE_CONTENT",
+                    f"模板「{tpl.stem}」缺少核心正文字段：{'、'.join(missing_narrative)}",
+                    f"请传 task=\"{suggested_task}\" 走 LLM 生成，或在 data 中补齐上述字段",
+                )
+
         preview = _sw_preview(target)
         if not dry_run:
+            if strict_content and target != dst_rel:
+                dst_rel.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(target, dst_rel)
             save_fill_cache(act_dir, dst_rel, merged)
     finally:
         if tmpdir is not None:
@@ -312,9 +341,41 @@ def _sw_run_impl(body: dict, request: Request | None, conn, user,
         "preview": preview,
         "dry_run": dry_run,
     }
+    warnings: list[str] = []
     unused = _fill.unused_data_keys(tpl, extra)
     if unused:
-        out["warnings"] = [f"模板 {tpl.stem} 不存在占位符：{k}" for k in unused]
+        warnings.extend(f"模板 {tpl.stem} 不存在占位符：{k}" for k in unused)
+    if req_spec and missing_narrative:
+        suggested_task, _ = req_spec
+        out["incomplete_content"] = True
+        warnings.append(
+            f"模板「{tpl.stem}」缺少核心正文字段（{'、'.join(missing_narrative)}），"
+            f"纯模板填充会产出空壳文档；建议传 task=\"{suggested_task}\" 走 LLM 生成，或在 data 中补齐正文字段"
+        )
+    # 核对活动编号前缀与立项月是否与项目规则一致，避免历史串号静默带入新文档
+    try:
+        from engine import coding as _coding
+        act_code = str(merged.get("活动编号") or "").strip()
+        if act_code:
+            parsed = _coding.parse_code(act_code)
+            pmeta = _projects.project_meta(meta["name"]) or {}
+            proj_data = _projects.load_project(meta["name"]) or {}
+            expected_org = _coding.prefix_for_project(proj_data, suite=suite)
+            expected_month = pmeta.get("establish_month")
+            if expected_org and parsed["prefix"] != expected_org:
+                warnings.append(
+                    f"活动编号机构前缀异常：当前 {act_code}（前缀 {parsed['prefix']}），"
+                    f"与项目预期前缀 {expected_org} 不一致，请核对是否串号"
+                )
+            elif expected_month and int(parsed["establish_month"]) != int(expected_month):
+                warnings.append(
+                    f"活动编号立项月异常：当前 {act_code}（立项月 {parsed['establish_month']:03d}），"
+                    f"与项目立项月 {int(expected_month):03d} 不一致，请核对是否串号"
+                )
+    except Exception:
+        pass
+    if warnings:
+        out["warnings"] = warnings
     if task:
         out["self_check"] = self_check
         out["generated"] = {k: v for k, v in generated.items()

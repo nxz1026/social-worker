@@ -25,7 +25,7 @@ ACTIVITY_DATED_FORMS = frozenset({"服务对象满意度调查表", "满意度�
 # 必须出现在返回结果里的 key；顺序即文档顺序
 REQUIRED_KEYS = (
     "项目名称", "活动名称", "活动时间", "活动地点", "服务对象", "预计人数",
-    "实际人数", "人手分配", "项目社工", "项目负责人", "执行社工团队", "项目编号", "年月日",
+    "实际人数", "人手分配", "项目社工", "项目社工人数", "项目负责人", "执行社工团队", "项目编号", "年月日",
     "填表日期", "执行社工", "出纳", "经办人", "收款单位", "帐号", "开户行",
     "费用归属部门", "领取人数", "测评人数", "总得分", "满意率", "平均分",
     "评定等级",
@@ -564,9 +564,16 @@ def build_data(project_name: str, activity_dir: str,
         if not data.get(_bk) and _backfill.get(_bk):
             data[_bk] = _backfill[_bk]
 
-    # 人手分配要用到 extra / activity.yaml 里的社工人数与网格数，所以放在合并之后推导；
+    # 人手分配与项目社工人数都要用到 extra / activity.yaml 里的社工人数，所以放在合并之后推导；
     # extra 显式给了就尊重显式值
     data["人手分配"] = data.get("人手分配") or _staffing_text(staff, data)
+    staff_cnt = (
+        _as_int(data.get("社工人数"))
+        or _as_int(data.get("项目社工人数"))
+        or _count_names(data.get("执行社工团队"))
+        or _staff_count(staff)
+    )
+    data["项目社工人数"] = str(staff_cnt)
     # 执行社工未显式填写时回落到项目社工，避免昱辰模板 {{执行社工}} 留空
     data["执行社工"] = data.get("执行社工") or data.get("项目社工")
     # 活动编号默认等同项目编号，但尊重调用方在 extra 里显式传入的「活动编号」
