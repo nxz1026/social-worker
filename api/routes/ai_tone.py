@@ -17,6 +17,7 @@ router = APIRouter()
 class DetectRequest(BaseModel):
     text: str = Field(..., description="待检测正文")
     doc_type: str = Field("summary", description="文书类型: plan | brief | summary")
+    use_decision: bool = Field(False, description="可选：开启决策模型二次过滤正则误报")
 
 
 class RewriteRequest(BaseModel):
@@ -50,7 +51,7 @@ class MaterialAdoptRequest(BaseModel):
 @router.post("/api/ai-tone/detect")
 def api_ai_tone_detect(body: DetectRequest, _user=Depends(current_user)):
     try:
-        return _ai_tone.detect_ai_tone(body.text, body.doc_type)
+        return _ai_tone.detect_ai_tone(body.text, body.doc_type, use_decision=body.use_decision)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except RuntimeError as exc:
@@ -79,7 +80,7 @@ def api_ai_tone_rewrite(body: RewriteRequest, _user=Depends(require_write)):
 @router.post("/api/materials/ai-tone/detect")
 def api_materials_ai_tone_detect(body: MaterialDetectRequest, _user=Depends(current_user)):
     try:
-        report = _ai_tone.detect_ai_tone(body.text, body.doc_type)
+        report = _ai_tone.detect_ai_tone(body.text, body.doc_type, use_decision=body.use_decision)
         report["project"] = body.project
         report["activity"] = body.activity
         return report

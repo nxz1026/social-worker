@@ -388,7 +388,15 @@ def api_transition_activity_workflow(
                 log.warning("督导驳回飞书通知发送失败：%s", exc)
 
         threading.Thread(target=_notify_reject, daemon=True).start()
-    return {"ok": True, "workflow": result_box["workflow"]}
+
+    out: dict = {"ok": True, "workflow": result_box["workflow"]}
+    if action == "submit" and bool((body or {}).get("ai_precheck", False)):
+        try:
+            chk = _checks.merge_review_status(_checks.check(act_dir), _checks.read_reviews(act_dir))
+            out["precheck"] = _checks.precheck_for_review(act_dir, chk)
+        except Exception as exc:
+            log.warning("提交审阅 AI 预审失败（不阻断提交）：%s", exc)
+    return out
 
 
 @router.get("/api/projects/{name}/activities/{dirname}/export")

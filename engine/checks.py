@@ -9,6 +9,8 @@ from __future__ import annotations
 from datetime import datetime
 from pathlib import Path
 
+import yaml
+
 from . import ylock as _ylock
 from .checks_scan import (  # noqa: F401  re-export
     ANY_FILE_EXT,
@@ -325,13 +327,18 @@ def decide_missing_items(dir_path: Path, result: dict, *, min_confidence: float 
 
     act_meta: dict = {}
     act_yaml = Path(dir_path) / "activity.yaml"
+    _META_KEYS = (
+        "name", "type", "category", "date", "location", "budget", "participants", "target",
+        "活动名称", "活动类型", "活动时间", "活动地点", "服务对象", "预计人数", "实际人数",
+        "预算", "执行社工", "执行社工团队", "status", "code",
+    )
     if act_yaml.is_file():
         try:
             loaded = yaml.safe_load(act_yaml.read_text(encoding="utf-8")) or {}
             if isinstance(loaded, dict):
                 act_meta = {
                     k: loaded.get(k)
-                    for k in ("name", "type", "category", "date", "location", "budget", "participants", "target")
+                    for k in _META_KEYS
                     if loaded.get(k) not in (None, "")
                 }
         except Exception:
@@ -380,3 +387,54 @@ def decide_missing_items(dir_path: Path, result: dict, *, min_confidence: float 
 
     result["decision_meta"] = resp.get("_meta") or {"source": "unknown", "fallback": False}
     return result
+
+
+def precheck_for_review(dir_path: Path, check_result: dict) -> dict:
+    """提交督导审阅前的轻量 AI 预审门禁（3 层兜底：决策模型 → 主 LLM → 纯规则）。
+
+    返回 {"verdict": "pass"|"warn", "issues": [...], "decision_meta": {...}}，绝不阻断提交。
+    """
+    items = check_result.get("items") or []
+    missing = [f"{it['no']:02d}-{it['name']}" for it in items if it.get("status") == "missing"]
+    partial = [f"{it['no']:02d}-{it['name']}" for it in items if it.get("status") == "partial"]
+
+    rule_issues: list[str] = []
+    if missing:
+        rule_issues.append(f"仍有 {len(missing)} 项缺失：{'、'.join(missing[:6])}")
+    if partial:
+        rule_issues.append(f"仍有 {len(partial)} 项待补签字件：{'、'.join(partial[:6])}")
+
+    from .llm_client import decide
+
+    state = {
+        "activity_dir": Path(dir_path).name,
+        "ok_count": check_result.get("ok_count", 0),
+        "partial_items": partial,
+        "missing_items": missing,
+        "existing_files": [f.name for f in _visible_files_under(Path(dir_path))][:40],
+    }
+    questions = {
+        "ready_for_supervisor": {
+            "type": "choice",
+            "instructions": "结合活动 15 项核对现状与已有文件，当前材料是否具备提交督导审阅的条件？",
+            "criteria": {
+                "pass": "核心材料齐备或仅剩次要非必需项，适合提交督导审阅",
+                "warn": "缺少关键材料（如计划书/简报/签到表/报销凭证等），建议补齐后再提交",
+            },
+        }
+    }
+    resp = decide(state, questions, allow_fallback=True)
+    ans = (resp.get("answers") or {}).get("ready_for_supervisor") or {}
+    choice = str(ans.get("choice") or "")
+    reason = str(ans.get("reason") or "").strip()
+
+    issues = list(rule_issues)
+    if choice == "warn" and reason and reason not in issues:
+        issues.append(f"AI 预审提示：{reason}")
+
+    verdict = "warn" if (choice == "warn" or bool(rule_issues)) else "pass"
+    return {
+        "verdict": verdict,
+        "issues": issues,
+        "decision_meta": resp.get("_meta") or {"source": "rule_fallback", "fallback": True},
+    }

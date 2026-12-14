@@ -65,7 +65,55 @@ def _cv(values: list[int]) -> float | None:
     return round(math.sqrt(var) / mean, 3)
 
 
-def detect_ai_tone(text: str, doc_type: str = "summary") -> dict[str, Any]:
+def _filter_findings_with_decision(
+    findings: list[dict[str, Any]], doc_type: str, *, min_confidence: float = 0.8
+) -> tuple[list[dict[str, Any]], int]:
+    """用决策模型过滤正则误报（区分真 AI 腔 vs 规范社工政务措辞），失效时原样保留。"""
+    if not findings:
+        return findings, 0
+    try:
+        from .llm_client import decide
+
+        sample = findings[:15]
+        questions = {
+            f"f_{idx}": {
+                "type": "choice",
+                "instructions": (
+                    f"在社工{DOC_TYPE_LABELS.get(doc_type, '公文')}语境下，"
+                    f"判断片段「{it.get('excerpt', '')}」（规则：{it.get('rule', '')}）"
+                    "是生硬 AI 套话还是规范政务/社工表述？"
+                ),
+                "criteria": {
+                    "ai_tone": "明显生硬的 AI 腔调或空洞套话，需要改写",
+                    "formal_ok": "社工/政府购买服务材料中的正常规范措辞，属于误报",
+                },
+            }
+            for idx, it in enumerate(sample)
+        }
+        resp = decide({"doc_type": doc_type}, questions, allow_fallback=True)
+        answers = resp.get("answers") or {}
+        kept: list[dict[str, Any]] = []
+        dropped = 0
+        for idx, it in enumerate(findings):
+            if idx < len(sample):
+                ans = answers.get(f"f_{idx}") or {}
+                try:
+                    conf = float(ans.get("confidence") or 0)
+                except (TypeError, ValueError):
+                    conf = 0.0
+                if ans.get("choice") == "formal_ok" and conf >= min_confidence:
+                    dropped += 1
+                    continue
+            kept.append(it)
+        return kept, dropped
+    except Exception as exc:
+        log.warning("去 AI 味决策误报过滤失败，保留全部正则命中：%s", exc)
+        return findings, 0
+
+
+def detect_ai_tone(
+    text: str, doc_type: str = "summary", *, use_decision: bool = False
+) -> dict[str, Any]:
     """基于仓库自主维护的社工公文规则库做纯本地检测（支持宿主机与容器环境）。"""
     dt = _validate_doc_type(doc_type)
     content = (text or "").strip()
@@ -126,10 +174,15 @@ def detect_ai_tone(text: str, doc_type: str = "summary") -> dict[str, Any]:
     para_lens = [len(_HANZI_RE.findall(p)) for p in paras if _HANZI_RE.findall(p)]
     head_cnt = sum(1 for p in paras if _HEADING_RE.match(p))
 
+    filtered_out = 0
+    if use_decision and findings:
+        findings, filtered_out = _filter_findings_with_decision(findings, dt)
+
     return {
         "doc_type": dt,
         "hanzi_count": hanzi_count,
         "issue_count": len(findings),
+        "filtered_false_positives": filtered_out,
         "findings": findings,
         "fingerprints": {
             "dash_per_1k": round(dash_count / k, 2),

@@ -95,11 +95,19 @@ def embed_texts(texts: list[str], *, cfg: dict | None = None) -> list[list[float
 
 
 def _pg_vector_search(dsn: str, query: str, project: str, top_k: int, conf: dict) -> list[dict[str, Any]]:
+    import contextlib
     import psycopg
 
     vec = embed_texts([query], cfg=conf)[0]
     vec_lit = "[" + ",".join(f"{x:.6f}" for x in vec) + "]"
-    with psycopg.connect(dsn) as conn:
+
+    try:
+        from api.db import get_conn as _pool_conn
+        conn_cm = _pool_conn(dsn)
+    except Exception:
+        conn_cm = contextlib.closing(psycopg.connect(dsn))
+
+    with conn_cm as conn:
         with conn.cursor() as cur:
             if project:
                 cur.execute(
