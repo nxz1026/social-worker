@@ -1,4 +1,5 @@
 // 社工管理界面 · 拆分模块 events.js（原生 ES Module）
+import { addFieldNote, openWorkflowRejectModal, runWorkflowAction, submitWorkflowReject } from './activity-stage.js';
 import { applyCaptions, fillSatSummary, generateCaptions, openCaptionModal, openInvoiceModal, openSatModal, refreshSatStats, saveScores, submitInvoiceReport, syncCapCount } from './activity-tools.js';
 import { applyLlm, applyTidy, clearReview, deleteActivityFile, doProjectFileUpload, downloadActivityFile, gotoSub, openActivityUploadModal, openFillModal, openPhotoUploadModal, openPreview, openProjectFileModal, openReviewModal, openTidyModal, openTrash, recheckActivity, refreshActivity, restoreFromTrash, runLlm, runPhotoPrecheck, submitFill, submitReview, uploadActivityFile, uploadPhotos } from './activity.js';
 import { copyText, createUser, issueUserKey, keyLegacy, openUserEdit, openUserPerms, pageUsers, revealKey, saveUser, saveUserPerms } from './admin.js';
@@ -84,6 +85,30 @@ document.addEventListener('click', async e => {
     if (act === 'rev-sign') { await openReviewModal(node.dataset.no, 'sign'); return; }
     if (act === 'rev-clear') { await clearReview(node.dataset.no); return; }
     if (act === 'rev-submit') { await submitReview(node); return; }
+    if (act === 'fn-add') {
+      if (actCtx) await addFieldNote(actCtx.projectName, actCtx.dirname, refreshActivity);
+      return;
+    }
+    if (act === 'wf-submit') {
+      if (actCtx) await runWorkflowAction(actCtx.projectName, actCtx.dirname, 'submit', '', refreshActivity);
+      return;
+    }
+    if (act === 'wf-approve') {
+      if (actCtx) await runWorkflowAction(actCtx.projectName, actCtx.dirname, 'approve', '', refreshActivity);
+      return;
+    }
+    if (act === 'wf-reopen') {
+      if (actCtx) await runWorkflowAction(actCtx.projectName, actCtx.dirname, 'reopen', '', refreshActivity);
+      return;
+    }
+    if (act === 'wf-reject-open') {
+      if (actCtx) openWorkflowRejectModal();
+      return;
+    }
+    if (act === 'wf-reject-submit') {
+      if (actCtx) await submitWorkflowReject(actCtx.projectName, actCtx.dirname, refreshActivity);
+      return;
+    }
     if (act === 'refresh-act') { await refreshActivity(); return; }
     if (act === 'sync-feishu') {
       if (!actCtx) return;

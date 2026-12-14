@@ -7,9 +7,10 @@ from pathlib import Path
 import yaml
 
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 
-from api.deps import current_user, db, require_project_write
+from api.deps import current_user, db, require_project_write, require_write
+from api.shared import audit as _audit_mod
 from api.shared.domain import (activity_meta_or_404, activity_yaml_data,
                                allocate_activity_code, project_meta_or_404)
 from engine import activities as _activities
@@ -276,9 +277,90 @@ def api_activity_detail(name: str, dirname: str, user=Depends(current_user)):
         "活动时间_cn": _activity.cn_date(act.get("活动时间")) or "",
         "files": files,
         "dirs": dirs,
+        "workflow": _workflow_state(act),
         "check": _checks.merge_review_status(_checks.check(act_dir),
                                             _checks.read_reviews(act_dir)),
     }
+
+
+def _workflow_state(act: dict) -> dict:
+    wf = act.get("workflow") if isinstance(act.get("workflow"), dict) else {}
+    stage = str(wf.get("stage") or "draft")
+    if stage not in ("draft", "submitted", "changes_requested", "approved"):
+        stage = "draft"
+    history = wf.get("history") if isinstance(wf.get("history"), list) else []
+    return {
+        "stage": stage,
+        "updated_at": str(wf.get("updated_at") or ""),
+        "updated_by": str(wf.get("updated_by") or ""),
+        "comment": str(wf.get("comment") or ""),
+        "history": history[-20:],
+    }
+
+
+@router.get("/api/projects/{name}/activities/{dirname}/workflow")
+def api_get_activity_workflow(name: str, dirname: str, user=Depends(current_user)):
+    """查询活动督导审阅流转状态与批注历史。"""
+    act_dir, _meta = activity_meta_or_404(name, dirname, user, write=False)
+    return _workflow_state(activity_yaml_data(act_dir))
+
+
+@router.post("/api/projects/{name}/activities/{dirname}/workflow")
+def api_transition_activity_workflow(
+    name: str, dirname: str, body: dict, request: Request,
+    user=Depends(require_write), conn=Depends(db),
+):
+    """督导审阅流转：submit（提交审阅）/ approve（督导通过）/ request_changes（驳回批注）/ reopen（退回草稿）。"""
+    from datetime import datetime
+    from api.state import TZ
+    from engine import ylock as _ylock
+
+    act_dir, meta = activity_meta_or_404(name, dirname, user, write=True)
+    action = str((body or {}).get("action") or "").strip().lower()
+    comment = str((body or {}).get("comment") or "").strip()
+
+    if action not in ("submit", "approve", "request_changes", "reopen"):
+        raise HTTPException(400, f"未知审阅动作：{action}（可选 submit / approve / request_changes / reopen）")
+    if action in ("approve", "request_changes") and user.get("role") != "admin":
+        raise HTTPException(403, "督导通过或驳回需要 admin 权限")
+    if action == "request_changes" and not comment:
+        raise HTTPException(400, "驳回时必须填写修改批注 comment")
+
+    stage_map = {
+        "submit": "submitted",
+        "approve": "approved",
+        "request_changes": "changes_requested",
+        "reopen": "draft",
+    }
+    next_stage = stage_map[action]
+    actor = str(user.get("real_name") or user.get("username") or "")
+    now_iso = datetime.now(TZ).isoformat(timespec="seconds")
+    result_box: dict = {}
+
+    def _mutate(data: dict) -> dict:
+        wf = _workflow_state(data)
+        hist = list(wf["history"])
+        hist.append({"ts": now_iso, "by": actor, "action": action, "comment": comment})
+        new_wf = {
+            "stage": next_stage,
+            "updated_at": now_iso,
+            "updated_by": actor,
+            "comment": comment,
+            "history": hist[-20:],
+        }
+        data["workflow"] = new_wf
+        result_box["workflow"] = new_wf
+        return data
+
+    _ylock.update_yaml(act_dir / "activity.yaml", _mutate, lock_dir=act_dir)
+    if conn is not None:
+        _audit_mod.audit(
+            conn, user["id"], f"workflow_{action}",
+            project=meta["name"], target=act_dir.name,
+            detail={"stage": next_stage, "comment": comment[:200]},
+            ip=request.client.host if request.client else "",
+        )
+    return {"ok": True, "workflow": result_box["workflow"]}
 
 
 @router.get("/api/projects/{name}/activities/{dirname}/export")

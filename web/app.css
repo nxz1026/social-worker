@@ -820,3 +820,57 @@ pre.genout { max-height: none; }
   .kpi-grid { grid-template-columns: 1fr; }
   .quick-tiles { grid-template-columns: 1fr; }
 }
+
+/* ---------------- Stage 3: 4 阶段引导 + 现场速记 + 督导审阅 ---------------- */
+.stage-guide { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
+.stage-stepper { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+.stage-step {
+  display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px;
+  border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2, #faf9f6);
+}
+.stage-step.active { border-color: var(--primary, #1d6f5e); background: rgba(29, 111, 94, .06); }
+.stage-step.done { border-color: rgba(29, 111, 94, .32); }
+.stage-num {
+  width: 22px; height: 22px; border-radius: 50%; flex: none;
+  display: grid; place-items: center; font-size: 12px; font-weight: 700;
+  background: var(--line); color: var(--ink);
+}
+.stage-step.active .stage-num, .stage-step.done .stage-num {
+  background: var(--primary, #1d6f5e); color: #fff;
+}
+.stage-title { font-weight: 700; font-size: 13px; line-height: 1.3; }
+.stage-sub { font-size: 11.5px; color: var(--muted); margin-top: 2px; }
+.stage-nba {
+  margin-top: 12px; padding: 10px 14px; border-radius: 10px;
+  background: rgba(29, 111, 94, .05); border: 1px solid rgba(29, 111, 94, .16);
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+}
+.stage-nba-left { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.stage-nba-hint { font-size: 13px; color: var(--ink); }
+.stage-nba-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.stage-reject-note {
+  margin-top: 10px; padding: 10px 12px; border-radius: 8px;
+  background: rgba(220, 38, 38, .08); border: 1px solid rgba(220, 38, 38, .25);
+  color: #991b1b; font-size: 13px;
+}
+.act-more-tools { margin-top: 12px; }
+.act-more-tools > summary {
+  cursor: pointer; font-size: 12.5px; font-weight: 600; color: var(--muted);
+  user-select: none; padding: 4px 0;
+}
+.act-more-tools[open] > summary { margin-bottom: 8px; color: var(--ink); }
+
+.field-notes-card { margin-bottom: 14px; }
+.fn-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
+.fn-item {
+  padding: 8px 12px; border-radius: 8px; border: 1px solid var(--line);
+  background: var(--panel-2, #faf9f6);
+}
+.fn-meta { display: flex; align-items: center; gap: 8px; font-size: 12px; margin-bottom: 4px; }
+.fn-text { font-size: 13.5px; line-height: 1.5; white-space: pre-wrap; }
+.fn-form { display: flex; gap: 8px; align-items: center; }
+.fn-form input { flex: 1; min-width: 0; }
+
+@media (max-width: 860px) {
+  .stage-stepper { grid-template-columns: repeat(2, 1fr); }
+}

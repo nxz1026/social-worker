@@ -106,10 +106,10 @@ def test_scripts_compile():
 
 
 def test_web_assets_are_split_and_present():
-    """/sw/ 页面必须入仓，且 CSS/JS 外链（不再内联）。"""
+    """/sw/ 页面必须入仓，且 CSS/JS 外链（不再内联），允许携带 ?v= 缓存版本号。"""
     html = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
-    assert '<link rel="stylesheet" href="app.css">' in html
-    assert '<script type="module" src="app.js"></script>' in html
+    assert re.search(r'<link rel="stylesheet" href="app\.css(?:\?v=[^"]+)?">', html)
+    assert re.search(r'<script type="module" src="app\.js(?:\?v=[^"]+)?"></script>', html)
     assert "<style>" not in html
     # 只允许一段内联脚本：首屏前套用暗色主题，避免闪烁；业务逻辑一律外链。
     inline = re.findall(r"<script>(.*?)</script>", html, re.S)

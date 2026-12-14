@@ -1,4 +1,5 @@
 // 社工管理界面 · 拆分模块 activity.js（原生 ES Module）
+import { renderFieldNotesCardHtml, renderStageGuideHtml } from './activity-stage.js';
 import { route } from './project-wizard.js';
 import { canWrite, closeModal, ensureProjects, ensureTemplates, errorState, openModal, setTitle } from './shell.js';
 /* ============================================================
@@ -9,10 +10,11 @@ export async function pageActivity(name, dirname, params) {
   const sub = params.get('sub') || '';
   const base = `/projects/${enc(name)}/activities/${enc(dirname)}`;
   $('view').innerHTML = loading();
-  const [detail, entries, proj] = await Promise.all([
+  const [detail, entries, proj, fieldNotes] = await Promise.all([
     api(base),
     api(base + '/files' + (sub ? '?sub=' + enc(sub) : '')),
     api('/projects/' + enc(name)),
+    api(base + '/field-notes').catch(() => ({ items: [] })),
   ]);
   // 保留同一活动内已生成的 LLM 结果：整对象重建会把 actCtx.llm 冲掉，
   // 于是「生成」完再点「应用并落盘」会提示「请先生成内容」（2026-11-23 实测）。
@@ -21,7 +23,7 @@ export async function pageActivity(name, dirname, params) {
   const keepSel = (actCtx && actCtx.projectName === name
                    && actCtx.dirname === dirname) ? actCtx.selected : 0;
   actCtx = { projectName: name, dirname, sub, detail, entries, project: proj,
-             selected: keepSel || 0 };
+             fieldNotes, selected: keepSel || 0 };
   if (keepLlm) actCtx.llm = keepLlm;
 
   const check = detail.check || { items: [], ok_count: 0, partial_count: 0, missing_count: 0, na_count: 0, complete: false };
@@ -53,28 +55,34 @@ export async function pageActivity(name, dirname, params) {
         </div>
       </div>
 
-      <div class="act-toolbar">
-        <div class="action-group">
-          <span class="action-group-label">AI 与文书</span>
-          <button class="btn primary sm" data-act="open-fill" ${canWrite() ? '' : 'disabled title="需 editor/admin"'}>✨ 生成材料</button>
-          <button class="btn sm" data-act="open-caption" ${canWrite() ? '' : 'disabled title="需 editor/admin"'}>生成图注</button>
-          <button class="btn sm" data-act="open-sat" ${canWrite() ? '' : 'disabled title="需 editor/admin"'}>满意度统计</button>
-          <button class="btn sm" data-act="open-invoice" ${canWrite() ? '' : 'disabled title="需 editor/admin"'}>报销校验</button>
+      ${renderStageGuideHtml(check, fieldNotes, detail.workflow, canWrite(), isAdmin())}
+
+      <details class="act-more-tools">
+        <summary>全部工具（文书 · 照片 · 核对与同步）</summary>
+        <div class="act-toolbar">
+          <div class="action-group">
+            <span class="action-group-label">AI 与文书</span>
+            <button class="btn primary sm" data-act="open-fill" ${canWrite() ? '' : 'disabled title="需 editor/admin"'}>✨ 生成材料</button>
+            <button class="btn sm" data-act="open-caption" ${canWrite() ? '' : 'disabled title="需 editor/admin"'}>生成图注</button>
+            <button class="btn sm" data-act="open-sat" ${canWrite() ? '' : 'disabled title="需 editor/admin"'}>满意度统计</button>
+            <button class="btn sm" data-act="open-invoice" ${canWrite() ? '' : 'disabled title="需 editor/admin"'}>报销校验</button>
+          </div>
+          <div class="action-group">
+            <span class="action-group-label">照片与文件</span>
+            <button class="btn sm" data-act="open-photo-upload" ${canWrite() ? '' : 'disabled title="需 editor/admin"'}>📷 上传照片</button>
+            <button class="btn sm" data-act="act-upload" ${canWrite() ? '' : 'disabled title="需 editor/admin"'}>上传文件</button>
+            <button class="btn sm" data-act="open-tidy" ${canWrite() ? '' : 'disabled title="需 editor/admin"'}>自动整理</button>
+          </div>
+          <div class="action-group">
+            <span class="action-group-label">核对与同步</span>
+            <button class="btn sm" data-act="do-check">重新核对</button>
+            <button class="btn ghost sm" data-act="open-trash">回收站</button>
+            <button class="btn ghost sm" data-act="sync-feishu" ${isAdmin() ? '' : 'disabled title="需 admin"'}>同步飞书</button>
+          </div>
         </div>
-        <div class="action-group">
-          <span class="action-group-label">照片与文件</span>
-          <button class="btn sm" data-act="open-photo-upload" ${canWrite() ? '' : 'disabled title="需 editor/admin"'}>📷 上传照片</button>
-          <button class="btn sm" data-act="act-upload" ${canWrite() ? '' : 'disabled title="需 editor/admin"'}>上传文件</button>
-          <button class="btn sm" data-act="open-tidy" ${canWrite() ? '' : 'disabled title="需 editor/admin"'}>自动整理</button>
-        </div>
-        <div class="action-group">
-          <span class="action-group-label">核对与同步</span>
-          <button class="btn sm" data-act="do-check">重新核对</button>
-          <button class="btn ghost sm" data-act="open-trash">回收站</button>
-          <button class="btn ghost sm" data-act="sync-feishu" ${isAdmin() ? '' : 'disabled title="需 admin"'}>同步飞书</button>
-        </div>
-      </div>
+      </details>
     </div>
+    ${renderFieldNotesCardHtml(fieldNotes, canWrite())}
     <div class="act-layout">
       <div class="card checklist pad0" id="checkCard">
         <div class="card-head" style="padding:14px 14px 0"><h3>材料清单</h3>
