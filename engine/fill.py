@@ -273,16 +273,68 @@ def _fill_para(para, data: dict, acc: dict,
     return not new.strip()
 
 
+def _row_has_placeholder(row) -> bool:
+    """行内任意单元格（含段落）是否包含 {{...}} 占位符。"""
+    for tc in row._tr.tc_lst:
+        for t in tc.iter(qn("w:t")):
+            if t.text and "{{" in t.text:
+                return True
+        # 兼容被 Word 拆成多个 run 的 {{...}}
+        txt = "".join(t.text or "" for t in tc.iter(qn("w:t")))
+        if "{{" in txt:
+            return True
+    return False
+
+
+def _row_can_prune(row) -> bool:
+    """判断填充后的行是否为空数据行（可安全删除）。
+
+    安全护栏：
+    - 有纵向合并 (w:vMerge) 不删，避免破坏合并结构
+    - 有图片 / 绘图 / OLE 对象 / 嵌套表格不删
+    - 任一单元格仍有非空白文本（如表头、「合计（元）：」等）不删
+    """
+    tr = row._tr
+    for tc in tr.tc_lst:
+        tcPr = tc.find(qn("w:tcPr"))
+        if tcPr is not None and tcPr.find(qn("w:vMerge")) is not None:
+            return False
+        if tc.findall(".//" + qn("w:tbl")):
+            return False
+        for tag in ("w:drawing", "w:pict", "w:object", "w:AlternateContent"):
+            if tc.findall(".//" + qn(tag)):
+                return False
+        txt = "".join(t.text or "" for t in tc.iter(qn("w:t"))).strip()
+        if txt:
+            return False
+    return True
+
+
 def _fill_table(table, data: dict, acc: dict,
-                images: dict | None = None) -> None:
-    """填充一张表的所有物理单元格，并递归处理单元格里的嵌套表格。"""
-    for row in table.rows:
+                images: dict | None = None, *,
+                prune_empty_rows: bool = True) -> None:
+    """填充一张表的所有物理单元格，并递归处理单元格里的嵌套表格。
+
+    prune_empty_rows=True 时，若某行「原本含 {{...}} 占位符、填充后全空且无图片/纵向合并」，
+    自动移除该空数据行，避免计划书安排表/物资表留下多余空白行。
+    """
+    to_remove = []
+    for row in list(table.rows):
+        had_ph = _row_has_placeholder(row)
         for tc in row._tr.tc_lst:
             cell = _Cell(tc, table)
             for para in cell.paragraphs:
                 _fill_para(para, data, acc, images)
             for inner in cell.tables:
-                _fill_table(inner, data, acc, images)
+                _fill_table(inner, data, acc, images,
+                            prune_empty_rows=prune_empty_rows)
+        if prune_empty_rows and had_ph and _row_can_prune(row):
+            to_remove.append(row._tr)
+
+    for tr in to_remove:
+        parent = tr.getparent()
+        if parent is not None:
+            parent.remove(tr)
 
 
 def _fill_story(part, data: dict, acc: dict,

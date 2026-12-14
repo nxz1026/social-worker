@@ -43,7 +43,7 @@
 | 模块 | 能力说明 |
 |---|---|
 | **项目与活动管理** | 解析项目书生成活动计划清单，返回 `actual_dirname` 并在入参层自动忽略序号兜底匹配；内置多机构动态前缀编码池（`CDYJR` / `CDYC`，按 `code_rules.prefix` 或承接机构自动推导）与整活动 ZIP 流式导出 |
-| **模板与材料生成** | 多模板套（`templates/library/<套名>`）渲染 `.docx`/`.xlsx`，支持套级逻辑名映射（如 `suite=昱辰` 自动映射 `01计划书`/`08新闻稿模板` 等）与 `环节*_N`/`安排*_N` 双命名兼容；`/fill`、`/llm-fill`、`/api/sw/run` 三入口统一支持 `dry_run=true` 不落盘与未知字段 `warnings`；`/api/sw/run` 落盘自动写 `_llm/<stem>.merged.json` 缓存，`captions/fill`（`merge=true`）基于缓存无损保留正文并填充 `{{图注_N}}` 与插图 |
+| **模板与材料生成** | 多模板套（`templates/library/<套名>`）渲染 `.docx`/`.xlsx`，支持套级逻辑名映射（如 `suite=昱辰` 自动映射 `01计划书`/`08新闻稿模板` 等）、`环节*_N`/`安排*_N` 双命名兼容与表格空数据行自动裁剪；`/fill`、`/llm-fill`、`/api/sw/run` 三入口统一支持 `dry_run=true` 不落盘与未知字段 `warnings`；`/api/sw/run` 落盘自动写 `_llm/<stem>.merged.json` 缓存，`captions/fill`（`merge=true`）基于缓存无损保留正文并填充 `{{图注_N}}` 与插图 |
 | **Agent 接口（`/api/sw/*`）** | 能力自述（含 `git_sha` / `started_at`）、一键生成与配图（`with_images`、`photo_sub` 防路径穿越）、SQLite 持久化异步任务与 IDOR 权限校验（`async: true` + `GET /api/sw/tasks/{task_id}`）、批量执行 |
 | **决策模型与 3 层兜底** | 支持 YAML / 环境变量 / Web 凭据弹窗配置 `decision_llm`（`systemone` / `openai` 协议），接入 `/check?ai_decide=true`；失效时自动降级到主 LLM JSON 模式 → 纯规则（`rule_fallback`），绝不阻断主流程 |
 | **向量模型与统一知识库** | [`engine/kb_backend.py`](engine/kb_backend.py) 统一封装 `pgvector` / `cognee` / 零模型依赖关键词检索（`keyword_fallback`）3 层兜底，支持 YAML / 环境变量 / Web 凭据弹窗配置 `embedding` |

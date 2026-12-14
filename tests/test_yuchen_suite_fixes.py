@@ -7,6 +7,8 @@ import zipfile
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
+os.environ.setdefault("SOCIALWORK_DB_DSN", "sqlite:///:memory:")
+
 import pytest
 
 from engine import activity, coding, fill
@@ -130,6 +132,15 @@ def test_yuchen_templates_aligned_with_yijiaren():
                 txt = "".join(t.text or "" for t in root.iter("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}t")).strip()
                 assert "永宁路" not in txt, f"{docx_path.name} {h} 残留永宁路"
                 assert txt != "2019", f"{docx_path.name} {h} 残留 2019"
+                # T1: 页眉无 <w:u> 下划线，{{项目名称}} 所在段 right 对齐且不为 both
+                assert not list(root.iter("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}u")), \
+                    f"{docx_path.name} {h} 仍存在下划线 <w:u>"
+                for hp in root.iter("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}p"):
+                    htxt = "".join(t.text or "" for t in hp.iter("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}t")).strip()
+                    if "{{项目名称}}" in htxt:
+                        hpPr = hp.find("w:pPr", ns)
+                        hjc = hpPr.find("w:jc", ns).attrib.get("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}val") if (hpPr is not None and hpPr.find("w:jc", ns) is not None) else None
+                        assert hjc == "right", f"{docx_path.name} {h} {{项目名称}} 未右对齐: {hjc}"
 
             # 编号行右对齐 + 小四 (sz=24)
             doc_root = ET.fromstring(z.read("word/document.xml"))
@@ -143,6 +154,80 @@ def test_yuchen_templates_aligned_with_yijiaren():
                         rPr = r.find("w:rPr", ns)
                         if rPr is not None and rPr.find("w:sz", ns) is not None:
                             assert rPr.find("w:sz", ns).attrib.get("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}val") == "24"
+
+    # T2: 01计划书无带下划线的空段落
+    with zipfile.ZipFile(_YUCHEN_DIR / "01计划书.docx") as z:
+        doc_root = ET.fromstring(z.read("word/document.xml"))
+        for p in doc_root.iter("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}p"):
+            txt = "".join(t.text or "" for t in p.iter("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}t")).strip()
+            if not txt:
+                assert not list(p.iter("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}u")), \
+                    "01计划书仍存在带下划线的空段落"
+
+    # T4: 02活动通知 {{活动名称}} 字号 < {{项目名称}}
+    with zipfile.ZipFile(_YUCHEN_DIR / "02活动通知.docx") as z:
+        doc_root = ET.fromstring(z.read("word/document.xml"))
+        proj_sz = act_sz = None
+        for p in doc_root.iter("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}p"):
+            txt = "".join(t.text or "" for t in p.iter("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}t")).strip()
+            sz_vals = [
+                int(r.find("w:rPr/w:sz", ns).attrib.get("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}val"))
+                for r in p.findall("w:r", ns) if r.find("w:rPr/w:sz", ns) is not None
+            ]
+            if "{{项目名称}}" in txt and sz_vals:
+                proj_sz = sz_vals[0]
+            if "{{活动名称}}" in txt and sz_vals:
+                act_sz = sz_vals[0]
+        assert proj_sz and act_sz and act_sz < proj_sz, f"活动名称字号({act_sz})应小于项目名称({proj_sz})"
+
+
+@pytest.mark.skipif(not _YUCHEN_DIR.is_dir(), reason="无本地昱辰模板库")
+def test_prune_empty_table_rows_on_yuchen_plan(tmp_path):
+    from docx import Document
+    data = activity.build_data(
+        "不存在的项目", str(tmp_path),
+        extra={
+            "环节": [{"阶段": f"S{i}", "时间": f"T{i}", "内容": f"C{i}"} for i in range(1, 4)],
+            "物资": [{"类别": "活动物资", "名称": f"M{i}", "规格": "1个", "单价": "5"} for i in range(1, 6)],
+        },
+        template="01计划书",
+    )
+    out = tmp_path / "plan.docx"
+    fill.render(_YUCHEN_DIR / "01计划书.docx", out, data)
+    doc = Document(str(out))
+    # 表0：1表头 + 3数据 = 4行；表2：1表头 + 5数据 + 1合计 = 7行
+    assert len(doc.tables[0].rows) == 4
+    assert len(doc.tables[2].rows) == 7
+    assert "合计" in doc.tables[2].rows[-1].cells[0].text or "25" in doc.tables[2].rows[-1].cells[-1].text
+
+
+_YJR_DIR = Path(os.environ.get("SOCIAL_WORK_ROOT", "/srv/social-work")) / "templates" / "library" / "益嘉仁"
+
+
+@pytest.mark.skipif(not _YJR_DIR.is_dir(), reason="无本地益嘉仁模板库")
+def test_prune_empty_table_rows_safe_on_yijiaren_plan(tmp_path):
+    from docx import Document
+    data = activity.build_data(
+        "不存在的项目", str(tmp_path),
+        extra={
+            "环节": [{"阶段": f"S{i}", "时间": f"T{i}", "内容": f"C{i}"} for i in range(1, 3)],
+            "物资": [{"类别": "活动物资", "名称": f"M{i}", "规格": "1个", "单价": "10"} for i in range(1, 3)],
+        },
+        template="计划书",
+    )
+    out = tmp_path / "yjr_plan.docx"
+    res = fill.render(_YJR_DIR / "计划书.docx", out, data)
+    doc = Document(str(out))
+    assert res["filled"] > 0
+    # 益嘉仁计划书表结构不被误删（表头与合计行保留）
+    all_text = "\n".join(c.text for t in doc.tables for r in t.rows for c in r.cells)
+    assert "合计" in all_text
+    assert "S1" in all_text and "M1" in all_text
+
+
+@pytest.mark.skipif(not _YUCHEN_DIR.is_dir(), reason="无本地昱辰模板库")
+def test_yuchen_templates_placeholders_complete():
+    ph_re = re.compile(r"\{\{([^{}]+)\}\}")
 
     plan_phs = set(ph_re.findall("\n".join(fill.scan_placeholders(_YUCHEN_DIR / "01计划书.docx"))))
     for req in ("活动背景内容", "活动目的内容", "活动目标内容",

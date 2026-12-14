@@ -55,9 +55,9 @@ def _mark_generated(act_dir: Path) -> None:
 
     _ylock.update_yaml(act_dir / _ingest.ACTIVITY_YAML, _mutate, lock_dir=act_dir)
 
-# 带图归档件：生成时自动把活动照片插进「活动图片/物资图片」区。
+# 带图归档件：生成时自动把活动照片插进「活动图片/物资图片/图注」区。
 # 其它模板（签到表、决算表等）没有图位，不插图。
-PHOTO_TEMPLATES = frozenset({"简报", "监督记录"})
+PHOTO_TEMPLATES = frozenset({"简报", "监督记录", "总结报告"})
 
 
 def _resolve_photos(act_dir: Path, names) -> list[Path]:
