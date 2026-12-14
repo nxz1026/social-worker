@@ -42,13 +42,13 @@ def test_p2_tidy_rejects_invalid_actions_with_400(tmp_path: Path, monkeypatch) -
 
     with pytest.raises(HTTPException) as exc1:
         _assets_route.api_activity_tidy_apply(
-            "惠民项目", "01-活动", {"actions": ["__invalid__"]}, _Req(), user=user, conn=None
+            "惠民项目", "01-活动", _Req(), body={"actions": ["__invalid__"]}, user=user, conn=None
         )
     assert exc1.value.status_code == 400
 
     with pytest.raises(HTTPException) as exc2:
         _assets_route.api_activity_tidy_apply(
-            "惠民项目", "01-活动", {"actions": [{"from": "../secret.txt", "to": "a.txt"}]}, _Req(), user=user, conn=None
+            "惠民项目", "01-活动", _Req(), body={"actions": [{"from": "../secret.txt", "to": "a.txt"}]}, user=user, conn=None
         )
     assert exc2.value.status_code == 400
 
@@ -118,6 +118,7 @@ def test_p3_openapi_security_and_pydantic_schemas() -> None:
         ("/api/feishu/bind", {"token", "open_id", "tenant_key"}),
         ("/api/feishu/events", {"type", "challenge", "header", "event"}),
         ("/api/feishu/card", {"type", "challenge", "action", "open_id"}),
+        ("/api/projects/{name}/activities/{dirname}/tidy", {"actions"}),
     ]:
         rb = paths[path]["post"]["requestBody"]["content"]["application/json"]["schema"]
         ref = rb.get("$ref")
@@ -127,3 +128,14 @@ def test_p3_openapi_security_and_pydantic_schemas() -> None:
         model_name = ref.split("/")[-1]
         props = set(comp_schemas[model_name].get("properties", {}).keys())
         assert expected_fields <= props, f"{path} ({model_name}) 缺少字段：{expected_fields - props}"
+
+    # tidy GET / POST 200 响应体与 TidyActionItem 必填字段 from/to
+    tidy_path = "/api/projects/{name}/activities/{dirname}/tidy"
+    get_resp = paths[tidy_path]["get"]["responses"]["200"]["content"]["application/json"]["schema"]
+    post_resp = paths[tidy_path]["post"]["responses"]["200"]["content"]["application/json"]["schema"]
+    assert get_resp.get("$ref", "").endswith("/TidyPlanResponse")
+    assert post_resp.get("$ref", "").endswith("/TidyApplyResponse")
+    action_schema = comp_schemas["TidyActionItem"]
+    assert {"from", "to"} <= set(action_schema.get("required") or [])
+    assert action_schema["properties"]["from"]["type"] == "string"
+    assert action_schema["properties"]["to"]["type"] == "string"

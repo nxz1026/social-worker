@@ -15,6 +15,7 @@ from fastapi import (APIRouter, Body, Depends, File, Form, HTTPException,
                      Request, UploadFile)
 from fastapi.responses import FileResponse
 from PIL import Image
+from pydantic import BaseModel, ConfigDict, Field
 
 from engine import caption as _caption
 from engine import office_convert as _office
@@ -217,7 +218,59 @@ def api_activity_download(name: str, dirname: str, path: str,
     return FileResponse(target, media_type=media, filename=target.name)
 
 
-@router.get("/api/projects/{name}/activities/{dirname}/tidy")
+class TidyActionItem(BaseModel):
+    """单条文件整理动作（相对活动目录的路径）。"""
+
+    model_config = ConfigDict(populate_by_name=True, extra="allow")
+
+    from_: str = Field(..., alias="from", min_length=1, description="源路径（相对活动目录）")
+    to: str = Field(..., min_length=1, description="目标路径（相对活动目录）")
+    md_from: str | None = Field(default=None, description="可选：同名 .md 镜像源路径")
+    md_to: str | None = Field(default=None, description="可选：同名 .md 镜像目标路径")
+    item: str | None = Field(default=None, description="可选：对应归档清单编号")
+    item_name: str | None = Field(default=None, description="可选：归档清单项名称")
+    kind: str | None = Field(default=None, description="可选：file / dir")
+    reason: str | None = Field(default=None, description="可选：归位/重命名原因")
+
+
+class TidyApplyBody(BaseModel):
+    """执行活动文件整理请求体；省略 actions 时服务端自动现算方案并执行。"""
+
+    actions: list[TidyActionItem] | None = Field(
+        default=None,
+        description="待执行的移动/重命名动作列表；省略则自动现算方案",
+    )
+
+
+class TidyPlanResponse(BaseModel):
+    """整理方案响应（只读预览）。"""
+
+    actions: list[TidyActionItem] = Field(default_factory=list, description="建议执行的整理动作列表")
+    skipped: list[dict] = Field(default_factory=list, description="跳过的条目及原因")
+    dir: str = Field(..., description="活动目录名")
+
+
+class TidyErrorItem(BaseModel):
+    """单条执行失败记录。"""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    from_: str | None = Field(default=None, alias="from", description="失败条目源路径")
+    error: str = Field(..., description="失败原因")
+
+
+class TidyApplyResponse(BaseModel):
+    """整理执行结果响应。"""
+
+    moved: int = Field(..., description="成功移动/重命名的条目数")
+    errors: list[TidyErrorItem] = Field(default_factory=list, description="失败条目列表")
+    actions: list[TidyActionItem] = Field(default_factory=list, description="已执行的动作列表")
+
+
+@router.get(
+    "/api/projects/{name}/activities/{dirname}/tidy",
+    response_model=TidyPlanResponse,
+)
 def api_activity_tidy_plan(name: str, dirname: str,
                            user=Depends(current_user)):
     """出整理方案：把放错位置/命名不规范的材料列出来该怎么归位。
@@ -228,22 +281,37 @@ def api_activity_tidy_plan(name: str, dirname: str,
     return _tidy.plan(act_dir)
 
 
-@router.post("/api/projects/{name}/activities/{dirname}/tidy")
-def api_activity_tidy_apply(name: str, dirname: str, body: dict,
+@router.post(
+    "/api/projects/{name}/activities/{dirname}/tidy",
+    response_model=TidyApplyResponse,
+)
+def api_activity_tidy_apply(name: str, dirname: str,
                             request: Request,
+                            body: TidyApplyBody | None = None,
                             user=Depends(require_write), conn=Depends(db)):
-    """执行整理：把材料搬到规范位置并改名。请求体 {"actions": [...]}。
+    """执行整理：把材料搬到规范位置并改名。请求体 {"actions": [{"from": "...", "to": "..."}]}。
 
     不传 actions 就先现算一遍方案再执行。都只搬/改名，不改内容。
     """
     require_write(user)
     act_dir, _meta = activity_meta_or_404(name, dirname, user, write=True)
-    actions = body.get("actions") if isinstance(body, dict) else None
-    if actions is None:
+    if isinstance(body, TidyApplyBody):
+        raw_actions = (
+            [a.model_dump(by_alias=True, exclude_none=True) for a in body.actions]
+            if body.actions is not None
+            else None
+        )
+    elif isinstance(body, dict):
+        raw_actions = body.get("actions")
+    else:
+        raw_actions = None
+
+    if raw_actions is None:
         actions = _tidy.plan(act_dir)["actions"]
-    elif not isinstance(actions, list):
+    elif not isinstance(raw_actions, list):
         raise HTTPException(400, "actions 必须是数组")
     else:
+        actions = raw_actions
         act_root = act_dir.resolve()
         for idx, item in enumerate(actions):
             if not isinstance(item, dict):
