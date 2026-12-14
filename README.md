@@ -13,8 +13,8 @@
   <img alt="Python" src="https://img.shields.io/badge/Python-3.14-3776AB?logo=python&logoColor=white">
   <img alt="FastAPI" src="https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white">
   <img alt="PostgreSQL" src="https://img.shields.io/badge/PostgreSQL-18%20%2F%20pgvector-4169E1?logo=postgresql&logoColor=white">
-  <img alt="endpoints" src="https://img.shields.io/badge/API-111%20%E4%B8%AA%E8%B7%AF%E5%BE%84%20%2F%20135%20%E4%B8%AA%E6%93%8D%E4%BD%9C-blue">
-  <img alt="architecture" src="https://img.shields.io/badge/version-v3%20%E7%B3%BB%E7%BB%9F%E6%80%A7%E9%87%8D%E6%9E%84-1d6f5e">
+  <img alt="endpoints" src="https://img.shields.io/badge/API-112%20%E4%B8%AA%E8%B7%AF%E5%BE%84%20%2F%20136%20%E4%B8%AA%E6%93%8D%E4%BD%9C-blue">
+  <img alt="architecture" src="https://img.shields.io/badge/version-v3.2%20%E7%B3%BB%E7%BB%9F%E6%80%A7%E9%87%8D%E6%9E%84-1d6f5e">
 </p>
 
 ---
@@ -49,8 +49,8 @@
 | **4 阶段引导与督导审阅闭环** | Web 活动详情页升级为 4 阶段进度条（备料 → 现场采集 → 出稿 → 报账审阅）+ 智能下一步主 CTA + 一线现场速记面板 + `.docx → PDF` 在线预览；`GET/POST /api/projects/{name}/activities/{dirname}/workflow` 支持 `draft → submitted → changes_requested（必填批注）/ approved` 督导流转 |
 | **现场采集与飞书集成** | [`engine/field_notes.py`](engine/field_notes.py) 并发安全存储现场速记并作为最高优先级一手事实注入 Prompt；[`engine/feishu_client.py`](engine/feishu_client.py) 封装飞书图片/语音下载与自带 `speech_to_text` 语音识别；提供 `/api/feishu/*` 回调与绑定接口，同时可与独立长连接桥接 `sw-bridge` 无缝对接 |
 | **Agent 接口与 PG 异步队列** | `/api/sw/*` 提供能力自述（含 `git_sha` / `started_at`）、一步生成配图、批量执行；[`api/shared/sw_tasks.py`](api/shared/sw_tasks.py) 生产环境持久化至 PostgreSQL `sw_tasks` 表，支持 `stage`/`percent` 进度、启动孤儿任务自动回收与超时收敛 |
-| **模型兜底、知识库与质量账本** | `decision_llm` 3 层兜底（`systemone` / `openai` → 主 LLM → 纯规则）、[`engine/kb_backend.py`](engine/kb_backend.py) 3 层兜底（`pgvector` / `cognee` / 关键词检索）、去 AI 味检测改写；[`engine/llm_metrics.py`](engine/llm_metrics.py) + `GET /api/admin/llm-metrics` 记录耗时与自检分；[`engine/alert.py`](engine/alert.py) 7 节点飞书告警 |
-| **高可用工程底座** | [`api/db.py`](api/db.py) 提供零额外依赖的线程安全 PostgreSQL 连接池与带咨询锁的编号 SQL 迁移（`migrations/001`–`004`）；[`deploy.sh`](deploy.sh) 内置部署前资产门禁、代码快照备份、静态目录递归权限修复与健康检查失败自动回滚 |
+| **模型兜底、自研去 AI 味与质量账本** | `decision_llm` 3 层兜底（接入 15 项不适用判定、督导提交 AI 预审门禁与去 AI 味误报过滤）、[`engine/kb_backend.py`](engine/kb_backend.py) 3 层兜底（`pgvector` 连接池 / `cognee` / 关键词检索）、100% 自主可控去 AI 味规则库（[`config/ai_tone_rules.yaml`](config/ai_tone_rules.yaml) + `ai_tone_feedback` 受控进化）；[`engine/llm_metrics.py`](engine/llm_metrics.py) + `GET /api/admin/llm-metrics`；[`engine/alert.py`](engine/alert.py) 7 节点飞书告警 |
+| **高可用工程底座** | [`api/db.py`](api/db.py) 提供零额外依赖的线程安全 PostgreSQL 连接池与带咨询锁的编号 SQL 迁移（`migrations/001`–`005`）；[`deploy.sh`](deploy.sh) 内置部署前资产门禁、代码快照备份、静态目录递归权限修复与健康检查失败自动回滚 |
 
 ---
 
@@ -59,7 +59,7 @@
 ```text
 social-worker/
 ├── .github/workflows/   # CI 门禁（ruff + pytest + scripts/stats.py）
-├── migrations/          # 编号 SQL 迁移（001 api_key / 002 sw_tasks / 003 feishu / 004 llm_metrics）
+├── migrations/          # 编号 SQL 迁移（001–005：api_key / sw_tasks / feishu / llm_metrics / ai_tone_feedback）
 ├── api/                 # FastAPI 应用（唯一写入仲裁）
 │   ├── app.py           # 应用装配、CORS/中间件、lifespan（自动迁移 + 孤儿回收 + 释放连接池）
 │   ├── db.py            # 线程安全 PG 连接池与咨询锁 SQL 迁移器
@@ -164,7 +164,7 @@ curl -L -H "Authorization: Bearer sk-sw-xxx" \
 
 全部文档统一在 [`docs/README.md`](docs/README.md) 索引：
 
-- **[API 使用说明](docs/API-使用说明.md)** — 全站唯一 API 文档（认证、错误码、111 个路径清单、典型工作流）
+- **[API 使用说明](docs/API-使用说明.md)** — 全站唯一 API 文档（认证、错误码、112 个路径清单、典型工作流）
 - **[v3 系统性重构方案](docs/v3-系统性重构方案.md)** — Stage 0–4 五阶段架构与产品升级总方案
 - **[v3 重构实施记录](docs/v3-重构实施记录.md)** — Stage 0–4 逐步实施日志、生产端到端实测记录与修订留痕
 - **[架构设计 v2](docs/架构设计-v2.md)** — 数据模型、权限矩阵、模块边界与设计取舍

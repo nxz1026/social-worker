@@ -1713,10 +1713,10 @@ POST /api/projects/{name}/activities/{dirname}/trash/restore  # 恢复（Web 端
 | 以为编号能手工指定任意值 | `POST /activities` 可传 `code`，但全项目必须唯一；不给则自动分配 |
 | 以为目录名可随意起 | 必须 `两位序号-活动名-期次或小区`，服务端 400 拒绝（§5.5.8） |
 
-## 14. 完整端点清单（2026-12-14 v3 与线上 openapi.json 对账）
+## 14. 完整端点清单（2026-12-14 v3.2 与线上 openapi.json 对账）
 
 > 本节按 `api/routes/*.py`、`api/auth.py`、`api/admin.py` 里的 `@router` 装饰器逐条列出，
-> 共 **111 个路径 / 135 个操作**（2026-12-14 v3 与线上 `openapi.json` 对账）。鉴权列含义：
+> 共 **112 个路径 / 136 个操作**（2026-12-14 v3.2 与线上 `openapi.json` 对账）。鉴权列含义：
 >
 > - **公开**：无需认证；
 > - **登录**：已认证（`x-token` 或 API Key 均可）；项目级读写仍按各端点要求校验；
@@ -1912,17 +1912,20 @@ POST /api/projects/{name}/activities/{dirname}/trash/restore  # 恢复（Web 端
 |---|---|---|---|---|
 | GET | `/api/projects/{name}/export-pack` | 登录 | 导出整项目评估验收包 ZIP（含《00-项目材料完备度自评报告.md》） | — |
 | GET | `/api/projects/{name}/activities/{dirname}/workflow` | 登录 | 查询活动督导审阅状态与批注历史 | — |
-| POST | `/api/projects/{name}/activities/{dirname}/workflow` | 写 / **admin** | 督导审阅流转（`approve`/`request_changes` 需 admin） | `{action,comment?}` |
+| POST | `/api/projects/{name}/activities/{dirname}/workflow` | 写 / **admin** | 督导审阅流转（`submit` 可传 `ai_precheck=true` 触发 AI 预审；`request_changes` 触发飞书提醒） | `{action,comment?,ai_precheck?}` |
 | GET | `/api/projects/{name}/activities/{dirname}/field-notes` | 登录 | 读取活动一线现场速记列表 | — |
 | POST | `/api/projects/{name}/activities/{dirname}/field-notes` | 写 | 追加活动一线现场速记（自动反哺 LLM 写作） | `{text,source?,tag?}` |
 | GET | `/api/template-suites/{suite}/schema` | 登录 | 查询模板套 `suite.yaml` 配置、校验结果与占位符清单 | — |
 | GET | `/api/admin/llm-metrics` | **admin** | LLM 调用质量、耗时与自检分汇总 | `days`（默认 30） |
+| GET | `/api/admin/ai-tone/feedback` | **admin** | 去 AI 味采纳率与高误报候选规则汇总（受控进化审批依据） | `days`（默认 30） |
 | POST | `/api/feishu/events` | 回调令牌 | 飞书事件订阅回调（`url_verification` / `im.message.receive_v1`） | 飞书事件 JSON |
 | POST | `/api/feishu/card` | 回调令牌 | 飞书互动卡片按钮回调 | 飞书卡片 JSON |
 | GET | `/api/feishu/binding` | 登录 | 查询当前用户已绑定的飞书 `open_id` | — |
 | POST | `/api/feishu/bind` | **仅 Web** | 绑定当前用户与飞书 `open_id` | `{token?\|open_id?,tenant_key?}` |
 | DELETE | `/api/feishu/binding` | **仅 Web** | 解绑飞书 `open_id` | `open_id?` |
 
-> `/api/sw/run` 同步新增质量防护参数与字段：纯模板填充叙事类模板缺核心正文时返回 `incomplete_content: true` 与 `warnings`，传 `strict_content: true` 则返回 `400 INCOMPLETE_CONTENT` 拒落盘；活动编号机构前缀或立项月与项目规则不一致时自动写入 `warnings`。
+> `/api/sw/run` 同步新增质量防护参数与字段：纯模板填充叙事类模板缺核心正文时返回 `incomplete_content: true` 与 `warnings`，传 `strict_content: true` 则返回 `400 INCOMPLETE_CONTENT` 拒落盘；活动编号机构前缀或立项月与项目规则不一致时自动写入 `warnings`；写作类任务自动附带轻量 `ai_tone` 检测提示。  
+> 受信桥接（如 `sw-bridge`）持 `admin` API Key 携带 `X-Feishu-Open-Id: ou_xxx` 时，自动按 `user_feishu_bindings` 切换为对应飞书社工的真实身份与项目权限（未绑定返回 403）。  
+> `/api/ai-tone/detect` 与 `/api/materials/ai-tone/detect` 支持 `use_decision: true` 开启决策模型二次过滤规范政务表述误报。
 
 ---
