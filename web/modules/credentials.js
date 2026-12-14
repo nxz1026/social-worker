@@ -104,6 +104,7 @@ export async function pageCredentials(params) {
   view.innerHTML = '<div class="card"><div class="muted">加载参数配置…</div></div>';
 
   const targetUid = isAdmin() && params && params.get('uid') ? params.get('uid') : '';
+  const isEditingOther = Boolean(targetUid && String(targetUid) !== String(me.id));
   const apiBase = targetUid ? `/admin/users/${encodeURIComponent(targetUid)}/credentials` : '/me/credentials';
 
   const [data, usersResp] = await Promise.all([
