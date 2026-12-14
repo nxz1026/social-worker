@@ -321,6 +321,7 @@ def decide_missing_items(dir_path: Path, result: dict, *, min_confidence: float 
     """
     missing = [it for it in result.get("items", []) if it.get("status") == "missing"]
     if not missing:
+        result.setdefault("decision_meta", {"source": "skipped_no_missing", "fallback": False})
         return result
 
     from .llm_client import decide
