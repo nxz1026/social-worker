@@ -409,6 +409,71 @@ def _load_examples(paths: list[str]) -> list[str]:
     return texts
 
 
+_DEFAULT_ORG_NAME = "成都市益嘉仁社会工作服务中心"
+_KNOWN_OTHER_ORGS = (
+    ("成都市益嘉仁社会工作服务中心", "益嘉仁社工", "益嘉仁"),
+    ("成都市昱辰社会工作服务中心", "昱辰社工", "昱辰"),
+)
+
+
+def executer_org_name(facts: dict | None) -> str:
+    """从 facts 提取本项目承办机构名称；未配置时回落默认机构名。"""
+    if not isinstance(facts, dict):
+        return _DEFAULT_ORG_NAME
+    for key in ("承办机构", "收款单位"):
+        val = str(facts.get(key) or "").strip()
+        if val:
+            return val
+    return _DEFAULT_ORG_NAME
+
+
+def _org_short_name(full_name: str) -> str:
+    """从机构全称提取简称（如「成都市昱辰社会工作服务中心」→「昱辰社工」）。"""
+    m = re.match(r"^(?:成都市|四川省)?([\u4e00-\u9fa5]{2,6}?)(?:社会工作服务中心|社工服务中心|服务中心)$",
+                 full_name.strip())
+    if m:
+        return f"{m.group(1)}社工"
+    return full_name
+
+
+def sanitize_org_names(value, expected_org: str):
+    """白名单防线：若 LLM 照抄参考样例中的其他机构名，自动纠正为本项目承办机构。"""
+    target = str(expected_org or "").strip()
+    if not target:
+        return value, False
+    short_target = _org_short_name(target)
+    changed = False
+
+    def _fix_str(s: str) -> str:
+        nonlocal changed
+        out = s
+        for full, short, brand in _KNOWN_OTHER_ORGS:
+            if brand in target:
+                continue
+            if full in out:
+                out = out.replace(full, target)
+                changed = True
+            if short in out:
+                out = out.replace(short, short_target)
+                changed = True
+            if brand in out:
+                out = out.replace(brand, short_target.removesuffix("社工") or target)
+                changed = True
+        return out
+
+    def _walk(v):
+        if isinstance(v, str):
+            return _fix_str(v)
+        if isinstance(v, list):
+            return [_walk(x) for x in v]
+        if isinstance(v, dict):
+            return {k: (v[k] if str(k).startswith("_") else _walk(val))
+                    for k, val in v.items()}
+        return v
+
+    return _walk(value), changed
+
+
 def _facts_text(facts: dict) -> str:
     """facts → 「- 键：值」列表；列表值用「、」连接，空值跳过。"""
     lines: list[str] = []
@@ -443,9 +508,10 @@ def build_prompt(task: str, facts: dict, style: str,
         raise ValueError(f"未知文风：{style}；可用：{available}")
 
     examples = _load_examples(style_spec["examples"])
+    org_name = executer_org_name(facts)
     blocks: list[str] = [
         "【角色】",
-        f"你是成都市益嘉仁社会工作服务中心的项目社工，负责写{spec['doc']}。",
+        f"你是{org_name}的项目社工，负责写{spec['doc']}。",
         "机构写作习惯：用具体动作和数字说话，不写空话。",
         "",
         f"【文风：{style}】",
@@ -489,6 +555,10 @@ def build_prompt(task: str, facts: dict, style: str,
         "硬性要求：",
     ]
     blocks += [f"- {rule}" for rule in spec["rules"]]
+    blocks.append(
+        f"- 本项目承办机构为「{org_name}」，凡正文提及社工机构一律使用该名称，"
+        "严禁照抄参考样例中的其他机构名（如益嘉仁、昱辰等非本项目机构）"
+    )
     # 文风要求覆盖骨架时：把「禁止…开头」这类与文风冲突的规则压掉，
     # 并把 extra 里的硬性要求在末尾再强调一次（长上下文中末位权重更高）
     if style_spec.get("overwrite_skeleton"):

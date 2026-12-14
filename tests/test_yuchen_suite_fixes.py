@@ -161,14 +161,19 @@ def test_yuchen_templates_aligned_with_yijiaren():
                         if rPr is not None and rPr.find("w:sz", ns) is not None:
                             assert rPr.find("w:sz", ns).attrib.get("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}val") == "24"
 
-    # T2: 01计划书无带下划线的空段落
-    with zipfile.ZipFile(_YUCHEN_DIR / "01计划书.docx") as z:
-        doc_root = ET.fromstring(z.read("word/document.xml"))
-        for p in doc_root.iter("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}p"):
-            txt = "".join(t.text or "" for t in p.iter("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}t")).strip()
-            if not txt:
-                assert not list(p.iter("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}u")), \
-                    "01计划书仍存在带下划线的空段落"
+    # S1: 01计划书 / 02活动通知 / 08新闻稿模板 / 09总结报告等均无带下划线的空段落
+    # （06服务对象满意度调查表 的 P12/P14 为手写答题横线，允许保留）
+    for fn in ("01计划书.docx", "02活动通知.docx", "03签到表.docx",
+               "08新闻稿模板.docx", "09总结报告.docx", "10监督记录表.docx",
+               "11决算表.docx", "目录.docx"):
+        with zipfile.ZipFile(_YUCHEN_DIR / fn) as z:
+            doc_root = ET.fromstring(z.read("word/document.xml"))
+            for p in doc_root.iter("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}p"):
+                txt = "".join(t.text or "" for t in p.iter("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}t")).strip()
+                if not txt:
+                    us = [u for u in p.iter("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}u")
+                          if u.attrib.get("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}val") != "none"]
+                    assert not us, f"{fn} 仍存在带下划线的空段落"
 
     # T4: 02活动通知 {{活动名称}} 字号 < {{项目名称}}
     with zipfile.ZipFile(_YUCHEN_DIR / "02活动通知.docx") as z:
@@ -229,6 +234,31 @@ def test_prune_empty_table_rows_safe_on_yijiaren_plan(tmp_path):
     all_text = "\n".join(c.text for t in doc.tables for r in t.rows for c in r.cells)
     assert "合计" in all_text
     assert "S1" in all_text and "M1" in all_text
+
+
+def test_llm_prompt_and_sanitize_org_name():
+    from engine import llm_prompts
+
+    facts = {
+        "项目名称": "花都项目",
+        "活动名称": "邻里队招募",
+        "承办机构": "成都市昱辰社会工作服务中心",
+    }
+    prompt = llm_prompts.build_prompt("plan", facts, "务实")
+    assert "你是成都市昱辰社会工作服务中心的项目社工" in prompt
+    assert "成都市益嘉仁社会工作服务中心的项目社工" not in prompt
+    assert "严禁照抄参考样例中的其他机构名" in prompt
+
+    raw = {
+        "活动背景内容": "花都社区联合成都市益嘉仁社会工作服务中心开展活动，益嘉仁社工全程支持。",
+        "环节": [{"内容": "由益嘉仁组织签到"}],
+    }
+    fixed, changed = llm_prompts.sanitize_org_names(raw, "成都市昱辰社会工作服务中心")
+    assert changed is True
+    assert "益嘉仁" not in fixed["活动背景内容"]
+    assert "成都市昱辰社会工作服务中心" in fixed["活动背景内容"]
+    assert "昱辰社工" in fixed["活动背景内容"]
+    assert "益嘉仁" not in fixed["环节"][0]["内容"]
 
 
 @pytest.mark.skipif(not _YUCHEN_DIR.is_dir(), reason="无本地昱辰模板库")

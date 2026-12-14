@@ -62,9 +62,11 @@ def pick_photos(act_dir: Path, sub: str = PHOTO_SUBDIR,
 
 def _build_prompt(photos: list[Path], facts: dict, style: str) -> str:
     """拼图注 prompt：活动事实 + 文件名清单 + 输出骨架。"""
+    from . import llm_prompts
+    org_name = llm_prompts.executer_org_name(facts)
     blocks = [
         "【角色】",
-        "你是成都市益嘉仁社会工作服务中心的项目社工，正在给活动简报配图注。",
+        f"你是{org_name}的项目社工，正在给活动简报配图注。",
         "你只能看到照片的文件名和活动事实，看不到照片本身。",
         "",
         "【活动事实】",
@@ -112,12 +114,15 @@ def write_captions(photos: list[Path], facts: dict, *,
     if not isinstance(raw, list):
         raise llm.LLMError(f"图注输出不是数组：{content[:300]}")
 
+    from . import llm_prompts
+    expected_org = llm_prompts.executer_org_name(facts)
     out: list[dict] = []
     for seq, path in enumerate(photos, start=1):
         text = str(raw[seq - 1]).strip() if seq - 1 < len(raw) else ""
         # 模型可能自带「图1：」，先去掉再统一编号，避免出现「图1 图1 …」
         text = re.sub(r"^图\s*\d+\s*[.、:：]?\s*", "", text)
         caption = f"图{seq} {text}".strip() if text else _fallback_caption(seq, facts)
+        caption, _ = llm_prompts.sanitize_org_names(caption, expected_org)
         out.append({"file": path.name, "caption": caption})
     return out
 

@@ -109,7 +109,12 @@ def write(task: str, facts: dict, *, style: str = "",
               f"{'通过' if check['ok'] else '仍未通过'}", file=sys.stderr)
 
     _emit("done", 100)
-    out = dict(result)
+    from . import llm_prompts
+    expected_org = llm_prompts.executer_org_name(facts)
+    sanitized, org_fixed = llm_prompts.sanitize_org_names(result, expected_org)
+    out = dict(sanitized)
     out["_check"] = check
     out["_rewrites"] = rewrites
+    if org_fixed:
+        out["_org_sanitized"] = expected_org
     return out

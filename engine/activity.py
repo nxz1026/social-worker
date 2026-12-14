@@ -500,6 +500,7 @@ def build_data(project_name: str, activity_dir: str,
         "帐号": _text(executer.get("account")),
         "开户行": _text(executer.get("bank")),
         "收款单位": _text(executer.get("name")),
+        "承办机构": _text(executer.get("name")),
         # 对外文书（活动通知）用：社区名去掉行政区前缀，只留「XX社区居民委员会」
         "社区名称": _community_short(community),
         "社区全称": community,
