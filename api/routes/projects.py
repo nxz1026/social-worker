@@ -723,6 +723,18 @@ def _build_self_assessment_md(name: str, proj_data: dict, proj_check: dict | Non
             f"- 已齐：{proj_check.get('ok_count', 0)} · 待补：{proj_check.get('partial_count', 0)} · 缺失：{proj_check.get('missing_count', 0)}",
             "",
         ]
+        p_items = proj_check.get("items") or []
+        if p_items:
+            st_label = {"ok": "✓ 已齐", "partial": "◐ 待补", "missing": "✗ 缺失", "na": "— 不适用"}
+            lines += [
+                "| 序号 | 项目管理材料项 | 状态 | 核对说明 |",
+                "|---|---|---|---|",
+            ]
+            for it in p_items:
+                st_txt = st_label.get(str(it.get("status") or ""), str(it.get("status") or ""))
+                detail = str(it.get("detail") or "—").replace("|", "\\|").replace("\n", " ")
+                lines.append(f"| {it.get('no', '')} | {it.get('name', '')} | {st_txt} | {detail} |")
+            lines.append("")
     lines += [
         "## 二、活动级 15 项归档明细",
         "",

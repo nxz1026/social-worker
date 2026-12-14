@@ -416,6 +416,17 @@ def _sw_run_impl(body: dict, request: Request | None, conn, user,
         # 交付完整性：本 task 该填的字段有没有真的落进模板。
         # self_check 只查文风用词与字数，查不出「生成了但没填进模板」这种丢内容问题。
         out["delivery"] = sw_delivery(result["missing"], task)
+        # 轻量去 AI 味自动检测提示（纯本地正则，毫秒级，不阻断主流程）
+        if task in ("plan", "brief", "summary") and preview:
+            try:
+                from engine import ai_tone as _ai_tone
+                tone_rep = _ai_tone.detect_ai_tone(preview, doc_type=task)
+                out["ai_tone"] = {
+                    "issue_count": tone_rep["issue_count"],
+                    "top_rules": sorted({f["rule"] for f in (tone_rep.get("findings") or [])})[:5],
+                }
+            except Exception:
+                pass
     return out
 
 

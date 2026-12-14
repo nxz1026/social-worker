@@ -6,7 +6,7 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from api.deps import current_user, require_write
+from api.deps import current_user, require_admin, require_write
 from engine import ai_tone as _ai_tone
 from engine.llm_client import LLMError
 
@@ -114,6 +114,16 @@ def api_materials_ai_tone_adopt(body: MaterialAdoptRequest, _user=Depends(requir
         raise HTTPException(status_code=400, detail="choice 必须是 original 或 rewritten")
     try:
         report = _ai_tone.detect_ai_tone(body.text, body.doc_type)
+        hit_rules = sorted({f["rule"] for f in (report.get("findings") or []) if f.get("rule")})
+        _ai_tone.record_feedback(
+            doc_type=report["doc_type"],
+            choice=choice,
+            rules=hit_rules,
+            issue_count=report["issue_count"],
+            project=body.project or "",
+            activity=body.activity or "",
+            excerpt=body.text[:200],
+        )
         return {
             "adopted": choice,
             "doc_type": report["doc_type"],
@@ -124,3 +134,9 @@ def api_materials_ai_tone_adopt(body: MaterialAdoptRequest, _user=Depends(requir
         }
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/api/admin/ai-tone/feedback")
+def api_admin_ai_tone_feedback(days: int = 30, _admin=Depends(require_admin)):
+    """管理员查看去 AI 味采纳率与高误报候选规则（受控进化审批依据）。"""
+    return _ai_tone.summarize_feedback(days=days)

@@ -57,6 +57,21 @@ def current_user(request: Request, conn=Depends(db)):
         u = verify(conn, key)
         if not u:
             raise HTTPException(401, "认证失败：API Key 无效、已吊销或已过期")
+        # 受信桥接（如 sw-bridge）持 admin API Key 并显式携带 X-Feishu-Open-Id 时，
+        # 按 user_feishu_bindings 切换为对应飞书社工的真实身份与项目权限（不放大权限）。
+        feishu_oid = str(request.headers.get("x-feishu-open-id") or "").strip()
+        if feishu_oid and u.get("role") == "admin":
+            from api.shared import feishu_field as _ff
+
+            bound = _ff.resolve_bound_user(conn, feishu_oid)
+            if not bound:
+                raise HTTPException(
+                    403,
+                    "该飞书账号尚未绑定工作台用户，请在工作台「参数与凭据」页完成绑定",
+                )
+            bound["auth_type"] = "feishu_bridge"
+            bound["feishu_open_id"] = feishu_oid
+            return bound
         return u
 
     token = request.headers.get("x-token")   # 只走 header，避免 token 进 URL/日志

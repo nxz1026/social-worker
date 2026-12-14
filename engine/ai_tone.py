@@ -1,14 +1,24 @@
 #!/usr/bin/env python3
-"""去 AI 味检测与最小改写引擎（引用上游 lieflat-less-ai-tone，不做源码拷贝）。"""
+"""社工公文去 AI 味检测、最小改写与受控进化反馈引擎（100% 自主可控，无外部仓库依赖）。"""
 from __future__ import annotations
 
-import importlib.util
-import os
-from functools import lru_cache
+import json
+import logging
+import math
+import re
+import threading
+import time
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 from .llm_client import _chat
+
+log = logging.getLogger("socialwork.ai_tone")
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+RULES_PATH = REPO_ROOT / "config" / "ai_tone_rules.yaml"
 
 VALID_DOC_TYPES = {"plan", "brief", "summary"}
 DOC_TYPE_LABELS = {
@@ -17,48 +27,25 @@ DOC_TYPE_LABELS = {
     "summary": "活动总结",
 }
 
-DEFAULT_AI_TONE_DIR = Path("/home/ubuntu/opt/lieflat-less-ai-tone")
+_HANZI_RE = re.compile(r"[\u4e00-\u9fff]")
+_SENT_SPLIT_RE = re.compile(r"[。！？!?；;\n]+")
+_HEADING_RE = re.compile(r"^\s*(?:#{1,6}\s+|[一二三四五六七八九十]+、)")
 
-# 社工公文常见冒号前缀：属于规范格式，不判为 AI 味提示语冒号
-_SOCIAL_WORK_COLON_WHITELIST = (
-    "活动时间：",
-    "活动地点：",
-    "活动主题：",
-    "活动对象：",
-    "活动目标：",
-    "活动流程：",
-    "活动内容：",
-    "参与人数：",
-    "服务对象：",
-    "具体如下：",
-    "总结：",
-)
+_FB_LOCK = threading.Lock()
+_MEM_FEEDBACK: list[dict[str, Any]] = []
+_MAX_MEM_FEEDBACK = 500
 
 
-def _upstream_dir() -> Path:
-    env = os.environ.get("AI_TONE_DIR")
-    if env:
-        return Path(env).expanduser()
-    if os.environ.get("SOCIALWORK_IN_CONTAINER") == "1" or Path("/.dockerenv").exists():
-        raise FileNotFoundError("容器环境下必须通过环境变量 AI_TONE_DIR 指定上游目录")
-    return DEFAULT_AI_TONE_DIR
-
-
-@lru_cache(maxsize=2)
-def _load_upstream_detect(detect_path_str: str) -> Any:
-    detect_path = Path(detect_path_str)
-    if not detect_path.is_file():
-        raise RuntimeError(f"未找到上游检测脚本: {detect_path}")
-    spec = importlib.util.spec_from_file_location("lieflat_detect", detect_path)
-    if spec is None or spec.loader is None:
-        raise RuntimeError(f"无法加载上游检测脚本: {detect_path}")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-def _get_detect_module() -> Any:
-    return _load_upstream_detect(str(_upstream_dir() / "scripts" / "detect.py"))
+def _load_rules_config(path: Path | None = None) -> dict[str, Any]:
+    p = path or RULES_PATH
+    if not p.is_file():
+        return {"colon_whitelist": [], "rules": [], "few_shot_examples": []}
+    try:
+        raw = yaml.safe_load(p.read_text(encoding="utf-8"))
+        return raw if isinstance(raw, dict) else {"colon_whitelist": [], "rules": [], "few_shot_examples": []}
+    except Exception as exc:
+        log.warning("读取去 AI 味规则库失败 %s: %s", p, exc)
+        return {"colon_whitelist": [], "rules": [], "few_shot_examples": []}
 
 
 def _validate_doc_type(doc_type: str) -> str:
@@ -68,8 +55,18 @@ def _validate_doc_type(doc_type: str) -> str:
     return dt
 
 
+def _cv(values: list[int]) -> float | None:
+    if len(values) < 2:
+        return None
+    mean = sum(values) / len(values)
+    if mean <= 0:
+        return None
+    var = sum((v - mean) ** 2 for v in values) / len(values)
+    return round(math.sqrt(var) / mean, 3)
+
+
 def detect_ai_tone(text: str, doc_type: str = "summary") -> dict[str, Any]:
-    """调用上游 detect.py 做纯脚本层检测，并按社工语境做白名单过滤。"""
+    """基于仓库自主维护的社工公文规则库做纯本地检测（支持宿主机与容器环境）。"""
     dt = _validate_doc_type(doc_type)
     content = (text or "").strip()
     if not content:
@@ -82,48 +79,67 @@ def detect_ai_tone(text: str, doc_type: str = "summary") -> dict[str, Any]:
             "metrics": {},
         }
 
-    mod = _get_detect_module()
-    raw = mod.measure_docs([("draft.md", content)])
+    cfg = _load_rules_config()
+    whitelist = tuple(str(w) for w in (cfg.get("colon_whitelist") or []))
+    rules = cfg.get("rules") or []
 
-    # 建立规则元数据索引：name -> (level, advice)
-    rule_meta = {name: (level, advice) for level, name, _, _, advice in mod.REGEX_HITS}
-
+    lines = content.splitlines()
     findings: list[dict[str, Any]] = []
-    for name, hits in (raw.get("hits") or {}).items():
-        level, advice = rule_meta.get(name, ("B", ""))
-        # 过滤上游已否决特征（X 级）
-        if level == "X":
+    for line_no, line in enumerate(lines, start=1):
+        stripped = line.strip()
+        if not stripped:
             continue
-        for h in hits:
-            excerpt = str(h.get("excerpt") or "")
-            if name == "提示语冒号" and any(excerpt.startswith(w) for w in _SOCIAL_WORK_COLON_WHITELIST):
+        for rule in rules:
+            if not isinstance(rule, dict):
                 continue
-            findings.append({
-                "rule": name,
-                "level": level,
-                "line": h.get("line", 1),
-                "excerpt": excerpt,
-                "advice": advice,
-            })
+            rname = str(rule.get("name") or "").strip()
+            level = str(rule.get("level") or "B").strip()
+            pattern = str(rule.get("pattern") or "")
+            advice = str(rule.get("advice") or "")
+            if not rname or not pattern or level == "X":
+                continue
+            try:
+                for m in re.finditer(pattern, stripped):
+                    start = max(0, m.start() - 6)
+                    end = min(len(stripped), m.end() + 18)
+                    excerpt = stripped[start:end]
+                    if rname == "提示语冒号" and any(stripped.startswith(w) for w in whitelist):
+                        continue
+                    findings.append({
+                        "rule": rname,
+                        "level": level,
+                        "line": line_no,
+                        "excerpt": excerpt,
+                        "advice": advice,
+                    })
+            except re.error as exc:
+                log.warning("去 AI 味规则正则非法 (%s): %s", rname, exc)
 
-    meta = raw.get("meta") or {}
-    char_density = raw.get("char_density") or {}
-    structure = raw.get("structure") or {}
+    hanzi_count = len(_HANZI_RE.findall(content))
+    k = max(hanzi_count / 1000.0, 0.001)
+    dash_count = content.count("——") + content.count("—")
+    semi_count = content.count("；") + content.count(";")
+
+    sents = [s.strip() for s in _SENT_SPLIT_RE.split(content) if len(s.strip()) >= 4]
+    sent_lens = [len(_HANZI_RE.findall(s)) for s in sents if _HANZI_RE.findall(s)]
+    paras = [p.strip() for p in content.splitlines() if p.strip()]
+    para_lens = [len(_HANZI_RE.findall(p)) for p in paras if _HANZI_RE.findall(p)]
+    head_cnt = sum(1 for p in paras if _HEADING_RE.match(p))
 
     return {
         "doc_type": dt,
-        "hanzi_count": int(mod.hanzi(content)),
+        "hanzi_count": hanzi_count,
         "issue_count": len(findings),
         "findings": findings,
         "fingerprints": {
-            "dash_per_1k": round(float(char_density.get("破折号") or 0), 2),
-            "semicolon_per_1k": round(float(char_density.get("分号") or 0), 2),
+            "dash_per_1k": round(dash_count / k, 2),
+            "semicolon_per_1k": round(semi_count / k, 2),
         },
         "metrics": {
-            "sent_cv": structure.get("句长CV"),
-            "sect_cv": structure.get("节长CV"),
-            "head_per_1k": structure.get("小标题/千字"),
-            "iso2_per_100p": structure.get("两句同构/百段"),
+            "sent_cv": _cv(sent_lens),
+            "sect_cv": _cv(para_lens),
+            "head_per_1k": round(head_cnt / k, 2),
+            "iso2_per_100p": 0.0,
         },
     }
 
@@ -133,7 +149,7 @@ def rewrite_ai_tone(
     doc_type: str = "summary",
     findings: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """基于检测命中项做最小改写，并自动复测前后指标。"""
+    """基于检测命中项与社工优质对照样例做最小改写，并自动复测前后指标。"""
     dt = _validate_doc_type(doc_type)
     original = (text or "").strip()
     if not original:
@@ -150,6 +166,17 @@ def rewrite_ai_tone(
     else:
         issue_lines = "- 未命中硬性套话规则，请仅做轻度语感顺滑，去掉生硬连接词与冗余修饰。"
 
+    cfg = _load_rules_config()
+    ex_list = cfg.get("few_shot_examples") or []
+    ex_block = ""
+    if ex_list:
+        ex_lines = []
+        for ex in ex_list[:4]:
+            if isinstance(ex, dict) and ex.get("before") and ex.get("after"):
+                ex_lines.append(f"  改前：{ex['before']}\n  改后：{ex['after']}")
+        if ex_lines:
+            ex_block = "\n参考改写风格（改前 → 改后）：\n" + "\n".join(ex_lines) + "\n"
+
     doc_label = DOC_TYPE_LABELS[dt]
     prompt = f"""你是一位资深社工督导兼文字编辑。请对下面这篇【{doc_label}】做「最小去 AI 味改写」。
 
@@ -158,7 +185,7 @@ def rewrite_ai_tone(
 2. 必须保留原文的公文结构与「一、二、三」等小标题，不得擅自删减段落或打乱结构。
 3. 只针对下方列出的问题片段做最小幅度改写，其余本来通顺的句子尽量保持原样。
 4. 直接输出改写后的完整正文，不要加任何开场白、解释或总结。
-
+{ex_block}
 检测出的问题：
 {issue_lines}
 
@@ -174,4 +201,128 @@ def rewrite_ai_tone(
         "rewritten": rewritten,
         "before_report": before_report,
         "after_report": after_report,
+    }
+
+
+# --------------------------------------------------------------------------
+# 受控进化反馈采集与统计（Human-in-the-loop）
+# --------------------------------------------------------------------------
+
+def _pg_dsn() -> str | None:
+    try:
+        from api.db import is_postgres_dsn
+        from api.settings import SETTINGS
+
+        return SETTINGS.db_dsn if is_postgres_dsn(SETTINGS.db_dsn) else None
+    except Exception:
+        return None
+
+
+def record_feedback(
+    *,
+    doc_type: str,
+    choice: str,
+    rules: list[str],
+    issue_count: int = 0,
+    project: str = "",
+    activity: str = "",
+    excerpt: str = "",
+) -> None:
+    """记录社工采纳/保留选择，用于统计采纳率与识别高误报规则。"""
+    rec = {
+        "doc_type": str(doc_type or "summary"),
+        "project": str(project or ""),
+        "activity": str(activity or ""),
+        "choice": str(choice or "rewritten"),
+        "rules": [str(r) for r in (rules or [])],
+        "issue_count": int(issue_count or 0),
+        "excerpt": str(excerpt or "")[:200],
+        "ts": time.time(),
+    }
+    dsn = _pg_dsn()
+    if not dsn:
+        with _FB_LOCK:
+            _MEM_FEEDBACK.append(rec)
+            if len(_MEM_FEEDBACK) > _MAX_MEM_FEEDBACK:
+                del _MEM_FEEDBACK[: len(_MEM_FEEDBACK) - _MAX_MEM_FEEDBACK]
+        return
+    try:
+        from api.db import get_conn
+
+        with get_conn(dsn) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO ai_tone_feedback
+                        (doc_type, project, activity, choice, rules_json, issue_count, excerpt)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s)
+                    """,
+                    (
+                        rec["doc_type"], rec["project"], rec["activity"], rec["choice"],
+                        json.dumps(rec["rules"], ensure_ascii=False),
+                        rec["issue_count"], rec["excerpt"],
+                    ),
+                )
+            conn.commit()
+    except Exception as exc:
+        log.warning("写入 ai_tone_feedback 失败：%s", exc)
+
+
+def summarize_feedback(days: int = 30) -> dict[str, Any]:
+    """汇总去 AI 味采纳率与高误报候选规则（供管理员审批微调规则库）。"""
+    days = max(1, min(365, int(days or 30)))
+    dsn = _pg_dsn()
+    rows: list[dict[str, Any]] = []
+    if not dsn:
+        cutoff = time.time() - days * 86400
+        with _FB_LOCK:
+            rows = [dict(r) for r in _MEM_FEEDBACK if r.get("ts", 0) >= cutoff]
+    else:
+        try:
+            from api.db import get_conn
+
+            with get_conn(dsn) as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        SELECT choice, rules_json
+                        FROM ai_tone_feedback
+                        WHERE created_at >= now() - (%s || ' days')::interval
+                        """,
+                        (str(days),),
+                    )
+                    for ch, rj in cur.fetchall():
+                        try:
+                            rlist = json.loads(rj or "[]")
+                        except Exception:
+                            rlist = []
+                        rows.append({"choice": ch, "rules": rlist})
+        except Exception as exc:
+            log.warning("查询 ai_tone_feedback 失败：%s", exc)
+
+    total = len(rows)
+    adopted = sum(1 for r in rows if r.get("choice") == "rewritten")
+    rule_stats: dict[str, dict[str, int]] = {}
+    for r in rows:
+        for rname in set(r.get("rules") or []):
+            st = rule_stats.setdefault(rname, {"hits": 0, "adopted": 0, "kept_original": 0})
+            st["hits"] += 1
+            if r.get("choice") == "rewritten":
+                st["adopted"] += 1
+            else:
+                st["kept_original"] += 1
+
+    # 命中 >= 3 次且保留原文占比 >= 70% 标为高误报候选
+    false_positive_candidates = [
+        {"rule": k, **v, "reject_rate": round(v["kept_original"] / v["hits"], 3)}
+        for k, v in sorted(rule_stats.items())
+        if v["hits"] >= 3 and (v["kept_original"] / v["hits"]) >= 0.7
+    ]
+    return {
+        "days": days,
+        "total_decisions": total,
+        "adopted_rewritten": adopted,
+        "acceptance_rate": round(adopted / total, 4) if total else 0.0,
+        "rule_stats": rule_stats,
+        "false_positive_candidates": false_positive_candidates,
     }

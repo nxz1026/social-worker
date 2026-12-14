@@ -360,6 +360,34 @@ def api_transition_activity_workflow(
             detail={"stage": next_stage, "comment": comment[:200]},
             ip=request.client.host if request.client else "",
         )
+    if action == "request_changes":
+        import os
+        import threading
+        import urllib.parse
+
+        def _notify_reject() -> None:
+            try:
+                from api.state import ROOT
+                import notify as _notify
+
+                pub = (os.environ.get("SOCIALWORK_PUBLIC_URL") or "https://shegong.me").rstrip("/")
+                link = (
+                    f"{pub}/app/#/project/{urllib.parse.quote(meta['name'], safe='')}"
+                    f"/activity/{urllib.parse.quote(act_dir.name, safe='')}"
+                )
+                msg = (
+                    f"📌 督导审阅驳回提醒\n"
+                    f"项目：{meta['name']}\n"
+                    f"活动：{act_dir.name}\n"
+                    f"审阅人：{actor}\n"
+                    f"修改意见：{comment}\n"
+                    f"直达修改：{link}"
+                )
+                _notify.send(msg, ROOT)
+            except Exception as exc:
+                log.warning("督导驳回飞书通知发送失败：%s", exc)
+
+        threading.Thread(target=_notify_reject, daemon=True).start()
     return {"ok": True, "workflow": result_box["workflow"]}
 
 

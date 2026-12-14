@@ -184,6 +184,39 @@ export async function pageCredentials(params) {
     </section>`;
   }).join('');
 
+  const feishuBindTok = (params && params.get('feishu_bind')) || '';
+  const feishuBindingRes = !isEditingOther
+    ? await api('/feishu/binding').catch(() => ({ items: [] }))
+    : { items: [] };
+  const boundList = (feishuBindingRes && feishuBindingRes.items) || [];
+  const feishuBindCard = isEditingOther ? '' : `
+    <section class="card cred-card" id="feishuBindCard">
+      <div class="cred-card-head">
+        <div>
+          <h3>飞书现场采集账号绑定</h3>
+          <p class="muted">绑定后在飞书机器人发图、发语音速记或点按钮出简报时，将自动按本账号的真实身份与项目权限执行。</p>
+        </div>
+        <span class="pill ${boundList.length ? 'ok' : ''}">${boundList.length ? `已绑定 ${boundList.length} 个` : '未绑定'}</span>
+      </div>
+      ${feishuBindTok ? `<div class="stage-nba" style="margin-bottom:10px">
+        <span>检测到来自飞书的账号绑定请求，点击右侧按钮立即完成绑定。</span>
+        <button class="btn primary sm" type="button" id="btnConfirmFeishuTok">确认绑定飞书账号</button>
+      </div>` : ''}
+      <div class="cred-fields">
+        ${boundList.length
+          ? boundList.map(b => `<div class="kv-row" style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+              <span class="mono">${esc(b.open_id)}</span>
+              <button class="btn ghost sm" type="button" data-unbind-feishu="${esc(b.open_id)}">解绑</button>
+            </div>`).join('')
+          : '<div class="muted" style="font-size:13px">暂未绑定飞书 open_id。</div>'}
+        <div class="fn-form" style="margin-top:8px">
+          <input id="manualFeishuOid" type="text" placeholder="或手动输入飞书 open_id（如 ou_xxxxxxxx）">
+          <button class="btn sm" type="button" id="btnManualFeishuBind">绑定</button>
+        </div>
+      </div>
+    </section>
+  `;
+
   view.innerHTML = `
     <div class="cred-page">
       <div class="card cred-banner">
@@ -200,9 +233,61 @@ export async function pageCredentials(params) {
           <button class="btn primary" type="button" id="btnSaveAllCreds">保存全部更改</button>
         </div>
       </div>
+      ${feishuBindCard}
       <div class="cred-grid">${cardsHtml}</div>
     </div>
   `;
+
+  const btnTok = $('btnConfirmFeishuTok');
+  if (btnTok && feishuBindTok) {
+    btnTok.addEventListener('click', async () => {
+      btnTok.disabled = true;
+      try {
+        await api('/feishu/bind', { method: 'POST', body: { token: feishuBindTok } });
+        toast('飞书账号绑定成功！', 'ok');
+        location.hash = '#/settings/credentials';
+        await pageCredentials(new URLSearchParams());
+      } catch (e) {
+        toast(e.message || '绑定失败', 'err');
+      } finally {
+        btnTok.disabled = false;
+      }
+    });
+  }
+
+  const btnManual = $('btnManualFeishuBind');
+  if (btnManual) {
+    btnManual.addEventListener('click', async () => {
+      const oid = ($('manualFeishuOid') && $('manualFeishuOid').value || '').trim();
+      if (!oid) { toast('请输入飞书 open_id', 'warn'); return; }
+      btnManual.disabled = true;
+      try {
+        await api('/feishu/bind', { method: 'POST', body: { open_id: oid } });
+        toast('飞书账号已绑定', 'ok');
+        await pageCredentials(params);
+      } catch (e) {
+        toast(e.message || '绑定失败', 'err');
+      } finally {
+        btnManual.disabled = false;
+      }
+    });
+  }
+
+  view.querySelectorAll('[data-unbind-feishu]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const oid = btn.dataset.unbindFeishu;
+      btn.disabled = true;
+      try {
+        await api(`/feishu/binding?open_id=${enc(oid)}`, { method: 'DELETE' });
+        toast('已解绑飞书账号', 'ok');
+        await pageCredentials(params);
+      } catch (e) {
+        toast(e.message || '解绑失败', 'err');
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  });
 
   const sel = $('credUserSelect');
   if (sel) {

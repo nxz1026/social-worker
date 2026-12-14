@@ -28,6 +28,8 @@ COPY web ./web
 COPY docs ./docs
 COPY migrations ./migrations
 COPY config/config.yaml ./config/config.yaml
+COPY config/ai_tone_rules.yaml ./config/ai_tone_rules.yaml
+COPY config/suites ./config/suites
 
 RUN mkdir -p /app/data/state /app/data/projects /app/data/inbox /app/data/templates
 
