@@ -212,8 +212,8 @@ export async function pageActivities(name, params) {
   let body = '';
   if (view === 'plan') {
     const seqOf = d => { const m = /^(\d{2,3})-/.exec(d || ''); return m ? m[1] : ''; };
-    const rows = planned.map(item => {
-      // 后端按活动名配对后给出磁盘实际目录（序号可能与计划序号不同）
+    const items = [];
+    planned.forEach((item, idx) => {
       const real = item.existing || (existing.includes(item.dirname) ? item.dirname : null);
       const det = details[real || item.dirname];
       const exists = !!real;
@@ -222,34 +222,113 @@ export async function pageActivities(name, params) {
       const shownSeq = diskSeq || planSeq;
       const driftTip = exists && diskSeq !== planSeq
         ? `计划序号 ${planSeq}，磁盘沿用历史序号 ${diskSeq}` : '';
-      const href = `#/project/${enc(name)}/activity/${enc(real || item.dirname)}`;
-      return `<tr>
-        <td class="num"${driftTip ? ` title="${esc(driftTip)}"` : ''}>${esc(shownSeq)}</td>
-        <td>${exists ? `<a href="${href}">${esc(real)}</a>` : esc(item.dirname)}</td>
-        <td class="mono">${det && det.code ? esc(det.code) : '—'}</td>
-        <td>${det ? statusBadge(det.status) : '<span class="badge muted">未建目录</span>'}</td>
-        <td>${det ? checkBadge(det.check) : '<span class="badge muted">—</span>'}</td>
-        <td class="nowrap">${exists ? `<a class="btn sm" href="${href}">打开</a>` : '<span class="muted">未建目录</span>'}</td>
-      </tr>`;
-    }).join('');
-    const drift = planned.filter(i => i.existing && seqOf(i.existing) !== String(i.seq).padStart(2, '0')).length;
-    const extraRows = extra.map(dir => {
+      items.push({
+        planIdx: idx,
+        shownSeq,
+        seqNum: shownSeq ? Number(shownSeq) : 999999,
+        dir: real || item.dirname,
+        exists,
+        isExtra: false,
+        driftTip,
+        det,
+        code: (det && det.code) || '',
+        status: det ? String(det.status || 'created') : '__missing__',
+        checkDone: !!(det && det.check && det.check.passed === det.check.total && det.check.total > 0),
+      });
+    });
+    extra.forEach((dir, idx) => {
       const det = details[dir];
-      return `<tr>
-        <td class="num">—</td>
-        <td><a href="#/project/${enc(name)}/activity/${enc(dir)}">${esc(dir)}</a></td>
-        <td class="mono">${det && det.code ? esc(det.code) : '—'}</td>
-        <td>${det ? statusBadge(det.status) : '<span class="badge muted">—</span>'}</td>
-        <td>${det ? checkBadge(det.check) : '<span class="badge muted">—</span>'}</td>
-        <td class="nowrap"><a class="btn sm" href="#/project/${enc(name)}/activity/${enc(dir)}">打开</a></td>
-      </tr>`;
-    }).join('');
-    body = `<div class="table-wrap"><table>
-      <thead><tr><th class="num">序号</th><th>目录名</th><th>编号</th><th>状态</th><th>核对状态</th><th>操作</th></tr></thead>
-      <tbody>${rows || `<tr><td colspan="6">${empty('项目 yaml 没有 indicators，无法生成计划')}</td></tr>`}${extraRows}</tbody>
-    </table></div>
-    ${drift ? `<div class="hint" style="padding:10px 12px">${drift} 项沿用了历史目录序号（与指标顺序不一致），已按活动名对齐；序号列显示磁盘实际编号。</div>` : ''}
-    ${extraRows ? '<div class="hint" style="padding:10px 12px">末尾灰色序号为磁盘上多出的目录（计划里没有）。</div>' : ''}`;
+      const diskSeq = seqOf(dir);
+      items.push({
+        planIdx: planned.length + idx,
+        shownSeq: diskSeq || '—',
+        seqNum: diskSeq ? Number(diskSeq) : 999999,
+        dir,
+        exists: true,
+        isExtra: true,
+        driftTip: '磁盘目录（未在指标中配置）',
+        det,
+        code: (det && det.code) || '',
+        status: det ? String(det.status || 'created') : '',
+        checkDone: !!(det && det.check && det.check.passed === det.check.total && det.check.total > 0),
+      });
+    });
+
+    const drift = planned.filter(i => i.existing && seqOf(i.existing) !== String(i.seq).padStart(2, '0')).length;
+    const statusOpts = [...new Set(items.map(i => i.status).filter(Boolean))].sort();
+    body = `
+      <div class="toolbar" style="display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 12px;align-items:center">
+        <input id="act-filter-q" type="search" placeholder="搜索目录名或编号..." style="min-width:200px;flex:1" />
+        <select id="act-filter-status">
+          <option value="">全部状态</option>
+          ${statusOpts.map(s => `<option value="${esc(s)}">${s === '__missing__' ? '未建目录' : esc(s)}</option>`).join('')}
+        </select>
+        <select id="act-filter-check">
+          <option value="">全部核对</option>
+          <option value="done">核对已齐</option>
+          <option value="todo">待补齐</option>
+        </select>
+        <select id="act-sort">
+          <option value="seq-asc" selected>按序号 ↑</option>
+          <option value="seq-desc">按序号 ↓</option>
+          <option value="plan">按指标顺序</option>
+          <option value="code-asc">按活动编号 ↑</option>
+        </select>
+        <span id="act-filter-count" class="muted" style="font-size:12px"></span>
+      </div>
+      <div class="table-wrap"><table>
+        <thead><tr><th class="num">序号</th><th>目录名</th><th>编号</th><th>状态</th><th>核对状态</th><th>操作</th></tr></thead>
+        <tbody id="act-plan-tbody"></tbody>
+      </table></div>
+      ${drift ? `<div class="hint" style="padding:10px 12px">${drift} 项沿用了历史目录序号（与指标顺序不一致），已按活动名对齐；序号列显示磁盘实际编号。</div>` : ''}
+      ${extra.length ? '<div class="hint" style="padding:10px 12px">带提示图标的序号为磁盘上多出的目录（指标中未配置）。</div>' : ''}`;
+
+    const renderPlanRows = () => {
+      const q = ($('act-filter-q')?.value || '').trim().toLowerCase();
+      const st = $('act-filter-status')?.value || '';
+      const ck = $('act-filter-check')?.value || '';
+      const sortMode = $('act-sort')?.value || 'seq-asc';
+
+      let filtered = items.filter(it => {
+        if (q && !it.dir.toLowerCase().includes(q) && !it.code.toLowerCase().includes(q)) return false;
+        if (st && it.status !== st) return false;
+        if (ck === 'done' && !it.checkDone) return false;
+        if (ck === 'todo' && it.checkDone) return false;
+        return true;
+      });
+
+      filtered = filtered.slice().sort((a, b) => {
+        if (sortMode === 'seq-desc') return (b.seqNum - a.seqNum) || a.dir.localeCompare(b.dir, 'zh');
+        if (sortMode === 'plan') return a.planIdx - b.planIdx;
+        if (sortMode === 'code-asc') return (a.code || 'ZZZ').localeCompare(b.code || 'ZZZ') || (a.seqNum - b.seqNum);
+        return (a.seqNum - b.seqNum) || a.dir.localeCompare(b.dir, 'zh');
+      });
+
+      const tbody = $('act-plan-tbody');
+      if (!tbody) return;
+      tbody.innerHTML = filtered.length ? filtered.map(it => {
+        const href = `#/project/${enc(name)}/activity/${enc(it.dir)}`;
+        return `<tr>
+          <td class="num${it.isExtra ? ' muted' : ''}"${it.driftTip ? ` title="${esc(it.driftTip)}"` : ''}>${esc(it.shownSeq)}</td>
+          <td>${it.exists ? `<a href="${href}">${esc(it.dir)}</a>` : esc(it.dir)}</td>
+          <td class="mono">${it.code ? esc(it.code) : '—'}</td>
+          <td>${it.det ? statusBadge(it.det.status) : '<span class="badge muted">未建目录</span>'}</td>
+          <td>${it.det ? checkBadge(it.det.check) : '<span class="badge muted">—</span>'}</td>
+          <td class="nowrap">${it.exists ? `<a class="btn sm" href="${href}">打开</a>` : '<span class="muted">未建目录</span>'}</td>
+        </tr>`;
+      }).join('') : `<tr><td colspan="6">${empty('没有匹配的活动')}</td></tr>`;
+      const cntEl = $('act-filter-count');
+      if (cntEl) cntEl.textContent = `显示 ${filtered.length} / ${items.length} 项`;
+    };
+
+    requestAnimationFrame(() => {
+      renderPlanRows();
+      ['act-filter-q', 'act-filter-status', 'act-filter-check', 'act-sort'].forEach(id => {
+        const el = $(id);
+        if (!el) return;
+        el.addEventListener(id === 'act-filter-q' ? 'input' : 'change', renderPlanRows);
+      });
+    });
   } else if (view === 'disk') {
     const rows = existing.map((dir, i) => {
       const det = details[dir];
