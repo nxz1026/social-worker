@@ -112,6 +112,11 @@ def test_canonical_template_name():
     assert canonical_template_name("09总结报告") == "总结报告"
     assert canonical_template_name("11决算表") == "决算表"
     assert canonical_template_name("简报") == "简报"
+    assert canonical_template_name("01活动计划书") == "计划书"
+    assert canonical_template_name("02活动签到表") == "签到表"
+    assert canonical_template_name("05活动简报") == "简报"
+    assert canonical_template_name("06活动总结") == "总结报告"
+    assert canonical_template_name("09活动监督纪律表") == "监督记录"
 
 
 # ---------- T1–T7: 生产昱辰模板回归检查 ----------
@@ -243,6 +248,30 @@ def test_yijiaren_plan_uses_activity_code_placeholder():
     all_text = "".join(t.text or "" for t in doc_root.iter("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}t"))
     assert "档案编号:{{活动编号}}" in all_text
     assert "{{项目编号}}" not in all_text
+
+
+_FENSHUI_DIR = Path(os.environ.get("SOCIAL_WORK_ROOT", "/srv/social-work")) / "templates" / "library" / "分水自主实施"
+
+
+@pytest.mark.skipif(not _FENSHUI_DIR.is_dir(), reason="无本地分水自主实施模板库")
+def test_fenshui_templates_aligned():
+    ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
+    for fn in ("01活动计划书.docx", "02活动签到表.docx", "03物品领取表.docx",
+               "05活动简报.docx", "06活动总结.docx"):
+        with zipfile.ZipFile(_FENSHUI_DIR / fn) as z:
+            doc_root = ET.fromstring(z.read("word/document.xml"))
+        matched = False
+        for p in doc_root.iter("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}p"):
+            txt = "".join(t.text or "" for t in p.iter("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}t")).strip()
+            if not txt:
+                us = [u for u in p.iter("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}u")
+                      if u.attrib.get("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}val") != "none"]
+                assert not us, f"{fn} 仍存在带下划线的空段落"
+            if "档案编号" in txt and "{{活动编号}}" in txt:
+                matched = True
+                jc = p.find("w:pPr/w:jc", ns)
+                assert jc is not None and jc.attrib.get("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}val") == "right"
+        assert matched, f"{fn} 缺少 档案编号：{{{{活动编号}}}}"
 
 
 def test_llm_prompt_and_sanitize_org_name():
