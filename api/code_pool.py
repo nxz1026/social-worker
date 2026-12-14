@@ -104,14 +104,14 @@ def _same_day(parsed: dict, year: int, act_month: int, act_day: int) -> bool:
 def used_serials(conn, *, year: int, act_month: int, act_day: int,
                  prefix: str = _coding.ORG_PREFIX,
                  rows: list[tuple[str, str, str]] | None = None) -> set[int]:
-    """当天已用的流水号（同机构前缀内跨项目，不含 establish_month 维度）。"""
-    org_prefix = _coding.normalize_prefix(prefix)
+    """当天已用的流水号（跨项目、跨机构前缀共用，不含 establish_month 与 prefix 维度）。"""
+    _coding.normalize_prefix(prefix)
     codes: list[str] = []
     if conn is not None:
         ensure_table(conn)
         with conn.cursor() as cur:
             cur.execute("SELECT code FROM activity_codes WHERE code LIKE %s",
-                        (f"{org_prefix}{year}%",))
+                        (f"%{year}%",))
             codes = [r[0] for r in cur.fetchall()]
     else:
         codes = [c for c, _p, _a in (rows if rows is not None else disk_codes())]
@@ -120,8 +120,6 @@ def used_serials(conn, *, year: int, act_month: int, act_day: int,
         try:
             parsed = _coding.parse_code(code)
         except ValueError:
-            continue
-        if parsed.get("prefix") != org_prefix:
             continue
         if _same_day(parsed, year, act_month, act_day):
             used.add(parsed["serial"])

@@ -236,6 +236,15 @@ def test_prune_empty_table_rows_safe_on_yijiaren_plan(tmp_path):
     assert "S1" in all_text and "M1" in all_text
 
 
+@pytest.mark.skipif(not _YJR_DIR.is_dir(), reason="无本地益嘉仁模板库")
+def test_yijiaren_plan_uses_activity_code_placeholder():
+    with zipfile.ZipFile(_YJR_DIR / "计划书.docx") as z:
+        doc_root = ET.fromstring(z.read("word/document.xml"))
+    all_text = "".join(t.text or "" for t in doc_root.iter("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}t"))
+    assert "档案编号:{{活动编号}}" in all_text
+    assert "{{项目编号}}" not in all_text
+
+
 def test_llm_prompt_and_sanitize_org_name():
     from engine import llm_prompts
 

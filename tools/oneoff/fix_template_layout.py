@@ -42,7 +42,7 @@ ARCHIVE_SZ = "24"
 HEADER_RE = re.compile(r"^[ \u3000\t]*\{\{项目名称\}\}")
 # 正文档案编号；兼容「档案编号:」「项目编号：」「项目编号」等写法
 ARCHIVE_RE = re.compile(
-    r"^[ \u3000\t]*(?:档案编号|项目编号)[ \u3000]*[:：]?[ \u3000]*\{\{项目编号\}\}"
+    r"^[ \u3000\t]*(?:档案编号|项目编号)[ \u3000]*[:：]?[ \u3000]*\{\{(?:项目|活动)编号\}\}"
 )
 
 W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"

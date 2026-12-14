@@ -51,8 +51,13 @@ class _Cur:
                 self._last = [(code,)]
             return
         if s.startswith("SELECT code FROM activity_codes WHERE code LIKE"):
-            head = str(params[0]).rstrip("%")
-            self._last = sorted((c,) for c in self.conn.rows if c.startswith(head))
+            pat = str(params[0])
+            if pat.startswith("%") and pat.endswith("%"):
+                needle = pat.strip("%")
+                self._last = sorted((c,) for c in self.conn.rows if needle in c)
+            else:
+                head = pat.rstrip("%")
+                self._last = sorted((c,) for c in self.conn.rows if c.startswith(head))
             return
         if s.startswith("DELETE FROM activity_codes"):
             self.rowcount = 1 if self.conn.rows.pop(str(params[0]), None) else 0
@@ -169,3 +174,19 @@ def test_make_code_still_accepts_pool_serial(root):
                               establish_month=5, act_month=12, act_day=9)
     assert code.startswith("CDYJR2026005-C-1209")
     assert coding.parse_code(code)["serial"] == 3
+
+
+def test_serial_is_shared_across_prefixes(root):
+    """益嘉仁(CDYJR)与昱辰(CDYC)前半部分不同，但当天流水共用同一个号池。"""
+    conn = _Conn()
+    c1 = code_pool.allocate(conn, project="益嘉仁项目", activity="01-a", year=2026,
+                            establish_month=5, act_month=12, act_day=21, prefix="CDYJR")
+    c2 = code_pool.allocate(conn, project="昱辰项目", activity="01-b", year=2026,
+                            establish_month=8, act_month=12, act_day=21, prefix="CDYC")
+    c3 = code_pool.allocate(conn, project="益嘉仁项目", activity="02-c", year=2026,
+                            establish_month=5, act_month=12, act_day=21, prefix="CDYJR")
+    assert c1 == "CDYJR2026005-C-1221001"
+    assert c2 == "CDYC2026008-C-1221002"
+    assert c3 == "CDYJR2026005-C-1221003"
+    assert code_pool.next_serial(conn, year=2026, act_month=12, act_day=21, prefix="CDYC") == 4
+    assert code_pool.next_serial(conn, year=2026, act_month=12, act_day=21, prefix="CDYJR") == 4

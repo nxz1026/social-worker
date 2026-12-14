@@ -72,9 +72,9 @@ def _mutate_to_old_layout(src: Path, dst: Path) -> None:
     document = etree.fromstring(parts["word/document.xml"])
     for p in document.iter(f"{W}p"):
         text = "".join(t.text or "" for t in p.iter(f"{W}t"))
-        if "档案编号" in text and "{{项目编号}}" in text:
+        if "档案编号" in text and ("{{活动编号}}" in text or "{{项目编号}}" in text):
             for node in p.iter(f"{W}t"):
-                if "{{项目编号}}" in (node.text or ""):
+                if "{{活动编号}}" in (node.text or "") or "{{项目编号}}" in (node.text or ""):
                     node.text = " " * 32 + (node.text or "").lstrip(" ")
                     node.set(XML_SPACE, "preserve")
                     break
