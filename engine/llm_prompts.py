@@ -541,6 +541,13 @@ def build_prompt(task: str, facts: dict, style: str,
         _facts_text(facts) or "- （未提供）",
         "",
     ]
+    field_notes_text = str(facts.get("现场速记") or "").strip()
+    if field_notes_text:
+        blocks += [
+            "一线现场速记（社工在活动现场记录的最高优先级一手事实，写作时应优先引用其中的真实数字、细节与居民反馈，严禁编造与之矛盾的内容）：",
+            field_notes_text,
+            "",
+        ]
     # 冷化材料（项目书/协议/知识库）：有才插，没有就不占 prompt
     if context_block.strip():
         blocks += [context_block.strip(), ""]

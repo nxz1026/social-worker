@@ -608,4 +608,11 @@ def build_data(project_name: str, activity_dir: str,
         if f"物资小计_{idx}" in data and f"金额_{idx}" not in data:
             data[f"金额_{idx}"] = data[f"物资小计_{idx}"]
 
+    # 注入一线现场速记（飞书现场采集 / Web 记录），供 LLM 写作作为高优先级一手事实
+    if act_dir is not None and not data.get("现场速记"):
+        from . import field_notes as _field_notes
+        fn_text = _field_notes.format_field_notes_for_prompt(act_dir)
+        if fn_text:
+            data["现场速记"] = fn_text
+
     return data
