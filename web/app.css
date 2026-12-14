@@ -874,3 +874,12 @@ pre.genout { max-height: none; }
 @media (max-width: 860px) {
   .stage-stepper { grid-template-columns: repeat(2, 1fr); }
 }
+
+/* ---------------- Stage 4: 管理驾驶舱预警卡片 ---------------- */
+.alert-list { display: flex; flex-direction: column; gap: 8px; }
+.alert-row {
+  display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px;
+  border-radius: 8px; border: 1px solid var(--line); background: var(--panel-2, #faf9f6);
+  font-size: 13px; color: var(--ink); text-decoration: none;
+}
+.alert-row:hover { border-color: var(--primary, #1d6f5e); }

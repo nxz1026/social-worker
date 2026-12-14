@@ -140,6 +140,26 @@ document.addEventListener('click', async e => {
       return;
     }
     if (act === 'open-projfile') { await openProjectFileModal(node.dataset.project || parseHash().parts[1] || ''); return; }
+    if (act === 'export-proj-pack') {
+      const pname = node.dataset.project || parseHash().parts[1] || '';
+      if (!pname) return;
+      toast('正在打包项目验收包（含自评报告）…', 'info');
+      const res = await fetch(`${API}/projects/${enc(pname)}/export-pack`, {
+        headers: token ? { 'x-token': token } : {},
+      });
+      if (!res.ok) throw new Error(`导出失败（HTTP ${res.status}）`);
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${pname}-验收包.zip`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+      toast('项目验收包已开始下载', 'ok');
+      return;
+    }
     if (act === 'pf-upload') { await doProjectFileUpload(); return; }
     if (act === 'photo-pick') { e.preventDefault(); el('#photoFiles').click(); return; }
     if (act === 'photo-precheck') { await runPhotoPrecheck(); return; }

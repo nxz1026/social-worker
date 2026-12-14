@@ -221,10 +221,33 @@ def _sw_run_impl(body: dict, request: Request | None, conn, user,
 
     try:
         if task:
+            import time as _time
+            from engine import llm_metrics as _llm_metrics
+
+            _t0 = _time.monotonic()
             facts = _activity.build_data(project, actual_activity, user=user,
                                          template=tpl.stem)
-            generated = _llm.write(task, facts, style=style)
-            self_check = (generated or {}).get("_check")
+            try:
+                generated = _llm.write(task, facts, style=style)
+                self_check = (generated or {}).get("_check")
+                _llm_metrics.record_llm_metric(
+                    task=task,
+                    project=meta["name"],
+                    activity=actual_activity,
+                    duration_ms=int((_time.monotonic() - _t0) * 1000),
+                    self_check_score=(self_check or {}).get("score") if isinstance(self_check, dict) else None,
+                    status="ok",
+                )
+            except _llm.LLMError as _le:
+                _llm_metrics.record_llm_metric(
+                    task=task,
+                    project=meta["name"],
+                    activity=actual_activity,
+                    duration_ms=int((_time.monotonic() - _t0) * 1000),
+                    status="failed",
+                    error=str(_le),
+                )
+                raise
             merged = _activity.build_data(
                 project, actual_activity, extra={**generated, **extra}, user=user,
                 template=tpl.stem)

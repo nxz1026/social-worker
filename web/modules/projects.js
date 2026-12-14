@@ -18,19 +18,24 @@ export async function pageDashboard() {
   const cards = ps.map(p => {
     const t = Number(p.activity_total || 0);
     const c = Number(p.activity_complete || 0);
+    const ap = Number(p.approved_count || 0);
     const pct = t ? Math.round(c / t * 100) : 0;
     const pillCls = pct === 100 && t > 0 ? 'ok' : pct >= 50 ? 'warn' : '';
+    const budgetPart = p.budget_total != null ? ` · 预算 ¥${esc(String(p.budget_total))}` : '';
+    const duePart = p.days_left != null
+      ? (p.days_left < 0 ? ` · 超期 ${Math.abs(p.days_left)} 天` : ` · 剩 ${p.days_left} 天`)
+      : '';
     return `<div class="proj-card-v2">
       <div class="proj-card-top">
         <div>
           <a class="name" href="#/project/${enc(p.name)}/activities">${esc(projectShort(p))}</a>
-          <div class="meta">${esc(p.name)}</div>
+          <div class="meta">${esc(p.name)}${budgetPart}${duePart}</div>
         </div>
         <span class="pill ${pillCls}">${pct}%</span>
       </div>
       <div class="bar"><i style="width:${pct}%"></i></div>
       <div class="proj-card-foot">
-        <span class="muted">完整活动 <b>${c}</b> / ${t}</span>
+        <span class="muted">完整 <b>${c}</b>/${t} · 督导通过 <b>${ap}</b></span>
         <div class="proj-card-links">
           <a class="btn ghost sm" href="#/project/${enc(p.name)}">概览</a>
           <a class="btn sm" href="#/project/${enc(p.name)}/activities">活动列表 →</a>
@@ -38,6 +43,21 @@ export async function pageDashboard() {
       </div>
     </div>`;
   }).join('');
+
+  const alerts = (d.alerts || []).slice(0, 8);
+  const alertsHtml = alerts.length
+    ? `<div class="card alert-card">
+        <div class="card-head"><h3>履约与审阅预警</h3><span class="badge warn">${alerts.length} 条</span></div>
+        <div class="alert-list">${alerts.map(a => {
+          const href = a.activity
+            ? `#/project/${enc(a.project)}/activity/${enc(a.activity)}`
+            : `#/project/${enc(a.project)}`;
+          const cls = a.level === 'high' ? 'err' : a.level === 'warn' ? 'warn' : 'muted';
+          const tag = a.level === 'high' ? '紧急' : a.level === 'warn' ? '预警' : '待审';
+          return `<a class="alert-row" href="${href}"><span class="badge ${cls}">${tag}</span><span>${esc(a.message)}</span></a>`;
+        }).join('')}</div>
+      </div>`
+    : '';
 
   const recent = (d.recent || []).slice(0, 8).map(r => `<a class="recent-item" href="#/project/${enc(r.project)}/activity/${enc(r.activity)}">
       <div class="t"><b>${esc(r.activity)}</b><span>${esc(projectShort(ps.find(p => p.name === r.project) || { name: r.project }))}</span></div>
@@ -88,6 +108,7 @@ export async function pageDashboard() {
       </div>
 
       <div class="dash-side">
+        ${alertsHtml}
         <div class="card">
           <div class="card-head"><h3>快捷入口</h3></div>
           <div class="quick-tiles">
@@ -145,6 +166,7 @@ export async function pageProject(name) {
     <div class="crumb"><a href="#/dashboard">仪表盘</a> / 项目</div>
     ${pageHead(projectShort(proj), esc(p.name || name), `
       <a class="btn" href="#/project/${enc(name)}/activities">活动列表</a>
+      <button class="btn" data-act="export-proj-pack" data-project="${esc(name)}">📦 导出验收包</button>
       <button class="btn" data-act="open-projfile" data-project="${esc(name)}"
         ${canWrite() ? '' : 'disabled title="需 editor/admin"'}>上传项目资料</button>
       <a class="btn primary" href="#/project/${enc(name)}/activities?view=plan">按指标建目录</a>`)}

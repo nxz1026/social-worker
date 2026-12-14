@@ -687,3 +687,131 @@ def api_project_code(name: str, act_month: int, act_day: int,
     except ValueError as exc:
         raise HTTPException(400, str(exc))
     return {"code": code, "parsed": parsed}
+
+
+def _build_self_assessment_md(name: str, proj_data: dict, proj_check: dict | None,
+                              act_rows: list[dict]) -> str:
+    """生成《项目材料完备度自评报告.md》，随验收包一并打包交付。"""
+    from datetime import datetime
+    from api.state import TZ
+
+    p_sec = proj_data.get("project") if isinstance(proj_data.get("project"), dict) else {}
+    parties = proj_data.get("parties") if isinstance(proj_data.get("parties"), dict) else {}
+    budget = proj_data.get("budget") if isinstance(proj_data.get("budget"), dict) else {}
+    period = p_sec.get("period") if isinstance(p_sec.get("period"), dict) else {}
+
+    total_acts = len(act_rows)
+    done_acts = sum(1 for r in act_rows if r["complete"])
+    approved_acts = sum(1 for r in act_rows if r["workflow"] == "approved")
+    pct = round(done_acts / total_acts * 100) if total_acts else 0
+
+    lines = [
+        f"# {p_sec.get('name') or name} · 项目材料完备度自评报告",
+        "",
+        f"- **生成时间**：{datetime.now(TZ).strftime('%Y-%m-%d %H:%M')}",
+        f"- **执行机构**：{(parties.get('executer') or {}).get('name') or '—'}",
+        f"- **立项方/社区**：{(parties.get('funder') or {}).get('name') or '—'}",
+        f"- **项目周期**：{period.get('start') or '—'} ～ {period.get('end') or '—'}",
+        f"- **预算总额**：{budget.get('total') if budget.get('total') is not None else '—'}",
+        f"- **活动完备概览**：共 {total_acts} 场活动，材料齐备 **{done_acts}** 场（{pct}%），督导审阅通过 **{approved_acts}** 场",
+        "",
+    ]
+    if proj_check:
+        lines += [
+            "## 一、项目级 19 项管理材料核对",
+            "",
+            f"- 已齐：{proj_check.get('ok_count', 0)} · 待补：{proj_check.get('partial_count', 0)} · 缺失：{proj_check.get('missing_count', 0)}",
+            "",
+        ]
+    lines += [
+        "## 二、活动级 15 项归档明细",
+        "",
+        "| 活动目录 | 编号 | 已齐/适用 | 完备状态 | 督导审阅 | 缺失/待补项 |",
+        "|---|---|---|---|---|---|",
+    ]
+    for r in act_rows:
+        miss_str = "、".join(r["missing_names"][:5]) or "无"
+        if len(r["missing_names"]) > 5:
+            miss_str += f" 等 {len(r['missing_names'])} 项"
+        lines.append(
+            f"| {r['dirname']} | {r['code'] or '—'} | {r['ok_count']}/{r['applicable']} "
+            f"| {'已齐' if r['complete'] else '待补'} | {r['workflow']} | {miss_str} |"
+        )
+    lines.append("")
+    return "\n".join(lines)
+
+
+@router.get("/api/projects/{name}/export-pack")
+def api_export_project_pack(name: str, user=Depends(current_user)):
+    """整项目评估验收包 ZIP 流式下载（内含自动生成的《00-项目材料完备度自评报告.md》）。"""
+    import io
+    import os
+    import urllib.parse
+    import zipfile
+    from datetime import datetime
+    from fastapi.responses import StreamingResponse
+    from api.shared.domain import activity_yaml_data
+    from engine import checks as _checks
+    from engine import project_checks as _pchecks
+
+    meta = project_meta_or_404(name)
+    if not project_allowed(user, meta):
+        raise HTTPException(403, f"无项目 {name} 权限")
+
+    proj_dir = Path(_projects.PROJECTS_ROOT) / meta["name"]
+    proj_data = _projects.load_project(meta["name"]) or {}
+    try:
+        proj_check = _pchecks.check_project(proj_dir)
+    except Exception:
+        proj_check = None
+
+    act_rows: list[dict] = []
+    act_root = proj_dir / "活动"
+    if act_root.is_dir():
+        for act_dir in sorted(p for p in act_root.iterdir() if p.is_dir() and not p.name.startswith(".")):
+            act_data = activity_yaml_data(act_dir)
+            wf = act_data.get("workflow") if isinstance(act_data.get("workflow"), dict) else {}
+            try:
+                chk = _checks.merge_review_status(_checks.check(act_dir), _checks.read_reviews(act_dir))
+            except Exception:
+                chk = {"items": [], "ok_count": 0, "partial_count": 0, "missing_count": 0, "complete": False}
+            applicable = (chk.get("ok_count") or 0) + (chk.get("partial_count") or 0) + (chk.get("missing_count") or 0)
+            miss_names = [
+                f"{it['no']}.{it['name']}" for it in (chk.get("items") or [])
+                if it.get("status") in ("missing", "partial")
+            ]
+            act_rows.append({
+                "dirname": act_dir.name,
+                "code": str(act_data.get("code") or ""),
+                "ok_count": chk.get("ok_count") or 0,
+                "applicable": applicable,
+                "complete": bool(chk.get("complete")),
+                "workflow": str(wf.get("stage") or "draft"),
+                "missing_names": miss_names,
+            })
+
+    report_md = _build_self_assessment_md(meta["name"], proj_data, proj_check, act_rows)
+
+    buf = io.BytesIO()
+    skip_dirs = {".trash", ".preview", "_llm", "__pycache__", ".git"}
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("00-项目材料完备度自评报告.md", report_md.encode("utf-8"))
+        for root_p, dirs, files in os.walk(proj_dir):
+            dirs[:] = sorted(d for d in dirs if d not in skip_dirs and not d.startswith("."))
+            for fname in sorted(files):
+                if fname.startswith((".", "~")) or fname.endswith((".tmp", ".swp")):
+                    continue
+                fpath = Path(root_p) / fname
+                if not fpath.is_file():
+                    continue
+                arcname = fpath.relative_to(proj_dir).as_posix()
+                zf.write(fpath, arcname=arcname)
+    buf.seek(0)
+    date_str = datetime.now().strftime("%Y%m%d")
+    dl_name = f"{meta['short']}-验收包-{date_str}.zip"
+    quoted = urllib.parse.quote(dl_name)
+    return StreamingResponse(
+        buf,
+        media_type="application/zip",
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quoted}"},
+    )
