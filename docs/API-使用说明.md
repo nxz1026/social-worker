@@ -1420,8 +1420,11 @@ curl -X POST -H "Authorization: Bearer sk-sw-xxx" -H "Content-Type: application/
 
 | action | 说明 |
 |---|---|
-| `check` | 批量 15 项核对 |
-| `generate` | 批量按模板生成（`params.template` 指定） |
+| `check` | 批量 15 项核对与缺编号预检（返回 `generatable` 与 `issues`） |
+| `generate` | 批量按模板生成（`params.template` 指定，支持 `params.dry_run` 预演） |
+| `readme` | 批量生成/刷新各活动目录说明文件 `README.md` |
+| `backfill_code` | 批量自动补齐缺失的活动编号（支持 `params.dry_run` 预演，默认 `false`） |
+| `tidy` | 批量自动整理活动目录文件（支持 `params.dry_run` 预演，默认 `true` 防误操作） |
 | `upload` | 批量上传：`params.files` 是 `[{name, content_base64}]`，可选 `params.sub` 指定子目录；同名 → 409 `FILE_EXISTS` |
 
 返回：
@@ -1756,7 +1759,7 @@ POST /api/projects/{name}/activities/{dirname}/trash/restore  # 恢复（Web 端
 | GET | `/api/admin/users/{uid}/credentials` | 读用户凭据（脱敏） | — |
 | PUT | `/api/admin/users/{uid}/credentials` | 改用户凭据 | `{llm?,decision_llm?,embedding?,ima?,feishu?}` |
 | DELETE | `/api/admin/users/{uid}/credentials/{provider}` | 清空用户凭据 | — |
-| GET | `/api/me/credentials` | 读当前用户自己的凭据（脱敏，含 `sources`） | — |
+| GET | `/api/me/credentials` | 读当前用户自己的凭据（脱敏，含 `sources`: `user`/`admin`/`env`/`empty`，未在 DB 覆盖时自动脱敏回显服务端 `.env`/`config/api.yaml` 默认值） | — |
 | PUT | `/api/me/credentials` | 改当前用户自己的凭据 | `{llm?,decision_llm?,embedding?,ima?,feishu?}` |
 | DELETE | `/api/me/credentials/{provider}` | 清空当前用户自己的凭据（回退 admin） | — |
 | GET | `/api/admin/audit` | 审计日志 | `limit` 1–500 |
@@ -1838,7 +1841,7 @@ POST /api/projects/{name}/activities/{dirname}/trash/restore  # 恢复（Web 端
 | GET | `/api/sw/projects/{p}/activities` | 登录 | 列活动 | — |
 | GET | `/api/sw/projects/{p}/activities/{a}` | 登录 | 活动详情 + 核对 | — |
 | POST | `/api/sw/run` | 写 | 一步生成（支持 `suite` 套名逻辑映射、一键配图 `with_images` 与后台异步 `async: true` 返回 202） | `{project,activity,template?,suite?,task?,style?,data?,output?,dry_run?,force?,with_images?,photo_sub?,picked?,captions?,async?}` |
-| POST | `/api/sw/batch` | 登录 | 批量 check/generate/upload | `{action,project?,activities?,params?}` |
+| POST | `/api/sw/batch` | 登录 | 批量 `check`/`generate`/`readme`/`backfill_code`/`tidy`/`upload` | `{action,project?,activities?,params?}` |
 | GET | `/api/sw/tasks/{task_id}` | 登录 | 查询 SQLite 持久化异步任务状态（仅 admin 或发起人可见，越权 403、不存在 404） | — |
 | GET | `/api/sw/search` | 登录 | 文档 + Cognee 检索 | `q,project?,limit?`（≤50） |
 | POST | `/api/sw/project-files/upload` | 写 | 项目级资料上传 | multipart `project`,`file` |
