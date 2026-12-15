@@ -3,7 +3,7 @@ import { renderSimpleMd } from './activity.js';
 import { pageDoc, pageSearch } from './docs.js';
 import { downloadDocSource } from './events.js';
 import { route } from './project-wizard.js';
-import { errorState, logoutLocal, pageHead, renderSidebar, setTitle, showApp, showLogin } from './shell.js';
+import { consumeFeishuBindFromSearch, errorState, logoutLocal, pageHead, renderSidebar, setTitle, showApp, showLogin } from './shell.js';
 /* ============================================================
  * 9. 公共知识库（#/kb）
  * 只读视图：概览 / 文档 / 详情，数据来自 /api/kb/public/*。
@@ -493,6 +493,7 @@ export async function kbSettingsRun() {
     me = await api('/me');
     showApp();
     await renderSidebar();
+    await consumeFeishuBindFromSearch();
     if (!location.hash) history.replaceState(null, '', '#/dashboard');
     await route();
   } catch {

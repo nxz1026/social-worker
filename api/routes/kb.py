@@ -6,13 +6,16 @@
 from __future__ import annotations
 
 import logging
+import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import yaml
-from fastapi import APIRouter, Body, Depends, HTTPException, Query
+from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 
@@ -154,7 +157,6 @@ def _sorted(entries: list[tuple[str, dict]]) -> list[tuple[str, dict]]:
 # ---------- 端点 ----------
 @router.get("/api/kb/public/stats")
 def kb_stats(user=Depends(current_user)):
-    scopes_of(user, SHARED)
     entries = _sorted(_shared_entries())
     counts: dict[str, int] = {}
     for _, e in entries:
@@ -177,7 +179,6 @@ def kb_docs(category: str = "", q: str = "",
             limit: int = Query(20, ge=1, le=100),
             offset: int = Query(0, ge=0),
             user=Depends(current_user)):
-    scopes_of(user, SHARED)
     entries = _sorted(_shared_entries())
     if category:
         entries = [(t, e) for t, e in entries if e.get("category") == category]
@@ -192,7 +193,6 @@ def kb_docs(category: str = "", q: str = "",
 
 @router.get("/api/kb/public/doc/{token}")
 def kb_doc(token: str, user=Depends(current_user)):
-    scopes_of(user, SHARED)
     e = _load_files().get(token)
     if not isinstance(e, dict) or e.get("project") != SHARED:
         raise HTTPException(404, "文档不存在")
@@ -247,7 +247,6 @@ def _parse_search(stdout: str, limit: int) -> list[dict]:
 @router.get("/api/kb/public/search")
 def kb_search(q: str, limit: int = Query(10, ge=1, le=50),
               user=Depends(current_user)):
-    scopes_of(user, SHARED)
     cmd = ["python3", str(SCRIPTS / "cognee.py"), "search",
            "--dataset", SHARED, "--type", "CHUNKS", "--", q]
     try:
@@ -263,9 +262,6 @@ def kb_ingest(payload: dict | None = Body(default=None),
     """按公众号 URL 同步入库：抓正文/OCR/摘要 → inbox → 归档 → Cognee。"""
     if is_readonly_key(user):
         raise ApiError(403, "FORBIDDEN", "该 API Key 为只读权限，不能执行写操作")
-    if user.get("role") not in ("admin", "editor"):
-        raise ApiError(403, "FORBIDDEN", "无写权限（需 editor/admin）")
-    check_project(user, SHARED, write=True)
 
     data = payload if isinstance(payload, dict) else {}
     url = str(data.get("url") or "").strip()
@@ -313,9 +309,6 @@ def kb_text_ingest(payload: dict | None = Body(default=None),
     """
     if is_readonly_key(user):
         raise ApiError(403, "FORBIDDEN", "该 API Key 为只读权限，不能执行写操作")
-    if user.get("role") not in ("admin", "editor"):
-        raise ApiError(403, "FORBIDDEN", "无写权限（需 editor/admin）")
-    check_project(user, SHARED, write=True)
 
     data = payload if isinstance(payload, dict) else {}
     from text_ingest import ArchiveError, DuplicateError, InvalidError, ingest
@@ -345,3 +338,61 @@ def kb_text_ingest(payload: dict | None = Body(default=None),
 
 router.add_api_route("/api/kb/public/text-ingest", kb_text_ingest, methods=["POST"],
                      route_class_override=_IngestRoute)
+
+
+@router.post("/api/kb/public/upload")
+def kb_upload(
+    request: Request,
+    file: UploadFile = File(...),
+    category: str = Form("其他"),
+    user=Depends(current_user),
+    conn=Depends(db),
+):
+    """直接上传文档归档入公共知识库（共享参考资料），全员可写。"""
+    if is_readonly_key(user):
+        raise HTTPException(403, "该 API Key 为只读权限，不能执行写操作")
+
+    from api.routes.docs import (
+        _archive_timeout,
+        _parse_archive_receipt,
+        _upload_archive_cmd,
+        _upload_audit_create,
+        _upload_duplicate,
+        _upload_timeout_response,
+        _upload_write_tmp,
+    )
+    from api.settings import SETTINGS
+    from api.shared.domain import run_archive
+
+    cat = str(category or "其他").strip() or "其他"
+    filename = Path(file.filename or "upload.bin").name or "upload.bin"
+    max_mb = int(SETTINGS.upload.get("max_mb", 50))
+    tmpdir = tempfile.mkdtemp()
+    tmp_path = os.path.join(tmpdir, filename)
+    try:
+        size, sha = _upload_write_tmp(file, tmp_path, max_mb)
+        token_hint = f"local-{sha[:16]}"
+        dup = _upload_duplicate(user, conn, request, sha, size)
+        if dup is not None:
+            return dup
+
+        if conn is not None:
+            audit(conn, user.get("id"), "kb_upload_accepted", SHARED, filename,
+                  {"sha256": sha, "size": size, "token": token_hint, "category": cat},
+                  request.client.host if request.client else "")
+
+        rc, out, err, timed_out = run_archive(
+            _upload_archive_cmd(tmp_path, SHARED, cat), _archive_timeout())
+        receipt = _parse_archive_receipt(out)
+        if timed_out or rc == 6:
+            return _upload_timeout_response(
+                conn, user, request, SHARED, receipt, token_hint, sha, size, cat)
+        _upload_audit_create(conn, user, request, SHARED, receipt, filename, rc, size, sha)
+        if rc != 0:
+            raise HTTPException(500, f"归档失败：{(out or err)[-300:]}")
+        if not receipt.get("ok"):
+            raise HTTPException(500, f"归档结果未通过校验：{(out or err)[-300:]}")
+        receipt["project"] = SHARED
+        return receipt
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)

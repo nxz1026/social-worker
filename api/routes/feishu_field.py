@@ -113,6 +113,23 @@ def api_get_feishu_binding(user=Depends(current_user), conn=Depends(db)):
     return {"items": _ff.get_user_bindings(conn, user["id"])}
 
 
+@router.post("/api/sw/feishu/bind-token")
+def api_create_feishu_bind_token(
+    body: dict | None = None,
+    user=Depends(current_user),
+):
+    """由受信桥接（admin API Key）为未绑定飞书用户签发一次性绑定 token。"""
+    if user.get("role") != "admin":
+        raise HTTPException(403, "仅管理员或受信桥接可签发绑定 token")
+    data = body if isinstance(body, dict) else {}
+    open_id = str(data.get("open_id") or "").strip()
+    tenant_key = str(data.get("tenant_key") or "").strip()
+    if not open_id:
+        raise HTTPException(400, "open_id 必填")
+    tok = _ff.create_bind_token(open_id, tenant_key=tenant_key)
+    return {"ok": True, "token": tok}
+
+
 @router.post("/api/feishu/bind")
 def api_bind_feishu(
     request: Request,

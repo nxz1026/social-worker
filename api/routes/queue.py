@@ -7,8 +7,8 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from api.deps import (check_project, current_user, db,
-                      project_access, require_write)
+from api.apikey import is_readonly_key
+from api.deps import current_user, db, require_admin
 from api.state import REPO_ROOT, ROOT, TZ
 
 _SCRIPTS = REPO_ROOT / "scripts"
@@ -74,16 +74,14 @@ def _body_urls(body) -> list[str]:
     return [str(x).strip() for x in raw if str(x).strip()]
 @router.get("/api/wx/queue")
 def wx_queue(user=Depends(current_user)):
-    # 审计 P2：此前零项目账号也能读到全部待抓链接，这里按项目权限收口。
-    if project_access(user, _PROJECT) is None:
-        raise HTTPException(403, f"无项目 {_PROJECT} 权限")
     with _locked():
         items = _load()
     return {"items": items[-MAX_GET:][::-1]}
 
 @router.post("/api/wx/queue")
-def wx_queue_add(body: dict, user=Depends(require_write)):
-    check_project(user, _PROJECT, write=True)
+def wx_queue_add(body: dict, user=Depends(current_user)):
+    if is_readonly_key(user):
+        raise HTTPException(403, "该 API Key 为只读权限，不能执行写操作")
     urls = _body_urls(body)
     if len(urls) > MAX_ADD:
         raise HTTPException(400, f"单次最多提交 {MAX_ADD} 条链接")
@@ -105,8 +103,7 @@ def wx_queue_add(body: dict, user=Depends(require_write)):
     return {"ok": True, "added": added, "skipped": skipped}
 
 @router.delete("/api/wx/queue")
-def wx_queue_delete(body: dict | None = None, user=Depends(require_write)):
-    check_project(user, _PROJECT, write=True)
+def wx_queue_delete(body: dict | None = None, user=Depends(require_admin)):
     with _locked():
         items = _load()
         if isinstance(body, dict) and "urls" in body:
@@ -119,9 +116,10 @@ def wx_queue_delete(body: dict | None = None, user=Depends(require_write)):
     return {"ok": True, "removed": removed}
 
 @router.post("/api/wx/queue/run")
-def wx_queue_run(user=Depends(require_write), conn=Depends(db)):
+def wx_queue_run(user=Depends(current_user), conn=Depends(db)):
+    if is_readonly_key(user):
+        raise HTTPException(403, "该 API Key 为只读权限，不能执行写操作")
     # 手动触发同样走定时任务脚本：它会在专门的 worker 进程里跑，不占 API 线程，
     # 也不会和 09:10/21:10 的定时运行打架（脚本内部有队列锁）。
-    check_project(user, _PROJECT, write=True)
     from api.routes import wx as wx_routes
     return wx_routes._start_job()

@@ -16,6 +16,26 @@ export function showApp() {
   els('[data-admin="1"]').forEach(x => x.classList.toggle('hidden', !isAdmin()));
 }
 
+export async function consumeFeishuBindFromSearch() {
+  if (window.__feishuBindHandled) return;
+  const qs = new URLSearchParams(location.search);
+  const tok = (qs.get('feishu_bind') || '').trim();
+  if (!tok) return;
+  try {
+    await api('/feishu/bind', { method: 'POST', body: { token: tok } });
+    toast('飞书账号绑定成功！', 'ok');
+  } catch (e) {
+    toast((e && e.message) || '飞书账号绑定失败', 'err');
+  }
+  qs.delete('feishu_bind');
+  const rest = qs.toString();
+  history.replaceState(
+    null,
+    '',
+    location.pathname + (rest ? '?' + rest : '') + '#/settings/credentials'
+  );
+}
+
 // 写权限判定。拆分前是 app.js 顶层的全局函数，ESM 化后必须显式导出/导入，
 // 否则各模块调用时抛 "canWrite is not defined"（2026-12-10 实测整站白屏）。
 export function canWrite() {

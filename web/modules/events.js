@@ -7,7 +7,7 @@ import { deleteDoc, loadDocsPane, pageDoc, runSearch, uploadDoc } from './docs.j
 import { kbSettingsRun, kbSettingsSave, kbSrcAdd, kbSrcDel, kbSrcRun, kbState, pageKb, runKbSearch } from './kb.js';
 import { createProjectFromNewProj, newProjState, openNewProjectModal, parseHash, renderNewProjectModal, route, setNewProjState, uploadNewProjectDoc } from './project-wizard.js';
 import { openSplitModal } from './projects.js';
-import { closeModal, currentSuite, logoutLocal, navFoldToggle, renderSidebar, setCurrentSuite, setTplSuiteCache, showApp, tplSuiteCache } from './shell.js';
+import { closeModal, consumeFeishuBindFromSearch, currentSuite, logoutLocal, navFoldToggle, renderSidebar, setCurrentSuite, setTplSuiteCache, showApp, tplSuiteCache } from './shell.js';
 import { pageSync, pageTemplates, runGenerate, startCogneeIndex, startFeishuSync, tplExpanded } from './templates-sync.js';
 /* ============================================================
  * 9. 全局事件
@@ -440,6 +440,7 @@ $('loginForm').addEventListener('submit', async e => {
     me = await api('/me');
     showApp();
     await renderSidebar();
+    await consumeFeishuBindFromSearch();
     if (!location.hash || location.hash === '#/') location.hash = '#/dashboard';
     await route();
   } catch (err) {

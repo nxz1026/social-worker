@@ -75,11 +75,13 @@
 <!-- 提示 -->
 <div id="toasts" class="toasts" aria-live="polite"></div>
 
-<script src="util.js?v=20261214c" defer></script>
-<script src="core.js?v=20261214c" defer></script>
-<script type="module" src="app.js?v=20261214c"></script>
-<script src="admin-projects.js?v=20261214c" defer></script>
-<script src="admin-user-creds.js?v=20261214c" defer></script>
+<script src="util.js?v=20261215b" defer></script>
+<script src="core.js?v=20261215b" defer></script>
+<script type="module" src="app.js?v=20261215b"></script>
+<script src="admin-projects.js?v=20261215b" defer></script>
+<script src="admin-user-creds.js?v=20261215b" defer></script>
+<!-- 飞书卡片内嵌落地：首屏处理 ?feishu_bind= token（轮询 sw_token 后发绑定）。普通脚本（非 module/defer）同步执行，时序与内联一致；业务逻辑外链（test_repo 约定：只允许 1 段内联=主题）。 -->
+<script src="feishu-bind.js?v=20261215b"></script>
 <script>
 (function () {
   var key = 'sw_theme';
