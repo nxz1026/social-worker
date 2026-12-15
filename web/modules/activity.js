@@ -46,6 +46,8 @@ export async function pageActivity(name, dirname, params) {
           <div class="sub" style="margin-top:6px;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
             ${detail.code ? `<span class="pill">编号 <span class="mono">${esc(detail.code)}</span></span>` : ''}
             ${statusBadge(detail.status)} ${checkBadge(check)}
+            <button class="btn ghost sm" data-act="export-act-zip" title="打包下载当前活动全部材料">⬇ 导出活动包</button>
+            ${canWrite() ? '<button class="btn ghost sm" data-act="do-act-readme" title="生成/刷新活动目录说明">📝 生成 README</button>' : ''}
           </div>
         </div>
         <div class="act-progress-box">
@@ -57,30 +59,31 @@ export async function pageActivity(name, dirname, params) {
 
       ${renderStageGuideHtml(check, fieldNotes, detail.workflow, canWrite(), isAdmin())}
 
-      <details class="act-more-tools">
-        <summary>全部工具（文书 · 照片 · 核对与同步）</summary>
-        <div class="act-toolbar">
-          <div class="action-group">
-            <span class="action-group-label">AI 与文书</span>
-            <button class="btn primary sm" data-act="open-fill" ${canWrite() ? '' : 'disabled title="需 editor/admin"'}>✨ 生成材料</button>
-            <button class="btn sm" data-act="open-caption" ${canWrite() ? '' : 'disabled title="需 editor/admin"'}>生成图注</button>
-            <button class="btn sm" data-act="open-sat" ${canWrite() ? '' : 'disabled title="需 editor/admin"'}>满意度统计</button>
-            <button class="btn sm" data-act="open-invoice" ${canWrite() ? '' : 'disabled title="需 editor/admin"'}>报销校验</button>
-          </div>
-          <div class="action-group">
-            <span class="action-group-label">照片与文件</span>
+      <div class="act-workbench">
+        <div class="act-wb-card">
+          <h4>现场采集与整理</h4>
+          <div class="act-wb-actions">
             <button class="btn sm" data-act="open-photo-upload" ${canWrite() ? '' : 'disabled title="需 editor/admin"'}>📷 上传照片</button>
+            <button class="btn sm" data-act="open-photo-zip" ${canWrite() ? '' : 'disabled title="需 editor/admin"'}>📦 ZIP 批量传图</button>
             <button class="btn sm" data-act="act-upload" ${canWrite() ? '' : 'disabled title="需 editor/admin"'}>上传文件</button>
+            <button class="btn sm" data-act="open-invoice" ${canWrite() ? '' : 'disabled title="需 editor/admin"'}>报销校验</button>
             <button class="btn sm" data-act="open-tidy" ${canWrite() ? '' : 'disabled title="需 editor/admin"'}>自动整理</button>
-          </div>
-          <div class="action-group">
-            <span class="action-group-label">核对与同步</span>
-            <button class="btn sm" data-act="do-check">重新核对</button>
             <button class="btn ghost sm" data-act="open-trash">回收站</button>
-            <button class="btn ghost sm" data-act="sync-feishu" ${isAdmin() ? '' : 'disabled title="需 admin"'}>同步飞书</button>
           </div>
         </div>
-      </details>
+        <div class="act-wb-card">
+          <h4>AI 写作与排版工坊</h4>
+          <div class="act-wb-actions">
+            <button class="btn primary sm" data-act="open-fill" ${canWrite() ? '' : 'disabled title="需 editor/admin"'}>✨ 生成材料</button>
+            <button class="btn sm" data-act="open-ai-tone" ${canWrite() ? '' : 'disabled title="需 editor/admin"'}>🧹 一键去 AI 味</button>
+            <button class="btn sm" data-act="open-caption" ${canWrite() ? '' : 'disabled title="需 editor/admin"'}>生成图注</button>
+            <button class="btn sm" data-act="do-images-fill" ${canWrite() ? '' : 'disabled title="需 editor/admin"'}>🖼 照片自动插表</button>
+            <button class="btn sm" data-act="open-sat" ${canWrite() ? '' : 'disabled title="需 editor/admin"'}>满意度统计</button>
+            <button class="btn sm" data-act="do-check">重新核对</button>
+            ${isAdmin() ? '<button class="btn ghost sm" data-act="sync-feishu">同步飞书</button>' : ''}
+          </div>
+        </div>
+      </div>
     </div>
     ${renderFieldNotesCardHtml(fieldNotes, canWrite())}
     <div class="act-layout">
@@ -130,9 +133,12 @@ export function renderChecklistHtml(check) {
     const pend = it.pending_upload
       ? ' <span class="badge warn" title="已人工签字确认，文件待上传">待补文件</span>'
       : '';
+    const nextOv = it.status === 'na' ? 'missing' : 'na';
+    const ovLabel = it.status === 'na' ? '恢复' : '不适用';
     const ops = write ? `<span class="ops">
         <button class="btn sm" data-act="rev-review" data-no="${it.no}">${reviewed ? '改核对' : '核对'}</button>
         <button class="btn sm" data-act="rev-sign" data-no="${it.no}" ${it.signed ? 'disabled' : ''}>签字</button>
+        <button class="btn ghost sm" data-act="toggle-check-na" data-item="${esc(it.key || String(it.no))}" data-next="${nextOv}">${ovLabel}</button>
         ${reviewed ? `<button class="btn sm danger" data-act="rev-clear" data-no="${it.no}">撤销</button>` : ''}
       </span>` : '';
     return `<div class="check-item ${reviewed ? 'reviewed' : ''}" data-no="${it.no}">

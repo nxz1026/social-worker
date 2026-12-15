@@ -175,11 +175,9 @@ export async function renderSidebar() {
     ? Array.from(byCommunity.entries()).map(communityBlock).join('')
     : '<div class="nav-link"><span class="muted">暂无项目</span></div>';
 
-  // 一级分组：可折叠的「项目 / 检索 / 管理」
-  // 当前所在路径对应的组强制展开（进了项目页就展开「项目」组），
-  // 折叠记录只管用户手动收起的其他组。
+  // 5 大业务分区：工作台 / 项目空间 / 知识中心 / 模板与自动化 / 个人与管理
   const curGroup = cur[0] === 'project' ? 'projects'
-    : cur[0] === 'search' || cur[0] === 'doc' || cur[0] === 'docs' ? 'search'
+    : cur[0] === 'templates' || cur[0] === 'sync' ? 'auto'
     : cur[0] === 'admin' ? 'admin' : '';
   const group = (key, iconName, label, inner, href) => {
     const open = key === curGroup || navFoldOpen('组:' + key);
@@ -196,22 +194,18 @@ export async function renderSidebar() {
   };
 
   $('sidebarNav').innerHTML = `
-    <a class="nav-link" data-nav="dashboard" href="#/dashboard">${icon('dashboard')}<span>仪表盘</span></a>
-    ${group('projects', 'project', '项目', projectNav)}
-    <div class="nav-group">
-      <a class="nav-link" data-nav="templates" href="#/templates">${icon('template')}<span>模板</span></a>
-      <a class="nav-link" data-nav="sync" href="#/sync">${icon('sync')}<span>同步</span></a>
-    </div>
-    ${group('search', 'search', '检索',
-      `<a class="nav-link" data-nav="search" href="#/search"><span>知识检索</span></a>
-       <a class="nav-link" data-nav="docs" href="#/docs"><span>文档库</span></a>`,
-      '#/search')}
-    <a class="nav-link" data-nav="kb" href="#/kb">${icon('docs')}<span>公共知识库</span></a>
-    <a class="nav-link" data-nav="credentials" href="#/settings/credentials">${icon('key')}<span>参数与凭据</span></a>
-    ${me && me.role === 'admin' ? group('admin', 'users', '管理',
-      `<a class="nav-link" data-nav="admin-projects" href="#/admin/projects"><span>项目</span></a>
-       <a class="nav-link" data-nav="users" href="#/admin/users"><span>用户</span></a>
-       <a class="nav-link" data-nav="audit" href="#/admin/audit"><span>审计</span></a>`,
+    <a class="nav-link" data-nav="dashboard" href="#/dashboard">${icon('dashboard')}<span>今日工作台</span></a>
+    ${group('projects', 'project', '项目空间', projectNav)}
+    <a class="nav-link" data-nav="kb" href="#/kb">${icon('docs')}<span>知识中心</span></a>
+    ${group('auto', 'sync', '模板与自动化',
+      `<a class="nav-link" data-nav="templates" href="#/templates"><span>文书模板库</span></a>
+       <a class="nav-link" data-nav="sync" href="#/sync"><span>同步 · 备份 · 批处理</span></a>`,
+      '#/sync')}
+    <a class="nav-link" data-nav="credentials" href="#/settings/credentials">${icon('key')}<span>个人中心</span></a>
+    ${me && me.role === 'admin' ? group('admin', 'users', '系统管理',
+      `<a class="nav-link" data-nav="admin-projects" href="#/admin/projects"><span>项目管理</span></a>
+       <a class="nav-link" data-nav="users" href="#/admin/users"><span>用户与权限</span></a>
+       <a class="nav-link" data-nav="audit" href="#/admin/audit"><span>AI 看板与审计</span></a>`,
       '#/admin/users') : ''}`;
   // 这里原来无条件调用 showApp()，后果是：只要在登录页可见时有任何路径碰到
   // renderSidebar（遗留的异步回调、失败的登录请求收尾等），主界面就被强行
@@ -228,9 +222,7 @@ export function updateActiveNav(parts) {
     key = parts[2] === 'activities' ? `activities:${name}` : `project:${name}`;
   } else if (parts[0] === 'templates') key = 'templates';
   else if (parts[0] === 'sync') key = 'sync';
-  else if (parts[0] === 'search') key = 'search';
-  else if (parts[0] === 'docs' || parts[0] === 'doc') key = 'docs';
-  else if (parts[0] === 'kb') key = 'kb';
+  else if (parts[0] === 'search' || parts[0] === 'docs' || parts[0] === 'doc' || parts[0] === 'kb') key = 'kb';
   else if (parts[0] === 'settings' && parts[1] === 'credentials') key = 'credentials';
   else if (parts[0] === 'admin' && parts[1] === 'users') key = 'users';
   else if (parts[0] === 'admin' && parts[1] === 'audit') key = 'audit';

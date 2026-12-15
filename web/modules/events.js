@@ -9,9 +9,11 @@ import { createProjectFromNewProj, newProjState, openNewProjectModal, parseHash,
 import { openSplitModal } from './projects.js';
 import { closeModal, consumeFeishuBindFromSearch, currentSuite, logoutLocal, navFoldToggle, renderSidebar, setCurrentSuite, setTplSuiteCache, showApp, tplSuiteCache } from './shell.js';
 import { pageSync, pageTemplates, runGenerate, startCogneeIndex, startFeishuSync, tplExpanded } from './templates-sync.js';
+import { bindTopSpotlight, exportActivityZip, openAiToneModal, openCreateActivityModal, openKbUploadModal, openPermAuditModal, openPhotoZipModal, runActivityReadme, runBackfillCodes, runImagesFill, toggleCheckOverride } from './workbench-ext.js';
 /* ============================================================
  * 9. 全局事件
  * ============================================================ */
+bindTopSpotlight();
 document.addEventListener('click', async e => {
   const closer = e.target.closest('[data-close-modal]');
   if (closer) {
@@ -118,6 +120,16 @@ document.addEventListener('click', async e => {
       return;
     }
     if (act === 'open-fill') { await openFillModal(); return; }
+    if (act === 'open-ai-tone') { openAiToneModal(); return; }
+    if (act === 'do-images-fill') { await runImagesFill(); return; }
+    if (act === 'open-photo-zip') { openPhotoZipModal(); return; }
+    if (act === 'export-act-zip') { await exportActivityZip(); return; }
+    if (act === 'do-act-readme') { await runActivityReadme(); return; }
+    if (act === 'toggle-check-na') { await toggleCheckOverride(node.dataset.item, node.dataset.next); return; }
+    if (act === 'open-create-act') { openCreateActivityModal(node.dataset.project || parseHash().parts[1] || ''); return; }
+    if (act === 'do-backfill-code') { await runBackfillCodes(node.dataset.project || parseHash().parts[1] || ''); return; }
+    if (act === 'open-perm-audit') { await openPermAuditModal(node.dataset.project || parseHash().parts[1] || ''); return; }
+    if (act === 'open-kb-upload') { openKbUploadModal(); return; }
     if (act === 'act-upload') { await openActivityUploadModal(); return; }
     if (act === 'act-upload-run') { await uploadActivityFile(); return; }
     if (act === 'open-photo-upload') { await openPhotoUploadModal(); return; }
@@ -367,6 +379,13 @@ document.addEventListener('click', async e => {
       if (!confirm(`踢掉「${node.dataset.name}」的全部会话？`)) return;
       const r = await api(`/admin/users/${node.dataset.uid}/sessions`, { method: 'DELETE' });
       toast(`已踢下线（${r.removed || 0} 个会话）`, 'ok');
+      return;
+    }
+    if (act === 'key-revoke') {
+      if (!confirm('确认吊销该 API Key？吊销后立即失效。')) return;
+      await api('/sw/keys/' + enc(node.dataset.keyid), { method: 'DELETE' });
+      toast('API Key 已吊销', 'ok');
+      await pageUsers();
       return;
     }
   } catch (err) {

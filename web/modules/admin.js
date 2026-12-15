@@ -1,5 +1,6 @@
 // 社工管理界面 · 拆分模块 admin.js（原生 ES Module）
 import { closeModal, ensureProjects, openModal, pageHead, setTitle } from './shell.js';
+import { renderAiOpsBoardHtml } from './workbench-ext.js';
 /* ============================================================
  * 8. 管理：用户 / 审计
  * ============================================================ */
@@ -133,7 +134,8 @@ function keyCell(u, k) {
   }
   return `<span class="mono key-secret" id="keysec-${k.id}" title="点「显示」解密">${esc(k.prefix)}…</span>
     <button class="btn sm" data-act="key-show" data-keyid="${k.id}" data-uid="${u.id}">显示</button>
-    <button class="btn sm" data-act="key-copy" data-keyid="${k.id}" data-uid="${u.id}">复制</button>`;
+    <button class="btn sm" data-act="key-copy" data-keyid="${k.id}" data-uid="${u.id}">复制</button>
+    <button class="btn sm danger" data-act="key-revoke" data-keyid="${k.id}">吊销</button>`;
 }
 
 /* 单把 Key 按需解密：明文只留在当前页面内存，列表接口不返回明文 */
@@ -281,10 +283,13 @@ export async function saveUser(uid) {
 
 
 export async function pageAudit() {
-  setTitle('审计');
+  setTitle('AI 看板与审计');
   if (!isAdmin()) { $('view').innerHTML = empty('需要 admin 权限'); return; }
   $('view').innerHTML = loading();
-  const d = await api('/admin/audit?limit=100');
+  const [aiBoard, d] = await Promise.all([
+    renderAiOpsBoardHtml(),
+    api('/admin/audit?limit=100'),
+  ]);
   const rows = (d.items || []).map(r => `<tr>
       <td class="nowrap">${esc(fmtTime(r.ts))}</td>
       <td>${esc(r.username || '—')}</td>
@@ -296,7 +301,8 @@ export async function pageAudit() {
     </tr>`).join('');
 
   $('view').innerHTML = `
-    ${pageHead('审计', '最近 100 条写操作记录')}
+    ${pageHead('AI 看板与审计', 'LLM 调用监控、去 AI 味采纳统计与最近 100 条操作审计')}
+    ${aiBoard}
     <div class="card pad0">
       <div class="table-wrap"><table>
         <thead><tr><th>时间</th><th>用户</th><th>动作</th><th>项目</th><th>对象</th><th>IP</th><th>详情</th></tr></thead>

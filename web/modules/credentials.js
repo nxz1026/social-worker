@@ -213,7 +213,9 @@ export async function pageCredentials(params) {
         <div class="fn-form" style="margin-top:8px">
           <input id="manualFeishuOid" type="text" placeholder="或手动输入飞书 open_id（如 ou_xxxxxxxx）">
           <button class="btn sm" type="button" id="btnManualFeishuBind">绑定</button>
+          <button class="btn ghost sm" type="button" id="btnGenFeishuTok">🔑 生成绑定口令</button>
         </div>
+        <div id="feishuTokOut" class="muted" style="margin-top:6px;font-size:12px"></div>
       </div>
     </section>
   `;
@@ -270,6 +272,25 @@ export async function pageCredentials(params) {
         toast(e.message || '绑定失败', 'err');
       } finally {
         btnManual.disabled = false;
+      }
+    });
+  }
+
+  const btnGenTok = $('btnGenFeishuTok');
+  if (btnGenTok) {
+    btnGenTok.addEventListener('click', async () => {
+      btnGenTok.disabled = true;
+      try {
+        const r = await api('/sw/feishu/bind-token', { method: 'POST', body: {} });
+        const tok = r.token || r.bind_token || r.code || JSON.stringify(r);
+        const out = $('feishuTokOut');
+        if (out) out.innerHTML = `一次性绑定口令：<code class="mono">${esc(tok)}</code>（请在飞书机器人对话中发送或打开绑定链接）`;
+        if (navigator.clipboard) navigator.clipboard.writeText(tok).catch(() => {});
+        toast('绑定口令已生成并复制', 'ok');
+      } catch (e) {
+        toast('生成口令失败：' + e.message, 'err');
+      } finally {
+        btnGenTok.disabled = false;
       }
     });
   }

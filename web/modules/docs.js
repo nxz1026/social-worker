@@ -30,24 +30,34 @@ export async function pageSearch(params) {
     <button data-act="search-tab" data-tab="docs" class="${tab === 'docs' ? 'active' : ''}">文档库</button>
   </div>`;
 
+  const wantQ = params.get('q') || '';
+  const centerTabs = `<div class="sw-tabs">
+    <a class="sw-tab active" href="#/search">项目文档与检索</a>
+    <a class="sw-tab" href="#/kb">公共知识库</a>
+    <a class="sw-tab" href="#/kb/src">公众号抓取源</a>
+  </div>`;
+
   if (tab === 'search') {
     $('view').innerHTML = `
-      ${pageHead('检索', '知识库全文检索；单项目 10–90 秒')}
+      ${pageHead('知识中心', '项目知识库全文检索与归档文档')}
+      ${centerTabs}
       <div class="card">
         ${tabs}
         <div class="row">
-          <input id="searchQ" class="grow" placeholder="检索词，例：民乐北巷 治理公约 协商议事">
+          <input id="searchQ" class="grow" value="${esc(wantQ)}" placeholder="检索词，例：民乐北巷 治理公约 协商议事">
           <select id="searchProject"><option value="">全部授权项目</option>${projOptions}</select>
           <button class="btn primary" data-act="search-run">检索</button>
         </div>
         <div class="hint" style="margin-top:8px">不带项目时按项目串行检索，多项目耗时叠加。</div>
         <div id="searchOut" style="margin-top:14px"></div>
       </div>`;
+    if (wantQ) await runSearch();
     return;
   }
 
   $('view').innerHTML = `
-    ${pageHead('文档库', '归档文档的浏览、上传、下载与编辑')}
+    ${pageHead('知识中心', '归档文档的浏览、上传、下载与编辑')}
+    ${centerTabs}
     <div class="card">
       ${tabs}
       <div class="row">

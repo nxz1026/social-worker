@@ -1,5 +1,6 @@
 // 社工管理界面 · 拆分模块 templates-sync.js（原生 ES Module）
-import { currentSuite, ensureProjects, ensureTemplateSuites, ensureTemplates, pageHead, setTitle, setCurrentSuite } from './shell.js';
+import { currentSuite, ensureProjects, ensureTemplateSuites, ensureTemplates, openModal, pageHead, setTitle, setCurrentSuite } from './shell.js';
+import { bindBackupAndBatchEvents, renderBackupAndBatchHtml } from './workbench-ext.js';
 /* ============================================================
  * 5. 模板
  * ============================================================ */
@@ -74,6 +75,7 @@ export async function pageTemplates(params) {
           ${suites.map(s => `<option value="${esc(s)}" ${s === currentSuite ? 'selected' : ''}>${esc(s)}</option>`).join('')}
         </select>
       </label>
+      <button class="btn ghost sm" id="btnTplSchema" type="button">📋 查看字段 Schema</button>
       ${isAdmin ? `
         <input id="newSuiteName" type="text" placeholder="新模板套名称" style="width:150px">
         <button class="btn" data-act="tpl-suite-create">新建模板套</button>
@@ -92,6 +94,18 @@ export async function pageTemplates(params) {
         <tbody>${rows || `<tr><td colspan="4">${empty('模板库为空')}</td></tr>`}</tbody>
       </table></div>
     </div>`;
+  const btnSchema = $('btnTplSchema');
+  if (btnSchema) {
+    btnSchema.onclick = async () => {
+      openModal(`模板套字段 Schema · ${currentSuite}`, loading(), '<button class="btn" type="button" data-close-modal>关闭</button>', true);
+      try {
+        const sc = await api(`/template-suites/${enc(currentSuite)}/schema`);
+        $('modalBody').innerHTML = `<pre class="mono" style="white-space:pre-wrap;font-size:12px;max-height:60vh;overflow:auto">${esc(JSON.stringify(sc, null, 2))}</pre>`;
+      } catch (e) {
+        $('modalBody').innerHTML = `<div class="notice">获取 Schema 失败：${esc(e.message)}</div>`;
+      }
+    };
+  }
 }
 
 export async function runGenerate() {
@@ -136,30 +150,35 @@ export async function pageSync() {
       </tr>`).join('')
     : `<tr><td colspan="4">${empty(dsError ? '读取失败：' + dsError : '暂无数据集')}</td></tr>`;
 
+  const backupAndBatch = await renderBackupAndBatchHtml();
+
   $('view').innerHTML = `
-    ${pageHead('同步', '飞书镜像与 Cognee 入库都是后台任务，提交后立即返回')}
-    <div class="card">
-      <div class="card-head"><h3>飞书同步</h3>${isAdmin() ? '' : '<span class="badge muted">需 admin</span>'}</div>
-      <div class="row">
-        <select id="syncProject" class="grow">
-          <option value="">全部项目</option>${projOptions}
-        </select>
-        <button class="btn primary" data-act="sync-run" ${isAdmin() ? '' : 'disabled'}>开始同步</button>
+    ${pageHead('同步 · 备份 · 批处理', '飞书镜像、Cognee 向量入库、Google Drive 异地备份与项目级批处理中心')}
+    <div class="bento-2">
+      <div class="card">
+        <div class="card-head"><h3>飞书同步</h3>${isAdmin() ? '' : '<span class="badge muted">需 admin</span>'}</div>
+        <div class="row">
+          <select id="syncProject" class="grow">
+            <option value="">全部项目</option>${projOptions}
+          </select>
+          <button class="btn primary" data-act="sync-run" ${isAdmin() ? '' : 'disabled'}>开始同步</button>
+        </div>
+        <div class="notice blue" style="margin:12px 0 0">同步在后台跑，页面不会实时更新；进度与结果请看服务日志和飞书目录。</div>
+        <div id="syncMsg"></div>
       </div>
-      <div class="notice blue" style="margin:12px 0 0">同步在后台跑，页面不会实时更新；进度与结果请看服务日志和飞书目录。</div>
-      <div id="syncMsg"></div>
-    </div>
-    <div class="card">
-      <div class="card-head"><h3>Cognee 入库</h3>${isAdmin() ? '' : '<span class="badge muted">需 admin</span>'}</div>
-      <div class="row">
-        <select id="indexProject" class="grow">
-          <option value="">全部项目</option>${projOptions}
-        </select>
-        <button class="btn primary" data-act="index-run" ${isAdmin() ? '' : 'disabled'}>开始入库</button>
+      <div class="card">
+        <div class="card-head"><h3>Cognee 入库</h3>${isAdmin() ? '' : '<span class="badge muted">需 admin</span>'}</div>
+        <div class="row">
+          <select id="indexProject" class="grow">
+            <option value="">全部项目</option>${projOptions}
+          </select>
+          <button class="btn primary" data-act="index-run" ${isAdmin() ? '' : 'disabled'}>开始入库</button>
+        </div>
+        <div id="indexMsg"></div>
       </div>
-      <div id="indexMsg"></div>
+      ${backupAndBatch}
     </div>
-    <div class="card">
+    <div class="card" style="margin-top:16px">
       <div class="card-head"><h3>已有数据集</h3><span class="muted">条数 / 图节点数</span>
         <div class="actions"><button class="btn sm" data-act="ds-refresh">刷新</button></div>
       </div>
@@ -168,6 +187,7 @@ export async function pageSync() {
         <tbody>${dsRows}</tbody>
       </table></div>
     </div>`;
+  bindBackupAndBatchEvents();
 }
 
 export async function startFeishuSync() {

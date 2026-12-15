@@ -3,7 +3,7 @@ import { renderSimpleMd } from './activity.js';
 import { pageDoc, pageSearch } from './docs.js';
 import { downloadDocSource } from './events.js';
 import { route } from './project-wizard.js';
-import { consumeFeishuBindFromSearch, errorState, logoutLocal, pageHead, renderSidebar, setTitle, showApp, showLogin } from './shell.js';
+import { canWrite, consumeFeishuBindFromSearch, errorState, logoutLocal, pageHead, renderSidebar, setTitle, showApp, showLogin } from './shell.js';
 /* ============================================================
  * 9. 公共知识库（#/kb）
  * 只读视图：概览 / 文档 / 详情，数据来自 /api/kb/public/*。
@@ -11,6 +11,14 @@ import { consumeFeishuBindFromSearch, errorState, logoutLocal, pageHead, renderS
  * ============================================================ */
 export const kbState = { category: '', q: '', offset: 0 };
 const KB_PAGE_SIZE = 20;
+
+function kbCenterTabs(active) {
+  return `<div class="sw-tabs">
+    <a class="sw-tab ${active === 'proj' ? 'active' : ''}" href="#/search">项目文档与检索</a>
+    <a class="sw-tab ${active === 'pub' ? 'active' : ''}" href="#/kb">公共知识库</a>
+    <a class="sw-tab ${active === 'src' ? 'active' : ''}" href="#/kb/src">公众号抓取源</a>
+  </div>`;
+}
 
 function kbTabs(active) {
   const tabs = [['overview', '概览'], ['docs', '文档'], ['search', '语义检索'], ['src', '抓取源'], ['settings', '参数']];
@@ -48,7 +56,8 @@ function renderKbOverview(stats) {
       <div class="when">${esc(fmtTime(r.archived_at))}</div>
     </a>`).join('');
   $('view').innerHTML = `
-    ${pageHead('公共知识库', '公众号时事管线归档的公共文档，只读浏览')}
+    ${pageHead('知识中心 · 公共知识库', '政策、案例与公众号时事管线归档的共享资料', canWrite() ? '<button class="btn primary" data-act="open-kb-upload">+ 上传公共文档</button>' : '')}
+    ${kbCenterTabs('pub')}
     <div class="card">
       ${kbTabs('overview')}
       <div class="stats">
@@ -67,7 +76,8 @@ async function renderKbDocs(stats) {
   const cats = Array.isArray(stats.categories) ? stats.categories : [];
   const catOptions = cats.map(c => `<option value="${esc(c.category)}"${c.category === kbState.category ? ' selected' : ''}>${esc(c.category)}（${Number(c.count || 0)}）</option>`).join('');
   $('view').innerHTML = `
-    ${pageHead('公共知识库', '公众号时事管线归档的公共文档，只读浏览')}
+    ${pageHead('知识中心 · 公共知识库', '政策、案例与公众号时事管线归档的共享资料', canWrite() ? '<button class="btn primary" data-act="open-kb-upload">+ 上传公共文档</button>' : '')}
+    ${kbCenterTabs('pub')}
     <div class="card">
       ${kbTabs('docs')}
       <div class="row">
@@ -128,7 +138,8 @@ async function loadKbDocs() {
 async function pageKbSearch() {
   setTitle('公共知识库 · 语义检索');
   $('view').innerHTML = `
-    ${pageHead('公共知识库', '公众号时事管线归档的公共文档，只读浏览')}
+    ${pageHead('知识中心 · 公共知识库', '政策、案例与公众号时事管线归档的共享资料', canWrite() ? '<button class="btn primary" data-act="open-kb-upload">+ 上传公共文档</button>' : '')}
+    ${kbCenterTabs('pub')}
     <div class="card">
       ${kbTabs('search')}
       <div class="row">
@@ -500,55 +511,3 @@ export async function kbSettingsRun() {
     logoutLocal();
   }
 })();
-
-// ── 去 AI 味检测与改写对比助手（计划书 / 简报 / 总结） ──
-window.aiToneHelper = {
-  async detect(text, docType = 'summary', project = null, activity = null) {
-    return api('/materials/ai-tone/detect', {
-      method: 'POST',
-      body: JSON.stringify({ text, doc_type: docType, project, activity }),
-    });
-  },
-  async openRewriteModal(text, docType = 'summary', onAdopt = null, project = null, activity = null) {
-    const res = await api('/materials/ai-tone/rewrite', {
-      method: 'POST',
-      body: JSON.stringify({ text, doc_type: docType, project, activity }),
-    });
-    const overlay = document.createElement('div');
-    overlay.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,.55);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px;';
-    overlay.innerHTML = `
-      <div style="background:#fff;border-radius:10px;max-width:960px;width:100%;max-height:88vh;display:flex;flex-direction:column;padding:18px;box-shadow:0 20px 50px rgba(0,0,0,.25);">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
-          <h3 style="margin:0;font-size:16px;">去 AI 味改写对比</h3>
-          <span class="muted" style="font-size:12px;">命中项：${res.before_report.issue_count} → ${res.after_report.issue_count}</span>
-        </div>
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;overflow:auto;flex:1;">
-          <div>
-            <div style="font-weight:600;font-size:13px;margin-bottom:6px;">原稿（${res.before_report.issue_count} 处提示）</div>
-            <pre style="white-space:pre-wrap;font-size:13px;background:#f8fafc;padding:10px;border-radius:6px;border:1px solid #e2e8f0;margin:0;">${esc(res.original)}</pre>
-          </div>
-          <div>
-            <div style="font-weight:600;font-size:13px;margin-bottom:6px;color:#0f766e;">改写稿（${res.after_report.issue_count} 处提示）</div>
-            <pre style="white-space:pre-wrap;font-size:13px;background:#f0fdf4;padding:10px;border-radius:6px;border:1px solid #bbf7d0;margin:0;">${esc(res.rewritten)}</pre>
-          </div>
-        </div>
-        <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:14px;">
-          <button type="button" class="btn" data-adopt="original">采纳原稿</button>
-          <button type="button" class="btn primary" data-adopt="rewritten">采纳改写稿</button>
-        </div>
-      </div>`;
-    document.body.appendChild(overlay);
-    overlay.querySelectorAll('button[data-adopt]').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        const choice = btn.getAttribute('data-adopt');
-        const chosenText = choice === 'rewritten' ? res.rewritten : res.original;
-        await api('/materials/ai-tone/adopt', {
-          method: 'POST',
-          body: JSON.stringify({ choice, text: chosenText, doc_type: docType, project, activity }),
-        });
-        overlay.remove();
-        if (typeof onAdopt === 'function') onAdopt(chosenText, choice);
-      });
-    });
-  },
-};

@@ -68,34 +68,22 @@ export async function pageDashboard() {
   $('view').innerHTML = `
     <div class="dash-hero card">
       <div>
-        <div class="dash-kicker">社工项目材料工作台</div>
+        <div class="dash-kicker">今日工作台 · 社工项目材料</div>
         <h2>欢迎回来，${esc(me ? me.username : '')}</h2>
         <p class="muted">当前共管理 ${ps.length} 个项目、${total} 场活动，整体材料完备率 ${overallPct}%。</p>
       </div>
       <div class="dash-hero-actions">
         ${canWrite() ? '<button class="btn primary" data-act="open-newproject">+ 新建项目</button>' : ''}
-        <a class="btn" href="#/kb">公共知识库</a>
-        <a class="btn" href="#/settings/credentials">参数与凭据</a>
+        <a class="btn" href="#/kb">知识中心</a>
+        <a class="btn" href="#/sync">自动化中心</a>
       </div>
     </div>
 
-    <div class="kpi-grid">
-      <div class="kpi-card">
-        <div class="kpi-ico jade">项</div>
-        <div><div class="k">在手项目</div><div class="v">${ps.length}</div></div>
-      </div>
-      <div class="kpi-card">
-        <div class="kpi-ico teal">活</div>
-        <div><div class="k">活动总数</div><div class="v">${total}</div></div>
-      </div>
-      <div class="kpi-card">
-        <div class="kpi-ico ok">齐</div>
-        <div><div class="k">已完整活动</div><div class="v">${done}<small> (${overallPct}%)</small></div></div>
-      </div>
-      <div class="kpi-card">
-        <div class="kpi-ico warn">补</div>
-        <div><div class="k">待完善活动</div><div class="v">${pending}</div></div>
-      </div>
+    <div class="kpi-strip">
+      <div class="kpi-cell"><span class="k">在手项目</span><strong class="v">${ps.length}</strong></div>
+      <div class="kpi-cell"><span class="k">活动总数</span><strong class="v">${total}</strong></div>
+      <div class="kpi-cell"><span class="k">已完整活动</span><strong class="v ok">${done}<small style="font-size:13px;font-weight:500"> (${overallPct}%)</small></strong></div>
+      <div class="kpi-cell"><span class="k">待完善活动</span><strong class="v ${pending ? 'warn' : ''}">${pending}</strong></div>
     </div>
 
     <div class="dash-grid">
@@ -109,15 +97,6 @@ export async function pageDashboard() {
 
       <div class="dash-side">
         ${alertsHtml}
-        <div class="card">
-          <div class="card-head"><h3>快捷入口</h3></div>
-          <div class="quick-tiles">
-            <a class="quick-tile" href="#/templates"><b>模板库</b><span>管理机构文书模板</span></a>
-            <a class="quick-tile" href="#/kb"><b>公共知识库</b><span>政策/案例/入库</span></a>
-            <a class="quick-tile" href="#/sync"><b>同步与备份</b><span>飞书 / Drive 状态</span></a>
-            <a class="quick-tile" href="#/settings/credentials"><b>参数与凭据</b><span>个人模型与密钥</span></a>
-          </div>
-        </div>
         <div class="card">
           <div class="card-head"><h3>最近活动动态</h3><span class="muted">最新修改</span></div>
           ${recent ? `<div class="recent-list">${recent}</div>` : empty('暂无改动记录')}
@@ -169,6 +148,7 @@ export async function pageProject(name) {
       <button class="btn" data-act="export-proj-pack" data-project="${esc(name)}">📦 导出验收包</button>
       <button class="btn" data-act="open-projfile" data-project="${esc(name)}"
         ${canWrite() ? '' : 'disabled title="需 editor/admin"'}>上传项目资料</button>
+      ${isAdmin() ? `<button class="btn ghost" data-act="open-perm-audit" data-project="${esc(name)}">🛡 权限审计</button>` : ''}
       <a class="btn primary" href="#/project/${enc(name)}/activities?view=plan">按指标建目录</a>`)}
     <div class="stats">
       <div class="stat"><div class="k">计划活动</div><div class="v">${planned.length}</div></div>
@@ -388,7 +368,9 @@ export async function pageActivities(name, params) {
   $('view').innerHTML = `
     <div class="crumb"><a href="#/dashboard">仪表盘</a> / <a href="#/project/${enc(name)}">${esc(name)}</a> / 活动</div>
     ${pageHead('活动列表', `项目：${esc(name)} · 计划 ${planned.length} 项 / 磁盘 ${existing.length} 项`,
-      canWrite() ? `<button class="btn primary" data-act="open-split">按指标建目录</button>` : '')}
+      canWrite() ? `<button class="btn" data-act="open-create-act" data-project="${esc(name)}">+ 单场新建</button>
+        <button class="btn ghost" data-act="do-backfill-code" data-project="${esc(name)}">编号批量回填</button>
+        <button class="btn primary" data-act="open-split">按指标建目录</button>` : '')}
     <div class="card">
       <div class="tabs">${tabs}</div>
       ${body}
