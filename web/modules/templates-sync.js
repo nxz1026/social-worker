@@ -150,7 +150,7 @@ export async function pageSync() {
       </tr>`).join('')
     : `<tr><td colspan="4">${empty(dsError ? '读取失败：' + dsError : '暂无数据集')}</td></tr>`;
 
-  const backupAndBatch = await renderBackupAndBatchHtml();
+  const backupAndBatch = await renderBackupAndBatchHtml(projects);
 
   $('view').innerHTML = `
     ${pageHead('同步 · 备份 · 批处理', '飞书镜像、Cognee 向量入库、Google Drive 异地备份与项目级批处理中心')}

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from typing import Any
 
 from . import keysafe as _keysafe
@@ -88,22 +89,88 @@ def get_user_raw_creds(conn, user_id: int) -> dict[str, dict[str, str]]:
     return result
 
 
+def get_system_default_creds() -> dict[str, dict[str, str]]:
+    """读取服务端环境变量与 config/api.yaml 中已生效的默认配置（脱敏前原始值）。"""
+    env = os.environ
+    llm_cfg: dict[str, str] = {}
+    try:
+        from . import settings as _settings
+        s = _settings.load()
+        if isinstance(s.llm, dict):
+            llm_cfg = {k: str(v or "").strip() for k, v in s.llm.items()}
+    except Exception:
+        pass
+
+    def _pick(*keys: str, fallback: str = "") -> str:
+        for k in keys:
+            v = (env.get(k) or "").strip()
+            if v:
+                return v
+        return fallback
+
+    raw: dict[str, dict[str, str]] = {
+        "llm": {
+            "base_url": _pick("LLM_BASE_URL", "LLM_ENDPOINT", fallback=llm_cfg.get("base_url", "")),
+            "api_key": _pick("LLM_API_KEY", fallback=llm_cfg.get("api_key", "")),
+            "model_id": _pick("LLM_MODEL_ID", "LLM_MODEL", fallback=llm_cfg.get("model_id", "")),
+        },
+        "decision_llm": {
+            "enabled": _pick("DECISION_LLM_ENABLED"),
+            "protocol": _pick("DECISION_LLM_PROTOCOL"),
+            "base_url": _pick("DECISION_LLM_BASE_URL", "DECISION_LLM_ENDPOINT"),
+            "api_key": _pick("DECISION_LLM_API_KEY"),
+            "model_id": _pick("DECISION_LLM_MODEL_ID", "DECISION_LLM_MODEL"),
+        },
+        "embedding": {
+            "backend": _pick("EMBEDDING_BACKEND", "KB_BACKEND"),
+            "base_url": _pick("EMBEDDING_BASE_URL", "EMBEDDING_ENDPOINT"),
+            "api_key": _pick("EMBEDDING_API_KEY"),
+            "model_id": _pick("EMBEDDING_MODEL", "EMBEDDING_MODEL_ID"),
+            "dimensions": _pick("EMBEDDING_DIMENSIONS"),
+        },
+        "ima": {
+            "client_id": _pick("IMA_CLIENT_ID"),
+            "api_key": _pick("IMA_API_KEY"),
+        },
+        "feishu": {
+            "app_id": _pick("FEISHU_APP_ID"),
+            "app_secret": _pick("FEISHU_APP_SECRET"),
+        },
+    }
+    return {p: cfg for p, cfg in raw.items() if any(cfg.values())}
+
+
 def get_user_masked_creds(conn, user_id: int) -> dict[str, dict[str, Any]]:
     raw = get_user_raw_creds(conn, user_id)
-    return {p: mask_config(p, raw.get(p, {})) for p in PROVIDERS}
+    admin_id = _get_admin_user_id(conn)
+    adm = get_user_raw_creds(conn, admin_id) if (admin_id is not None and admin_id != user_id) else {}
+    sys_def = get_system_default_creds()
+    out: dict[str, dict[str, Any]] = {}
+    for p in PROVIDERS:
+        if any(raw.get(p, {}).values()):
+            eff = raw[p]
+        elif any(adm.get(p, {}).values()):
+            eff = adm[p]
+        else:
+            eff = sys_def.get(p, {})
+        out[p] = mask_config(p, eff)
+    return out
 
 
 def get_user_cred_sources(conn, user_id: int) -> dict[str, str]:
-    """返回各 provider 当前生效来源：'user'（本人覆盖）| 'admin'（继承 admin）| 'empty'（均未配）。"""
+    """返回各 provider 当前生效来源：'user'（本人覆盖）| 'admin'（继承 admin）| 'env'（服务端环境/配置）| 'empty'（均未配）。"""
     own = get_user_raw_creds(conn, user_id)
     admin_id = _get_admin_user_id(conn)
     adm = get_user_raw_creds(conn, admin_id) if (admin_id is not None and admin_id != user_id) else {}
+    sys_def = get_system_default_creds()
     sources: dict[str, str] = {}
     for p in PROVIDERS:
         if any(own.get(p, {}).values()):
             sources[p] = "user"
         elif any(adm.get(p, {}).values()):
             sources[p] = "admin"
+        elif any(sys_def.get(p, {}).values()):
+            sources[p] = "env"
         else:
             sources[p] = "empty"
     return sources
@@ -114,13 +181,18 @@ def upsert_user_cred(conn, user_id: int, provider: str, payload: dict[str, Any])
         raise ValueError(f"不支持的 provider: {provider}")
     ensure_table(conn)
     existing = get_user_raw_creds(conn, user_id).get(provider, {})
+    sys_def = get_system_default_creds().get(provider, {})
     merged: dict[str, str] = {}
     for k in PROVIDER_FIELDS[provider]:
         if k in payload:
             val = str(payload.get(k) or "").strip()
-            # 若前端回传脱敏占位符或空串且字段是密钥，空串表示清空，含 **** 且未改则保留原值
-            if k in SECRET_FIELDS and "****" in val and existing.get(k):
-                merged[k] = existing[k]
+            # 若前端回传脱敏占位符且字段是密钥，保留 DB 原值或系统 env/yaml 原值，防止把 **** 存进库
+            if k in SECRET_FIELDS and "****" in val:
+                fallback_secret = existing.get(k) or sys_def.get(k) or ""
+                if fallback_secret:
+                    merged[k] = fallback_secret
+                else:
+                    merged[k] = val
             else:
                 merged[k] = val
         elif k in existing:

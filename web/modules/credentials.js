@@ -75,11 +75,14 @@ const PROVIDERS_META = [
 function sourceBadge(src, isAdminTarget) {
   if (src === 'user') {
     return isAdminTarget
-      ? '<span class="pill ok">全局默认（admin）</span>'
+      ? '<span class="pill ok">全局默认（Web 已覆盖）</span>'
       : '<span class="pill ok">已自定义覆盖</span>';
   }
   if (src === 'admin') {
     return '<span class="pill warn">继承 admin 默认</span>';
+  }
+  if (src === 'env') {
+    return '<span class="pill ok">服务端配置生效（env / yaml）</span>';
   }
   return '<span class="pill">未配置</span>';
 }

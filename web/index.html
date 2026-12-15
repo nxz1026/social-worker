@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>社工管理 · 项目材料</title>
-<link rel="stylesheet" href="app.css?v=20261215v3">
+<link rel="stylesheet" href="app.css?v=20261215v4">
 </head>
 <body>
 <!-- 登录 -->
@@ -51,7 +51,11 @@
       <h1 id="pageTitle">工作台</h1>
       <div class="topbar-right">
         <form class="top-spotlight" id="topSearchForm" action="javascript:void(0)">
-          <input id="topSearchInput" type="search" placeholder="全站知识检索…" aria-label="全站知识检索">
+          <select id="topSearchScope" class="top-search-scope" aria-label="检索范围">
+            <option value="activity">项目活动检索</option>
+            <option value="kb">知识库检索</option>
+          </select>
+          <input id="topSearchInput" type="search" placeholder="查活动进度 / 编号 / 项目…" aria-label="检索关键词">
           <kbd>/</kbd>
         </form>
         <button class="theme-toggle" type="button" data-theme-toggle title="切换亮/暗色主题">🌙 暗色</button>

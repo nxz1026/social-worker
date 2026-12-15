@@ -4,16 +4,144 @@
 import { openModal, closeModal } from './shell.js';
 import { route } from './project-wizard.js';
 
-/* ---------------- 顶栏 Spotlight 全局检索 + `/` 快捷键 ---------------- */
+/* ---------------- 顶栏双模式 Spotlight 检索（项目活动检索 / 知识库检索） + `/` 快捷键 ---------------- */
+export async function openActivitySearchModal(q) {
+  const kw = (q || '').trim();
+  const low = kw.toLowerCase();
+  openModal(
+    kw ? `项目与活动检索 · "${kw}"` : '项目与活动进度总览检索',
+    loading(),
+    '<button class="btn" type="button" data-close-modal>关闭</button>',
+    true
+  );
+  try {
+    const dash = await api('/dashboard');
+    const ps = dash.projects || [];
+    const matchedProjs = kw
+      ? ps.filter(p => `${p.name || ''} ${projectShort(p)}`.toLowerCase().includes(low))
+      : ps;
+
+    const actLists = await Promise.all(
+      ps.map(p => api(`/projects/${enc(p.name)}/activities`)
+        .then(res => ({ project: p, res }))
+        .catch(() => ({ project: p, res: { planned: [], existing: [] } })))
+    );
+
+    const matchedActs = [];
+    for (const { project, res } of actLists) {
+      const pLabel = projectShort(project);
+      const existingSet = new Set(res.existing || []);
+      const seen = new Set();
+      for (const item of (res.planned || [])) {
+        const dir = item.existing || item.dirname || '';
+        if (!dir || seen.has(dir)) continue;
+        seen.add(dir);
+        const hay = `${project.name} ${pLabel} ${dir} ${item.indicator || ''}`.toLowerCase();
+        if (!kw || hay.includes(low)) {
+          matchedActs.push({
+            project: project.name,
+            projectLabel: pLabel,
+            dirname: dir,
+            exists: existingSet.has(dir),
+          });
+        }
+      }
+      for (const dir of (res.existing || [])) {
+        if (seen.has(dir)) continue;
+        seen.add(dir);
+        const hay = `${project.name} ${pLabel} ${dir}`.toLowerCase();
+        if (!kw || hay.includes(low)) {
+          matchedActs.push({
+            project: project.name,
+            projectLabel: pLabel,
+            dirname: dir,
+            exists: true,
+          });
+        }
+      }
+    }
+
+    const alerts = (dash.alerts || []).filter(a =>
+      !kw || `${a.project || ''} ${a.activity || ''} ${a.message || ''}`.toLowerCase().includes(low)
+    );
+
+    const projHtml = matchedProjs.length
+      ? matchedProjs.map(p => {
+          const t = Number(p.activity_total || 0);
+          const c = Number(p.activity_complete || 0);
+          const pct = t ? Math.round(c / t * 100) : 0;
+          const due = p.days_left != null
+            ? (p.days_left < 0 ? `超期 ${Math.abs(p.days_left)} 天` : `剩 ${p.days_left} 天`)
+            : '';
+          return `<div class="kv-row" style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px 0">
+            <div>
+              <a href="#/project/${enc(p.name)}/activities" data-close-modal><b>${esc(projectShort(p))}</b></a>
+              <div class="muted" style="font-size:12px">完整 ${c}/${t}（${pct}%）· 督导通过 ${p.approved_count || 0}${due ? ' · ' + due : ''}</div>
+            </div>
+            <div class="row" style="gap:6px">
+              <a class="btn ghost sm" href="#/project/${enc(p.name)}" data-close-modal>概览</a>
+              <a class="btn sm" href="#/project/${enc(p.name)}/activities" data-close-modal>活动列表</a>
+            </div>
+          </div>`;
+        }).join('')
+      : '<div class="muted">无匹配项目</div>';
+
+    const actHtml = matchedActs.length
+      ? `<div class="table-wrap" style="max-height:260px;overflow:auto"><table class="tbl">
+          <thead><tr><th>项目</th><th>活动目录</th><th>状态</th><th></th></tr></thead>
+          <tbody>${matchedActs.slice(0, 40).map(a => `<tr>
+            <td class="muted">${esc(a.projectLabel)}</td>
+            <td>${a.exists ? `<a href="#/project/${enc(a.project)}/activity/${enc(a.dirname)}" data-close-modal>${esc(a.dirname)}</a>` : esc(a.dirname)}</td>
+            <td class="nowrap">${a.exists ? '<span class="badge ok">已建目录</span>' : '<span class="badge muted">未建目录</span>'}</td>
+            <td class="nowrap">${a.exists ? `<a class="btn sm" href="#/project/${enc(a.project)}/activity/${enc(a.dirname)}" data-close-modal>打开</a>` : ''}</td>
+          </tr>`).join('')}</tbody>
+        </table></div>`
+      : '<div class="muted">无匹配活动</div>';
+
+    const alertHtml = alerts.length
+      ? alerts.slice(0, 8).map(a => {
+          const href = a.activity
+            ? `#/project/${enc(a.project)}/activity/${enc(a.activity)}`
+            : `#/project/${enc(a.project)}`;
+          return `<div style="padding:4px 0"><a href="${href}" data-close-modal><span class="badge ${a.level === 'high' ? 'err' : 'warn'}">${a.level === 'high' ? '紧急' : '预警'}</span> ${esc(a.message)}</a></div>`;
+        }).join('')
+      : '<div class="muted">无相关履约或审阅预警</div>';
+
+    $('modalBody').innerHTML = `
+      <div class="section-title" style="margin-top:0">项目进度（${matchedProjs.length}）</div>
+      ${projHtml}
+      <div class="section-title">活动目录（${matchedActs.length}${matchedActs.length > 40 ? '，仅展示前 40 项' : ''}）</div>
+      ${actHtml}
+      <div class="section-title">履约与审阅预警（${alerts.length}）</div>
+      ${alertHtml}`;
+  } catch (e) {
+    $('modalBody').innerHTML = `<div class="notice">检索失败：${esc(e.message)}</div>`;
+  }
+}
+
 export function bindTopSpotlight() {
   const form = $('topSearchForm');
   const inp = $('topSearchInput');
+  const scopeSel = $('topSearchScope');
   if (form && inp && !form.dataset.bound) {
     form.dataset.bound = '1';
+    const syncPlaceholder = () => {
+      const mode = (scopeSel && scopeSel.value) || 'activity';
+      inp.placeholder = mode === 'kb' ? '检索项目与公共知识库…' : '查活动进度 / 编号 / 项目…';
+    };
+    if (scopeSel) {
+      scopeSel.addEventListener('change', syncPlaceholder);
+      syncPlaceholder();
+    }
     form.addEventListener('submit', e => {
       e.preventDefault();
       const q = (inp.value || '').trim();
-      location.hash = q ? '#/search?q=' + enc(q) : '#/kb';
+      const mode = (scopeSel && scopeSel.value) || 'activity';
+      if (mode === 'kb') {
+        location.hash = q ? '#/search?q=' + enc(q) : '#/kb';
+      } else {
+        openActivitySearchModal(q);
+      }
     });
     document.addEventListener('keydown', e => {
       if (e.key === '/' && !/INPUT|TEXTAREA|SELECT/.test((document.activeElement || {}).tagName)) {
@@ -226,8 +354,19 @@ export function openCreateActivityModal(projName) {
 
 export async function runBackfillCodes(projName) {
   try {
-    const r = await api(`/projects/${enc(projName)}/activities/backfill-code`, { method: 'POST', body: {} });
-    toast(r.message || `编号回填完成（更新 ${r.updated ?? 0} 场）`, 'ok');
+    const pre = await api(`/projects/${enc(projName)}/activities/backfill-code`, {
+      method: 'POST', body: { dry_run: true },
+    });
+    const list = pre.would_fill || [];
+    if (!list.length) {
+      toast('当前项目所有活动均已有编号，无需回填', 'ok');
+      return;
+    }
+    if (!confirm(`共 ${list.length} 场活动缺少编号，确认立即批量补齐？`)) return;
+    const r = await api(`/projects/${enc(projName)}/activities/backfill-code`, {
+      method: 'POST', body: { dry_run: false },
+    });
+    toast(`编号回填完成（已补齐 ${(r.filled || []).length} 场）`, 'ok');
     await route();
   } catch (e) {
     toast('编号回填失败：' + e.message, 'err');
@@ -254,56 +393,149 @@ export async function openPermAuditModal(projName) {
 }
 
 /* ---------------- 自动化中心：系统备份卡片 & 批处理任务卡片 ---------------- */
-export async function renderBackupAndBatchHtml() {
+let _backupRunsCache = [];
+
+export async function renderBackupAndBatchHtml(projects = []) {
   const [st, runs] = await Promise.all([
     api('/backup/status').catch(() => null),
-    api('/backup/runs').catch(() => ({ items: [] })),
+    api('/backup/runs?limit=8').catch(() => ({ items: [] })),
   ]);
-  const runRows = ((runs && (runs.items || runs.runs)) || []).slice(0, 6).map(r => `<tr>
-      <td class="mono">${esc(r.started_at || r.time || r.id || '—')}</td>
-      <td>${esc(r.status || (r.ok ? '成功' : '失败'))}</td>
+  const items = (runs && (runs.items || runs.runs)) || [];
+  _backupRunsCache = items;
+
+  const runRows = items.slice(0, 6).map((r, idx) => {
+    const ts = r.started || r.started_at || r.time || '—';
+    const exitCode = r.exit;
+    const stBadge = exitCode === 0
+      ? '<span class="badge ok">成功</span>'
+      : (exitCode == null
+        ? '<span class="badge warn">未知</span>'
+        : `<span class="badge err">失败 (${esc(String(exitCode))})</span>`);
+    return `<tr>
+      <td class="mono nowrap">${esc(ts)}</td>
+      <td class="nowrap">${stBadge}</td>
       <td class="muted">${esc(r.summary || r.detail || '')}</td>
-    </tr>`).join('');
-  const stTxt = st
-    ? `${st.status || (st.ok ? '正常' : '异常')} · 最近：${st.last_run || st.updated_at || '—'}`
-    : '备份状态暂不可用';
+      <td class="nowrap"><button class="btn ghost sm" type="button" data-bk-log="${idx}">日志</button></td>
+    </tr>`;
+  }).join('');
+
+  const latest = items[0];
+  const latestText = latest
+    ? `最近：${latest.started || '—'}（${latest.exit === 0 ? '成功' : latest.exit == null ? '未知' : '失败 EXIT=' + latest.exit}）`
+    : '暂无历史记录';
+  const stBadgeTop = st
+    ? (st.running
+      ? `<span class="badge warn">运行中 (PID ${esc(String(st.pid || ''))})</span>`
+      : '<span class="badge ok">空闲就绪</span>')
+    : '<span class="badge muted">仅 admin 可查看</span>';
+
+  const projOpts = (projects || []).map(p =>
+    `<option value="${esc(p.name)}">${esc(projectShort(p))}</option>`
+  ).join('');
 
   return `
     <div class="card">
       <div class="card-head">
         <h3>异地备份（Google Drive / Rclone）</h3>
-        <button class="btn primary sm" id="btnRunBackup" type="button">▶ 立即触发备份</button>
+        <div class="row" style="gap:6px">
+          <button class="btn ghost sm" id="btnBackupRemote" type="button" ${isAdmin() ? '' : 'disabled'}>☁ 云端配额</button>
+          <button class="btn primary sm" id="btnRunBackup" type="button" ${isAdmin() ? '' : 'disabled'}>▶ 立即执行</button>
+        </div>
       </div>
-      <p class="muted" style="margin-bottom:10px">${esc(stTxt)}</p>
+      <div class="row" style="gap:8px;align-items:center;margin-bottom:10px;flex-wrap:wrap">
+        ${stBadgeTop}
+        <span class="muted" style="font-size:12.5px">${esc(latestText)}</span>
+        <select id="bkModeSel" style="margin-left:auto;width:auto">
+          <option value="upload">上传同步（upload）</option>
+          <option value="check">一致性校验（check）</option>
+        </select>
+        <label class="row" style="gap:4px;font-size:12.5px;cursor:pointer">
+          <input id="bkDryRun" type="checkbox"><span>仅预演</span>
+        </label>
+      </div>
       ${runRows
-        ? `<table class="tbl"><thead><tr><th>时间</th><th>状态</th><th>摘要</th></tr></thead><tbody>${runRows}</tbody></table>`
+        ? `<div class="table-wrap"><table class="tbl"><thead><tr><th>开始时间</th><th>状态</th><th>摘要</th><th></th></tr></thead><tbody>${runRows}</tbody></table></div>`
         : '<div class="muted">暂无备份记录</div>'}
     </div>
     <div class="card">
       <div class="card-head">
         <h3>批量任务中心（Agent Batch）</h3>
+        <span class="muted" style="font-size:12px">单项失败不影响其余活动</span>
       </div>
-      <p class="muted" style="margin-bottom:10px">对单个项目下多场活动一键批量核对或生成，并实时轮询后台任务进度。</p>
-      <div class="row" style="gap:8px;flex-wrap:wrap">
-        <input id="batchProjInput" placeholder="输入项目名（如 2026-huadu）" style="flex:1;min-width:160px">
-        <select id="batchActionSel">
-          <option value="check">批量核对 15 项清单</option>
-          <option value="readme">批量生成 README</option>
-        </select>
-        <button class="btn primary sm" id="btnStartBatch" type="button">提交批处理</button>
+      <div class="form-grid" style="margin-bottom:10px">
+        <label class="field">
+          <span>目标项目</span>
+          <select id="batchProjSel">
+            <option value="">全部授权项目</option>
+            ${projOpts}
+          </select>
+        </label>
+        <label class="field">
+          <span>批量动作</span>
+          <select id="batchActionSel">
+            <option value="check">🔍 批量核对 15 项清单与缺号预检</option>
+            <option value="backfill_code">🏷 批量补齐缺失活动编号</option>
+            <option value="tidy">🧹 批量整理活动目录文件</option>
+            <option value="readme">📝 批量刷新活动 README</option>
+            <option value="generate">✨ 批量按模板生成文书</option>
+          </select>
+        </label>
+        <label class="field full" id="batchTplWrap" style="display:none">
+          <span>模板名（如：01-活动计划书 / 03-活动简报 / 05-活动总结）</span>
+          <input id="batchTplInput" placeholder="输入模板名或关键词">
+        </label>
+        <label class="field full">
+          <span>指定活动目录（选填，多个用逗号分隔；留空=项目下全部活动）</span>
+          <input id="batchActsInput" placeholder="留空则作用于目标项目下所有活动">
+        </label>
       </div>
-      <div id="batchStatus" class="muted" style="margin-top:10px"></div>
+      <div class="row" style="gap:10px;align-items:center;flex-wrap:wrap">
+        <label class="row" style="gap:5px;font-size:13px;cursor:pointer" id="batchDryWrap">
+          <input id="batchDryRun" type="checkbox" checked><span>干跑预演（dry_run，不改磁盘）</span>
+        </label>
+        <button class="btn primary sm" id="btnStartBatch" type="button" style="margin-left:auto">▶ 执行批量任务</button>
+      </div>
+      <div id="batchStatus" style="margin-top:12px"></div>
     </div>`;
 }
 
 export function bindBackupAndBatchEvents() {
+  document.querySelectorAll('[data-bk-log]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const idx = Number(btn.dataset.bkLog);
+      const item = _backupRunsCache[idx];
+      if (!item) return;
+      openModal(
+        `备份日志 · ${item.started || ''}`,
+        `<pre class="mono" style="white-space:pre-wrap;font-size:12px;max-height:65vh;overflow:auto">${esc(item.log || '无日志内容')}</pre>`,
+        '<button class="btn" type="button" data-close-modal>关闭</button>',
+        true
+      );
+    });
+  });
+
+  const btnRemote = $('btnBackupRemote');
+  if (btnRemote) {
+    btnRemote.onclick = async () => {
+      openModal('Google Drive 云端备份配额与目录', loading(), '<button class="btn" type="button" data-close-modal>关闭</button>', true);
+      try {
+        const d = await api('/backup/remote');
+        $('modalBody').innerHTML = `<pre class="mono" style="white-space:pre-wrap;font-size:12px;max-height:65vh;overflow:auto">${esc(JSON.stringify(d, null, 2))}</pre>`;
+      } catch (e) {
+        $('modalBody').innerHTML = `<div class="notice">获取云端信息失败：${esc(e.message)}</div>`;
+      }
+    };
+  }
+
   const btnBk = $('btnRunBackup');
   if (btnBk) {
     btnBk.onclick = async () => {
+      const mode = ($('bkModeSel') && $('bkModeSel').value) || 'upload';
+      const dry_run = Boolean($('bkDryRun') && $('bkDryRun').checked);
       btnBk.disabled = true;
       try {
-        const r = await api('/backup/run', { method: 'POST', body: {} });
-        toast(r.message || '备份任务已触发', 'ok');
+        const r = await api('/backup/run', { method: 'POST', body: { mode, dry_run } });
+        toast(`备份任务已启动（${mode}${dry_run ? ' · 预演' : ''}，${r.started_at || ''}）`, 'ok');
       } catch (e) {
         toast('触发失败：' + e.message, 'err');
       } finally {
@@ -311,31 +543,87 @@ export function bindBackupAndBatchEvents() {
       }
     };
   }
+
+  const actSel = $('batchActionSel');
+  const tplWrap = $('batchTplWrap');
+  const dryWrap = $('batchDryWrap');
+  const dryChk = $('batchDryRun');
+  if (actSel) {
+    const syncUi = () => {
+      const v = actSel.value;
+      if (tplWrap) tplWrap.style.display = v === 'generate' ? '' : 'none';
+      const hasDry = v === 'generate' || v === 'backfill_code' || v === 'tidy';
+      if (dryWrap) dryWrap.style.display = hasDry ? '' : 'none';
+      if (dryChk && v === 'tidy') dryChk.checked = true;
+    };
+    actSel.addEventListener('change', syncUi);
+    syncUi();
+  }
+
   const btnBatch = $('btnStartBatch');
   if (btnBatch) {
     btnBatch.onclick = async () => {
-      const project = ($('batchProjInput').value || '').trim();
-      const action = $('batchActionSel').value;
+      const project = ($('batchProjSel') && $('batchProjSel').value) || '';
+      const action = ($('batchActionSel') && $('batchActionSel').value) || 'check';
+      const actsRaw = ($('batchActsInput') && $('batchActsInput').value || '').trim();
+      const activities = actsRaw ? actsRaw.split(/[,，\n]/).map(s => s.trim()).filter(Boolean) : [];
+      const params = {};
+      if (action === 'generate') {
+        const tpl = ($('batchTplInput') && $('batchTplInput').value || '').trim();
+        if (!tpl) { toast('请填写要生成的模板名', 'warn'); return; }
+        params.template = tpl;
+        params.dry_run = Boolean($('batchDryRun') && $('batchDryRun').checked);
+      } else if (action === 'backfill_code' || action === 'tidy') {
+        params.dry_run = Boolean($('batchDryRun') && $('batchDryRun').checked);
+      }
       const box = $('batchStatus');
-      if (!project) { toast('请填写项目名', 'warn'); return; }
-      box.textContent = '提交中…';
+      btnBatch.disabled = true;
+      box.innerHTML = '<div class="muted">批量执行中，请稍候…</div>';
       try {
-        const r = await api('/sw/batch', { method: 'POST', body: { project, action } });
-        const tid = r.task_id || r.id;
-        box.textContent = tid ? `任务已受理（ID: ${tid}），正在查询状态…` : '批处理已提交';
-        if (tid) {
-          const poll = async (n) => {
-            if (n <= 0) return;
-            const st = await api('/sw/tasks/' + enc(tid)).catch(() => null);
-            if (!st) return;
-            box.textContent = `任务 ${tid}：${st.status || st.state || '运行中'} ${st.progress || ''}`;
-            if (st.status === 'done' || st.status === 'completed' || st.status === 'failed') return;
-            setTimeout(() => poll(n - 1), 2500);
-          };
-          poll(12);
-        }
+        const body = { action, params };
+        if (project) body.project = project;
+        if (activities.length) body.activities = activities;
+        const r = await api('/sw/batch', { method: 'POST', body });
+        const rows = (r.results || []).map(it => {
+          const ok = it.status === 'ok';
+          const det = it.detail || {};
+          let msg = '';
+          if (!ok) {
+            msg = det.message || det.code || '失败';
+          } else if (action === 'check') {
+            const iss = (det.issues || []).length;
+            msg = det.complete ? '15 项完整且可生成' : `待处理 ${iss} 项${det.generatable === false ? '（缺编号）' : ''}`;
+          } else if (action === 'backfill_code') {
+            msg = det.skipped ? `已有编号 ${det.code}` : det.dry_run ? '缺编号（预演将分配）' : `已分配 ${det.code}`;
+          } else if (action === 'tidy') {
+            msg = det.dry_run ? `预演可整理 ${det.planned ?? 0} 项` : `已整理 ${det.moved ?? 0} 项`;
+          } else if (action === 'readme') {
+            msg = det.written ? `已更新 ${det.path}` : '内容无变化';
+          } else if (action === 'generate') {
+            msg = det.path ? `输出 ${det.path}` : '完成';
+          }
+          const href = `#/project/${enc(it.project)}/activity/${enc(it.activity)}`;
+          return `<tr>
+            <td class="muted">${esc(it.project)}</td>
+            <td><a href="${href}">${esc(it.activity)}</a></td>
+            <td class="nowrap"><span class="badge ${ok ? 'ok' : 'err'}">${ok ? '成功' : '失败'}</span></td>
+            <td class="${ok ? 'muted' : ''}">${esc(msg)}</td>
+          </tr>`;
+        }).join('');
+        box.innerHTML = `
+          <div class="row" style="gap:8px;margin-bottom:8px;align-items:center">
+            <span class="badge info">总计 ${r.total ?? 0}</span>
+            <span class="badge ok">成功 ${r.ok ?? 0}</span>
+            ${(r.failed || 0) > 0 ? `<span class="badge err">失败 ${r.failed}</span>` : ''}
+          </div>
+          ${rows ? `<div class="table-wrap" style="max-height:300px;overflow:auto"><table class="tbl">
+            <thead><tr><th>项目</th><th>活动</th><th>状态</th><th>结果详情</th></tr></thead>
+            <tbody>${rows}</tbody>
+          </table></div>` : '<div class="muted">没有匹配到活动目录</div>'}`;
       } catch (e) {
-        box.textContent = '提交失败：' + e.message;
+        box.innerHTML = `<div class="notice">执行失败：${esc(e.message)}</div>`;
+      } finally {
+        btnBatch.disabled = false;
       }
     };
   }

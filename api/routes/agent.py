@@ -99,7 +99,7 @@ def api_sw_capabilities():
                         "style": "文风", "data": "覆盖字段",
                         "output": "输出文件名", "dry_run": "只预演"}},
             {"method": "POST", "path": "/api/sw/batch", "desc": "批量操作",
-             "params": {"action": "check|generate|upload", "project": "可选",
+             "params": {"action": "check|generate|readme|backfill_code|tidy|upload", "project": "可选",
                         "activities": "可选", "params": "动作参数"}},
             {"method": "GET", "path": "/api/sw/tasks/{id}",
              "desc": "查询异步任务状态（pending/running/done/failed）",
@@ -207,10 +207,11 @@ def api_sw_run(body: dict, request: Request, conn=Depends(db),
 @router.post("/api/sw/batch")
 def api_sw_batch(body: dict, request: Request, conn=Depends(db),
                  user=Depends(current_user)):
-    """批量核对 / 生成 / 上传。每项独立执行，单项失败不影响其余项。"""
+    """批量核对 / 生成 / README / 补编号 / 自动整理 / 上传。每项独立执行，单项失败不影响其余项。"""
     action = str(body.get("action") or "").strip()
-    if action not in ("check", "generate", "upload"):
-        raise ApiError(400, "VALIDATION", "action 必须是 check / generate / upload")
+    allowed = ("check", "generate", "readme", "backfill_code", "tidy", "upload")
+    if action not in allowed:
+        raise ApiError(400, "VALIDATION", f"action 必须是 {' / '.join(allowed)}")
     params = body.get("params") or {}
     if not isinstance(params, dict):
         raise ApiError(400, "VALIDATION", "params 必须是对象")

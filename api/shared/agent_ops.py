@@ -526,6 +526,59 @@ def execute_batch(action: str, params: dict, picked: list, body: dict,
                     row.update(status="ok", detail={
                         "path": out["path"], "filled": out["filled"],
                         "missing": out["missing"]})
+                elif action == "readme":
+                    from engine import readme as _readme
+                    _sw_activity_dir(name, activity, user, write=True)
+                    written = _readme.write_activity_readme(name, activity)
+                    row.update(status="ok", detail={
+                        "written": bool(written),
+                        "path": _readme.readme_filename(dirname=activity)})
+                elif action == "backfill_code":
+                    from datetime import datetime
+                    from api.shared.domain import (
+                        activity_yaml_data, allocate_activity_code,
+                        update_activity_yaml,
+                    )
+                    from api.state import TZ
+                    from engine import coding as _coding
+                    act_dir, _meta = _sw_activity_dir(name, activity, user, write=True)
+                    act_data = activity_yaml_data(act_dir)
+                    cur_code = str(act_data.get("code") or "").strip()
+                    if cur_code:
+                        row.update(status="ok", detail={"code": cur_code, "skipped": True})
+                    elif bool(params.get("dry_run", False)):
+                        row.update(status="ok", detail={"would_fill": True, "dry_run": True})
+                    else:
+                        md = _coding.activity_date(act_data.get("活动时间")) or (
+                            datetime.now(TZ).month, datetime.now(TZ).day)
+                        new_code = allocate_activity_code(
+                            conn, name, act_month=md[0], act_day=md[1], activity=activity)
+                        if not new_code:
+                            raise ApiError(400, "CODE_ALLOC_FAILED", "项目未配置编号规则或分配失败")
+                        def _mut(d: dict, _c: str = new_code) -> dict:
+                            d["code"] = _c
+                            if not str(d.get("status") or "").strip():
+                                d["status"] = "imported"
+                            return d
+                        update_activity_yaml(act_dir, _mut)
+                        row.update(status="ok", detail={"code": new_code, "filled": True})
+                elif action == "tidy":
+                    from engine import tidy as _tidy
+                    dry_run = bool(params.get("dry_run", True))
+                    act_dir, _meta = _sw_activity_dir(name, activity, user, write=not dry_run)
+                    plan_res = _tidy.plan(act_dir)
+                    actions_list = plan_res.get("actions") or []
+                    if dry_run or not actions_list:
+                        row.update(status="ok", detail={
+                            "dry_run": dry_run,
+                            "planned": len(actions_list),
+                            "unmatched": len(plan_res.get("unmatched") or [])})
+                    else:
+                        applied = _tidy.apply(act_dir, actions_list)
+                        row.update(status="ok", detail={
+                            "dry_run": False,
+                            "moved": len(applied.get("applied") or applied.get("moved") or actions_list),
+                            "errors": applied.get("errors") or []})
                 else:  # upload
                     act_dir, _meta = _sw_activity_dir(name, activity, user, write=True)
                     files = params.get("files") or []

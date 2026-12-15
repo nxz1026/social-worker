@@ -1096,7 +1096,23 @@ body {
   .kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .kpi-strip .kpi-cell { border-bottom: 1px solid var(--line); }
 }
+/* 顶栏双模式检索下拉框 */
+.top-search-scope {
+  border: 0;
+  border-right: 1px solid var(--line);
+  background: transparent;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 2px 8px 2px 4px;
+  margin-right: 4px;
+  cursor: pointer;
+  outline: none;
+  flex-shrink: 0;
+}
+.top-spotlight { min-width: 310px !important; max-width: 440px !important; }
+
 @media (max-width: 720px) {
   .view { padding: 16px 14px 36px; }
-  .top-spotlight { min-width: 140px; }
+  .top-spotlight { min-width: 180px !important; }
 }
