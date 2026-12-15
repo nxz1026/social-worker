@@ -360,9 +360,9 @@ def kb_upload(
         _upload_duplicate,
         _upload_timeout_response,
         _upload_write_tmp,
+        run_archive,
     )
     from api.settings import SETTINGS
-    from api.shared.domain import run_archive
 
     cat = str(category or "其他").strip() or "其他"
     filename = Path(file.filename or "upload.bin").name or "upload.bin"
