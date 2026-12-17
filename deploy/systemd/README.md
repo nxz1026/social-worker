@@ -8,8 +8,8 @@
 cp deploy/systemd/*.service deploy/systemd/*.timer ~/.config/systemd/user/
 systemctl --user daemon-reload
 systemctl --user enable --now social-work-api.service \
-  social-work-readme.timer social-work-reconcile.timer social-work-scan.timer \
-  social-work-feishu.timer social-work-audit.timer social-work-index-cognee.timer \
+  social-work-tick.timer social-work-feishu.timer \
+  social-work-nightly.timer social-work-index-cognee.timer \
   social-work-cognee-prune.timer wx-news.timer ima-sync.timer
 ```
 
@@ -18,13 +18,11 @@ systemctl --user enable --now social-work-api.service \
 | 单元 | 频率 | 作用 |
 |---|---|---|
 | `social-work-api.service` | 常驻 | FastAPI 后端（127.0.0.1:8001） |
-| `social-work-readme.timer` | 15 分钟 | 刷新活动/项目索引 md（`_…资料索引.md`） |
-| `social-work-reconcile.timer` | 15 分钟（`Persistent=true`） | vault → Cognee / 飞书 / 台账 / PG 审计对账 |
-| `social-work-scan.timer` | 15 分钟（`Persistent=true`） | 飞书未分类 → 分类 → 转 md → 归档 → Cognee |
+| `social-work-tick.timer` | 15 分钟 | 串行流水线：扫码归档 → 刷新索引 → 对账（`scan-inbox.py → refresh_readme.py → reconcile.py`） |
 | `social-work-feishu.timer` | 1 小时 | 把 `projects/` 镜像到飞书云文档 |
-| `social-work-audit.timer` | 每天 22:00 | 审计摘要（`scripts/audit.py --send`） |
+| `social-work-nightly.timer` | 每天 22:00（`Persistent=true`） | 夜间串行任务：审计摘要 → Google Drive 备份（`audit.py --send → sw_backup_job.py --mode upload`） |
 | `social-work-index-cognee.timer` | 每天 03:00（`Persistent=true`） | `projects/` 业务材料提交 Cognee 建图（`--no-wait`，`TimeoutStartSec=2h`） |
-| `social-work-cognee-prune.timer` | 每天 03:20（`Persistent=true`） | 清 cognee 访问/运行流水账，保留 30 天（`scripts/cognee.py prune --days 30`） |
+| `social-work-cognee-prune.timer` | 每天 04:30（`Persistent=true`） | 清 cognee 访问/运行流水账，保留 30 天（与 03:00 index-cognee 错开 1.5h） |
 | `wx-news.timer` + `.service` | 每天 09:10 / 21:10 | 消费「待抓公众号链接」队列，逐条入库（`scripts/wx_news_job.py`），日志 `state/wx-news.log` |
 | `ima-sync.timer` + `.service` | 每天 21:40 | 必要文档单向备份到 IMA（`scripts/ima_sync.py`，只推有写权限的项目），日志 `state/ima-sync.log` |
 | `social-work-alert@.service` | 由失败触发 | 任意定时单元失败时经 `OnFailure=` 调 `scripts/notify.py --unit %i` 发飞书私信 |

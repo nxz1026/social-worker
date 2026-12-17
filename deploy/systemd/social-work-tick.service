@@ -1,0 +1,13 @@
+[Unit]
+Description=社工知识库：每 15 分钟串行流水线（扫码归档 → 刷新索引 → 对账）
+After=network-online.target
+OnFailure=social-work-alert@%n.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/srv/social-work
+Environment=PATH=/home/ubuntu/.local/bin:/home/ubuntu/.nvm/versions/node/v24.22.2/bin:/usr/local/bin:/usr/bin:/bin
+Environment=HOME=/home/ubuntu
+Environment=SOCIAL_WORK_ROOT=/srv/social-work
+EnvironmentFile=-/srv/social-work/.env.service
+ExecStart=/bin/bash -c 'rc=0; /usr/bin/python3 /srv/social-work/scripts/scan-inbox.py || rc=1; /usr/bin/python3 /srv/social-work/scripts/refresh_readme.py || rc=1; /usr/bin/python3 /srv/social-work/scripts/reconcile.py || rc=1; exit $rc'

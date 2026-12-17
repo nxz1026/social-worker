@@ -1,0 +1,9 @@
+[Unit]
+Description=每天 22:00（北京时间）社工审计汇总 + Google Drive 备份
+
+[Timer]
+OnCalendar=*-*-* 22:00:00 Asia/Shanghai
+Persistent=true
+
+[Install]
+WantedBy=timers.target
