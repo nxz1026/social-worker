@@ -32,7 +32,7 @@ log = logging.getLogger("socialwork.api")
 
 # 活动上传文件名校验用的扩展名/字符集常量，与 app.py 原值一致。
 _ACTIVITY_UPLOAD_EXTS = {
-    ".docx", ".xlsx", ".doc", ".xls", ".pdf",
+    ".docx", ".xlsx", ".doc", ".xls", ".ppt", ".pptx", ".pdf",
     ".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp",
     ".txt", ".md", ".zip", ".7z",
 }
