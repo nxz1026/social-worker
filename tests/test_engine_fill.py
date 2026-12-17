@@ -308,3 +308,224 @@ def test_build_data_活动简介自带句号不重复(tmp_path):
         data = activity.build_data("不存在的项目", str(tmp_path),
                                    extra={"活动简介": raw})
         assert data["活动简介_suffix"] == "，居民可现场跟社工学挑菜", raw
+
+
+# ---------- OOXML 命名空间 / Ignorable / XSD 子元素顺序防护 ----------
+
+def test_render_docx_repairs_corrupted_ooxml_namespaces_and_order(tmp_path):
+    """模板若曾被 ElementTree 改写为 ns1/ns2、丢失 Ignorable 声明或 XSD 乱序，
+    render_docx 写盘后必须自动修复为 Word 可正常打开的标准 OOXML。
+    """
+    import re
+    import zipfile
+    from lxml import etree
+
+    # 1. 先用 python-docx 生成含页眉与表格的正常模板
+    tpl = tmp_path / "broken_tpl.docx"
+    doc = Document()
+    doc.sections[0].header.paragraphs[0].text = "{{项目名称}}"
+    tbl = doc.add_table(rows=1, cols=1)
+    tbl.cell(0, 0).text = "{{活动名称}}"
+    doc.save(str(tpl))
+
+    # 2. 保留原 sectPr（含 headerReference），模拟 ElementTree 破坏：
+    #    document.xml 与 header1.xml 同时重写为 ns1/ns2、Ignorable 引用未声明前缀、
+    #    tcBorders / pPr 子元素乱序
+    with zipfile.ZipFile(tpl, "r") as zin:
+        orig_doc = etree.fromstring(zin.read("word/document.xml"))
+    W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+    orig_sectpr = orig_doc.find(f".//{W}sectPr")
+    hdr_ref = orig_sectpr.find(f"{W}headerReference")
+    hdr_rid = hdr_ref.attrib[
+        "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
+    ]
+
+    bad_doc_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<w:document '
+        'xmlns:ns1="http://schemas.openxmlformats.org/markup-compatibility/2006" '
+        'xmlns:ns2="http://schemas.openxmlformats.org/officeDocument/2006/relationships" '
+        'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" '
+        'ns1:Ignorable="w14 w15 wp14">'
+        '<w:body><w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcBorders>'
+        '<w:left w:val="single" w:sz="4" w:space="0" w:color="auto"/>'
+        '<w:right w:val="single" w:sz="4" w:space="0" w:color="auto"/>'
+        '<w:bottom w:val="single" w:sz="4" w:space="0" w:color="auto"/>'
+        '<w:top w:val="single" w:sz="4" w:space="0" w:color="auto"/>'
+        '</w:tcBorders></w:tcPr>'
+        '<w:p><w:r><w:t>{{活动名称}}</w:t></w:r></w:p>'
+        '</w:tc></w:tr></w:tbl>'
+        f'<w:sectPr><w:headerReference w:type="default" ns2:id="{hdr_rid}"/></w:sectPr>'
+        '</w:body></w:document>'
+    ).encode("utf-8")
+    bad_hdr_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<w:hdr '
+        'xmlns:ns1="http://schemas.openxmlformats.org/markup-compatibility/2006" '
+        'xmlns:ns2="http://schemas.openxmlformats.org/officeDocument/2006/relationships" '
+        'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" '
+        'ns1:Ignorable="w14 w15 wp14">'
+        '<w:p><w:pPr>'
+        '<w:pBdr><w:bottom w:val="single" w:sz="4" w:space="1" w:color="auto"/></w:pBdr>'
+        '<w:jc w:val="left"/>'
+        '<w:rPr/>'
+        '<w:tabs><w:tab w:val="right" w:pos="9072"/></w:tabs>'
+        '</w:pPr><w:r><w:t>{{项目名称}}</w:t></w:r></w:p></w:hdr>'
+    ).encode("utf-8")
+
+    corrupted = tmp_path / "corrupted_tpl.docx"
+    with zipfile.ZipFile(tpl, "r") as zin, zipfile.ZipFile(corrupted, "w") as zout:
+        for info in zin.infolist():
+            if info.filename == "word/document.xml":
+                zout.writestr(info, bad_doc_xml)
+            elif info.filename == "word/header1.xml":
+                zout.writestr(info, bad_hdr_xml)
+            else:
+                zout.writestr(info, zin.read(info.filename))
+
+    out = tmp_path / "out.docx"
+    stats = fill.render_docx(corrupted, out, {"项目名称": "花都项目", "活动名称": "共治活动"})
+    assert stats["filled"] == 2
+
+    # 3. 校验修复后的 OOXML 结构
+    W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+    MC = "{http://schemas.openxmlformats.org/markup-compatibility/2006}"
+    with zipfile.ZipFile(out, "r") as zf:
+        for part in ("word/document.xml", "word/header1.xml"):
+            root = etree.fromstring(zf.read(part))
+            bad_ns = [
+                k for el in root.iter() for k in el.nsmap
+                if k and re.fullmatch(r"ns\d+", k)
+            ]
+            assert not bad_ns, f"{part} still has bad ns: {bad_ns}"
+            assert "mc" in root.nsmap and "r" in root.nsmap
+            ign = root.attrib.get(MC + "Ignorable", "").split()
+            for p in ign:
+                assert p in root.nsmap, f"{part} Ignorable prefix {p} undeclared"
+
+        doc_root = etree.fromstring(zf.read("word/document.xml"))
+        borders = next(doc_root.iter(W + "tcBorders"))
+        assert [c.tag.replace(W, "") for c in borders] == ["top", "left", "bottom", "right"]
+
+        hdr_root = etree.fromstring(zf.read("word/header1.xml"))
+        ppr = next(hdr_root.iter(W + "pPr"))
+        assert [c.tag.replace(W, "") for c in ppr] == ["pBdr", "tabs", "jc", "rPr"]
+
+    # 4. 幂等：再次 sanitize 应返回空列表；python-docx 能正常读取内容
+    assert fill.sanitize_docx_ooxml(out) == []
+    reopened = Document(str(out))
+    assert reopened.tables[0].cell(0, 0).text == "共治活动"
+    assert reopened.sections[0].header.paragraphs[0].text == "花都项目"
+
+
+def test_real_templates_have_valid_ooxml_namespaces():
+    """生产模板库（益嘉仁）中所有 docx 不得含 ns0/ns1/ns2 或未声明的 Ignorable 前缀。"""
+    import re
+    import zipfile
+    from lxml import etree
+
+    if not TEMPLATES.is_dir():
+        pytest.skip("无真实模板目录")
+    MC = "{http://schemas.openxmlformats.org/markup-compatibility/2006}"
+    W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+    bad: list[str] = []
+    for p in sorted(TEMPLATES.glob("*.docx")):
+        with zipfile.ZipFile(p, "r") as zf:
+            for name in zf.namelist():
+                if not name.endswith(".xml"):
+                    continue
+                root = etree.fromstring(zf.read(name))
+                bad_ns = sorted({
+                    k for el in root.iter() if isinstance(el.tag, str)
+                    for k in el.nsmap
+                    if k and re.fullmatch(r"ns\d+", k)
+                })
+                if bad_ns:
+                    bad.append(f"{p.name}:{name} bad_ns={bad_ns}")
+                ign = root.attrib.get(MC + "Ignorable", "").split()
+                missing = [pr for pr in ign if pr not in root.nsmap]
+                if missing:
+                    bad.append(f"{p.name}:{name} missing_ignorable={missing}")
+                for tag, order_map in (
+                    ("tcBorders", fill._TC_BORDERS_ORDER),
+                    ("pPr", fill._PPR_ORDER),
+                    ("rPr", fill._RPR_ORDER),
+                ):
+                    for el in root.iter(W + tag):
+                        kids = [c.tag.replace(W, "") for c in el
+                                if isinstance(c.tag, str) and c.tag.startswith(W)]
+                        idxs = [order_map.get(k, 999) for k in kids]
+                        if idxs != sorted(idxs):
+                            bad.append(f"{p.name}:{name} {tag}={kids}")
+                            break
+    assert not bad, f"模板 OOXML 损坏：{bad}"
+
+
+def test_rewrite_para_preserves_tab_run_and_text_rpr(tmp_path):
+    """页眉里的独立 <w:tab/> run 不能被 _rewrite_para 吞并，文本 run 的格式必须保留。"""
+    import zipfile
+    from lxml import etree
+
+    W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+    tpl = tmp_path / "hdr_tab.docx"
+    doc = Document()
+    hdr = doc.sections[0].header
+    p = hdr.paragraphs[0]
+    p.add_run().add_tab()
+    r = p.add_run("{{项目名称}}")
+    r.bold = True
+    doc.save(str(tpl))
+
+    out = tmp_path / "hdr_tab_out.docx"
+    stats = fill.render_docx(tpl, out, {"项目名称": "测试项目"})
+    assert stats["filled"] == 1
+
+    with zipfile.ZipFile(out) as zf:
+        root = etree.fromstring(zf.read("word/header1.xml"))
+    runs = root.findall(f".//{W}r")
+    tab_runs = [x for x in runs if x.find(W + "tab") is not None]
+    txt_runs = [x for x in runs if x.find(W + "t") is not None and (x.find(W + "t").text or "")]
+    assert len(tab_runs) == 1 and tab_runs[0].find(W + "t") is None
+    assert len(txt_runs) == 1 and txt_runs[0].find(W + "t").text == "测试项目"
+    assert txt_runs[0].find(f"{W}rPr/{W}b") is not None
+
+
+def test_build_data_满意度调查表取纯活动日期与编号兜底(tmp_path):
+    """活动时间带钟点时（2026年12月22日 9:30-11:30），满意度调查表的年月日只取纯日期；
+    未填活动时间时回退到编号日期，不拿当天冒充。
+    """
+    act = tmp_path / "24-测试活动"
+    act.mkdir()
+    (act / "activity.yaml").write_text(
+        "code: CDYJR2026005-C-1221001\n活动时间: 2026年12月22日 9:30-11:30\n",
+        encoding="utf-8",
+    )
+    data = activity.build_data("不存在的项目", str(act), template="服务对象满意度调查表")
+    assert data["年月日"] == "2026年12月22日"
+
+    act2 = tmp_path / "25-无时间活动"
+    act2.mkdir()
+    (act2 / "activity.yaml").write_text("code: CDYJR2026005-C-1221001\n", encoding="utf-8")
+    data2 = activity.build_data("不存在的项目", str(act2), template="服务对象满意度调查表")
+    assert data2["年月日"] == "2026年12月21日"
+
+
+def test_indicator_budget_extracts_per_session_amount():
+    """按指标 code 区间或名称匹配项目书预算，算出单期预算上限。"""
+    proj = {
+        "indicators": [
+            {"code": "05-07", "name": "实操技能培训", "target": "3期", "budget": 3000, "count": 3},
+            {"code": "08-10", "name": "实战演练", "target": "3次", "budget": 5100, "count": 3},
+            {"code": "22-24", "name": "居民共治公益活动", "target": "3期", "budget": 0, "count": 3},
+        ]
+    }
+    limit, ref = activity._indicator_budget(proj, "05-实操技能培训-第一期", "实操技能培训")
+    assert limit == "1000"
+    assert "3000" in ref and "1000" in ref
+
+    limit2, ref2 = activity._indicator_budget(proj, "99-实战演练加场", "社区实战演练")
+    assert limit2 == "1700"
+    assert "5100" in ref2
+
+    limit3, ref3 = activity._indicator_budget(proj, "24-居民共治公益活动-第三期", "居民共治公益活动")
+    assert limit3 is None and ref3 is None

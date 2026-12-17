@@ -20,7 +20,7 @@ from .ingest import read_activity_yaml
 CST = timezone(timedelta(hours=8))
 
 # 「年 月 日」写活动举办日、不写打印日的表单（对外归档件，日期即活动日期）
-ACTIVITY_DATED_FORMS = frozenset({"服务对象满意度调查表", "满意度测评汇总表"})
+ACTIVITY_DATED_FORMS = frozenset({"服务对象满意度调查表", "满意度测评汇总表", "满意度调查表"})
 
 # 必须出现在返回结果里的 key；顺序即文档顺序
 REQUIRED_KEYS = (
@@ -434,6 +434,76 @@ def backfill_from_materials(act_dir: Path) -> dict:
     return out
 
 
+_CODE_RANGE_RE = re.compile(r"^\s*(\d+)\s*(?:[-~～]\s*(\d+))?\s*$")
+_DIR_SEQ_RE = re.compile(r"^(\d+)")
+
+
+def _indicator_budget(project: dict, act_dir_name: str,
+                      act_name: str) -> tuple[str | None, str | None]:
+    """从 project.yaml 的 indicators 匹配当前活动对应的项目书预算。
+
+    返回 (单期预算上限字符串, 供 LLM 参考的中文预算说明)。
+    匹配优先级：1) 活动目录序号落在 indicator.code 区间内；2) indicator.name 是活动名/目录名子串。
+    """
+    indicators = project.get("indicators")
+    if not isinstance(indicators, list) or not indicators:
+        return None, None
+
+    seq_match = _DIR_SEQ_RE.match(act_dir_name or "")
+    act_seq = int(seq_match.group(1)) if seq_match else None
+
+    matched = None
+    # 1. 按活动目录序号匹配 code 区间（如 05-实操技能培训 → code: "05-07"）
+    if act_seq is not None:
+        for ind in indicators:
+            if not isinstance(ind, dict):
+                continue
+            code = str(ind.get("code") or "").strip()
+            m = _CODE_RANGE_RE.match(code)
+            if not m:
+                continue
+            lo = int(m.group(1))
+            hi = int(m.group(2)) if m.group(2) else lo
+            if lo <= act_seq <= hi:
+                matched = ind
+                break
+
+    # 2. 按指标名子串匹配
+    if matched is None:
+        haystack = f"{act_dir_name} {act_name}"
+        for ind in indicators:
+            if not isinstance(ind, dict):
+                continue
+            iname = _text(ind.get("name"))
+            if iname and iname in haystack:
+                matched = ind
+                break
+
+    if matched is None:
+        return None, None
+
+    raw_budget = matched.get("budget")
+    try:
+        total_budget = float(raw_budget) if raw_budget is not None else 0.0
+    except (TypeError, ValueError):
+        total_budget = 0.0
+    if total_budget <= 0:
+        return None, None
+
+    count = _as_int(matched.get("count"))
+    if not count:
+        target_str = str(matched.get("target") or "")
+        tm = re.search(r"(\d+)\s*[期场次]", target_str)
+        count = int(tm.group(1)) if tm else 1
+    count = max(count, 1)
+
+    per_session = round(total_budget / count)
+    total_disp = int(total_budget) if total_budget.is_integer() else total_budget
+    iname = _text(matched.get("name")) or "对应指标"
+    ref = f"项目书指标「{iname}」总预算 {total_disp} 元（{count}期），单期约 {per_session} 元"
+    return str(per_session), ref
+
+
 def build_data(project_name: str, activity_dir: str,
                extra: dict | None = None, notes: list[str] | None = None,
                user: dict | None = None, template: str | None = None) -> dict:
@@ -466,12 +536,6 @@ def build_data(project_name: str, activity_dir: str,
              or _text((staff.get("social_worker") or {}).get("phone")))
 
     today = _today_text()
-    # 满意度调查表/测评汇总表的日期栏是活动举办日（对外归档件），其余模板用当天
-    form_date = today
-    tpl_norm = re.sub(r"^\d+[-_.\s]*", "", Path(template).stem.strip()) if template else ""
-    if tpl_norm in ACTIVITY_DATED_FORMS:
-        form_date = (_cn_date(activity.get("活动时间") or activity.get("time")
-                              or activity.get("date")) or today)
 
     # 活动日期三个来源，按可靠性排序：
     # 1) activity.yaml 的 活动时间 / time / date
@@ -483,6 +547,24 @@ def build_data(project_name: str, activity_dir: str,
                     or _text(_backfill.get("活动时间")))
     act_code = _text(activity.get("code")) or _text(activity.get("项目编号"))
     activity_date_cn = _cn_date_only(act_time_raw) or _code_date_cn(act_code)
+
+    # 满意度调查表/测评汇总表的日期栏是活动举办日（对外归档件），其余模板用当天
+    form_date = today
+    tpl_norm = re.sub(r"^\d+[-_.\s]*", "", Path(template).stem.strip()) if template else ""
+    if tpl_norm in ACTIVITY_DATED_FORMS:
+        form_date = activity_date_cn or _cn_date(act_time_raw) or today
+
+    # 项目书指标预算参考：匹配当前活动在 project.yaml indicators 里的单期预算
+    act_name_val = (_text(activity.get("活动名称")) or _text(activity.get("name"))
+                    or _name_from_dir(act_dir.name))
+    budget_limit = (_text(activity.get("预算上限")) or _text(activity.get("活动预算"))
+                    or _text(activity.get("预算")))
+    budget_ref = None
+    ind_limit, ind_ref = _indicator_budget(project, act_dir.name, act_name_val or "")
+    if not budget_limit and ind_limit:
+        budget_limit = ind_limit
+    if ind_ref:
+        budget_ref = ind_ref
     data = {
         # 项目 yaml
         "项目名称": _text(proj.get("name")) or project_name,
@@ -508,8 +590,7 @@ def build_data(project_name: str, activity_dir: str,
         "项目编号": (_text(activity.get("code")) or _text(activity.get("项目编号"))
                      or _project_code(project_name)),
         "活动编号": None,  # 往下统一填成项目编号
-        "活动名称": (_text(activity.get("活动名称")) or _text(activity.get("name"))
-                     or _name_from_dir(act_dir.name)),
+        "活动名称": act_name_val,
         "活动时间": act_time_raw,
         # 对外文书统一用中文日期：activity.yaml → 计划书回读 → 活动编号兜底。
         # 简报机构行、监督记录日期栏都取这个字段，所以必须稳定，不能是 None。
@@ -540,6 +621,10 @@ def build_data(project_name: str, activity_dir: str,
         # 归档人：调用方传了登录用户就取真实姓名，脚本调用没有就留空
         "归档人": _text((user or {}).get("real_name")),
     }
+    if budget_limit:
+        data["预算上限"] = budget_limit
+    if budget_ref:
+        data["项目书活动预算参考"] = budget_ref
 
     # 契约兜底：即使上面漏写，也保证 REQUIRED_KEYS 里的 key 都存在
     for key in REQUIRED_KEYS:
@@ -558,6 +643,12 @@ def build_data(project_name: str, activity_dir: str,
                 for seq, item in enumerate(value, start=1):
                     data.setdefault(f"{key}_{seq}", item)
         expand_plan_rows(data, extra, notes, template=template)
+        # 满意度类表单：若调用方在 extra 中传了活动时间但未显式覆盖年月日，同步更新年月日为活动日期
+        if tpl_norm in ACTIVITY_DATED_FORMS and "年月日" not in extra:
+            extra_time = extra.get("活动时间") or extra.get("活动时间_cn")
+            extra_date = _cn_date_only(extra_time)
+            if extra_date:
+                data["年月日"] = extra_date
 
     # 回填计划书回读的背景/目的/目标（仅在 extra 与 yaml 均未提供时兜底）
     for _bk in ("活动背景内容", "活动目的内容", "活动目标内容"):

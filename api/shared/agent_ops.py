@@ -227,8 +227,17 @@ def _sw_run_impl(body: dict, request: Request | None, conn, user,
             _t0 = _time.monotonic()
             facts = _activity.build_data(project, actual_activity, user=user,
                                          template=tpl.stem)
+            from engine import grounding as _grounding
+            from engine import projects as _projects_mod
+            ctx = _grounding.build_context(
+                Path(_projects_mod.PROJECTS_ROOT) / meta["name"],
+                meta["name"],
+                str(facts.get("活动名称") or task),
+            )
+            context_block = _grounding.render_prompt_block(ctx)
             try:
-                generated = _llm.write(task, facts, style=style)
+                generated = _llm.write(task, facts, style=style,
+                                       context_block=context_block)
                 self_check = (generated or {}).get("_check")
                 _llm_metrics.record_llm_metric(
                     task=task,

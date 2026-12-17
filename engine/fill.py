@@ -22,7 +22,10 @@ from __future__ import annotations
 
 import copy
 import json
+import os
 import re
+import tempfile
+import zipfile
 from pathlib import Path
 
 import openpyxl
@@ -32,6 +35,7 @@ from docx.image.image import Image as _DocxImage
 from docx.oxml.ns import qn
 from docx.shared import Cm
 from docx.table import _Cell
+from lxml import etree
 
 PLACEHOLDER_RE = re.compile(r"\{\{([^{}]+)\}\}")
 # 带行号的占位符：{{字段_12}} → ("字段", 12)
@@ -51,11 +55,21 @@ class MissingField(Exception):
 # --------------------------------------------------------------------------
 
 def _run_has_object(run) -> bool:
-    """run 里是否嵌了图片 / 水印 / OLE 对象（不能随文本一起删）。"""
+    """run 里是否嵌了图片 / 水印 / OLE 对象 / 独立制表符（不能随文本一起删）。
+
+    纯 <w:tab/> run 用于页眉右对齐等排版，不能被 _rewrite_para 当成文本 run 合并，
+    否则会吞掉紧随其后的文本 run 的字体/字号格式。
+    """
+    has_tab = False
+    has_text = False
     for child in run._element.iter():
         if child.tag.endswith(("}drawing", "}pict", "}object", "}AlternateContent")):
             return True
-    return False
+        if child.tag.endswith("}tab"):
+            has_tab = True
+        elif child.tag.endswith("}t") and child.text:
+            has_text = True
+    return has_tab and not has_text
 
 
 def _rewrite_para(para, text: str) -> None:
@@ -72,6 +86,18 @@ def _rewrite_para(para, text: str) -> None:
     if target is None:
         para.add_run(text)
         return
+
+    # 独立 <w:tab/> run 被原样保留，但 para.text 会把每个 <w:tab/> 序列化成 '\t'；
+    # 写回 target.text 前去掉等量前导 '\t'，避免重复写入制表符。
+    leading_tabs = 0
+    for run in runs:
+        if run._element is target._element:
+            break
+        if _run_has_object(run):
+            leading_tabs += len(run._element.findall(qn("w:tab")))
+    while leading_tabs > 0 and text.startswith("\t"):
+        text = text[1:]
+        leading_tabs -= 1
 
     target.text = text
     for run in runs:
@@ -420,7 +446,246 @@ def render_docx(src: Path, dst: Path, data: dict, *,
 
     dst.parent.mkdir(parents=True, exist_ok=True)
     doc.save(str(dst))
+    sanitize_docx_ooxml(dst)
     return {"filled": acc["filled"], "missing": sorted(acc["missing"])}
+
+
+# --------------------------------------------------------------------------
+# OOXML 完整性修复（防 ns0/ns1/ns2、Ignorable 缺声明、XSD 子元素乱序）
+# --------------------------------------------------------------------------
+
+_BAD_NS_PREFIX_RE = re.compile(r"^ns\d+$")
+_W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+_W_PREFIX = f"{{{_W_NS}}}"
+_MC_IGNORABLE_ATTR = (
+    "{http://schemas.openxmlformats.org/markup-compatibility/2006}Ignorable"
+)
+
+# Word 标准 OOXML 命名空间前缀表（用于还原 ElementTree 改写出的 ns1/ns2 与补齐 mc:Ignorable）
+_STANDARD_OOXML_NS: dict[str, str] = {
+    "wpc": "http://schemas.microsoft.com/office/word/2010/wordprocessingCanvas",
+    "cx": "http://schemas.microsoft.com/office/drawing/2014/chartex",
+    "cx1": "http://schemas.microsoft.com/office/drawing/2015/9/8/chartex",
+    "cx2": "http://schemas.microsoft.com/office/drawing/2015/10/21/chartex",
+    "cx3": "http://schemas.microsoft.com/office/drawing/2016/5/9/chartex",
+    "cx4": "http://schemas.microsoft.com/office/drawing/2016/5/10/chartex",
+    "cx5": "http://schemas.microsoft.com/office/drawing/2016/5/11/chartex",
+    "cx6": "http://schemas.microsoft.com/office/drawing/2016/5/12/chartex",
+    "cx7": "http://schemas.microsoft.com/office/drawing/2016/5/13/chartex",
+    "cx8": "http://schemas.microsoft.com/office/drawing/2016/5/14/chartex",
+    "mc": "http://schemas.openxmlformats.org/markup-compatibility/2006",
+    "aink": "http://schemas.microsoft.com/office/drawing/2016/ink",
+    "am3d": "http://schemas.microsoft.com/office/drawing/2017/model3d",
+    "o": "urn:schemas-microsoft-com:office:office",
+    "oel": "http://schemas.microsoft.com/office/2019/extlst",
+    "r": "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
+    "m": "http://schemas.openxmlformats.org/officeDocument/2006/math",
+    "v": "urn:schemas-microsoft-com:vml",
+    "wp14": "http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing",
+    "wp": "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing",
+    "w10": "urn:schemas-microsoft-com:office:word",
+    "w": _W_NS,
+    "w14": "http://schemas.microsoft.com/office/word/2010/wordml",
+    "w15": "http://schemas.microsoft.com/office/word/2012/wordml",
+    "w16cex": "http://schemas.microsoft.com/office/word/2018/wordml/cex",
+    "w16cid": "http://schemas.microsoft.com/office/word/2016/wordml/cid",
+    "w16": "http://schemas.microsoft.com/office/word/2018/wordml",
+    "w16du": "http://schemas.microsoft.com/office/word/2023/wordml/word16du",
+    "w16sdtdh": "http://schemas.microsoft.com/office/word/2020/wordml/sdtdatahash",
+    "w16sdtfl": "http://schemas.microsoft.com/office/word/2024/wordml/sdtformatlock",
+    "w16se": "http://schemas.microsoft.com/office/word/2015/wordml/symex",
+    "wpg": "http://schemas.microsoft.com/office/word/2010/wordprocessingGroup",
+    "wpi": "http://schemas.microsoft.com/office/word/2010/wordprocessingInk",
+    "wne": "http://schemas.microsoft.com/office/word/2006/wordml",
+    "wps": "http://schemas.microsoft.com/office/word/2010/wordprocessingShape",
+    "a": "http://schemas.openxmlformats.org/drawingml/2006/main",
+    "pic": "http://schemas.openxmlformats.org/drawingml/2006/picture",
+}
+_STANDARD_OOXML_PREFIX_BY_URI: dict[str, str] = {
+    uri: prefix for prefix, uri in _STANDARD_OOXML_NS.items()
+}
+
+# ECMA-376 CT_TcBorders / CT_PPr 规定的 xsd:sequence 顺序
+_TC_BORDERS_ORDER: dict[str, int] = {
+    name: idx for idx, name in enumerate((
+        "top", "left", "start", "bottom", "right", "end",
+        "insideH", "insideV", "tl2br", "tr2bl",
+    ))
+}
+_PPR_ORDER: dict[str, int] = {
+    name: idx for idx, name in enumerate((
+        "pStyle", "keepNext", "keepLines", "pageBreakBefore", "framePr",
+        "widowControl", "numPr", "suppressLineNumbers", "pBdr", "shd",
+        "tabs", "suppressAutoHyphens", "kinsoku", "wordWrap", "overflowPunct",
+        "topLinePunct", "autoSpaceDE", "autoSpaceDN", "bidi", "adjustRightInd",
+        "snapToGrid", "spacing", "ind", "contextualSpacing", "mirrorIndents",
+        "suppressOverlap", "jc", "textDirection", "textAlignment",
+        "textboxTightWrap", "outlineLvl", "divId", "cnfStyle", "rPr",
+        "sectPr", "pPrChange",
+    ))
+}
+_RPR_ORDER: dict[str, int] = {
+    name: idx for idx, name in enumerate((
+        "rStyle", "rFonts", "b", "bCs", "i", "iCs", "caps", "smallCaps",
+        "strike", "dstrike", "outline", "shadow", "emboss", "imprint",
+        "noProof", "snapToGrid", "vanish", "webHidden", "color", "spacing",
+        "w", "kern", "position", "sz", "szCs", "highlight", "u", "effect",
+        "bdr", "shd", "fitText", "vertAlign", "rtl", "cs", "em", "lang",
+        "eastAsianLayout", "specVanish", "oMath", "rPrChange",
+    ))
+}
+
+
+def _reorder_sequence_children(parent, order_map: dict[str, int]) -> bool:
+    """按 OOXML XSD sequence 顺序重排直接子元素；已合规返回 False。"""
+    children = [c for c in parent if isinstance(c.tag, str)]
+    if len(children) < 2:
+        return False
+    keyed = [
+        (order_map.get(c.tag[len(_W_PREFIX):], 999)
+         if c.tag.startswith(_W_PREFIX) else 998, idx, c)
+        for idx, c in enumerate(children)
+    ]
+    if [k[0] for k in keyed] == sorted(k[0] for k in keyed):
+        return False
+    keyed.sort(key=lambda item: (item[0], item[1]))
+    for _, _, child in keyed:
+        parent.remove(child)
+    for _, _, child in keyed:
+        parent.append(child)
+    return True
+
+
+def _sanitize_xml_bytes(raw: bytes) -> bytes | None:
+    """检查并修复单个 OOXML 部件；无需修复时返回 None（保持原字节不变）。"""
+    try:
+        root = etree.fromstring(raw)
+    except etree.XMLSyntaxError:
+        return None
+
+    has_bad_ns = any(
+        k and _BAD_NS_PREFIX_RE.fullmatch(k)
+        for el in root.iter()
+        if isinstance(el.tag, str)
+        for k in el.nsmap
+    )
+    ign_val = root.attrib.get(_MC_IGNORABLE_ATTR, "")
+    ign_prefixes = ign_val.split() if ign_val else []
+    missing_ign = [p for p in ign_prefixes if p not in root.nsmap]
+
+    reordered = False
+    for el in root.iter(f"{_W_PREFIX}tcBorders"):
+        if _reorder_sequence_children(el, _TC_BORDERS_ORDER):
+            reordered = True
+    for el in root.iter(f"{_W_PREFIX}pPr"):
+        if _reorder_sequence_children(el, _PPR_ORDER):
+            reordered = True
+    for el in root.iter(f"{_W_PREFIX}rPr"):
+        if _reorder_sequence_children(el, _RPR_ORDER):
+            reordered = True
+
+    if not has_bad_ns and not missing_ign and not reordered:
+        return None
+
+    target_root = root
+    if has_bad_ns or missing_ign:
+        target_nsmap: dict[str | None, str] = {}
+        # 1. 保留现有合法前缀，同时把 ns0/ns1/... 映射回标准 OOXML 前缀
+        for el in root.iter():
+            if not isinstance(el.tag, str):
+                continue
+            for prefix, uri in el.nsmap.items():
+                if prefix is None:
+                    if el is root:
+                        target_nsmap.setdefault(None, uri)
+                    continue
+                if _BAD_NS_PREFIX_RE.fullmatch(prefix):
+                    canonical = _STANDARD_OOXML_PREFIX_BY_URI.get(uri)
+                    if canonical:
+                        target_nsmap.setdefault(canonical, uri)
+                    else:
+                        target_nsmap.setdefault(prefix, uri)
+                elif el is root:
+                    target_nsmap.setdefault(prefix, uri)
+
+        # 2. 补齐 mc:Ignorable 引用的命名空间声明；彻底未知的从 Ignorable 移除
+        kept_ign: list[str] = []
+        for p in ign_prefixes:
+            if p in target_nsmap:
+                kept_ign.append(p)
+            elif p in _STANDARD_OOXML_NS:
+                target_nsmap[p] = _STANDARD_OOXML_NS[p]
+                kept_ign.append(p)
+
+        new_attrib = dict(root.attrib)
+        if ign_val:
+            if kept_ign:
+                new_attrib[_MC_IGNORABLE_ATTR] = " ".join(kept_ign)
+            else:
+                new_attrib.pop(_MC_IGNORABLE_ATTR, None)
+
+        new_root = etree.Element(root.tag, attrib=new_attrib, nsmap=target_nsmap)
+        new_root.text = root.text
+        new_root.tail = root.tail
+        for child in list(root):
+            new_root.append(child)
+        etree.cleanup_namespaces(
+            new_root,
+            top_nsmap={k: v for k, v in target_nsmap.items() if k is not None},
+            keep_ns_prefixes=[k for k in target_nsmap if k is not None],
+        )
+        target_root = new_root
+
+    return etree.tostring(
+        target_root,
+        xml_declaration=True,
+        encoding="UTF-8",
+        standalone=True,
+    )
+
+
+def sanitize_docx_ooxml(path: Path) -> list[str]:
+    """扫描并原地修复 docx 中损坏的 OOXML 部件，返回被修复的部件名列表。
+
+    若全部部件均已合规，不重写原文件，返回空列表。
+    """
+    path = Path(path)
+    patched: dict[str, bytes] = {}
+    with zipfile.ZipFile(path, "r") as zin:
+        for info in zin.infolist():
+            if not info.filename.endswith(".xml"):
+                continue
+            fixed = _sanitize_xml_bytes(zin.read(info.filename))
+            if fixed is not None:
+                patched[info.filename] = fixed
+
+    if not patched:
+        return []
+
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=".ooxml-fix-", suffix=".docx", dir=str(path.parent)
+    )
+    os.close(fd)
+    tmp_path = Path(tmp_name)
+    try:
+        with zipfile.ZipFile(path, "r") as zin, zipfile.ZipFile(
+            tmp_path, "w", compression=zipfile.ZIP_DEFLATED
+        ) as zout:
+            for info in zin.infolist():
+                data = patched.get(info.filename)
+                if data is None:
+                    zout.writestr(info, zin.read(info.filename))
+                else:
+                    new_info = zipfile.ZipInfo(
+                        filename=info.filename, date_time=info.date_time
+                    )
+                    new_info.compress_type = info.compress_type or zipfile.ZIP_DEFLATED
+                    zout.writestr(new_info, data)
+        os.replace(tmp_path, path)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
+    return sorted(patched.keys())
 
 
 def render_xlsx(src: Path, dst: Path, data: dict) -> dict:

@@ -981,8 +981,9 @@ export async function openFillModal() {
     }
     el('#fillForm').innerHTML = phs.map(p => {
       const key = phKey(p);
+      const tplBase = String(t.name).replace(/^\d+[-_.\s]*/, '').replace(/\.(docx|xlsx)$/i, '');
       const fromActivity = key === '年月日' && activityDateCn
-        && ACTIVITY_DATED_TPLS.includes(String(t.name).replace(/\.(docx|xlsx)$/i, ''));
+        && ACTIVITY_DATED_TPLS.includes(tplBase);
       const val = fromActivity
         ? activityDateCn
         : (defaults[key] != null ? defaults[key] : '');
