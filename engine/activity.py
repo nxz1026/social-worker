@@ -20,7 +20,16 @@ from .ingest import read_activity_yaml
 CST = timezone(timedelta(hours=8))
 
 # 「年 月 日」写活动举办日、不写打印日的表单（对外归档件，日期即活动日期）
-ACTIVITY_DATED_FORMS = frozenset({"服务对象满意度调查表", "满意度测评汇总表", "满意度调查表"})
+ACTIVITY_DATED_FORMS = frozenset({
+    "服务对象满意度调查表",
+    "满意度测评汇总表",
+    "满意度调查表",
+    "活动满意度调查表",
+    "简报",
+    "活动简报",
+    "新闻稿模板",
+    "活动决算表",
+})
 
 # 必须出现在返回结果里的 key；顺序即文档顺序
 REQUIRED_KEYS = (
@@ -506,7 +515,8 @@ def _indicator_budget(project: dict, act_dir_name: str,
 
 def build_data(project_name: str, activity_dir: str,
                extra: dict | None = None, notes: list[str] | None = None,
-               user: dict | None = None, template: str | None = None) -> dict:
+               user: dict | None = None, template: str | None = None,
+               *, for_llm: bool = False) -> dict:
     """合成填充数据，返回的 key 即占位符名字（不带 {{}}）。
 
     来源优先级：extra > activity.yaml > 项目 yaml > 目录名推断 > None。
@@ -591,7 +601,7 @@ def build_data(project_name: str, activity_dir: str,
                      or _project_code(project_name)),
         "活动编号": None,  # 往下统一填成项目编号
         "活动名称": act_name_val,
-        "活动时间": act_time_raw,
+        "活动时间": (activity_date_cn or act_time_raw) if (template and not for_llm) else act_time_raw,
         # 对外文书统一用中文日期：activity.yaml → 计划书回读 → 活动编号兜底。
         # 简报机构行、监督记录日期栏都取这个字段，所以必须稳定，不能是 None。
         "活动时间_cn": activity_date_cn,
@@ -643,12 +653,22 @@ def build_data(project_name: str, activity_dir: str,
                 for seq, item in enumerate(value, start=1):
                     data.setdefault(f"{key}_{seq}", item)
         expand_plan_rows(data, extra, notes, template=template)
-        # 满意度类表单：若调用方在 extra 中传了活动时间但未显式覆盖年月日，同步更新年月日为活动日期
+        # 满意度/简报类表单：若调用方在 extra 中传了活动时间但未显式覆盖年月日，同步更新年月日为纯活动日期
         if tpl_norm in ACTIVITY_DATED_FORMS and "年月日" not in extra:
             extra_time = extra.get("活动时间") or extra.get("活动时间_cn")
             extra_date = _cn_date_only(extra_time)
             if extra_date:
                 data["年月日"] = extra_date
+
+    # 渲染模板时（非给 LLM 写正文用的 facts），表头/基本信息栏的 {{活动时间}} / {{活动时间_cn}}
+    # 统一只留纯活动日期、去掉具体钟点；正文（环节时间_N / 安排时间_N / LLM 正文）不受影响。
+    if template and not for_llm:
+        pure_date = _cn_date_only(data.get("活动时间")) or activity_date_cn
+        if pure_date:
+            data["活动时间"] = pure_date
+        pure_cn = _cn_date_only(data.get("活动时间_cn")) or activity_date_cn
+        if pure_cn:
+            data["活动时间_cn"] = pure_cn
 
     # 回填计划书回读的背景/目的/目标（仅在 extra 与 yaml 均未提供时兜底）
     for _bk in ("活动背景内容", "活动目的内容", "活动目标内容"):

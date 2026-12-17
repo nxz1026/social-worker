@@ -226,7 +226,7 @@ def _sw_run_impl(body: dict, request: Request | None, conn, user,
 
             _t0 = _time.monotonic()
             facts = _activity.build_data(project, actual_activity, user=user,
-                                         template=tpl.stem)
+                                         template=tpl.stem, for_llm=True)
             from engine import grounding as _grounding
             from engine import projects as _projects_mod
             ctx = _grounding.build_context(
@@ -306,7 +306,8 @@ def _sw_run_impl(body: dict, request: Request | None, conn, user,
                     p for k, p in images.items()
                     if k.startswith("物资") and isinstance(p, Path) and p.is_file()
                 ]
-                facts = _activity.build_data(project, actual_activity, user=user, template=tpl.stem)
+                facts = _activity.build_data(project, actual_activity, user=user,
+                                             template=tpl.stem, for_llm=True)
                 if act_img_paths:
                     captions = _caption.write_captions(act_img_paths, facts, style=style)
                 if mat_img_paths:

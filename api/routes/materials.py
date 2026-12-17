@@ -546,7 +546,8 @@ def api_activity_llm_fill(name: str, dirname: str, body: dict, request: Request,
     dry_run = bool(body.get("dry_run", False))
     dst = fill_output(act_dir, body, tpl, check_overwrite=not dry_run)
 
-    facts = _activity.build_data(name, dirname, user=user, template=tpl.stem)
+    facts = _activity.build_data(name, dirname, user=user, template=tpl.stem,
+                                 for_llm=True)
     ctx = _grounding.build_context(
         Path(_projects.PROJECTS_ROOT) / name, name,
         str(facts.get("活动名称") or task))

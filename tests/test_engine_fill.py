@@ -261,9 +261,9 @@ def test_build_data_满意度类模板取活动日期(tmp_path):
 
 
 def test_build_data_其它模板仍用当天(tmp_path):
-    """简报、项目管理目录等按当天算，别被满意度规则带偏。"""
+    """项目管理目录等按当天算，别被活动日期规则带偏。"""
     act = _write_activity(tmp_path)
-    data = activity.build_data("不存在的项目", str(act), template="简报")
+    data = activity.build_data("不存在的项目", str(act), template="项目管理目录")
     assert data["年月日"] == activity._today_text()
 
     # 显式传了值（用户在弹窗改过）仍以显式值为准
@@ -529,3 +529,42 @@ def test_indicator_budget_extracts_per_session_amount():
 
     limit3, ref3 = activity._indicator_budget(proj, "24-居民共治公益活动-第三期", "居民共治公益活动")
     assert limit3 is None and ref3 is None
+
+
+def test_build_data_template_strips_clock_time_but_keeps_for_llm_and_body(tmp_path):
+    """渲染模板时非正文表头只留纯活动日期、去掉具体钟点；给 LLM 写正文的 facts
+    与正文流程环节时间保持完整。
+    """
+    act = tmp_path / "24-测试活动"
+    act.mkdir()
+    (act / "activity.yaml").write_text(
+        "code: CDYJR2026005-C-1221001\n活动时间: 2026年12月22日 9:30-11:30\n",
+        encoding="utf-8",
+    )
+
+    # 1. 给 LLM 的 facts 保留完整具体时间，供正文写作使用
+    llm_facts = activity.build_data("不存在的项目", str(act), template="计划书", for_llm=True)
+    assert llm_facts["活动时间"] == "2026年12月22日 9:30-11:30"
+
+    # 2. 渲染模板时，各模板表头 {{活动时间}} / {{活动时间_cn}} 只留纯日期
+    for tpl in (
+        "签到表", "02活动签到表", "物资领取表", "03物品领取表",
+        "满意度测评汇总表", "志愿者补贴领取表", "劳务领取表",
+        "10监督记录表", "决算表", "总结报告", "计划书",
+    ):
+        d = activity.build_data("不存在的项目", str(act), template=tpl)
+        assert d["活动时间"] == "2026年12月22日", tpl
+        assert d["活动时间_cn"] == "2026年12月22日", tpl
+
+    # 3. 满意度 / 简报 / 活动决算表 的 {{年月日}} 也取纯活动日期
+    for tpl in ("04活动满意度调查表", "05活动简报", "07活动决算表", "08新闻稿模板"):
+        d = activity.build_data("不存在的项目", str(act), template=tpl)
+        assert d["年月日"] == "2026年12月22日", tpl
+
+    # 4. 计划书正文环节里的具体时间原样保留
+    d_plan = activity.build_data(
+        "不存在的项目", str(act), template="计划书",
+        extra={"环节": [{"阶段": "执行", "时间": "9:30-11:30", "内容": "比赛"}]},
+    )
+    assert d_plan["活动时间"] == "2026年12月22日"
+    assert d_plan["环节时间_1"] == "9:30-11:30"
