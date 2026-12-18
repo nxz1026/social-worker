@@ -6,7 +6,7 @@ OnFailure=social-work-alert@%n.service
 [Service]
 Type=oneshot
 WorkingDirectory=/srv/social-work
-Environment=PATH=/home/ubuntu/bin:/home/ubuntu/.nvm/versions/node/v24.22.3/bin:/usr/local/bin:/usr/bin:/bin
+Environment=PATH=/home/ubuntu/bin:/home/ubuntu/.nvm/current/bin:/usr/local/bin:/usr/bin:/bin
 Environment=HOME=/home/ubuntu
 Environment=PYTHONUNBUFFERED=1
 ExecStart=/bin/bash -c 'rc=0; /usr/bin/python3 /srv/social-work/scripts/audit.py --send || rc=1; /usr/bin/python3 /srv/social-work/scripts/sw_backup_job.py --mode upload >> /srv/social-work/state/backup.log 2>&1 || rc=1; exit $rc'

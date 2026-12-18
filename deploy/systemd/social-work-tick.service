@@ -6,7 +6,7 @@ OnFailure=social-work-alert@%n.service
 [Service]
 Type=oneshot
 WorkingDirectory=/srv/social-work
-Environment=PATH=/home/ubuntu/.local/bin:/home/ubuntu/.nvm/versions/node/v24.22.3/bin:/usr/local/bin:/usr/bin:/bin
+Environment=PATH=/home/ubuntu/.local/bin:/home/ubuntu/.nvm/current/bin:/usr/local/bin:/usr/bin:/bin
 Environment=HOME=/home/ubuntu
 Environment=SOCIAL_WORK_ROOT=/srv/social-work
 EnvironmentFile=-/srv/social-work/.env.service

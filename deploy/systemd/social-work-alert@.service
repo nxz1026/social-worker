@@ -6,7 +6,7 @@ Description=社工工作台：定时任务失败告警（%i）
 [Service]
 Type=oneshot
 WorkingDirectory=/srv/social-work
-Environment=PATH=/home/ubuntu/bin:/home/ubuntu/.nvm/versions/node/v24.22.3/bin:/usr/local/bin:/usr/bin:/bin
+Environment=PATH=/home/ubuntu/bin:/home/ubuntu/.nvm/current/bin:/usr/local/bin:/usr/bin:/bin
 Environment=HOME=/home/ubuntu
 Environment=SOCIAL_WORK_ROOT=/srv/social-work
 ExecStart=/usr/bin/python3 /srv/social-work/scripts/notify.py --unit %i "请查看 journalctl --user -u %i 与服务日志"
