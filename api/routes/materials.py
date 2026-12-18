@@ -394,6 +394,14 @@ def api_activity_fill(name: str, dirname: str, body: dict, request: Request,
            "missing": result["missing"]}
     if warnings:
         out["warnings"] = warnings
+    from api.shared import calendar_sync as _calendar_sync
+    if _calendar_sync.is_plan_template(tpl.stem):
+        raw_time = (extra.get("活动时间")
+                    or _activity.build_data(name, dirname, user=user,
+                                            template=tpl.stem, for_llm=True).get("活动时间"))
+        out["calendar_sync"] = _calendar_sync.sync_activity_calendar(
+            name, act_dir, merged, raw_time=raw_time
+        )
     return out
 
 
@@ -601,9 +609,17 @@ def api_activity_llm_fill(name: str, dirname: str, body: dict, request: Request,
                               "template": tpl.stem, "images": len(images)},
                      ip=request.client.host)
     _mark_generated(act_dir)
-    return {"path": rel, "filled": result["filled"],
-            "missing": result["missing"], "generated": generated,
-            "images": len(images)}
+    out = {"path": rel, "filled": result["filled"],
+           "missing": result["missing"], "generated": generated,
+           "images": len(images)}
+    from api.shared import calendar_sync as _calendar_sync
+    if _calendar_sync.is_plan_template(tpl.stem):
+        raw_time = ((generated.get("活动时间") if isinstance(generated, dict) else None)
+                    or facts.get("活动时间"))
+        out["calendar_sync"] = _calendar_sync.sync_activity_calendar(
+            name, act_dir, merged, raw_time=raw_time
+        )
+    return out
 
 
 @router.post("/api/projects/{name}/activities/{dirname}/captions")

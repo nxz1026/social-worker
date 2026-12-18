@@ -1067,8 +1067,11 @@ export async function submitFill() {
     }
     const missing = r.missing || [];
     const g = r.grounding ? `；冷化依据：${esc(r.grounding)}` : '';
+    const cal = r.calendar_sync && r.calendar_sync.synced
+      ? `<div style="margin-top:4px;">📅 已同步到日历（${esc(r.calendar_sync.start)}）· <a href="/calendar/" target="_blank" rel="noopener">查看日历 ↗</a></div>`
+      : '';
     el('#fillMsg').innerHTML = `<div class="notice green">
-      已生成 <b>${esc(r.path)}</b>，填充 ${esc(r.filled)} 处${missing.length ? `；缺 ${missing.length} 个占位符：${esc(missing.join('、'))}` : ''}${g}。
+      已生成 <b>${esc(r.path)}</b>，填充 ${esc(r.filled)} 处${missing.length ? `；缺 ${missing.length} 个占位符：${esc(missing.join('、'))}` : ''}${g}。${cal}
     </div>`;
     $('modalFoot').innerHTML = '<button class="btn" data-close-modal>关闭</button>' +
       '<button class="btn primary" data-act="close-refresh">关闭并刷新</button>';
@@ -1271,7 +1274,9 @@ export async function applyLlm() {
       });
     }
     const missing = r.missing || [];
-    el('#llmMsg').textContent = `已落盘：${r.path}（填充 ${r.filled} 处${missing.length ? `，缺 ${missing.length} 项` : ''}）`;
+    const calText = r.calendar_sync && r.calendar_sync.synced
+      ? ` · 已同步到日历（${r.calendar_sync.start}）` : '';
+    el('#llmMsg').textContent = `已落盘：${r.path}（填充 ${r.filled} 处${missing.length ? `，缺 ${missing.length} 项` : ''}）${calText}`;
     $('modalFoot').innerHTML = '<button class="btn" data-close-modal>关闭</button>' +
       '<button class="btn primary" data-act="close-refresh">关闭并刷新</button>';
     toast('已落盘：' + r.path, 'ok');

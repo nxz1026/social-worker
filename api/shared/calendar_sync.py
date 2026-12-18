@@ -1,0 +1,404 @@
+"""计划书生成时同步活动信息到 Google 日历（gcal_mirror / gcalendar CLI）。"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+import shutil
+import subprocess
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any
+from urllib import error as urllib_error
+from urllib import request as urllib_request
+from urllib.parse import quote
+
+log = logging.getLogger(__name__)
+
+SYNC_STATE_FILE = ".calendar_sync.json"
+DEFAULT_MIRROR_URL = "http://127.0.0.1:8088"
+DEFAULT_TIMEZONE = "Asia/Shanghai"
+
+_DATE_RE = re.compile(r"(\d{4})\s*[-/年]\s*(\d{1,2})\s*[-/月]\s*(\d{1,2})\s*日?")
+_TIME_RANGE_RE = re.compile(
+    r"(\d{1,2})\s*[:：]\s*(\d{2})\s*(?:[-~～至到—]+)\s*(\d{1,2})\s*[:：]\s*(\d{2})"
+)
+_SINGLE_TIME_RE = re.compile(r"(?<!\d)(\d{1,2})\s*[:：]\s*(\d{2})(?!\d)")
+
+
+def is_plan_template(tpl_stem: str) -> bool:
+    """判断模板是否为「计划书」类模板。"""
+    stem = str(tpl_stem or "").strip()
+    if not stem:
+        return False
+    norm = re.sub(r"^\d+[-_.\s]*", "", stem)
+    if norm in {"计划书", "活动计划书"}:
+        return True
+    try:
+        from .domain import canonical_template_name
+        return canonical_template_name(stem) == "计划书"
+    except Exception:
+        return False
+
+
+def _valid_hhmm(hour: int, minute: int) -> bool:
+    return 0 <= hour <= 23 and 0 <= minute <= 59
+
+
+def _extract_date(text: str) -> datetime | None:
+    m = _DATE_RE.search(text)
+    if not m:
+        return None
+    y, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    try:
+        return datetime(y, mo, d)
+    except ValueError:
+        return None
+
+
+def _extract_time_range(text: str) -> tuple[tuple[int, int], tuple[int, int] | None] | None:
+    m = _TIME_RANGE_RE.search(text)
+    if m:
+        sh, sm, eh, em = int(m.group(1)), int(m.group(2)), int(m.group(3)), int(m.group(4))
+        if _valid_hhmm(sh, sm) and _valid_hhmm(eh, em):
+            return (sh, sm), (eh, em)
+    m1 = _SINGLE_TIME_RE.search(text)
+    if m1:
+        sh, sm = int(m1.group(1)), int(m1.group(2))
+        if _valid_hhmm(sh, sm):
+            return (sh, sm), None
+    return None
+
+
+def _time_range_from_rows(merged: dict[str, Any]) -> tuple[tuple[int, int], tuple[int, int] | None] | None:
+    """从计划书环节表（环节 / 环节时间_N / 安排时间_N）推导最早开始和最晚结束时间。"""
+    points: list[tuple[int, int]] = []
+    candidates: list[str] = []
+
+    for prefix in ("环节时间", "安排时间"):
+        for idx in range(1, 10):
+            val = merged.get(f"{prefix}_{idx}")
+            if val:
+                candidates.append(str(val))
+
+    steps = merged.get("环节")
+    if isinstance(steps, list):
+        for item in steps:
+            if isinstance(item, dict) and item.get("时间"):
+                candidates.append(str(item["时间"]))
+
+    for text in candidates:
+        rng = _extract_time_range(text)
+        if not rng:
+            continue
+        points.append(rng[0])
+        if rng[1] is not None:
+            points.append(rng[1])
+
+    if not points:
+        return None
+    points.sort()
+    start_hm = points[0]
+    end_hm = points[-1] if points[-1] > start_hm else None
+    return start_hm, end_hm
+
+
+def parse_activity_datetime(
+    raw_time: str | None,
+    merged: dict[str, Any] | None = None,
+) -> tuple[str, str, bool] | None:
+    """解析活动日期与起止时间，返回 (start, end, all_day)。"""
+    merged = merged or {}
+    candidates = [
+        str(raw_time or "").strip(),
+        str(merged.get("活动时间") or "").strip(),
+        str(merged.get("活动时间_cn") or "").strip(),
+    ]
+    base_date: datetime | None = None
+    time_range: tuple[tuple[int, int], tuple[int, int] | None] | None = None
+
+    for text in candidates:
+        if not text:
+            continue
+        if base_date is None:
+            base_date = _extract_date(text)
+        if time_range is None:
+            time_range = _extract_time_range(text)
+
+    if base_date is None:
+        return None
+
+    if time_range is None:
+        time_range = _time_range_from_rows(merged)
+
+    if time_range is None:
+        start_str = base_date.strftime("%Y-%m-%d")
+        end_str = (base_date + timedelta(days=1)).strftime("%Y-%m-%d")
+        return start_str, end_str, True
+
+    (sh, sm), end_hm = time_range
+    start_dt = base_date.replace(hour=sh, minute=sm, second=0)
+    if end_hm is not None:
+        eh, em = end_hm
+        end_dt = base_date.replace(hour=eh, minute=em, second=0)
+        if end_dt <= start_dt:
+            end_dt = start_dt + timedelta(hours=1)
+    else:
+        end_dt = start_dt + timedelta(hours=1)
+
+    return start_dt.strftime("%Y-%m-%dT%H:%M:%S"), end_dt.strftime("%Y-%m-%dT%H:%M:%S"), False
+
+
+def _format_time_labels(start: str, end: str, all_day: bool) -> tuple[str, str]:
+    """返回 (标题用短时间, 正文用完整时间)。"""
+    month = int(start[5:7])
+    day = int(start[8:10])
+    if all_day:
+        return f"{month}/{day} 全天", f"{start[:10]}（全天）"
+    span = f"{start[11:16]}-{end[11:16]}"
+    return f"{month}/{day} {span}", f"{start[:10]} {span}"
+
+
+def build_calendar_event(
+    project_name: str,
+    act_dir: Path,
+    merged: dict[str, Any],
+    raw_time: str | None = None,
+) -> dict[str, Any] | None:
+    """从计划书数据构造日历事件载荷：标题与正文均只保留时间、地点、事情。"""
+    parsed = parse_activity_datetime(raw_time, merged)
+    if parsed is None:
+        return None
+    start, end, all_day = parsed
+
+    act_name = str(merged.get("活动名称") or act_dir.name).strip()
+    location = str(merged.get("活动地点") or "").strip()
+    time_short, time_full = _format_time_labels(start, end, all_day)
+
+    summary = f"{time_short} · {location or '待定地点'} · {act_name}"
+    description = "\n".join([
+        f"时间：{time_full}",
+        f"地点：{location or '待定'}",
+        f"事情：{act_name}",
+    ])
+
+    return {
+        "calendarId": "primary",
+        "summary": summary,
+        "start": start,
+        "end": end,
+        "allDay": all_day,
+        "timeZone": DEFAULT_TIMEZONE,
+        "location": location,
+        "description": description,
+    }
+
+
+def _load_sync_state(act_dir: Path) -> dict[str, Any]:
+    path = act_dir / SYNC_STATE_FILE
+    if not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _save_sync_state(act_dir: Path, state: dict[str, Any]) -> None:
+    path = act_dir / SYNC_STATE_FILE
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(path)
+
+
+def _http_json(method: str, url: str, payload: dict[str, Any], timeout: float = 5.0) -> tuple[int, dict[str, Any]]:
+    data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    req = urllib_request.Request(
+        url,
+        data=data,
+        method=method,
+        headers={"Content-Type": "application/json"},
+    )
+    try:
+        with urllib_request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8")
+            return resp.status, json.loads(raw) if raw else {}
+    except urllib_error.HTTPError as exc:
+        body = exc.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"HTTP {exc.code}: {body[:200]}") from exc
+
+
+def _sync_via_mirror(event: dict[str, Any], existing: dict[str, Any]) -> dict[str, Any]:
+    base_url = os.environ.get("SW_GCAL_MIRROR_URL", DEFAULT_MIRROR_URL).rstrip("/")
+    cal_id = str(existing.get("calendar_id") or event.get("calendarId") or "primary")
+    event_id = str(existing.get("event_id") or "").strip()
+
+    action = "created"
+    resp_data: dict[str, Any] = {}
+    if event_id:
+        patch_payload = {
+            "summary": event["summary"],
+            "start": event["start"],
+            "end": event["end"],
+            "allDay": event["allDay"],
+            "timeZone": event["timeZone"],
+            "location": event["location"],
+            "description": event["description"],
+        }
+        try:
+            _, resp_data = _http_json(
+                "PATCH",
+                f"{base_url}/api/events/{quote(cal_id, safe='')}/{quote(event_id, safe='')}",
+                patch_payload,
+            )
+            action = "updated"
+        except RuntimeError as exc:
+            if "HTTP 404" not in str(exc):
+                raise
+            event_id = ""
+
+    if not event_id:
+        _, resp_data = _http_json("POST", f"{base_url}/api/events", event)
+        action = "created"
+
+    ev_obj = resp_data.get("event") if isinstance(resp_data, dict) else {}
+    if not isinstance(ev_obj, dict):
+        ev_obj = {}
+    return {
+        "backend": "gcal_mirror",
+        "action": action,
+        "calendar_id": cal_id,
+        "event_id": str(ev_obj.get("id") or event_id),
+        "html_link": str(ev_obj.get("htmlLink") or ""),
+    }
+
+
+def _find_gcalendar_bin() -> str | None:
+    custom = os.environ.get("SW_GCAL_CLI", "").strip()
+    if custom:
+        return custom
+    found = shutil.which("gcalendar")
+    if found:
+        return found
+    fallback = Path.home() / ".gemini" / "antigravity" / "bin" / "gcalendar"
+    if fallback.is_file():
+        return str(fallback)
+    return None
+
+
+def _sync_via_cli(event: dict[str, Any], existing: dict[str, Any]) -> dict[str, Any]:
+    cli = _find_gcalendar_bin()
+    if not cli:
+        raise RuntimeError("gcalendar CLI 未安装")
+
+    cal_id = str(existing.get("calendar_id") or event.get("calendarId") or "primary")
+    event_id = str(existing.get("event_id") or "").strip()
+    cmd = [cli, "mutate"]
+    if event_id:
+        cmd.extend(["update", event_id])
+        action = "updated"
+    else:
+        cmd.append("create")
+        action = "created"
+
+    cmd.extend([
+        "--calendar", cal_id,
+        "--summary", event["summary"],
+        "--start", event["start"],
+        "--end", event["end"],
+        "--timezone", event["timeZone"],
+        "--json",
+    ])
+    if event["allDay"]:
+        cmd.append("--all-day")
+    if event["location"]:
+        cmd.extend(["--location", event["location"]])
+    if event["description"]:
+        cmd.extend(["--description", event["description"]])
+
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
+    if proc.returncode != 0:
+        msg = (proc.stderr or proc.stdout or "").strip()
+        raise RuntimeError(f"gcalendar CLI 失败: {msg[:240]}")
+
+    parsed: dict[str, Any] = {}
+    try:
+        parsed = json.loads(proc.stdout)
+    except Exception:
+        parsed = {}
+    return {
+        "backend": "gcalendar_cli",
+        "action": action,
+        "calendar_id": cal_id,
+        "event_id": str(parsed.get("id") or event_id),
+        "html_link": str(parsed.get("htmlLink") or ""),
+    }
+
+
+def sync_activity_calendar(
+    project_name: str,
+    act_dir: Path,
+    merged: dict[str, Any],
+    *,
+    raw_time: str | None = None,
+) -> dict[str, Any]:
+    """将活动计划同步到 Google 日历；失败不抛异常，返回同步状态字典。"""
+    enabled = os.environ.get("SW_GCAL_SYNC", "1").strip().lower()
+    if enabled in {"0", "false", "off", "no"}:
+        return {"synced": False, "skipped": True, "reason": "disabled"}
+
+    event = build_calendar_event(project_name, act_dir, merged, raw_time=raw_time)
+    if event is None:
+        return {"synced": False, "skipped": True, "reason": "缺少有效的活动日期"}
+
+    existing = _load_sync_state(act_dir)
+    backend = os.environ.get("SW_GCAL_BACKEND", "auto").strip().lower()
+
+    try:
+        if backend == "cli":
+            res = _sync_via_cli(event, existing)
+        else:
+            try:
+                res = _sync_via_mirror(event, existing)
+            except Exception as mirror_exc:
+                if backend == "mirror":
+                    raise
+                try:
+                    res = _sync_via_cli(event, existing)
+                except Exception:
+                    raise mirror_exc
+
+        state = {
+            "calendar_id": res["calendar_id"],
+            "event_id": res["event_id"],
+            "html_link": res["html_link"],
+            "backend": res["backend"],
+            "summary": event["summary"],
+            "start": event["start"],
+            "end": event["end"],
+            "all_day": event["allDay"],
+            "synced_at": datetime.now().isoformat(timespec="seconds"),
+        }
+        _save_sync_state(act_dir, state)
+        return {
+            "synced": True,
+            "action": res["action"],
+            "backend": res["backend"],
+            "event_id": res["event_id"],
+            "html_link": res["html_link"],
+            "summary": event["summary"],
+            "start": event["start"],
+            "end": event["end"],
+            "all_day": event["allDay"],
+        }
+    except Exception as exc:
+        log.warning("日历同步失败 (%s/%s): %s", project_name, act_dir.name, exc)
+        return {
+            "synced": False,
+            "error": str(exc),
+            "summary": event["summary"],
+            "start": event["start"],
+            "end": event["end"],
+        }

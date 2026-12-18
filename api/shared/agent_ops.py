@@ -384,6 +384,14 @@ def _sw_run_impl(body: dict, request: Request | None, conn, user,
         "preview": preview,
         "dry_run": dry_run,
     }
+    from . import calendar_sync as _calendar_sync
+    if not dry_run and _calendar_sync.is_plan_template(tpl.stem):
+        raw_time = (extra.get("活动时间")
+                    or _activity.build_data(project, actual_activity, user=user,
+                                            template=tpl.stem, for_llm=True).get("活动时间"))
+        out["calendar_sync"] = _calendar_sync.sync_activity_calendar(
+            project, act_dir, merged, raw_time=raw_time
+        )
     warnings: list[str] = []
     unused = _fill.unused_data_keys(tpl, extra)
     if unused:
