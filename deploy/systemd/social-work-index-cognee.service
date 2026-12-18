@@ -7,7 +7,7 @@ OnFailure=social-work-alert@%n.service
 [Service]
 Type=oneshot
 WorkingDirectory=/srv/social-work
-Environment=PATH=/home/ubuntu/.local/bin:/home/ubuntu/.nvm/versions/node/v24.22.2/bin:/usr/local/bin:/usr/bin:/bin
+Environment=PATH=/home/ubuntu/.local/bin:/home/ubuntu/.nvm/versions/node/v24.22.3/bin:/usr/local/bin:/usr/bin:/bin
 Environment=HOME=/home/ubuntu
 EnvironmentFile=-/srv/social-work/.env.service
 # --no-wait：只提交建图不轮询。cognify 约 2 条/分钟，256 条要 2 小时以上，
