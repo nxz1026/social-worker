@@ -249,11 +249,11 @@ def test_sync_via_feishu_failure_returns_error(tmp_path, monkeypatch):
     assert "lark-cli 失败" in r["error"]
 
 
-def test_sync_all_day_event_midnight_iso(tmp_path, monkeypatch):
-    """全天事件传显式午夜 ISO（YYYY-MM-DDT00:00:00+08:00）。
+def test_sync_all_day_event_display_hours(tmp_path, monkeypatch):
+    """全天事件在飞书侧改为 8:30-20:30 定时事件显示。
 
-    lark-cli 裸日期会被转成「当天08:00→次日07:59」定时事件，飞书按含首尾
-    渲染导致跨多天；显式午夜传法时间戳精确，飞书按单日全天渲染。
+    飞书 date 型全天事件显示为 0:00-0:00 不美观，改为 8:30-20:30
+    更符合工作日历习惯。Google 侧仍保持全天语义不变。
     """
     ran: list[list[str]] = []
 
@@ -275,10 +275,10 @@ def test_sync_all_day_event_midnight_iso(tmp_path, monkeypatch):
     act_dir.mkdir()
     r = cs.sync_activity_calendar("惠民项目", act_dir, {"活动名称": "07-乒乓球比赛", "活动时间": "2026-12-31"})
     assert r["synced"] is True
-    # 全天事件：start/end 都是显式午夜 ISO；end 为排他日界（次日 0 点）
-    assert ran[0][ran[0].index("--start") + 1] == "2026-12-31T00:00:00+08:00"
-    assert ran[0][ran[0].index("--end") + 1] == "2027-01-01T00:00:00+08:00"
-    # 标题不带「全天」字样、活动名去掉序号前缀（飞书原生按全天渲染）
+    # 全天事件在飞书侧：start=8:30, end=20:30（同一天）
+    assert ran[0][ran[0].index("--start") + 1] == "2026-12-31T08:30:00+08:00"
+    assert ran[0][ran[0].index("--end") + 1] == "2026-12-31T20:30:00+08:00"
+    # 标题不带「全天」字样、活动名去掉序号前缀
     assert ran[0][ran[0].index("--summary") + 1] == "12/31 · 待定地点 · 乒乓球比赛"
 
 

@@ -129,13 +129,15 @@ def _feishu_ts(ts: str) -> str:
     return ts + "+08:00"
 
 
-def _feishu_all_day_ts(date_str: str) -> str:
-    """全天事件的飞书时间参数：显式午夜 ISO（YYYY-MM-DDT00:00:00+08:00）。
+def _feishu_all_day_ts(date_str: str, is_start: bool = True) -> str:
+    """全天事件的飞书时间参数：默认 8:30-20:30 定时事件显示。
 
-    飞书 date 型全天事件是左闭右开区间（end 为不含当日的日界），
-    显式午夜传法经 lark-cli 转换后时间戳精确，飞书按单日全天渲染。
+    飞书 date 型全天事件显示为 0:00-0:00 不美观，改为 8:30-20:30
+    更符合工作日历习惯。is_start=True 返回 8:30，False 返回 20:30。
     """
-    return f"{date_str}T00:00:00+08:00"
+    if is_start:
+        return f"{date_str}T08:30:00+08:00"
+    return f"{date_str}T20:30:00+08:00"
 
 
 def parse_activity_datetime(
@@ -246,10 +248,10 @@ def _sync_via_feishu(event: dict[str, Any], existing: dict[str, Any]) -> dict[st
     try:
         all_day = bool(event.get("allDay"))
         if all_day:
-            # 全天事件：end 归一为排他日界（当天事件 end=次日），
-            # 再转显式午夜 ISO——lark-cli 裸日期会被当成跨天定时事件
-            start_ts = _feishu_all_day_ts(event["start"])
-            end_ts = _feishu_all_day_ts(_normalize_all_day_end(event["start"], event["end"]))
+            # 全天事件：改为 8:30-20:30 定时事件显示（飞书 date 型显示 0:00-0:00 不美观）
+            # 注意：这里不改变 event["start"]/event["end"] 的原始值，只改飞书侧显示
+            start_ts = _feishu_all_day_ts(event["start"], is_start=True)   # 8:30
+            end_ts = _feishu_all_day_ts(event["start"], is_start=False)    # 20:30（同一天）
         else:
             # 普通事件：lark-cli 需要 ISO 8601 含时区偏移
             start_ts = _feishu_ts(event["start"])
@@ -267,7 +269,6 @@ def _sync_via_feishu(event: dict[str, Any], existing: dict[str, Any]) -> dict[st
                 "--summary", event["summary"],
                 "--start", start_ts,
                 "--end", end_ts,
-                "--notify=false",
                 "--json",
             ]
             action = "updated"
@@ -277,7 +278,6 @@ def _sync_via_feishu(event: dict[str, Any], existing: dict[str, Any]) -> dict[st
                 "--summary", event["summary"],
                 "--start", start_ts,
                 "--end", end_ts,
-                "--notify=false",
                 "--json",
             ]
 
