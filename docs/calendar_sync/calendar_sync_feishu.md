@@ -32,18 +32,19 @@
 ### 3.1 _sync_via_feishu() 函数设计
 
 #### 3.1.1 功能描述
-使用 `lark-cli calendar +create` 命令将事件同步到飞书日历，支持 ISO 8601 格式时间，支持基本参数（summary, start, end, description）。
+使用 `lark-cli calendar +create` 或 `+update` 命令将事件同步到飞书日历，支持幂等更新：若已有 `feishu_event_id`，优先调用 `+update`。
 
-#### 3.3.1.2 关键参数
+#### 3.1.2 关键参数
 - `--summary`: 活动标题
-- `--start`: 开始时间（ISO 8601 格式，含 +08:00 时区）
-- `--end`: 结束时间（ISO 8601 格式，含 +08:00 时区）
+- `--start`: 开始时间（ISO 8601 格式，含 +08:00 时区；全天事件使用 YYYY-MM-DD 格式）
+- `--end`: 结束时间（ISO 8601 格式，含 +08:00 时区；全天事件使用 YYYY-MM-DD 格式）
 - `--description`: 活动描述（可选）
-- `--location`: 活动地点（可选，lark-cli 不支持）
+- `--location`: 活动地点（lark-cli calendar +create/+update 不支持此参数）
 
-#### 3.3.1.3 错误处理
+#### 3.1.3 错误处理
 - 失败时记录错误信息，不抛出异常
-- 返回包含 `event_id`、`html_link` 和 `error` 的字典
+- 返回包含 `event_id`、`html_link`、`action` 和 `error` 的字典
+- JSON 解析失败时记录解析错误到 `error` 字段
 
 ### 3.2 sync_activity_calendar() 修改
 
@@ -76,29 +77,37 @@ state = {
 
 | 变量名 | 描述 | 默认值 | 说明 |
 |--------|------|--------|------|
-| `SW_GCAL_SYNC` | 是否开启日历同步 | "1" | "1"/"true"/"on" 表示开启，其他值表示禁用 |
+| `SW_GCAL_SYNC` | 是否开启日历同步 | "1" | "1"/"true"/"on" 表示开启，"0"/"false"/"off"/"no" 表示禁用 |
 | `SW_GCAL_BACKEND` | Google 日历同步后端 | "auto" | "mirror" - 直接调用 gcal_mirror API<br>"cli" - 使用 gcalendar CLI<br>"auto" - 默认，先尝试 mirror，失败降级到 cli |
+| `SW_FEISHU_CAL_SYNC` | 是否开启飞书日历同步 | "1" | "1"/"true"/"on" 表示开启，"0"/"false"/"off"/"no" 表示禁用 |
 
 ### 4.2 飞书同步配置
-飞书同步目前不依赖额外环境变量，使用 lark-cli 命令行参数，默认使用系统 PATH 中的 lark-cli 执行文件。
+飞书同步使用 `lark-cli` 命令行工具，默认使用系统 PATH 中的 `lark-cli` 执行文件。飞书同步独立于 Google 同步，可通过 `SW_FEISHU_CAL_SYNC` 环境变量单独控制开关。
 
 ## 5. 使用指南
 
 ### 5.1 基本使用
 ```bash
-# 保持现有设置，自动启用双写模式
+# 保持现有设置，自动启用双写模式（Google + 飞书）
 export SW_GCAL_SYNC=1
 export SW_GCAL_BACKEND=auto
+export SW_FEISHU_CAL_SYNC=1
 
-# 手动指定飞书同步（可选）
-export SW_GCAL_BACKEND=feishu  # 仅飞书（Google 仍受 SW_GCAL_SYNC 控制）
+# 仅 Google 同步（关闭飞书）
+export SW_GCAL_SYNC=1
+export SW_GCAL_BACKEND=auto
+export SW_FEISHU_CAL_SYNC=0
+
+# 仅飞书同步（Google 同步仍受 SW_GCAL_SYNC 控制）
+export SW_GCAL_SYNC=0  # 关闭 Google 同步
+export SW_FEISHU_CAL_SYNC=1  # 开启飞书同步
 ```
 
 ### 5.2 双写模式工作流
 1. 计划书生成活动信息
-2. Google 日历同步（通过 gcal_mirror 或 gcalendar CLI）
-3. 飞书日历同步（通过 lark-cli calendar +create）
-4. 两个日历保持同步，互不影响
+2. 飞书日历同步（通过 lark-cli calendar +create/+update，独立于 Google 同步）
+3. Google 日历同步（通过 gcal_mirror 或 gcalendar CLI）
+4. 两个日历保持同步，互不影响（飞书失败不影响 Google 结果，反之亦然）
 
 ### 5.3 单向同步示例
 - **仅 Google**：`SW_GCAL_BACKEND=mirror`，关闭飞书同步

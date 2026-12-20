@@ -198,33 +198,54 @@ def build_calendar_event(
 
 
 def _sync_via_feishu(event: dict[str, Any], existing: dict[str, Any]) -> dict[str, Any]:
-    """用 lark-cli +create 将事件同步到飞书日历。
-    
-    best-effort：失败不抛异常，返回包含 event_id/htmllink 的字典，
-    其中 feishu_error 会被记录但不会影响 Google sync 的返回结果。
+    """用 lark-cli +create 或 +update 将事件同步到飞书日历。
+
+    best-effort：失败不抛异常，返回包含 event_id/html_link 的字典。
+    支持幂等更新：若 existing 中有 feishu_event_id，优先调用 +update 而非 +create。
     """
     try:
-        # lark-cli 需要 ISO 8601 含时区偏移；计划书时间为 Asia/Shanghai（+08:00）
-        start_ts = event["start"] + "+08:00" if "+08:00" not in event["start"] else event["start"]
-        end_ts = event["end"] + "+08:00" if "+08:00" not in event["end"] else event["end"]
-        
-        cmd = [
-            "lark-cli", "calendar", "+create",
-            "--summary", event["summary"],
-            "--start", start_ts,
-            "--end", end_ts,
-            "--json",
-        ]
-        # 注意：lark-cli calendar +create 不支持 --location 标志
+        # 全天事件：时间格式为 YYYY-MM-DD，不拼接时区偏移
+        if event["allDay"]:
+            start_ts = event["start"]
+            end_ts = event["end"]
+        else:
+            # 普通事件：lark-cli 需要 ISO 8601 含时区偏移
+            start_ts = event["start"] + "+08:00" if "+08:00" not in event["start"] else event["start"]
+            end_ts = event["end"] + "+08:00" if "+08:00" not in event["end"] else event["end"]
+
+        # 幂等更新：若已有 feishu_event_id，优先 update
+        feishu_event_id = str(existing.get("feishu_event_id") or "").strip()
+        action = "created"
+
+        if feishu_event_id:
+            cmd = [
+                "lark-cli", "calendar", "+update", feishu_event_id,
+                "--summary", event["summary"],
+                "--start", start_ts,
+                "--end", end_ts,
+                "--json",
+            ]
+            action = "updated"
+        else:
+            cmd = [
+                "lark-cli", "calendar", "+create",
+                "--summary", event["summary"],
+                "--start", start_ts,
+                "--end", end_ts,
+                "--json",
+            ]
+
+        # 注意：lark-cli calendar +create/+update 不支持 --location 标志
         if event.get("description"):
             cmd.extend(["--description", event["description"]])
-        
+
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
         if proc.returncode != 0:
             raise RuntimeError(f"lark-cli 失败: {(proc.stderr or proc.stdout).strip()[:240]}")
-        
+
         # 解析输出：{lark-cli 输出是 {ok, data: {event_id, htmlLink, ...}}}
         parsed: dict[str, Any] = {}
+        parse_error: str | None = None
         try:
             raw = json.loads(proc.stdout)
             data = raw.get("data", {})
@@ -232,22 +253,30 @@ def _sync_via_feishu(event: dict[str, Any], existing: dict[str, Any]) -> dict[st
                 parsed = data
             else:
                 parsed = raw
-        except Exception:
+        except Exception as parse_exc:
+            parse_error = str(parse_exc)
             parsed = {}
-        
-        return {
+
+        result = {
             "backend": "feishu",
-            "event_id": str(parsed.get("event_id") or ""),
+            "action": action,
+            "event_id": str(parsed.get("event_id") or feishu_event_id),
             "html_link": str(parsed.get("htmlLink") or ""),
         }
+        if parse_error:
+            result["error"] = f"lark-cli 输出解析失败: {parse_error[:200]}"
+        return result
     except Exception as exc:
         log.warning("飞书日历同步失败: %s", exc)
         return {
             "backend": "feishu",
+            "action": "created",
             "event_id": "",
             "html_link": "",
             "error": str(exc),
         }
+
+
 def _load_sync_state(act_dir: Path) -> dict[str, Any]:
     path = act_dir / SYNC_STATE_FILE
     if not path.is_file():
@@ -409,6 +438,16 @@ def sync_activity_calendar(
     existing = _load_sync_state(act_dir)
     backend = os.environ.get("SW_GCAL_BACKEND", "auto").strip().lower()
 
+    # 飞书同步开关：SW_FEISHU_CAL_SYNC=0/false/off/no 时关闭
+    feishu_enabled = os.environ.get("SW_FEISHU_CAL_SYNC", "1").strip().lower()
+    do_feishu_sync = feishu_enabled not in {"0", "false", "off", "no"}
+
+    # 飞书同步独立于 Google backend，先执行飞书同步（即使 Google 失败也尝试飞书）
+    feishu_res = {"backend": "feishu", "action": "created", "event_id": "", "html_link": ""}
+    if do_feishu_sync:
+        feishu_res = _sync_via_feishu(event, existing)
+
+    # Google 同步：失败不阻断飞书同步，但飞书失败不影响 Google 返回结果
     try:
         if backend == "cli":
             res = _sync_via_cli(event, existing)
@@ -423,13 +462,7 @@ def sync_activity_calendar(
                 except Exception:
                     raise mirror_exc
 
-        # Feishu sync (best-effort，独立于 Google backend，不影响返回结果)
-        try:
-            feishu_res = _sync_via_feishu(event, existing)
-        except Exception as feishu_exc:
-            log.warning("飞书日历同步失败: %s", feishu_exc)
-            feishu_res = {"backend": "feishu", "event_id": "", "html_link": "", "error": str(feishu_exc)}
-
+        # Google 同步成功：保存完整状态（包含飞书结果）
         state = {
             "calendar_id": res["calendar_id"],
             "event_id": res["event_id"],
@@ -457,13 +490,35 @@ def sync_activity_calendar(
             "all_day": event["allDay"],
             "feishu_event_id": feishu_res.get("event_id", ""),
             "feishu_html_link": feishu_res.get("html_link", ""),
+            "feishu_error": feishu_res.get("error", ""),  # P2: 补齐返回字段
         }
     except Exception as exc:
+        # Google 同步失败：仍保存飞书同步结果（若已执行）
         log.warning("日历同步失败 (%s/%s): %s", project_name, act_dir.name, exc)
+        
+        # 若飞书已同步，更新现有状态文件中的飞书字段
+        if do_feishu_sync and feishu_res.get("event_id"):
+            state = _load_sync_state(act_dir)
+            if not state:
+                # 无现有状态，创建最小状态记录飞书同步
+                state = {
+                    "summary": event["summary"],
+                    "start": event["start"],
+                    "end": event["end"],
+                    "all_day": event["allDay"],
+                    "synced_at": datetime.now().isoformat(timespec="seconds"),
+                }
+            state["feishu_event_id"] = feishu_res.get("event_id", "")
+            state["feishu_html_link"] = feishu_res.get("html_link", "")
+            state["feishu_error"] = feishu_res.get("error", "")
+            _save_sync_state(act_dir, state)
+        
         return {
             "synced": False,
             "error": str(exc),
             "summary": event["summary"],
             "start": event["start"],
             "end": event["end"],
+            "feishu_event_id": feishu_res.get("event_id", ""),
+            "feishu_error": feishu_res.get("error", ""),  # P2: 失败时也要返回飞书错误
         }
