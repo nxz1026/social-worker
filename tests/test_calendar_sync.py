@@ -125,3 +125,233 @@ def test_sync_via_cli_backend(tmp_path, monkeypatch):
     assert r["event_id"] == "cli_ev_9"
     assert ran[0][:3] == ["/usr/local/bin/gcalendar", "mutate", "create"]
     assert "--all-day" in ran[0]
+
+
+def test_sync_via_feishu_backend(tmp_path, monkeypatch):
+    """飞书日历同步：lark-cli +create 被正确调用并解析 event_id。"""
+    ran: list[list[str]] = []
+
+    class FakeProc:
+        returncode = 0
+        stdout = json.dumps({"ok": True, "data": {"event_id": "fe_1", "htmlLink": "https://cal.test/e1"}})
+        stderr = ""
+
+    def fake_run(cmd, capture_output=True, text=True, timeout=30):
+        ran.append(cmd)
+        return FakeProc()
+
+    monkeypatch.setenv("SW_GCAL_SYNC", "1")
+    monkeypatch.setenv("SW_GCAL_BACKEND", "mirror")  # 走 mirror (被 mock)，不影响飞书
+    monkeypatch.setattr(cs, "_http_json", lambda *a, **kw: (200, {"event": {"id": "ev_g", "htmlLink": "https://cal.test/g"}}))
+    monkeypatch.setattr(cs.subprocess, "run", fake_run)
+
+    act_dir = tmp_path / "05-飞书测试"
+    act_dir.mkdir()
+    r = cs.sync_activity_calendar("惠民项目", act_dir, {"活动名称": "飞书测试", "活动时间": "2026-12-27"})
+    assert r["synced"] is True
+    assert r["event_id"] == "ev_g"  # Google event
+    assert r["feishu_event_id"] == "fe_1"
+    # lark-cli 命令应包含 lark-cli calendar +create
+    assert ran[0][:4] == ["lark-cli", "calendar", "+create", "--summary"]
+    # 时间带 +08:00 偏移
+    assert "--start" in ran[0] and ran[0][ran[0].index("--start") + 1] == "2026-12-27T10:00:00+08:00"
+
+
+def test_sync_feishu_failure_does_not_break_google(tmp_path, monkeypatch):
+    """飞书同步失败不影响 Google 同步结果，只记录 feishu_error。"""
+    calls: list[tuple[str, str, dict]] = []
+
+    def fake_http(method: str, url: str, payload: dict, timeout: float = 5.0):
+        calls.append((method, url, payload))
+        return 200, {"event": {"id": "ev_g2", "htmlLink": "https://cal.test/g2"}}
+
+    class FakeProc:
+        returncode = 1
+        stdout = ""
+        stderr = "lark-cli: not found"
+
+    monkeypatch.setenv("SW_GCAL_SYNC", "1")
+    monkeypatch.setenv("SW_GCAL_BACKEND", "mirror")  # 走 mirror (被 mock)，不影响飞书
+    monkeypatch.setattr(cs, "_http_json", fake_http)
+    monkeypatch.setattr(cs.subprocess, "run", lambda *a, **kw: FakeProc())
+
+    act_dir = tmp_path / "06-飞书失败"
+    act_dir.mkdir()
+    r = cs.sync_activity_calendar("惠民项目", act_dir, {"活动名称": "飞书失败", "活动时间": "2026-12-28"})
+    assert r["synced"] is True  # Google 同步成功
+    assert r["event_id"] == "ev_g2"
+    assert r["feishu_event_id"] == ""  # 飞书失败，event_id 为空
+    # state 文件记录 feishu_error
+    state = json.loads((act_dir / cs.SYNC_STATE_FILE).read_text(encoding="utf-8"))
+    assert state["feishu_event_id"] == ""
+    assert "lark-cli 失败" in state["feishu_error"]
+
+
+def test_sync_via_feishu_direct(tmp_path, monkeypatch):
+    """直接调用 _sync_via_feishu：构造的 lark-cli 命令正确、输出解析正确。"""
+    ran: list[list[str]] = []
+
+    class FakeProc:
+        returncode = 0
+        stdout = json.dumps({"ok": True, "data": {"event_id": "fe_direct", "htmlLink": "https://fe.test/e1"}})
+        stderr = ""
+
+    monkeypatch.setattr(cs.subprocess, "run", lambda cmd, **kw: (ran.append(cmd) or FakeProc()))
+
+    event = {
+        "summary": "测试活动",
+        "start": "2026-12-29T10:00:00",
+        "end": "2026-12-29T11:00:00",
+        "allDay": False,
+        "timeZone": "Asia/Shanghai",
+    }
+    r = cs._sync_via_feishu(event, {})
+    assert r["backend"] == "feishu"
+    assert r["event_id"] == "fe_direct"
+    assert r["html_link"] == "https://fe.test/e1"
+    cmd = ran[0]
+    assert cmd[0:3] == ["lark-cli", "calendar", "+create", "--summary"]
+    # 时间带 +08:00 偏移
+    assert "--start" in cmd and cmd[cmd.index("--start") + 1] == "2026-12-29T10:00:00+08:00"
+    assert "--end" in cmd and cmd[cmd.index("--end") + 1] == "2026-12-29T11:00:00+08:00"
+    # 无 --location 标志
+    assert "--location" not in cmd
+
+
+def test_sync_via_feishu_failure_returns_error(tmp_path, monkeypatch):
+    """lark-cli 返回非零退出码时 _sync_via_feishu 返回 error 字段，不抛异常。"""
+    class FakeProc:
+        returncode = 1
+        stdout = ""
+        stderr = "boom: lark-cli not found"
+
+    monkeypatch.setattr(cs.subprocess, "run", lambda cmd, **kw: FakeProc())
+
+    event = {
+        "summary": "测试",
+        "start": "2026-12-30T10:00:00",
+        "end": "2026-12-30T11:00:00",
+        "allDay": False,
+        "timeZone": "Asia/Shanghai",
+    }
+    r = cs._sync_via_feishu(event, {})
+    assert r["backend"] == "feishu"
+    assert r["event_id"] == ""
+    assert "lark-cli 失败" in r["error"]
+
+
+def test_sync_via_feishu_backend(tmp_path, monkeypatch):
+    """飞书日历同步：lark-cli +create 被正确调用并解析 event_id。"""
+    ran: list[list[str]] = []
+
+    class FakeProc:
+        returncode = 0
+        stdout = json.dumps({"ok": True, "data": {"event_id": "fe_1", "start": "x", "end": "y"}})
+        stderr = ""
+
+    def fake_run(cmd, capture_output=True, text=True, timeout=30):
+        ran.append(cmd)
+        return FakeProc()
+
+    monkeypatch.setenv("SW_GCAL_SYNC", "1")
+    monkeypatch.setenv("SW_GCAL_BACKEND", "mirror")  # 走 mirror (被 mock)，不影响飞书
+    monkeypatch.setattr(cs, "_http_json", lambda *a, **kw: (200, {"event": {"id": "ev_g", "htmlLink": "https://cal.test/g"}}))
+    monkeypatch.setattr(cs.subprocess, "run", fake_run)
+
+    act_dir = tmp_path / "04-飞书测试"
+    act_dir.mkdir()
+    r = cs.sync_activity_calendar("惠民项目", act_dir, {"活动名称": "飞书测试", "活动时间": "2026-12-27 10:00-11:00"})
+    assert r["synced"] is True
+    assert r["event_id"] == "ev_g"  # Google event
+    assert r["feishu_event_id"] == "fe_1"
+    # lark-cli 命令应包含 lark-cli calendar +create
+    assert ran[0][:4] == ["lark-cli", "calendar", "+create", "--summary"]
+    # 时间带 +08:00 偏移
+    assert "--start" in ran[0] and "+08:00" in ran[0][ran[0].index("--start") + 1]
+    # state 文件记录飞书 event_id
+    state = json.loads((act_dir / cs.SYNC_STATE_FILE).read_text(encoding="utf-8"))
+    assert state["feishu_event_id"] == "fe_1"
+
+
+def test_sync_feishu_failure_does_not_break_google(tmp_path, monkeypatch):
+    """飞书同步失败不影响 Google 同步结果，只记录 feishu_error。"""
+    calls: list[tuple[str, str, dict]] = []
+
+    def fake_http(method: str, url: str, payload: dict, timeout: float = 5.0):
+        calls.append((method, url, payload))
+        return 200, {"event": {"id": "ev_g2", "htmlLink": "https://cal.test/g2"}}
+
+    class FakeProc:
+        returncode = 1
+        stdout = ""
+        stderr = "lark-cli: not logged in"
+
+    monkeypatch.setenv("SW_GCAL_SYNC", "1")
+    monkeypatch.setenv("SW_GCAL_BACKEND", "mirror")
+    monkeypatch.setattr(cs, "_http_json", fake_http)
+    monkeypatch.setattr(cs.subprocess, "run", lambda *a, **kw: FakeProc())
+
+    act_dir = tmp_path / "05-飞书失败"
+    act_dir.mkdir()
+    r = cs.sync_activity_calendar("惠民项目", act_dir, {"活动名称": "飞书失败", "活动时间": "2026-12-28"})
+    assert r["synced"] is True  # Google 同步成功
+    assert r["event_id"] == "ev_g2"
+    assert r["feishu_event_id"] == ""  # 飞书失败，event_id 为空
+    # state 文件记录 feishu_error
+    state = json.loads((act_dir / cs.SYNC_STATE_FILE).read_text(encoding="utf-8"))
+    assert state["feishu_event_id"] == ""
+    assert "lark-cli 失败" in state["feishu_error"]
+
+
+def test_sync_via_feishu_direct(tmp_path, monkeypatch):
+    """直接调用 _sync_via_feishu：构造的 lark-cli 命令正确、输出解析正确。"""
+    ran: list[list[str]] = []
+
+    class FakeProc:
+        returncode = 0
+        stdout = json.dumps({"ok": True, "data": {"event_id": "fe_direct", "htmlLink": "https://fe.test/e1"}})
+        stderr = ""
+
+    monkeypatch.setattr(cs.subprocess, "run", lambda cmd, **kw: (ran.append(cmd) or FakeProc()))
+
+    event = {
+        "summary": "测试活动",
+        "start": "2026-12-29T10:00:00",
+        "end": "2026-12-29T11:00:00",
+        "allDay": False,
+        "timeZone": "Asia/Shanghai",
+        "location": "线上",
+        "description": "时间：2026-12-29 10:00-11:00\n地点：线上\n事情：测试活动",
+    }
+    r = cs._sync_via_feishu(event, {})
+    assert r["backend"] == "feishu"
+    assert r["event_id"] == "fe_direct"
+    assert r["html_link"] == "https://fe.test/e1"
+    cmd = ran[0]
+    assert cmd[0:3] == ["lark-cli", "calendar", "+create"]
+    assert "--start" in cmd and cmd[cmd.index("--start") + 1] == "2026-12-29T10:00:00+08:00"
+    assert "--end" in cmd and cmd[cmd.index("--end") + 1] == "2026-12-29T11:00:00+08:00"
+    # lark-cli calendar +create 不支持 --location 标志，不应出现在命令里
+    assert "--location" not in cmd
+
+
+def test_sync_via_feishu_failure_returns_error(tmp_path, monkeypatch):
+    """lark-cli 返回非零退出码时 _sync_via_feishu 返回 error 字段，不抛异常。"""
+    class FakeProc:
+        returncode = 1
+        stdout = ""
+        stderr = "boom: lark-cli not found"
+
+    monkeypatch.setattr(cs.subprocess, "run", lambda cmd, **kw: FakeProc())
+
+    event = {
+        "summary": "测试",
+        "start": "2026-12-30T10:00:00",
+        "end": "2026-12-30T11:00:00",
+        "allDay": False,
+        "timeZone": "Asia/Shanghai",
+    }
+    r = cs._sync_via_feishu(event, {})
+    assert r["backend"] == "feishu"
+    assert r["event_id"] == ""
+    assert "lark-cli 失败" in r["error"]

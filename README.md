@@ -41,12 +41,10 @@
 
 ## 二、核心能力全景
 
-| 模块 | 能力说明 |
-|---|---|
 | **管理驾驶舱与整项目验收包** | `GET /api/dashboard` 聚合项目进度、预算总额、结项倒计时与督导通过数，自动产出三类预警（结项临期履约预警、活动开展超 7 天滞后预警、待督导审阅提醒）；`GET /api/projects/{name}/export-pack` 流式打包整项目验收包 ZIP，并自动生成《`00-项目材料完备度自评报告.md`》 |
 | **声明式模板套（`suite.yaml`）** | [`engine/suites.py`](engine/suites.py) 实现双层加载（`<templates_library>/<套名>/suite.yaml` 覆盖 `config/suites/<套名>.yaml`），将机构全称、动态编码前缀、逻辑名映射、表格扩展行数从代码彻底解耦——**新增机构零 Python 代码接入**；提供 `GET /api/template-suites/{suite}/schema` 自助校验接口 |
 | **防空壳与数据质量防护** | `/api/sw/run` 对叙事类模板（计划书/简报/总结/监督记录）自动校验核心正文字段，缺失时返回 `incomplete_content: true` + `warnings`，支持 `strict_content: true` 拒落盘；`engine/fill.py` 写盘后自动执行 OOXML 完整性自愈（还原 `ns1`/`ns2` 前缀、补齐 `mc:Ignorable` 声明、按 ECMA-376 规范重排 `<w:pPr>`/`<w:rPr>`/`<w:tcBorders>`）并保护页眉独立 `<w:tab/>`；自动校验活动编号机构前缀与立项月是否串号、`项目社工人数` 精确推导数字；满意度类表单自动取纯活动日期、计划书自动按 `project.yaml` 指标折算单期预算上限并注入项目申报书冷化材料 |
-| **4 阶段引导、Bento 工作台与督导审阅闭环** | Web 前端升级为 5 区 Bento 工作台（今日工作台 / 项目空间 / 知识中心 / 模板与自动化 / 个人中心 + AI 看板与审计），顶栏支持 `/` 快捷键**双模式 Spotlight 检索**（`项目活动检索` 查进度/目录/预警 + `知识库检索`）；活动详情页采用 4 阶段进度条 + 双栏工坊（现场采集与整理 + AI 写作与排版工坊），集成去 AI 味对比采纳、照片自动插表、ZIP 批量传图、单活动导出/README、清单人工覆盖、单场新建/编号回填、异地备份状态/日志/配额、批量任务中心（6 动作）、服务端 env/yaml 凭据回显与 API Key 吊销；`GET/POST /api/projects/{name}/activities/{dirname}/workflow` 支持 `draft → submitted → changes_requested（必填批注）/ approved` 督导流转 |
+| **4 阶段引导、Bento 工作台与督导审阅闭环** | Web 前端升级为 5 区 Bento 工作台（今日工作台 / 项目空间 / 知识中心 / 模板与自动化 / 个人中心 + AI 看板与审计），顶栏支持 `/` 快捷键**双模式 Spotlight 检索**（`项目活动检索` 查进度/目录/预警 + `知识库检索`）；活动详情页采用 4 阶段进度条 + 双栏工坊（现场采集与整理 + AI 写作与排版工坊），集成去 AI 味对比采纳、照片自动插表、ZIP 批量传图、单活动导出/README、清单人工覆盖、单场新建/编号回填、异地备份状态/日志/配额、批量任务中心（6 动作）、服务端 env/yaml 凭据回显与 API Key 吊销 |
 | **现场采集与飞书集成** | [`engine/field_notes.py`](engine/field_notes.py) 并发安全存储现场速记并作为最高优先级一手事实注入 Prompt；[`engine/feishu_client.py`](engine/feishu_client.py) 封装飞书图片/语音下载与自带 `speech_to_text` 语音识别；提供 `/api/feishu/*` 回调与绑定接口，同时可与独立长连接桥接 `sw-bridge` 无缝对接 |
 | **Agent 接口与 PG 异步队列** | `/api/sw/*` 提供能力自述（含 `git_sha` / `started_at`）、一步生成配图、批量执行（`POST /api/sw/batch` 支持 `check` / `generate` / `readme` / `backfill_code` / `tidy` / `upload` 6 动作与 `dry_run` 预演）；[`api/shared/sw_tasks.py`](api/shared/sw_tasks.py) 生产环境持久化至 PostgreSQL `sw_tasks` 表，支持 `stage`/`percent` 进度、启动孤儿任务自动回收与超时收敛 |
 | **模型兜底、自研去 AI 味与质量账本** | `decision_llm` 3 层兜底（接入 15 项不适用判定、督导提交 AI 预审门禁与去 AI 味误报过滤）、[`engine/kb_backend.py`](engine/kb_backend.py) 3 层兜底（`pgvector` 连接池 / `cognee` / 关键词检索）、100% 自主可控去 AI 味规则库（[`config/ai_tone_rules.yaml`](config/ai_tone_rules.yaml) + `ai_tone_feedback` 受控进化）；[`engine/llm_metrics.py`](engine/llm_metrics.py) + `GET /api/admin/llm-metrics`；[`engine/alert.py`](engine/alert.py) 7 节点飞书告警 |
