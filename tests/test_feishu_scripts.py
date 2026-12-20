@@ -194,6 +194,26 @@ def sf():
     return _load("sync_feishu")
 
 
+def test_超限台账去重(sf, tmp_path, monkeypatch):
+    """超限文件不上传但要记账（用户口径 2026-12-20）：同一文件每轮同步不重复记。"""
+    import json
+
+    log = tmp_path / "state" / "feishu-oversize.jsonl"
+    monkeypatch.setattr(sf, "OVERSIZE_LOG", log)
+    monkeypatch.setattr(sf, "REPO_ROOT", tmp_path)
+    n1 = sf._record_oversize("P1", [("a/b.doc", 41 * 1024 * 1024), ("c/d.doc", 24 * 1024 * 1024)])
+    assert n1 == 2
+    n2 = sf._record_oversize("P1", [("a/b.doc", 41 * 1024 * 1024)])  # 同键不重复
+    assert n2 == 0
+    n3 = sf._record_oversize("P1", [("a/b.doc", 42 * 1024 * 1024)])  # 大小变了要重记
+    assert n3 == 1
+    rows = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    assert [r["rel_path"] for r in rows] == ["a/b.doc", "c/d.doc", "a/b.doc"]
+    assert all(r["project"] == "P1" and r["size_bytes"] > 0 for r in rows)
+    assert sf._record_oversize("P1", []) == 0
+    assert log.read_text(encoding="utf-8").count("\n") == 3
+
+
 def _mkprojects(root: Path, names=("P1", "P2")) -> Path:
     for n in names:
         (root / n).mkdir(parents=True, exist_ok=True)

@@ -20,6 +20,7 @@ import json
 import shutil
 import subprocess
 import sys
+from datetime import datetime
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -48,6 +49,12 @@ FEISHU_SKIP_FILES = {".stignore", ".DS_Store", "Thumbs.db", "*.lock"}
 #: 超限文件不再反复重试（retryable=false），改为**跳过 + 打印醒目提示**，
 #: 避免一个超大文件把整个项目镜像拖成「失败」。
 FEISHU_MAX_UPLOAD_BYTES = 20 * 1024 * 1024
+
+#: 超限文件的**台账**（JSONL，追加写）。用户口径（2026-12-20）：超限不上传，
+#: 但必须「记录即可」—— 光在 journal 里 print 不够，15 分钟一轮的 sync 会把
+#: 同一行刷成几百条，事后也查不到「到底哪些文件从没进过飞书」。
+#: 去重键 = (project, rel_path, size)，同一文件不会因为每轮同步重复记账。
+OVERSIZE_LOG = REPO_ROOT / "state" / "feishu-oversize.jsonl"
 
 
 def _is_skipped(name: str) -> bool:
@@ -141,8 +148,10 @@ def push(project: str, folder_token: str | None = None,
     #    后面 500+ 个正常文件全部不推。这里在**入队前**剔除并醒目提示。
     too_big = _drop_oversize(staged)
     if too_big:
+        added = _record_oversize(project, too_big)
         print(f"    ⚠️ 跳过 {len(too_big)} 个超大文件（飞书单文件上限 "
-              f"{FEISHU_MAX_UPLOAD_BYTES // (1024 * 1024)}MB）：")
+              f"{FEISHU_MAX_UPLOAD_BYTES // (1024 * 1024)}MB；"
+              f"已记录 {added or '（此前已记）'} 条到 {OVERSIZE_LOG.relative_to(REPO_ROOT)}）：")
         for rel, size in too_big:
             print(f"       - {rel}（{size / (1024 * 1024):.1f}MB）")
     # `--on-duplicate-remote=newest`：远端同一个 rel_path 有多个副本时（历史
@@ -201,6 +210,39 @@ def _drop_oversize(staged: Path) -> list[tuple[str, int]]:
             path.unlink(missing_ok=True)
             dropped.append((rel, size))
     return dropped
+
+
+def _record_oversize(project: str, dropped: list[tuple[str, int]]) -> int:
+    """把本轮跳过的超限文件记进台账（去重后返回新增条数）。
+
+    台账是 JSONL 追加写：一行一个 (时间, 项目, 相对路径, 字节)。
+    已有同 (project, rel, size) 的记录就不再追加 —— sync 每 15 分钟一轮，
+    不去重的话同一个文件会刷成几百行，台账就废了。
+    """
+    if not dropped:
+        return 0
+    seen: set[tuple[str, str, int]] = set()
+    if OVERSIZE_LOG.is_file():
+        for line in OVERSIZE_LOG.read_text(encoding="utf-8").splitlines():
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            seen.add((str(row.get("project")), str(row.get("rel_path")), int(row.get("size_bytes") or 0)))
+    new_rows = []
+    now = datetime.now().astimezone().isoformat(timespec="seconds")
+    for rel, size in dropped:
+        key = (project, rel, int(size))
+        if key in seen:
+            continue
+        seen.add(key)
+        new_rows.append({"ts": now, "project": project, "rel_path": rel, "size_bytes": int(size)})
+    if new_rows:
+        OVERSIZE_LOG.parent.mkdir(parents=True, exist_ok=True)
+        with OVERSIZE_LOG.open("a", encoding="utf-8") as fh:
+            for row in new_rows:
+                fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+    return len(new_rows)
 
 
 def _stage_project(proj_dir: Path) -> Path:
