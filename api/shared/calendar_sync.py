@@ -104,6 +104,28 @@ def _time_range_from_rows(merged: dict[str, Any]) -> tuple[tuple[int, int], tupl
     return start_hm, end_hm
 
 
+def _normalize_all_day_end(start: str, end: str) -> str:
+    """日历全天约定：end 为不含当日的排他日界（当天事件 end = 次日）。"""
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", end):
+        return end
+    if end > start:
+        return end
+    try:
+        d = datetime.strptime(start, "%Y-%m-%d")
+    except ValueError:
+        return end
+    return (d + timedelta(days=1)).strftime("%Y-%m-%d")
+
+
+def _feishu_ts(ts: str, all_day: bool) -> str:
+    """lark-cli 时间参数：全天用裸日期；定时事件统一补 +08:00 偏移。"""
+    if all_day:
+        return ts
+    if re.search(r"(Z|[+-]\d{2}:\d{2})$", ts):
+        return ts
+    return ts + "+08:00"
+
+
 def parse_activity_datetime(
     raw_time: str | None,
     merged: dict[str, Any] | None = None,
@@ -155,7 +177,7 @@ def _format_time_labels(start: str, end: str, all_day: bool) -> tuple[str, str]:
     month = int(start[5:7])
     day = int(start[8:10])
     if all_day:
-        return f"{month}/{day} 全天", f"{start[:10]}（全天）"
+        return f"{month}/{day}", f"{start[:10]}"
     span = f"{start[11:16]}-{end[11:16]}"
     return f"{month}/{day} {span}", f"{start[:10]} {span}"
 
@@ -176,7 +198,11 @@ def build_calendar_event(
     location = str(merged.get("活动地点") or "").strip()
     time_short, time_full = _format_time_labels(start, end, all_day)
 
+    # 标题从简：去掉目录序号前缀与冗长项目名前缀，只留「时间 · 地点 · 活动名」
+    act_name = re.sub(r"^\d+[-_.\s]*", "", act_name).strip() or act_name
+    act_name = re.sub(r"^【[^】]*】\s*", "", act_name).strip() or act_name
     summary = f"{time_short} · {location or '待定地点'} · {act_name}"
+    # 备注同样从简：时间 / 地点 / 事情各一行，事情只用短活动名
     description = "\n".join([
         f"时间：{time_full}",
         f"地点：{location or '待定'}",
@@ -204,22 +230,25 @@ def _sync_via_feishu(event: dict[str, Any], existing: dict[str, Any]) -> dict[st
     支持幂等更新：若 existing 中有 feishu_event_id，优先调用 +update 而非 +create。
     """
     try:
-        # 全天事件：时间格式为 YYYY-MM-DD，不拼接时区偏移
-        if event["allDay"]:
+        all_day = bool(event.get("allDay"))
+        # 全天事件 end 归一为不含当日的排他日界（否则飞书按含首尾解释会横跨多天）
+        if all_day:
             start_ts = event["start"]
-            end_ts = event["end"]
+            end_ts = _normalize_all_day_end(start_ts, event["end"])
         else:
             # 普通事件：lark-cli 需要 ISO 8601 含时区偏移
-            start_ts = event["start"] + "+08:00" if "+08:00" not in event["start"] else event["start"]
-            end_ts = event["end"] + "+08:00" if "+08:00" not in event["end"] else event["end"]
+            start_ts = _feishu_ts(event["start"], all_day)
+            end_ts = _feishu_ts(event["end"], all_day)
 
         # 幂等更新：若已有 feishu_event_id，优先 update
         feishu_event_id = str(existing.get("feishu_event_id") or "").strip()
         action = "created"
 
         if feishu_event_id:
+            # lark-cli +update 的 event_id 是标志参数（--event-id <id>）
             cmd = [
-                "lark-cli", "calendar", "+update", feishu_event_id,
+                "lark-cli", "calendar", "+update",
+                "--event-id", feishu_event_id,
                 "--summary", event["summary"],
                 "--start", start_ts,
                 "--end", end_ts,
@@ -342,7 +371,11 @@ def _sync_via_mirror(event: dict[str, Any], existing: dict[str, Any]) -> dict[st
             event_id = ""
 
     if not event_id:
-        _, resp_data = _http_json("POST", f"{base_url}/api/events", event)
+        create_payload = dict(event)
+        if event.get("allDay"):
+            # Google 全天事件 end 为不含当日的排他日界
+            create_payload["end"] = _normalize_all_day_end(event["start"], event["end"])
+        _, resp_data = _http_json("POST", f"{base_url}/api/events", create_payload)
         action = "created"
 
     ev_obj = resp_data.get("event") if isinstance(resp_data, dict) else {}
