@@ -15,6 +15,7 @@ sync() 串起两者；main() 只负责解析命令行参数，行为与旧版一
 """
 from __future__ import annotations
 
+import fnmatch
 import json
 import shutil
 import subprocess
@@ -34,9 +35,28 @@ FEISHU_YIJIAREN = "CRXgfg1ljlJiUadvmPMcJA0CnLg"
 
 # 不该进飞书的本地元数据（点目录配置 / 同步标记 / 回收站）。
 # 之前没排除，导致飞书上出现 .obsidian/、.stfolder/、.stignore 的重名副本。
+# ⚠️ 2026-12-19 补 `*.lock`：活动目录里的 `.activity.lock`（活动并发锁）
+#    会让 lark-cli `+push` 整批 abort —— 飞书上传该文件名回
+#    `code=1061002 invalid_parameters: params error`（点号文件名被拒），
+#    于是一个 lock 文件拖垮整个项目镜像（实测 惠民/花都 三个项目全挂）。
 FEISHU_SKIP_DIRS = {".obsidian", ".stfolder", ".stversions", ".trash", "__pycache__",
                     ".thumbs"}
-FEISHU_SKIP_FILES = {".stignore", ".DS_Store", "Thumbs.db"}
+FEISHU_SKIP_FILES = {".stignore", ".DS_Store", "Thumbs.db", "*.lock"}
+
+#: 飞书云文档单文件上传上限（超过回 ``code=1061043 file size beyond limit``）。
+#: 2026-12-19 实测：43.5MB 的 07-简报.doc 被拒；这里留 1MB 余量按 20MB 卡。
+#: 超限文件不再反复重试（retryable=false），改为**跳过 + 打印醒目提示**，
+#: 避免一个超大文件把整个项目镜像拖成「失败」。
+FEISHU_MAX_UPLOAD_BYTES = 20 * 1024 * 1024
+
+
+def _is_skipped(name: str) -> bool:
+    """名字是否在排除清单里（``*.lock`` 这类通配按 fnmatch 处理）。"""
+    if name in FEISHU_SKIP_DIRS or name in FEISHU_SKIP_FILES:
+        return True
+    return any(
+        fnmatch.fnmatch(name, pat) for pat in FEISHU_SKIP_FILES if any(c in pat for c in "*?[")
+    )
 
 
 def lark(*args, timeout=3600) -> dict:
@@ -115,27 +135,72 @@ def push(project: str, folder_token: str | None = None,
     # 并和上一轮推送形成重名副本。改为：先把项目目录硬链/复制到暂存目录，
     # 剔除同步元数据后再推，从源头避免污染。
     staged = _stage_project(proj_dir)
+    # ⚠️ 2026-12-19：飞书单文件上传有 20MB 上限（超限回 code=1061043
+    #    `file size beyond limit`, retryable=false）。不预先剔掉的话，
+    #    一个 43MB 的 07-简报.doc 会让 lark-cli 整批 exit≠0 ⇒ 项目被判「镜像失败」，
+    #    后面 500+ 个正常文件全部不推。这里在**入队前**剔除并醒目提示。
+    too_big = _drop_oversize(staged)
+    if too_big:
+        print(f"    ⚠️ 跳过 {len(too_big)} 个超大文件（飞书单文件上限 "
+              f"{FEISHU_MAX_UPLOAD_BYTES // (1024 * 1024)}MB）：")
+        for rel, size in too_big:
+            print(f"       - {rel}（{size / (1024 * 1024):.1f}MB）")
+    # `--on-duplicate-remote=newest`：远端同一个 rel_path 有多个副本时（历史
+    # 上 +push 反复跑出来的），让 lark-cli 按「最新」自动消歧，而不是整批 abort
+    # （报错形如 `27 rel_path(s) map to multiple Drive entries`，failed_precondition）。
+    # 手工删远端副本既危险又慢：分不清哪份是最新。
     d = lark("+push", "--local-dir", str(staged), "--folder-token", folder_token,
-             "--if-exists", "smart", timeout=7200)
+             "--if-exists", "smart", "--on-duplicate-remote", "newest", timeout=7200)
     # 推完再删：+push 返回后不会再读暂存区。之前放 /tmp 且立刻删，
     # 报的是路径解析问题（不是删除时机）；现在路径正确，删除安全。
     shutil.rmtree(staged.parent, ignore_errors=True)
-    if "ok" in d and not d["ok"]:
+    data = d.get("data") or {}
+    # lark-cli 对**单个文件**失败也会整体 exit≠0（ok=false），但 data.summary
+    # 里能看出「其余都成了」。这时不能报「镜像失败」——否则值班的人会以为
+    # 整个项目没推，实际只差那一两个文件。
+    summary = data.get("summary") or {}
+    item_failed = summary.get("failed") or summary.get("failed_count") or 0
+    item_skipped = summary.get("skipped") or summary.get("skipped_count") or 0
+    if "ok" in d and not d["ok"] and not item_failed:
         print(f"    镜像失败：{str(d)[:300]}")
         return {"name": name, "pushed": False, "uploaded": None, "skipped": None}
-    data = d.get("data") or {}
+    if item_failed:
+        print(f"    ⚠️ 部分失败：{item_failed} 个文件上传失败（其余 {item_skipped} 个跳过）")
+        for item in (data.get("items") or [])[:5]:
+            if item.get("action") == "failed":
+                print(f"       - {item.get('rel_path')}：{str(item.get('error'))[:120]}")
     # lark-cli 不同版本字段名不一，逐个兜底
     up = (data.get("uploaded") or data.get("uploaded_files")
           or data.get("upload") or data.get("results") or "见上方输出")
     skip = (data.get("skipped") or data.get("skipped_files")
             or data.get("skip") or "")
-    print(f"    镜像完成：上传 {up} {('跳过 ' + str(skip)) if skip else ''}")
+    note = "（有失败项，未全部推送）" if item_failed else "完成"
+    print(f"    镜像{note}：上传 {up} {('跳过 ' + str(skip)) if skip else ''}")
     # 清理历史遗留的同步元数据（暂存已从源头挡住，这里只处理之前推上去的）
     removed = _prune_feishu_meta(folder_token)
     if removed:
         print(f"    清理历史元数据：删掉 {removed} 项")
     return {"name": name, "pushed": True, "uploaded": up, "skipped": skip,
             "pruned": removed}
+
+
+def _drop_oversize(staged: Path) -> list[tuple[str, int]]:
+    """把暂存区里超过飞书单文件上限的文件删掉，返回 [(相对路径, 字节)]。
+
+    飞书云文档单文件上传上限实测 ~20MB（超限回 code=1061043
+    ``file size beyond limit``，retryable=false）。在 +push 之前剔除，
+    否则 lark-cli 整批 exit≠0，一个 43MB 的 .doc 拖垮 500+ 个正常文件。
+    """
+    dropped: list[tuple[str, int]] = []
+    for path in staged.rglob("*"):
+        if not path.is_file():
+            continue
+        size = path.stat().st_size
+        if size > FEISHU_MAX_UPLOAD_BYTES:
+            rel = path.relative_to(staged).as_posix()
+            path.unlink(missing_ok=True)
+            dropped.append((rel, size))
+    return dropped
 
 
 def _stage_project(proj_dir: Path) -> Path:
@@ -154,7 +219,7 @@ def _stage_project(proj_dir: Path) -> Path:
     staged = Path(tempfile.mkdtemp(prefix="stage-", dir=stage_root)) / proj_dir.name
     shutil.copytree(
         proj_dir, staged,
-        ignore=shutil.ignore_patterns(*FEISHU_SKIP_DIRS, *FEISHU_SKIP_FILES),
+            ignore=shutil.ignore_patterns(*FEISHU_SKIP_DIRS, *FEISHU_SKIP_FILES),
         symlinks=False,
     )
     return staged
@@ -206,7 +271,7 @@ def _prune_feishu_meta(folder_token: str, depth: int = 0) -> int:
         tok = f.get("token")
         if not tok:
             continue
-        if name in FEISHU_SKIP_DIRS or name in FEISHU_SKIP_FILES:
+        if _is_skipped(name):
             kind = "folder" if typ == "folder" else "file"
             r = subprocess.run(
                 ["lark-cli", "drive", "+delete", "--file-token", tok,
@@ -257,3 +322,4 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+FEISHU_MAX_UPLOAD_BYTES = 20 * 1024 * 1024
