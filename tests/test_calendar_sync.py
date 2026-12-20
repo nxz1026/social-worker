@@ -249,8 +249,12 @@ def test_sync_via_feishu_failure_returns_error(tmp_path, monkeypatch):
     assert "lark-cli 失败" in r["error"]
 
 
-def test_sync_all_day_event_no_offset_suffix(tmp_path, monkeypatch):
-    """全天事件不应拼接 +08:00 后缀，直接使用 YYYY-MM-DD 格式。"""
+def test_sync_all_day_event_midnight_iso(tmp_path, monkeypatch):
+    """全天事件传显式午夜 ISO（YYYY-MM-DDT00:00:00+08:00）。
+
+    lark-cli 裸日期会被转成「当天08:00→次日07:59」定时事件，飞书按含首尾
+    渲染导致跨多天；显式午夜传法时间戳精确，飞书按单日全天渲染。
+    """
     ran: list[list[str]] = []
 
     class FakeProc:
@@ -271,10 +275,9 @@ def test_sync_all_day_event_no_offset_suffix(tmp_path, monkeypatch):
     act_dir.mkdir()
     r = cs.sync_activity_calendar("惠民项目", act_dir, {"活动名称": "07-乒乓球比赛", "活动时间": "2026-12-31"})
     assert r["synced"] is True
-    # 验证 lark-cli 命令中的时间参数不带 +08:00；
-    # end 归一为排他日界（次日），飞书才不会把单日事件渲染成横跨两天
-    assert "--start" in ran[0] and ran[0][ran[0].index("--start") + 1] == "2026-12-31"
-    assert "--end" in ran[0] and ran[0][ran[0].index("--end") + 1] == "2027-01-01"
+    # 全天事件：start/end 都是显式午夜 ISO；end 为排他日界（次日 0 点）
+    assert ran[0][ran[0].index("--start") + 1] == "2026-12-31T00:00:00+08:00"
+    assert ran[0][ran[0].index("--end") + 1] == "2027-01-01T00:00:00+08:00"
     # 标题不带「全天」字样、活动名去掉序号前缀（飞书原生按全天渲染）
     assert ran[0][ran[0].index("--summary") + 1] == "12/31 · 待定地点 · 乒乓球比赛"
 

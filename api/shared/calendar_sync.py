@@ -117,13 +117,25 @@ def _normalize_all_day_end(start: str, end: str) -> str:
     return (d + timedelta(days=1)).strftime("%Y-%m-%d")
 
 
-def _feishu_ts(ts: str, all_day: bool) -> str:
-    """lark-cli 时间参数：全天用裸日期；定时事件统一补 +08:00 偏移。"""
-    if all_day:
-        return ts
+def _feishu_ts(ts: str) -> str:
+    """lark-cli 时间参数：定时事件统一补 +08:00 偏移。
+
+    全天事件不走这里：lark-cli 会把裸日期当成「当天08:00→次日07:59」的
+    定时事件，飞书按含首尾渲染导致跨多天；必须传显式午夜 ISO（见
+    _sync_via_feishu 的 all_day 分支）。
+    """
     if re.search(r"(Z|[+-]\d{2}:\d{2})$", ts):
         return ts
     return ts + "+08:00"
+
+
+def _feishu_all_day_ts(date_str: str) -> str:
+    """全天事件的飞书时间参数：显式午夜 ISO（YYYY-MM-DDT00:00:00+08:00）。
+
+    飞书 date 型全天事件是左闭右开区间（end 为不含当日的日界），
+    显式午夜传法经 lark-cli 转换后时间戳精确，飞书按单日全天渲染。
+    """
+    return f"{date_str}T00:00:00+08:00"
 
 
 def parse_activity_datetime(
@@ -228,17 +240,20 @@ def _sync_via_feishu(event: dict[str, Any], existing: dict[str, Any]) -> dict[st
 
     best-effort：失败不抛异常，返回包含 event_id/html_link 的字典。
     支持幂等更新：若 existing 中有 feishu_event_id，优先调用 +update 而非 +create。
+    全天事件用「显式午夜 ISO + --notify=false」，避免 lark-cli 把裸日期
+    转成跨天定时事件、以及默认通知打扰参与者。
     """
     try:
         all_day = bool(event.get("allDay"))
-        # 全天事件 end 归一为不含当日的排他日界（否则飞书按含首尾解释会横跨多天）
         if all_day:
-            start_ts = event["start"]
-            end_ts = _normalize_all_day_end(start_ts, event["end"])
+            # 全天事件：end 归一为排他日界（当天事件 end=次日），
+            # 再转显式午夜 ISO——lark-cli 裸日期会被当成跨天定时事件
+            start_ts = _feishu_all_day_ts(event["start"])
+            end_ts = _feishu_all_day_ts(_normalize_all_day_end(event["start"], event["end"]))
         else:
             # 普通事件：lark-cli 需要 ISO 8601 含时区偏移
-            start_ts = _feishu_ts(event["start"], all_day)
-            end_ts = _feishu_ts(event["end"], all_day)
+            start_ts = _feishu_ts(event["start"])
+            end_ts = _feishu_ts(event["end"])
 
         # 幂等更新：若已有 feishu_event_id，优先 update
         feishu_event_id = str(existing.get("feishu_event_id") or "").strip()
@@ -252,6 +267,7 @@ def _sync_via_feishu(event: dict[str, Any], existing: dict[str, Any]) -> dict[st
                 "--summary", event["summary"],
                 "--start", start_ts,
                 "--end", end_ts,
+                "--notify=false",
                 "--json",
             ]
             action = "updated"
@@ -261,6 +277,7 @@ def _sync_via_feishu(event: dict[str, Any], existing: dict[str, Any]) -> dict[st
                 "--summary", event["summary"],
                 "--start", start_ts,
                 "--end", end_ts,
+                "--notify=false",
                 "--json",
             ]
 
