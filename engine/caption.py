@@ -84,26 +84,26 @@ def _build_prompt(photos: list[Path], facts: dict, style: str) -> str:
         "【写作要求】",
         "- 只根据文件名与上面的事实推断画面，不确定就写通用描述（如「活动现场」）",
         "- 不许瞎猜细节：不写没给出的人名、数字、店铺名、具体动作",
-        "- 每条 15~40 字，以「图N」开头，N 与清单序号一致",
-        "- 每条一句话，不加句号以外的标点堆叠",
+        "- 每条 4~10 个字，直接写画面内容，如「活动现场」「宣读比赛规则」「部分参赛队员合影」",
+        "- 不要写「图N」编号、不要写句号，也不要把活动名称整段抄进图注",
         "",
-        f"只输出 JSON，不要任何解释：{{\"图注\": [\"图1 …\", …]}}，共 {len(photos)} 条。",
+        f"只输出 JSON，不要任何解释：{{\"图注\": [\"现场抽签\", …]}}，共 {len(photos)} 条。",
     ]
     return "\n".join(blocks)
 
 
 def _fallback_caption(seq: int, facts: dict) -> str:
-    """模型少给一条时的兜底：用活动名称写通用描述，不编细节。"""
-    name = str(facts.get("活动名称") or "活动").strip()
-    return f"图{seq} {name}现场"
+    """模型少给一条时的兜底：统一写「活动现场」，不编细节也不带编号。"""
+    return "活动现场"
 
 
 def write_captions(photos: list[Path], facts: dict, *,
                    style: str = "") -> list[dict]:
-    """调 LLM 为每张图写图注，返回 [{"file": 文件名, "caption": "图1 …"}]。
+    """调 LLM 为每张图写图注，返回 [{"file": 文件名, "caption": "活动现场"}]。
 
     LLM 拿不到图片，只拿文件名与 facts；返回条数不足时用通用描述补齐，
     保证调用方按序号填 {{图注_N}} 时不会缺行。
+    图注只写短语（4~10 字），不带「图N」编号——编号由版面顺序体现。
     """
     photos = [Path(path) for path in photos]
     if not photos:
@@ -120,16 +120,17 @@ def write_captions(photos: list[Path], facts: dict, *,
     out: list[dict] = []
     for seq, path in enumerate(photos, start=1):
         text = str(raw[seq - 1]).strip() if seq - 1 < len(raw) else ""
-        # 模型可能自带「图1：」，先去掉再统一编号，避免出现「图1 图1 …」
+        # 模型可能仍自带「图1：」，先去掉，避免图注里冒出编号
         text = re.sub(r"^图\s*\d+\s*[.、:：]?\s*", "", text)
-        caption = f"图{seq} {text}".strip() if text else _fallback_caption(seq, facts)
+        text = text.rstrip("。.． ")
+        caption = text or _fallback_caption(seq, facts)
         caption, _ = llm_prompts.sanitize_org_names(caption, expected_org)
         out.append({"file": path.name, "caption": caption})
     return out
 
 
 def as_fill_data(captions: list[dict]) -> dict:
-    """图注列表 → 填充数据：{"图注": ["图1 …", …]}，对应模板 {{图注_1}}…"""
+    """图注列表 → 填充数据：{"图注": ["活动现场", …]}，对应模板 {{图注_1}}…"""
     return {"图注": [item.get("caption", "") for item in captions]}
 
 

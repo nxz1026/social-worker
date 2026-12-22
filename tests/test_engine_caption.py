@@ -72,35 +72,36 @@ def test_pick_photos_custom_subdir(tmp_path: Path):
 # 图注
 # --------------------------------------------------------------------------
 
-def test_write_captions_numbers_and_strips_model_prefix(tmp_path: Path, monkeypatch):
-    """模型自带「图1：」时去重，统一由程序编号。"""
+def test_write_captions_keeps_short_phrases_without_number(tmp_path: Path, monkeypatch):
+    """图注保持短语、不带编号：模型自带的「图1：」要去掉。"""
     folder = tmp_path / "11-活动照片资料"
     _touch(folder, "全景-01.jpg", "发放-01.jpg")
     photos = caption.pick_photos(tmp_path)
 
     monkeypatch.setattr(llm, "_chat", lambda prompt, max_tokens=None: json.dumps(
-        {"图注": ["图1：活动现场全景", "图2 志愿者发放物资"]}, ensure_ascii=False))
+        {"图注": ["图1：活动现场", "图2 志愿者发放物资"]}, ensure_ascii=False))
 
     result = caption.write_captions(photos, {"活动名称": "共治行动（第一期）"})
 
     assert result == [
-        {"file": "全景-01.jpg", "caption": "图1 活动现场全景"},
-        {"file": "发放-01.jpg", "caption": "图2 志愿者发放物资"},
+        {"file": "全景-01.jpg", "caption": "活动现场"},
+        {"file": "发放-01.jpg", "caption": "志愿者发放物资"},
     ]
 
 
 def test_write_captions_fills_missing_with_generic(tmp_path: Path, monkeypatch):
-    """模型少给一条时用活动名称兜底，不瞎猜细节。"""
+    """模型少给一条时兜底「活动现场」，不瞎猜细节。"""
     folder = tmp_path / "11-活动照片资料"
     _touch(folder, "全景-01.jpg", "特写-01.jpg")
     photos = caption.pick_photos(tmp_path)
 
     monkeypatch.setattr(llm, "_chat", lambda prompt, max_tokens=None: json.dumps(
-        {"图注": ["图1 活动现场全景"]}, ensure_ascii=False))
+        {"图注": ["现场抽签"]}, ensure_ascii=False))
 
     result = caption.write_captions(photos, {"活动名称": "共治行动（第一期）"})
 
-    assert result[1]["caption"] == "图2 共治行动（第一期）现场"
+    assert result[0]["caption"] == "现场抽签"
+    assert result[1]["caption"] == "活动现场"
 
 
 def test_write_captions_prompt_has_names_and_facts(tmp_path: Path, monkeypatch):
@@ -112,7 +113,7 @@ def test_write_captions_prompt_has_names_and_facts(tmp_path: Path, monkeypatch):
 
     def fake_chat(prompt, max_tokens=None):
         captured["prompt"] = prompt
-        return json.dumps({"图注": ["图1 集体合影"]}, ensure_ascii=False)
+        return json.dumps({"图注": ["集体合影"]}, ensure_ascii=False)
 
     monkeypatch.setattr(llm, "_chat", fake_chat)
     caption.write_captions(photos, {"活动名称": "共治行动（第一期）", "实际人数": 19})
@@ -121,6 +122,8 @@ def test_write_captions_prompt_has_names_and_facts(tmp_path: Path, monkeypatch):
     assert "合影-01.jpg" in prompt
     assert "- 活动名称：共治行动（第一期）" in prompt
     assert "不许瞎猜细节" in prompt
+    assert "不要写「图N」编号" in prompt
+    assert "4~10 个字" in prompt
 
 
 def test_write_captions_empty_photos_skips_llm(monkeypatch):
@@ -132,7 +135,7 @@ def test_write_captions_empty_photos_skips_llm(monkeypatch):
 
 
 def test_as_fill_data_maps_to_placeholder_list():
-    captions = [{"file": "a.jpg", "caption": "图1 全景"},
-                {"file": "b.jpg", "caption": "图2 合影"}]
+    captions = [{"file": "a.jpg", "caption": "活动现场"},
+                {"file": "b.jpg", "caption": "集体合影"}]
 
-    assert caption.as_fill_data(captions) == {"图注": ["图1 全景", "图2 合影"]}
+    assert caption.as_fill_data(captions) == {"图注": ["活动现场", "集体合影"]}

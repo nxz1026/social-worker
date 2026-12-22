@@ -134,7 +134,11 @@ def test_pick_material_photos只挑物资关键词(tmp_path):
 
 @pytest.mark.parametrize("stem", ["简报", "监督记录"])
 def test_真实模板带图生成_字体字号规范(stem, tmp_path):
-    """回归：插图后仍只有 仿宋_GB2312 / 宋体 两种 eastAsia，字号只有 32 / 44。"""
+    """回归：插图不额外引入字体字号。
+
+    模板本身允许：仿宋_GB2312 / 宋体 / 华文行楷（简报标题），字号 32（正文）、
+    44（监督记录标题）、144（简报标题 72 磅，2026-12-22 起）。
+    """
     tpl = Path("/srv/social-work/templates/library/益嘉仁") / f"{stem}.docx"
     if not tpl.is_file():
         pytest.skip(f"缺少真实模板 {tpl}")
@@ -151,8 +155,8 @@ def test_真实模板带图生成_字体字号规范(stem, tmp_path):
     xml = _doc_xml(dst)
     fonts = set(re.findall(r'w:eastAsia="([^"]+)"', xml)) - {"zh-CN"}
     sizes = set(re.findall(r'<w:sz w:val="(\d+)"', xml))
-    assert fonts <= {"仿宋_GB2312", "宋体"}, fonts
-    assert sizes <= {"32", "44"}, sizes
+    assert fonts <= {"仿宋_GB2312", "宋体", "华文行楷"}, fonts
+    assert sizes <= {"32", "44", "144"}, sizes
     assert xml.count("<w:drawing>") >= 1
 
 
