@@ -97,7 +97,7 @@ nginx `client_max_body_size` 是 100 MB，API 层更严，超限由 API 回 413�
 |---|---|
 | Base URL | `https://<host>/sw-api` |
 | 认证 | `Authorization: Bearer sk-sw-xxx` 或 `x-api-key: sk-sw-xxx` |
-| 自描述 | `GET /api/sw/capabilities`（**免认证**，Agent 先探能力） |
+| 自描述 | `GET /api/sw/capabilities`（**免认证**，Agent 先探能力；`llm.styles` 给出当前可用的文风清单） |
 | 内容类型 | `application/json`，文件上传用 `multipart/form-data` |
 
 ## 2. 认证与权限
@@ -672,7 +672,7 @@ curl -X POST -H "Authorization: Bearer sk-sw-xxx" -H "Content-Type: application/
 | `template` | 模板名，如 `活动目录`、`计划书`、`简报`（配合 `suite` 支持逻辑名自动映射，如 `suite=昱辰` 时 `活动通知`→`02活动通知`、`简报`→`08新闻稿模板`） |
 | `suite` | 模板套名（默认 `益嘉仁`，可选 `昱辰`、`分水自主实施`） |
 | `task` | LLM 任务：`brief`（简报）/`plan`（计划书）/`summary`（总结报告）/`supervision`（监督记录）/`notice`（活动通知正文）。支持与 `suite` 组合按套解析模板，各 task 的输出字段见 5.3 |
-| `style` | 文风：`务实`（默认）/`平实`/`党建` |
+| `style` | 文风：`务实`（默认）/`平实`/`党建`/`轻松活泼`（详见 5.3.1） |
 | `data` | 覆盖字段，key 就是占位符名，不带 `{{}}`（显式传 `活动编号` 不会被覆盖；模板不存在的 key 会记入 `warnings`） |
 | `output` | 输出文件名；默认按「序号-模板名」命名（如 `01-计划书.docx`），无序号登记时退回 `<模板名>.docx` |
 | `dry_run` | `true` 不落盘，只返回预览 |
@@ -749,6 +749,29 @@ curl -X POST -H "Authorization: Bearer sk-sw-xxx" -H "Content-Type: application/
 
 展开后对应 `{{环节内容_1}}`…`{{环节内容_5}}`、`{{预计困难_1}}`…、`{{物资名称_1}}`…。
 **超出模板行数会截断**并在 `missing` 里体现。
+
+#### 5.3.1 文风一览（`style`）
+
+| 文风 | 适用 | 说明 |
+|---|---|---|
+| `务实`（默认） | 全部 task | 开门见山讲问题和做法，带具体数字与场景，不喊口号 |
+| `平实` | 全部 task | 日期开头、白话叙述，像向邻居汇报 |
+| `党建` | 全部 task | 政治站位在前、句式工整；导语「为…」起句、成效段带「下一步」展望（`overwrite_skeleton`） |
+| `轻松活泼`（2026-12-22 新增） | 简报为主，其他 task 也可用 | 从现场具体物象切入、以意象收尾，适合直接发公众号推文；**该文风会覆盖 `brief` 的三段骨架**（换成「先给画面 → 过程顺叙 → 意象收束」），并把简报到 700 字 |
+
+文风定义在 `config/llm_style.yaml`（`SOCIAL_WORK_LLM_STYLE` 可指到别处）：
+
+| 键 | 作用 |
+|---|---|
+| `desc` | 拼进 prompt 的一行定位 |
+| `examples` | 真实样例（few-shot），路径相对 `engine/llm_styles/` |
+| `extra` | 写作要求正文，拼在样例之前 |
+| `check` | 生成后规则自检（`forbidden` / `required_all` / `required_any` / `min_words` / `max_words`） |
+| `overwrite_skeleton` | 文风要求优先于段落骨架（末位再强调一次） |
+| `schema` | **按 task 覆盖**骨架字段说明，如 `schema.brief.简报导语`；未列的字段与 task 不受影响 |
+| `rules` | **按 task 追加**硬性规则，排在任务规则之后（越靠后权重越高） |
+
+新增文风只需加一段 yaml + 一个样例文件，`GET /api/sw/capabilities` 的 `llm.styles` 与 Web 端下拉会自动跟上；传未配置的名字返回 400 `未知文风：X；可用：…`。
 
 ### 5.4 数据来源
 
@@ -1839,7 +1862,7 @@ POST /api/projects/{name}/activities/{dirname}/trash/restore  # 恢复（Web 端
 
 | 方法 | 路径 | 鉴权 | 用途 | 请求体 / 参数 |
 |---|---|---|---|---|
-| GET | `/api/sw/capabilities` | **公开** | 能力自述（含 `git_sha`、`started_at`） | — |
+| GET | `/api/sw/capabilities` | **公开** | 能力自述（含 `git_sha`、`started_at`、`llm.styles` 文风清单与 `llm.tasks`） | — |
 | GET | `/api/sw/projects` | 登录 | 列可见项目 + `access` | — |
 | GET | `/api/sw/projects/{p}/activities` | 登录 | 列活动 | — |
 | GET | `/api/sw/projects/{p}/activities/{a}` | 登录 | 活动详情 + 核对 | — |

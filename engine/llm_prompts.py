@@ -324,6 +324,18 @@ def load_style_config(path: Path | None = None) -> dict:
         if isinstance(examples, str):
             examples = [examples]
         check = spec.get("check")
+        # 文风级骨架覆盖：{任务名: {字段名: 段要求}}，只替换列出的字段说明
+        schema = {
+            str(task_name): {str(field): str(desc) for field, desc in fields.items()}
+            for task_name, fields in (spec.get("schema") or {}).items()
+            if isinstance(fields, dict)
+        }
+        # 文风级追加规则：{任务名: [规则…]}，排在任务规则之后（越靠后权重越高）
+        rules = {
+            str(task_name): [str(rule) for rule in items]
+            for task_name, items in (spec.get("rules") or {}).items()
+            if isinstance(items, (list, tuple))
+        }
         styles[str(name)] = {
             "desc": str(spec.get("desc") or "").strip(),
             "examples": [str(item) for item in examples],
@@ -333,6 +345,9 @@ def load_style_config(path: Path | None = None) -> dict:
             "check": check if isinstance(check, dict) else {},
             # 文风要求覆盖段落骨架的开关，build_prompt 里用
             "overwrite_skeleton": bool(spec.get("overwrite_skeleton")),
+            # 骨架字段覆盖与追加规则（按任务区分）：没有该任务就是空 dict
+            "schema": schema,
+            "rules": rules,
         }
 
     type_style = {
@@ -506,6 +521,11 @@ def build_prompt(task: str, facts: dict, style: str,
     if style_spec is None:
         available = "、".join(sorted(config.get("styles") or {}))
         raise ValueError(f"未知文风：{style}；可用：{available}")
+    # 文风可以改写该任务若干字段的骨架说明、追加专属规则（如「轻松活泼」换掉
+    # 「本次活动旨在以…」这类公文式段首）；没配就与原来完全一致
+    schema = dict(spec["schema"])
+    schema.update((style_spec.get("schema") or {}).get(task) or {})
+    extra_rules = list((style_spec.get("rules") or {}).get(task) or [])
 
     examples = _load_examples(style_spec["examples"])
     org_name = executer_org_name(facts)
@@ -557,7 +577,7 @@ def build_prompt(task: str, facts: dict, style: str,
         spec.get("intro") or (f"需要生成 {len(spec['fields'])} 段，"
                               "严格按下面骨架。只输出 JSON，不要任何解释："),
         "",
-        json.dumps(spec["schema"], ensure_ascii=False, indent=2),
+        json.dumps(schema, ensure_ascii=False, indent=2),
         "",
         "硬性要求：",
     ]
@@ -567,7 +587,7 @@ def build_prompt(task: str, facts: dict, style: str,
         f"- 本项目承办机构为「{org_name}」，凡正文提及社工机构一律使用该名称，"
         f"严禁照抄参考样例中的其他机构名{avoid_hint}"
     )
-    blocks += [f"- {rule}" for rule in spec["rules"]]
+    blocks += [f"- {rule}" for rule in (*spec["rules"], *extra_rules)]
     # 文风要求覆盖骨架时：把「禁止…开头」这类与文风冲突的规则压掉，
     # 并把 extra 里的硬性要求在末尾再强调一次（长上下文中末位权重更高）
     if style_spec.get("overwrite_skeleton"):

@@ -1,6 +1,7 @@
 """Agent 接口 /api/sw/*：能力自述、项目活动查询、一步生成、批量、检索、照片、项目资料。"""
 from __future__ import annotations
 
+import logging
 import os
 import subprocess
 import time
@@ -8,6 +9,8 @@ from pathlib import Path
 
 from fastapi import (APIRouter, Depends, File, Form, HTTPException, Request,
                      UploadFile)
+
+logger = logging.getLogger(__name__)
 
 _STARTED_AT = time.time()
 
@@ -53,6 +56,7 @@ from api.shared.photos import (_archive_collect, _match_activity_dir,
 from api.state import (_ARCHIVE_MAX_BYTES, _ARCHIVE_MAX_UNCOMPRESSED,
                        _PHOTO_MAX_PIXELS, _PHOTO_MAX_TOTAL_BYTES)
 from engine import projects as _projects
+from engine import llm as _llm
 
 __all__ = [
     "router",
@@ -73,6 +77,14 @@ router = APIRouter()
 @router.get("/api/sw/capabilities")
 def api_sw_capabilities():
     """能力自描述。不需要认证：Agent 先探能力，再拿 Key 干活。"""
+    # 文风清单随 config/llm_style.yaml 走，让调用方不必读配置文件就知道能传什么
+    try:
+        style_config = _llm.load_style_config()
+        styles = sorted(style_config.get("styles") or {})
+        default_style = str(style_config.get("default") or "")
+    except Exception:  # 文风配置坏了不该拖垮能力探测，只告警
+        logger.warning("读文风配置失败，capabilities 里的 styles 留空", exc_info=True)
+        styles, default_style = [], ""
     return {
         "version": SW_VERSION,
         "git_sha": _GIT_SHA,
@@ -85,6 +97,11 @@ def api_sw_capabilities():
         "permissions": {
             "model": "项目级 readonly/write，admin 全权",
             "list_projects": "GET /api/sw/projects",
+        },
+        "llm": {
+            "tasks": sorted(_llm.TASKS),
+            "styles": styles,
+            "default_style": default_style,
         },
         "endpoints": [
             {"method": "GET", "path": "/api/sw/projects", "desc": "列项目", "params": {}},

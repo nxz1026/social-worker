@@ -35,7 +35,7 @@ const TASKS = [
   { v: 'plan', label: '计划书（plan）' },
   { v: 'summary', label: '总结报告（summary）' },
 ];
-const STYLES = ['务实', '平实', '党建'];
+const STYLES = ['务实', '平实', '党建', '轻松活泼'];
 
 let token = localStorage.getItem('sw_token') || '';
 let me = null;

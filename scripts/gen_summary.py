@@ -219,7 +219,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--activity", required=True,
                         help="活动目录（可用 项目名/活动名 简写）")
     parser.add_argument("--style", default="",
-                        help="文风：务实 / 平实 / 党建；不填按项目与活动类型推断")
+                        help="文风：务实 / 平实 / 党建 / 轻松活泼；不填按项目与活动类型推断")
     parser.add_argument("--dry-run", action="store_true", help="只打印 prompt")
     parser.add_argument("--out", help="填进 总结报告.docx 模板后输出的路径")
     args = parser.parse_args(argv)

@@ -19,12 +19,12 @@ from engine import llm  # noqa: E402
 # 配置
 # --------------------------------------------------------------------------
 
-def test_load_style_config_has_three_styles_and_five_examples():
+def test_load_style_config_lists_builtin_styles_and_examples():
     config = llm.load_style_config()
-    assert set(config["styles"]) == {"务实", "平实", "党建"}
+    assert set(config["styles"]) == {"务实", "平实", "党建", "轻松活泼"}
     examples = [rel for spec in config["styles"].values()
                 for rel in spec["examples"]]
-    assert len(examples) == 5
+    assert len(examples) == 6
     for rel in examples:
         assert (llm.STYLE_DIR / rel).is_file(), rel
     assert config["default"] == "务实"
@@ -118,6 +118,30 @@ def test_build_prompt_rejects_unknown_style():
 def test_build_prompt_rejects_unknown_task():
     with pytest.raises(ValueError, match="未知任务"):
         llm.build_prompt("不存在的任务", _brief_facts(), "务实")
+
+
+def test_build_prompt_tone_light_overrides_brief_skeleton():
+    """轻松活泼换掉简报的公文式骨架说明，并追加放宽字数的规则（排在任务规则之后）。"""
+    prompt = llm.build_prompt("brief", _brief_facts(), "轻松活泼")
+    assert "从现场一处具体物象" in prompt
+    assert "从一个具体意象自然升华" in prompt
+    # 公文式段首说明被覆盖掉；只在「禁区」里作为反面例子出现
+    assert "本次活动旨在以「XX主题」为主题" not in prompt
+    assert prompt.index("正文合计 260~460 字") < prompt.index("本文风放宽到 700 字")
+
+
+def test_build_prompt_tone_light_leaves_other_tasks_alone():
+    """schema / rules 覆盖按任务生效：计划书骨架与规则不被动。"""
+    prompt = llm.build_prompt("plan", _brief_facts(), "轻松活泼")
+    assert "活动背景内容" in prompt
+    assert "本文风放宽到 700 字" not in prompt
+
+
+def test_self_check_flags_tone_light_cliches():
+    check = llm.self_check(
+        "brief", {"简报导语": "通过此次活动开展，丰富了居民文化生活。"}, "轻松活泼")
+    assert check["ok"] is False
+    assert "通过此次活动开展" in " ".join(check["issues"])
 
 
 # --------------------------------------------------------------------------

@@ -134,7 +134,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--activity", required=True,
                         help="活动目录（可用 项目名/活动名 简写）")
     parser.add_argument("--style", default="",
-                        help="文风：务实 / 平实 / 党建；不填按项目与活动类型推断")
+                        help="文风：务实 / 平实 / 党建 / 轻松活泼；不填按项目与活动类型推断")
     parser.add_argument("--out", default=str(DEFAULT_OUT), help="输出 xlsx 路径")
     parser.add_argument("--template", default=str(make_plan_xlsx.PLAN_TEMPLATE),
                         help="计划书.docx 模板路径")

@@ -203,6 +203,10 @@ def test_capabilities_no_auth():
     assert out["auth"]["header"].startswith("Authorization: Bearer")
     paths = {item["path"] for item in out["endpoints"]}
     assert "/api/sw/run" in paths and "/api/sw/capabilities" not in paths
+    # 文风清单由 config/llm_style.yaml 驱动，新增文风不必改能力接口
+    assert "轻松活泼" in out["llm"]["styles"]
+    assert out["llm"]["default_style"] == "务实"
+    assert "brief" in out["llm"]["tasks"]
 
 
 def test_readonly_project_write_403_readonly(env):
