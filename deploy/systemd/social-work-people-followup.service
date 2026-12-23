@@ -7,6 +7,8 @@ OnFailure=social-work-alert@%n.service
 Type=oneshot
 WorkingDirectory=/srv/social-work
 Environment=HOME=/home/ubuntu
+Environment=SOCIAL_WORK_ROOT=/srv/social-work
 Environment=PYTHONUNBUFFERED=1
+EnvironmentFile=/srv/social-work/.env.service
 ExecStart=/usr/bin/python3 /srv/social-work/scripts/people_followup_notify.py
 TimeoutStartSec=120
