@@ -28,6 +28,7 @@ button:focus-visible,a:focus-visible,summary:focus-visible{outline:3px solid #47
 .nav,.top-actions,.actions{display:flex;align-items:center;gap:24px}
 .nav a,.top-actions .login{font-size:.9rem;color:var(--soft);font-weight:600;white-space:nowrap;transition:color .15s}
 .nav a:hover,.top-actions .login:hover,.textlink:hover{color:var(--primary);text-decoration:none}
+.lang-switch{border:1px solid var(--line);border-radius:999px;padding:4px 11px;font-size:.82rem!important;line-height:1.2;background:var(--white);color:var(--soft);font-weight:650;white-space:nowrap;transition:border-color .15s,color .15s,background .15s}.lang-switch:hover{border-color:var(--primary);color:var(--primary);background:var(--sage)}
 .top-actions{gap:18px}
 .btn{border:1px solid var(--primary);border-radius:10px;display:inline-flex;align-items:center;justify-content:center;gap:9px;min-height:46px;padding:10px 20px;font-size:.95rem;font-weight:650;line-height:1.3;white-space:nowrap;transition:background .15s,border-color .15s,transform .15s,box-shadow .15s}
 .btn-primary{background:var(--primary);color:var(--white);box-shadow:0 2px 8px rgba(29,111,94,.2)}.btn-primary:hover{background:var(--green);border-color:var(--green);transform:translateY(-1px);box-shadow:0 6px 16px rgba(29,111,94,.26)}
@@ -138,7 +139,7 @@ footer .brand{font-size:.96rem}footer .mark{width:28px;height:28px;border-radius
  <div class="wrap">
   <a class="brand" href="#top"><span class="mark"><svg aria-hidden="true"><use href="#logo"/></svg></span>社工工作台</a>
   <nav class="nav" aria-label="主导航"><a href="#flow">工作流</a><a href="#features">核心能力</a><a href="#use">接入方式</a><a href="#price">内测与价格</a><a href="#faq">常见问题</a></nav>
-  <div class="top-actions"><a class="login" href="/app/">进入工作台</a><a class="login admin" href="/portal/" title="内部管理台，需登录">管理入口</a><a class="btn btn-primary" href="#apply">申请内测</a></div>
+  <div class="top-actions"><a class="login" href="/app/">进入工作台</a><a class="login admin" href="/portal/" title="内部管理台，需登录">管理入口</a><a class="lang-switch" href="?lang=en" data-set-lang="en" lang="en" title="Switch to English">EN</a><a class="btn btn-primary" href="#apply">申请内测</a></div>
  </div>
 </header>
 <main id="main">
@@ -277,7 +278,7 @@ curl -X POST "$API/projects/$PROJECT_ID/activities/11-01/llm-fill" \
 </main>
 <footer><div class="wrap">
  <a class="brand" href="#top"><span class="mark"><svg aria-hidden="true"><use href="#logo"/></svg></span>社工工作台</a>
- <nav aria-label="页脚导航"><a href="#faq">常见问题</a><a href="mailto:nd0104@126.com">联系</a><a href="/app/">工作台</a><a class="admin" href="/portal/">管理入口</a></nav>
+ <nav aria-label="页脚导航"><a href="#faq">常见问题</a><a href="mailto:nd0104@126.com">联系</a><a href="/app/">工作台</a><a class="admin" href="/portal/">管理入口</a><a href="?lang=en" data-set-lang="en" lang="en">English</a></nav>
  <small>© 2026 社工工作台 · shegong.me</small>
 </div></footer>
 <script>
@@ -301,6 +302,9 @@ document.querySelectorAll('[role=tablist]').forEach(group=>{
   if(event.key==='End')next=items.length-1;
   if(next!==null){event.preventDefault();select(next,true);}
  });
+});
+document.querySelectorAll('[data-set-lang]').forEach(el=>{
+ el.addEventListener('click',()=>{document.cookie='sw_lang='+el.dataset.setLang+'; path=/; max-age=31536000; SameSite=Lax';});
 });
 document.querySelector('a[href="#api-example"]').addEventListener('click',()=>{document.querySelector('#api-example').open=true;});
 document.getElementById('copy-code').addEventListener('click',async ()=>{
