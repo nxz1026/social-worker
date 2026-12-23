@@ -290,33 +290,67 @@ def cmd_search(args, key):
         print()
 
 
+def _http_add_file(path, dataset, key, timeout=300):
+    """通过 HTTP multipart 上传本地文件到 POST /api/v1/add。"""
+    import uuid
+    p = Path(path)
+    if not p.is_file():
+        raise FileNotFoundError(f"文件不存在：{p}")
+    content = p.read_bytes()
+    boundary = "----kbvec" + uuid.uuid4().hex
+    body = bytearray()
+    if dataset:
+        body += (
+            f"--{boundary}\r\n"
+            f'Content-Disposition: form-data; name="datasetName"\r\n\r\n'
+            f"{dataset}\r\n"
+        ).encode("utf-8")
+    body += (
+        f"--{boundary}\r\n"
+        f'Content-Disposition: form-data; name="data"; filename="{p.name}"\r\n'
+        f"Content-Type: text/markdown\r\n\r\n"
+    ).encode("utf-8")
+    body += content
+    body += f"\r\n--{boundary}--\r\n".encode("utf-8")
+    req = urllib.request.Request(
+        f"{API_URL}/api/v1/add",
+        data=bytes(body),
+        headers={
+            "X-Api-Key": key,
+            "Content-Type": f"multipart/form-data; boundary={boundary}",
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        raw = resp.read().decode("utf-8", "replace")
+    return json.loads(raw) if raw else {}
+
+
 def cmd_add(args, key):
-    path = to_container(args.path)
-    cli_args = ["add", path]
-    if args.dataset:
-        cli_args += ["--dataset-name", args.dataset]
-    print(run(cli_args, key).strip())
+    p = Path(args.path)
+    if not p.is_absolute():
+        p = get_config().root / args.path.lstrip("./")
+    try:
+        res = _http_add_file(p, args.dataset or "main_dataset", key)
+        print(json.dumps(res, ensure_ascii=False))
+    except Exception as exc:
+        sys.exit(f"! add 失败：{exc}")
 
 
 def cmd_cognify(args, key):
     if not get_config().cognify_enabled:
         print("· 建图已停用（config.yaml: cognify_enabled: false），跳过")
         return
-    cli_args = ["cognify"]
-    if args.dataset:
-        cli_args += ["--datasets", args.dataset]
-    print(run(cli_args, key).strip())
+    print("· kb-vector 入库即完成向量化，无需 cognify")
 
 
 def cmd_datasets(args, key):
-    stdout = run(["datasets", "list"], key)
-    for line in stdout.splitlines():
-        line = line.strip()
-        if not line or line.startswith("ID") or set(line) <= set("-"):
-            continue
-        parts = line.split()
-        if len(parts) >= 2:
-            print(f"{parts[0]}  {parts[1]}")
+    try:
+        dss = _api("/api/v1/datasets", key)
+        for d in dss if isinstance(dss, list) else []:
+            print(f"{d.get('id', '')}  {d.get('name', '')}")
+    except Exception as exc:
+        sys.exit(f"! datasets 失败：{exc}")
 
 
 def cmd_status(args, key):
@@ -328,13 +362,8 @@ def cmd_status(args, key):
 
 
 def cmd_prune(args, key):
-    """清理 cognee 运行流水账（保留天数取 --days 或配置 retention_days）。"""
-    cfg = get_config()
-    days = args.days or cfg.retention_days
-    if days < 1:
-        sys.exit("! 保留天数至少 1 天")
-    out = _docker_py(_PRUNE_SQL, str(days), "1" if args.dry_run else "0")
-    sys.stdout.write(out)
+    """清理运行流水账（kb-vector 无流水账表，直接跳过）。"""
+    print("· kb-vector 无运行流水账表，无需清理")
 
 
 def _api(path, key, method="GET", body=None):
@@ -524,16 +553,12 @@ def sync_dataset(md_root, dataset, key, dry_run=False, log=None):
     added = 0
     failed: list[str] = []
     for m, _ in to_add:
-        r = subprocess.run(["docker", "exec", "-e", "COGNEE_API_KEY", get_config().container,
-                            CLI, "--api-url", API_URL, "add", to_container(str(m)),
-                            "--dataset-name", dataset],
-                           capture_output=True, text=True,
-                           env={**os.environ, "COGNEE_API_KEY": key})
-        if r.returncode != 0:
-            failed.append(m.name)
-            log(f"  ! add 失败 {m.name}: {(r.stderr or r.stdout).strip()[:160]}")
-        else:
+        try:
+            _http_add_file(m, dataset, key)
             added += 1
+        except Exception as exc:  # noqa: BLE001
+            failed.append(m.name)
+            log(f"  ! add 失败 {m.name}: {str(exc)[:160]}")
     log(f"入库 {added}/{len(mds)}（跳过未变 {len(mds) - len(to_add)}）")
 
     st["deleted"] = len(to_delete)
