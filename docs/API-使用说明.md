@@ -1870,6 +1870,8 @@ POST /api/projects/{name}/activities/{dirname}/trash/restore  # 恢复（Web 端
 | POST | `/api/sw/batch` | 登录 | 批量 `check`/`generate`/`readme`/`backfill_code`/`tidy`/`upload` | `{action,project?,activities?,params?}` |
 | GET | `/api/sw/tasks/{task_id}` | 登录 | 查询 SQLite 持久化异步任务状态（仅 admin 或发起人可见，越权 403、不存在 404） | — |
 | GET | `/api/sw/search` | 登录 | 文档 + Cognee 检索 | `q,project?,limit?`（≤50） |
+| POST | `/api/sw/classify` | 登录 | 统一智能分类（照片/文档目录判定，可选用决策模型二次确认） | `{kind?,filename?,ocr_text?,caption?,use_decision?}` |
+| POST | `/api/sw/ask` | 登录 | 移动端知识问答（知识库检索 + 可选 LLM 摘要，失败降级） | `{question,project?,max_chars?,top_k?}` |
 | POST | `/api/sw/project-files/upload` | 写 | 项目级资料上传 | multipart `project`,`file` |
 | POST | `/api/sw/photos/precheck` | 登录 | 照片哈希预检 | `{project,activity,hashes,shot_date?,scene?}` |
 | POST | `/api/sw/photos/upload` | 写 | 照片批量上传 | multipart `project,activity,shot_date,files[],scene?,note?,allow_duplicate?,compress?` |
@@ -1947,11 +1949,11 @@ POST /api/projects/{name}/activities/{dirname}/trash/restore  # 恢复（Web 端
 | GET | `/api/template-suites/{suite}/schema` | 登录 | 查询模板套 `suite.yaml` 配置、校验结果与占位符清单 | — |
 | GET | `/api/admin/llm-metrics` | **admin** | LLM 调用质量、耗时与自检分汇总 | `days`（默认 30） |
 | GET | `/api/admin/ai-tone/feedback` | **admin** | 去 AI 味采纳率与高误报候选规则汇总（受控进化审批依据） | `days`（默认 30） |
-| POST | `/api/feishu/events` | 回调令牌（fail-closed） | 飞书事件订阅回调（`url_verification` / `im.message.receive_v1`；未配 `FEISHU_VERIFICATION_TOKEN` 拒收 403） | 飞书事件 JSON |
-| POST | `/api/feishu/card` | 回调令牌（fail-closed） | 飞书互动卡片按钮回调（同上，常量时间比对） | 飞书卡片 JSON |
 | GET | `/api/feishu/binding` | 登录 | 查询当前用户已绑定的飞书 `open_id` | — |
 | POST | `/api/feishu/bind` | **仅 Web** | 绑定当前用户与飞书 `open_id`（普通用户须传一次性 `token`，裸 `open_id` 仅限 admin；抢绑他人返回 409） | `{token?\|open_id?,tenant_key?}` |
 | DELETE | `/api/feishu/binding` | **仅 Web** | 解绑飞书 `open_id` | `open_id?` |
+
+> 飞书事件订阅与互动卡片回调的长连接已统一归口至独立服务 `sw-bridge`，本服务不再提供 `/api/feishu/events` 与 `/api/feishu/card` 回调端点。
 
 > `/api/sw/run` 同步新增质量防护参数与字段：纯模板填充叙事类模板缺核心正文时返回 `incomplete_content: true` 与 `warnings`，传 `strict_content: true` 则返回 `400 INCOMPLETE_CONTENT` 拒落盘；活动编号机构前缀或立项月与项目规则不一致时自动写入 `warnings`；写作类任务自动附带轻量 `ai_tone` 检测提示。  
 > 受信桥接（如 `sw-bridge`）持 `admin` API Key 携带 `X-Feishu-Open-Id: ou_xxx` 时，自动按 `user_feishu_bindings` 切换为对应飞书社工的真实身份与项目权限（未绑定返回 403），`auth_type` 记为 `feishu_bridge`；所有 `require_web_session` / `require_admin` 接口均按 `auth_type == "session"` 白名单校验，统一拒绝 `api_key` 与 `feishu_bridge`。  

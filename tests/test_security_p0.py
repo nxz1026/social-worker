@@ -32,31 +32,6 @@ class _FakeReq:
         host = "127.0.0.1"
 
 
-def test_feishu_webhook_fail_closed_when_token_not_configured(monkeypatch) -> None:
-    monkeypatch.delenv("FEISHU_VERIFICATION_TOKEN", raising=False)
-    with pytest.raises(HTTPException) as ei:
-        feishu_routes.api_feishu_events(
-            feishu_routes.FeishuEventCallbackBody(
-                type="url_verification", challenge="abc"), conn=None)
-    assert ei.value.status_code == 403
-
-    with pytest.raises(HTTPException) as ei2:
-        feishu_routes.api_feishu_card(
-            feishu_routes.FeishuCardCallbackBody(
-                type="url_verification", challenge="abc"), conn=None)
-    assert ei2.value.status_code == 403
-
-
-def test_feishu_webhook_rejects_wrong_token(monkeypatch) -> None:
-    monkeypatch.setenv("FEISHU_VERIFICATION_TOKEN", "expected_tok")
-    with pytest.raises(HTTPException) as ei:
-        feishu_routes.api_feishu_events(
-            feishu_routes.FeishuEventCallbackBody(
-                type="url_verification", challenge="abc", token="wrong"),
-            conn=None)
-    assert ei.value.status_code == 403
-
-
 def test_normal_user_cannot_bind_with_bare_open_id() -> None:
     with pytest.raises(HTTPException) as ei:
         feishu_routes.api_bind_feishu(

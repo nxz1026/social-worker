@@ -3,12 +3,14 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import subprocess
 import time
 from pathlib import Path
 
 from fastapi import (APIRouter, Depends, File, Form, HTTPException, Request,
                      UploadFile)
+from pydantic import BaseModel, Field
 
 logger = logging.getLogger(__name__)
 
@@ -40,8 +42,8 @@ def _detect_git_sha() -> str:
 
 _GIT_SHA = _detect_git_sha()
 
-from api.deps import (can_write, current_user, db, ensure_write,
-                      require_delete)
+from api.deps import (can_write, check_project, current_user, db,
+                      ensure_write, require_delete)
 from api.errors import ApiError
 from api.shared.agent_ops import (SW_VERSION, _atomic_write,
                                   _sw_activity_dir, _sw_decode_upload,
@@ -57,6 +59,8 @@ from api.state import (_ARCHIVE_MAX_BYTES, _ARCHIVE_MAX_UNCOMPRESSED,
                        _PHOTO_MAX_PIXELS, _PHOTO_MAX_TOTAL_BYTES)
 from engine import projects as _projects
 from engine import llm as _llm
+from engine import kb_backend as _kb_backend
+from engine import llm_client as _llm_client
 
 __all__ = [
     "router",
@@ -72,6 +76,306 @@ __all__ = [
 ]
 
 router = APIRouter()
+
+
+# ---------- 统一智能分类 / 移动端问答 ----------
+
+class SwClassifyBody(BaseModel):
+    kind: str = Field("photo", description="photo | document")
+    filename: str = ""
+    ocr_text: str = ""
+    caption: str = ""
+    use_decision: bool = False
+
+
+class SwAskBody(BaseModel):
+    question: str = Field(..., min_length=1)
+    project: str = ""
+    max_chars: int = Field(220, ge=50, le=1000)
+    top_k: int = Field(5, ge=1, le=20)
+
+
+_PHOTO_RULES: tuple[tuple[tuple[str, ...], str, str, float], ...] = (
+    (("发票", "税号", "价税合计", "开票日期", "收据"),
+     "invoice", "12-发票", 0.95),
+    (("物资", "清单", "签收", "领取", "采购", "物料", "横幅"),
+     "supplies", "10-物资照片资料", 0.9),
+)
+
+_PHOTO_DEFAULT = ("activity_photo", "11-活动照片资料", 0.5)
+
+_DOC_RULES: tuple[tuple[tuple[str, ...], str, str, float], ...] = (
+    (("签到",), "sign_in", "03-签到表", 0.95),
+    (("满意度", "问卷", "测评"), "satisfaction", "04-满意度调查表资料", 0.95),
+    (("发票", "报销", "决算", "收据"), "invoice", "12-发票", 0.95),
+    (("计划书", "方案"), "plan", "01-活动计划书", 0.9),
+    (("通知",), "notice", "02-活动通知", 0.9),
+    (("简报", "新闻"), "brief", "05-活动简报", 0.9),
+    (("总结",), "summary", "06-活动总结", 0.9),
+)
+
+_DOC_DEFAULT = ("other", "13-其他佐证", 0.4)
+
+_PHOTO_CATEGORIES = {
+    "12-发票": "invoice",
+    "10-物资照片资料": "supplies",
+    "11-活动照片资料": "activity_photo",
+}
+
+_DOC_CATEGORIES = {
+    "03-签到表": "sign_in",
+    "04-满意度调查表资料": "satisfaction",
+    "12-发票": "invoice",
+    "01-活动计划书": "plan",
+    "02-活动通知": "notice",
+    "05-活动简报": "brief",
+    "06-活动总结": "summary",
+    "13-其他佐证": "other",
+}
+
+_SHARED_KB = "共享参考资料"
+_EMPTY_ANSWER = "未在知识库中找到相关记录"
+
+
+def _classify_rule(kind: str, text: str) -> dict:
+    if kind == "photo":
+        for keywords, category, subdir, confidence in _PHOTO_RULES:
+            if any(k in text for k in keywords):
+                return {"category": category, "subdir": subdir,
+                        "confidence": confidence, "source": "rule"}
+        category, subdir, confidence = _PHOTO_DEFAULT
+        return {"category": category, "subdir": subdir,
+                "confidence": confidence, "source": "rule"}
+    if kind == "document":
+        for keywords, category, subdir, confidence in _DOC_RULES:
+            if any(k in text for k in keywords):
+                return {"category": category, "subdir": subdir,
+                        "confidence": confidence, "source": "rule"}
+        category, subdir, confidence = _DOC_DEFAULT
+        return {"category": category, "subdir": subdir,
+                "confidence": confidence, "source": "rule"}
+    raise ApiError(400, "VALIDATION", "kind 必须是 photo 或 document")
+
+
+def _decision_confirm(kind: str, filename: str, ocr_text: str, caption: str,
+                      rule: dict) -> dict | None:
+    """用决策模型做二次确认；任何失败/无效输出都返回 None，由调用方保留规则结果。"""
+    options = _PHOTO_CATEGORIES if kind == "photo" else _DOC_CATEGORIES
+    reverse = {v: k for k, v in options.items()}
+    questions = {
+        "subdir": {
+            "type": "choice",
+            "question": "请确认该文件应归入哪个目录",
+            "options": [{"key": subdir, "label": subdir} for subdir in options],
+        },
+    }
+    state = {
+        "kind": kind,
+        "filename": filename,
+        "ocr_text": ocr_text[:2000],
+        "caption": caption[:500],
+        "rule_subdir": rule["subdir"],
+        "rule_category": rule["category"],
+    }
+    try:
+        res = _llm_client.decide(state, questions)
+    except Exception as exc:  # noqa: BLE001 - 二次确认失败必须降级
+        logger.warning("classify 决策模型调用失败，降级为规则：%s", exc)
+        return None
+    if not isinstance(res, dict):
+        return None
+    answers = res.get("answers")
+    if not isinstance(answers, dict) or not answers:
+        return None
+    ans = answers.get("subdir")
+    if not isinstance(ans, dict):
+        ans = next((v for v in answers.values() if isinstance(v, dict)), None)
+    if not isinstance(ans, dict):
+        return None
+    choice = str(ans.get("choice") or "").strip()
+    if choice in options:
+        subdir = choice
+    elif choice in reverse:
+        subdir = reverse[choice]
+    else:
+        return None
+    try:
+        confidence = float(ans.get("confidence"))
+    except (TypeError, ValueError):
+        confidence = rule["confidence"]
+    confidence = max(0.0, min(1.0, confidence))
+    return {
+        "category": options[subdir],
+        "subdir": subdir,
+        "confidence": confidence,
+        "source": "decision_llm",
+    }
+
+
+def _ask_scopes(user: dict) -> list[str]:
+    """未指定 project 时的检索范围：有权访问的项目 + 公共知识库。"""
+    scopes: list[str] = []
+
+    def add(name) -> None:
+        s = str(name or "").strip()
+        if s and s not in scopes:
+            scopes.append(s)
+
+    try:
+        for item in _projects.list_projects():
+            if project_allowed(user, item):
+                add(item.get("name"))
+    except Exception as exc:  # noqa: BLE001 - 项目目录缺失不应阻断公共库问答
+        logger.warning("ask 列项目失败：%s", exc)
+    for key in (user.get("projects") or {}):
+        add(key)
+    add(_SHARED_KB)
+    return scopes
+
+
+def _normalize_hits(res, top_k: int) -> list[dict]:
+    if not isinstance(res, dict):
+        return []
+    raw = res.get("hits")
+    if not isinstance(raw, list):
+        raw = res.get("items") if isinstance(res.get("items"), list) else []
+    out: list[dict] = []
+    for hit in raw:
+        if not isinstance(hit, dict):
+            continue
+        title = str(hit.get("title") or hit.get("name")
+                    or hit.get("source") or "").strip()
+        snippet = str(hit.get("snippet") or hit.get("text")
+                      or hit.get("content") or "").strip()
+        if not snippet:
+            snippet = title
+        if not title and not snippet:
+            continue
+        try:
+            score = float(hit.get("score") or 0.0)
+        except (TypeError, ValueError):
+            score = 0.0
+        out.append({"title": title, "snippet": snippet, "score": score})
+    out.sort(key=lambda x: x["score"], reverse=True)
+    return out[:top_k]
+
+
+def _search_ask_hits(question: str, project: str, scopes: list[str],
+                     top_k: int) -> list[dict]:
+    targets = [project] if project else scopes
+    merged: list[dict] = []
+    seen: set[tuple[str, str]] = set()
+    for scope in targets:
+        try:
+            res = _kb_backend.search_kb(question, project=scope, top_k=top_k)
+        except Exception as exc:  # noqa: BLE001 - 检索失败按无结果降级
+            logger.warning("ask 检索失败（project=%s）：%s", scope, exc)
+            continue
+        for hit in _normalize_hits(res, top_k):
+            key = (hit["title"], hit["snippet"])
+            if key in seen:
+                continue
+            seen.add(key)
+            merged.append(hit)
+    merged.sort(key=lambda x: x["score"], reverse=True)
+    return merged[:top_k]
+
+
+def _extractive_answer(hits: list[dict], max_chars: int) -> str:
+    pieces: list[str] = []
+    total = 0
+    for hit in hits:
+        snippet = re.sub(r"\s+", " ", str(hit.get("snippet") or "")).strip()
+        if not snippet:
+            continue
+        title = str(hit.get("title") or "").strip()
+        piece = f"{title}：{snippet}" if title else snippet
+        pieces.append(piece)
+        total += len(piece) + 1
+        if total >= max_chars:
+            break
+    if not pieces:
+        return ""
+    answer = "；".join(pieces)
+    return answer[:max_chars].strip()
+
+
+def _ask_llm(question: str, hits: list[dict], max_chars: int) -> str | None:
+    """调用 LLM 合成精简回答；未配置/失败/空输出返回 None 触发降级。"""
+    context = "\n".join(
+        f"[{i}] {h['title']}: {h['snippet']}"
+        for i, h in enumerate(hits, start=1)
+    )
+    prompt = (
+        "你是社工移动端知识问答助手。仅依据下面知识库片段回答用户问题。\n"
+        "要求：\n"
+        "- 结论先行，第一句直接回答问题；\n"
+        f"- 手机一屏可读完，不超过 {max_chars} 字（含标点）；\n"
+        "- 严格依据片段，零编造；片段不足时直接说明未在知识库中找到相关记录；\n"
+        "- 不要输出 Markdown 标题或代码块。\n\n"
+        f"用户问题：{question}\n\n"
+        f"知识库片段：\n{context}\n"
+    )
+    try:
+        text = _llm_client._chat(
+            prompt, max_tokens=max(256, min(max_chars * 2, 2000)))
+    except Exception as exc:  # noqa: BLE001 - LLM 不可用时优雅降级
+        logger.warning("ask LLM 合成失败，降级为抽取摘要：%s", exc)
+        return None
+    text = re.sub(r"\s+", " ", str(text or "")).strip()
+    if not text:
+        return None
+    return text[:max_chars]
+
+
+@router.post("/api/sw/classify")
+def api_sw_classify(body: SwClassifyBody, user=Depends(current_user)):
+    """统一智能分类：照片 / 文档 → 规范目录。"""
+    if isinstance(body, dict):
+        body = SwClassifyBody(**body)
+    kind = str(body.kind or "photo").strip().lower()
+    filename = str(body.filename or "")
+    ocr_text = str(body.ocr_text or "")
+    caption = str(body.caption or "")
+    text = "\n".join((filename, ocr_text, caption))
+    result = _classify_rule(kind, text)
+    if body.use_decision:
+        confirmed = _decision_confirm(kind, filename, ocr_text, caption, result)
+        if confirmed is not None:
+            result = confirmed
+    return {"ok": True, "kind": kind, **result}
+
+
+@router.post("/api/sw/ask")
+def api_sw_ask(body: SwAskBody, user=Depends(current_user)):
+    """移动端知识问答：知识库检索 + 可选 LLM 摘要，失败优雅降级。"""
+    if isinstance(body, dict):
+        body = SwAskBody(**body)
+    question = str(body.question or "").strip()
+    if not question:
+        raise ApiError(400, "VALIDATION", "question 不能为空")
+    project = str(body.project or "").strip()
+    max_chars = int(body.max_chars)
+    top_k = int(body.top_k)
+    if project:
+        check_project(user, project, write=False)
+        scopes = [project]
+    else:
+        scopes = _ask_scopes(user)
+    hits = _search_ask_hits(question, project, scopes, top_k)
+    if not hits:
+        return {"ok": True, "answer": _EMPTY_ANSWER,
+                "sources": [], "source": "empty"}
+    sources = [{"title": h["title"], "snippet": h["snippet"]} for h in hits]
+    answer = _ask_llm(question, hits, max_chars)
+    source = "llm"
+    if not answer:
+        answer = _extractive_answer(hits, max_chars)
+        source = "extractive"
+    if not answer:
+        return {"ok": True, "answer": _EMPTY_ANSWER,
+                "sources": [], "source": "empty"}
+    return {"ok": True, "answer": answer, "sources": sources, "source": source}
 
 
 @router.get("/api/sw/capabilities")
@@ -123,6 +427,15 @@ def api_sw_capabilities():
              "params": {}},
             {"method": "GET", "path": "/api/sw/search", "desc": "检索",
              "params": {"q": "关键词", "project": "可选", "limit": "默认 10"}},
+            {"method": "POST", "path": "/api/sw/classify",
+             "desc": "统一智能分类（照片/文档目录判定）",
+             "params": {"kind": "photo|document", "filename": "可选",
+                        "ocr_text": "可选", "caption": "可选",
+                        "use_decision": "是否调用决策模型二次确认"}},
+            {"method": "POST", "path": "/api/sw/ask",
+             "desc": "移动端知识问答（检索 + 可选 LLM 摘要，失败降级）",
+             "params": {"question": "问题", "project": "可选",
+                        "max_chars": "默认 220", "top_k": "默认 5"}},
             {"method": "GET", "path": "/api/sw/me", "desc": "当前身份与权限",
              "params": {}},
             {"method": "GET", "path": "/api/sw/keys", "desc": "列 API Key", "params": {}},

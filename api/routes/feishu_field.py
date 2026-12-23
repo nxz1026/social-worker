@@ -1,22 +1,20 @@
 """飞书现场轻入口与活动现场速记端点。
 
 包含两类接口：
-1. 飞书开放平台回调（Webhook 模式，供公网域名 shegong.me 直接接入）：
-   - POST /api/feishu/events   事件订阅（url_verification + im.message.receive_v1）
-   - POST /api/feishu/card     互动卡片按钮回调
-2. 工作台已认证接口：
+1. 账号绑定（供工作台与 sw-bridge 使用）：
    - GET/POST/DELETE /api/feishu/binding / /api/feishu/bind  管理个人飞书 open_id 绑定
+   - POST /api/sw/feishu/bind-token  由受信桥接签发一次性绑定 token
+2. 工作台已认证接口：
    - GET/POST /api/projects/{name}/activities/{dirname}/field-notes  读写活动现场速记
+
+飞书事件订阅与互动卡片回调已统一归口至独立服务 `sw-bridge`。
 """
 from __future__ import annotations
 
-import hmac
 import logging
-import os
-from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, Field
 
 from api.deps import current_user, db, require_web_session, require_write
 from api.shared import audit as _audit_mod
@@ -26,33 +24,6 @@ from engine import field_notes as _field_notes
 
 log = logging.getLogger("socialwork.feishu_routes")
 router = APIRouter()
-
-
-class FeishuEventCallbackBody(BaseModel):
-    """飞书事件订阅回调请求体（兼容 url_verification 与动态事件字段）。"""
-
-    model_config = ConfigDict(extra="allow")
-
-    schema_: str | None = Field(default=None, alias="schema", description="事件协议版本，如 2.0")
-    type: str | None = Field(default=None, description="回调类型，如 url_verification")
-    challenge: str | None = Field(default=None, description="飞书 URL 校验 challenge")
-    token: str | None = Field(default=None, description="飞书事件校验 token（v1）")
-    header: dict[str, Any] | None = Field(default=None, description="事件头（含 event_type、token 等）")
-    event: dict[str, Any] | None = Field(default=None, description="事件载荷")
-
-
-class FeishuCardCallbackBody(BaseModel):
-    """飞书互动卡片按钮回调请求体（兼容动态交互字段）。"""
-
-    model_config = ConfigDict(extra="allow")
-
-    type: str | None = Field(default=None, description="回调类型，如 url_verification")
-    challenge: str | None = Field(default=None, description="飞书 URL 校验 challenge")
-    token: str | None = Field(default=None, description="回调校验 token")
-    open_id: str | None = Field(default=None, description="点击用户的飞书 open_id")
-    action: dict[str, Any] | None = Field(default=None, description="卡片按钮动作载荷")
-    header: dict[str, Any] | None = Field(default=None, description="回调头（v2 卡片回调）")
-    event: dict[str, Any] | None = Field(default=None, description="回调事件体（v2 卡片回调）")
 
 
 class FeishuBindBody(BaseModel):
@@ -69,43 +40,6 @@ class FieldNoteCreateBody(BaseModel):
     text: str = Field(..., min_length=1, description="现场速记正文（人数、居民反馈、过程细节等）")
     source: str = Field(default="web", description="来源标识：web / feishu_text / feishu_voice")
     tag: str = Field(default="", description="可选标签")
-
-
-def _verify_feishu_token(body: dict[str, Any]) -> None:
-    """严格校验飞书回调令牌：未配置或为空时 Fail-Closed 拒绝。"""
-    expected = (os.environ.get("FEISHU_VERIFICATION_TOKEN") or "").strip()
-    if not expected:
-        raise HTTPException(403, "未配置 FEISHU_VERIFICATION_TOKEN，拒绝处理飞书回调")
-    got = str(
-        body.get("token")
-        or ((body.get("header") or {}).get("token"))
-        or ""
-    ).strip()
-    if not hmac.compare_digest(got, expected):
-        raise HTTPException(403, "飞书回调 verification token 校验失败")
-
-
-@router.post("/api/feishu/events")
-def api_feishu_events(body: FeishuEventCallbackBody, conn=Depends(db)):
-    """飞书事件订阅回调（支持 url_verification 与 im.message.receive_v1）。"""
-    payload = body.model_dump(by_alias=True, exclude_none=True)
-    _verify_feishu_token(payload)
-    if payload.get("type") == "url_verification" and "challenge" in payload:
-        return {"challenge": payload["challenge"]}
-    event_type = str((payload.get("header") or {}).get("event_type") or "")
-    if event_type == "im.message.receive_v1":
-        return _ff.handle_message_event(payload, conn=conn)
-    return {"ok": True, "ignored": event_type or "unknown"}
-
-
-@router.post("/api/feishu/card")
-def api_feishu_card(body: FeishuCardCallbackBody, conn=Depends(db)):
-    """飞书互动卡片回调（支持 url_verification 与按钮交互）。"""
-    payload = body.model_dump(by_alias=True, exclude_none=True)
-    _verify_feishu_token(payload)
-    if payload.get("type") == "url_verification" and "challenge" in payload:
-        return {"challenge": payload["challenge"]}
-    return _ff.handle_card_action(payload, conn=conn)
 
 
 @router.get("/api/feishu/binding")
