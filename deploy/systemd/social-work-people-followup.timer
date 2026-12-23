@@ -1,0 +1,9 @@
+[Unit]
+Description=每天 09:00（北京时间）通讯录跟进提醒
+
+[Timer]
+OnCalendar=*-*-* 09:00:00 Asia/Shanghai
+Persistent=true
+
+[Install]
+WantedBy=timers.target

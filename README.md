@@ -144,7 +144,7 @@ curl -L -H "Authorization: Bearer sk-sw-xxx" \
 ./deploy.sh --dry-run  # 预演同步清单，不触生产
 ```
 
-服务启动时自动执行 `migrations/001`–`004`（带 PG 咨询锁幂等执行）并回收重启前遗留的孤儿异步任务。详见 [`docs/服务器部署.md`](docs/服务器部署.md)。
+服务启动时自动执行 `migrations/001`–`006`（带 PG 咨询锁幂等执行）并回收重启前遗留的孤儿异步任务。详见 [`docs/服务器部署.md`](docs/服务器部署.md)。
 
 ### 2. 多租户 Docker 部署（对外交付）
 
@@ -165,6 +165,7 @@ curl -L -H "Authorization: Bearer sk-sw-xxx" \
 全部文档统一在 [`docs/README.md`](docs/README.md) 索引：
 
 - **[API 使用说明](docs/API-使用说明.md)** — 全站唯一 API 文档（认证、错误码、112 个路径清单、典型工作流）
+- **[人员通讯录使用说明](docs/人员通讯录使用说明.md)** — 人员档案、RBAC 与脱敏、活动联动、每日跟进提醒与飞书指令
 - **[v3 系统性重构方案](docs/v3-系统性重构方案.md)** — Stage 0–4 五阶段架构与产品升级总方案
 - **[v3 重构实施记录](docs/v3-重构实施记录.md)** — Stage 0–4 逐步实施日志、生产端到端实测记录与修订留痕
 - **[架构设计 v2](docs/架构设计-v2.md)** — 数据模型、权限矩阵、模块边界与设计取舍

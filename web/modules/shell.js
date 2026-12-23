@@ -196,6 +196,7 @@ export async function renderSidebar() {
   $('sidebarNav').innerHTML = `
     <a class="nav-link" data-nav="dashboard" href="#/dashboard">${icon('dashboard')}<span>今日工作台</span></a>
     ${group('projects', 'project', '项目空间', projectNav)}
+    <a class="nav-link" data-nav="people" href="#/people">${icon('users')}<span>人员通讯录</span></a>
     <a class="nav-link" data-nav="kb" href="#/kb">${icon('docs')}<span>知识中心</span></a>
     ${group('auto', 'sync', '模板与自动化',
       `<a class="nav-link" data-nav="templates" href="#/templates"><span>文书模板库</span></a>
@@ -220,7 +221,8 @@ export function updateActiveNav(parts) {
   if (parts[0] === 'project' && parts[1]) {
     const name = parts[1];
     key = parts[2] === 'activities' ? `activities:${name}` : `project:${name}`;
-  } else if (parts[0] === 'templates') key = 'templates';
+  } else if (parts[0] === 'people') key = 'people';
+  else if (parts[0] === 'templates') key = 'templates';
   else if (parts[0] === 'sync') key = 'sync';
   else if (parts[0] === 'search' || parts[0] === 'docs' || parts[0] === 'doc' || parts[0] === 'kb') key = 'kb';
   else if (parts[0] === 'settings' && parts[1] === 'credentials') key = 'credentials';

@@ -1,5 +1,6 @@
 // 社工管理界面 · 拆分模块 activity.js（原生 ES Module）
 import { renderFieldNotesCardHtml, renderStageGuideHtml } from './activity-stage.js';
+import { mountActivityPeople } from './people.js';
 import { route } from './project-wizard.js';
 import { canWrite, closeModal, ensureProjects, ensureTemplates, errorState, openModal, setTitle } from './shell.js';
 /* ============================================================
@@ -86,6 +87,7 @@ export async function pageActivity(name, dirname, params) {
       </div>
     </div>
     ${renderFieldNotesCardHtml(fieldNotes, canWrite())}
+    <div id="actPeople"></div>
     <div class="act-layout">
       <div class="card checklist pad0" id="checkCard">
         <div class="card-head" style="padding:14px 14px 0"><h3>材料清单</h3>
@@ -107,6 +109,7 @@ export async function pageActivity(name, dirname, params) {
         <div class="hint" style="margin-top:10px">「上传文件」直接传到当前活动目录；「上传归档」进入文档库归档流程。</div>
       </div>
     </div>`;
+  mountActivityPeople(name, dirname);   // 参与人员（通讯录联动），失败静默
 
   // 点清单项后按前缀过滤文件（按钮点击不触发，避免误切换过滤）
   els('#checkList .check-item').forEach(node => {

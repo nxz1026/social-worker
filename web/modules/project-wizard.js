@@ -4,6 +4,7 @@ import { pageAudit, pageUsers } from './admin.js';
 import { pageCredentials } from './credentials.js';
 import { pageDoc, pageSearch } from './docs.js';
 import { pageKb } from './kb.js';
+import { pagePeople } from './people.js';
 import { pageActivities, pageDashboard, pageProject } from './projects.js';
 import { canWrite, closeModal, currentSuite, errorState, logoutLocal, openModal, setCurrentSuite, updateActiveNav } from './shell.js';
 import { pageSync, pageTemplates } from './templates-sync.js';
@@ -258,6 +259,7 @@ export async function route() {
     if (parts[0] === 'docs') { await pageSearch(new URLSearchParams('tab=docs')); return; }
     if (parts[0] === 'doc' && parts[1]) { await pageDoc(parts[1]); return; }
     if (parts[0] === 'kb') { await pageKb(parts[1], parts[2]); return; }
+    if (parts[0] === 'people') { await pagePeople(parts[1], params); return; }
     if (parts[0] === 'settings' && parts[1] === 'credentials') { await pageCredentials(params); return; }
     if (parts[0] === 'admin' && parts[1] === 'projects') { await pageAdminProjects(params); return; }
     if (parts[0] === 'admin' && parts[1] === 'users') { await pageUsers(params); return; }

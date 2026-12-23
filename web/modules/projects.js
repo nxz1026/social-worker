@@ -8,7 +8,10 @@ import { canWrite, openModal, pageHead, setTitle } from './shell.js';
 export async function pageDashboard() {
   setTitle('工作台总览');
   $('view').innerHTML = loading();
-  const d = await api('/dashboard');
+  const [d, peopleStats] = await Promise.all([
+    api('/dashboard'),
+    api('/people/stats').catch(() => null),   // 通讯录是附加模块，取不到不影响总览
+  ]);
   const ps = d.projects || [];
   const total = ps.reduce((s, p) => s + Number(p.activity_total || 0), 0);
   const done = ps.reduce((s, p) => s + Number(p.activity_complete || 0), 0);
@@ -59,6 +62,17 @@ export async function pageDashboard() {
       </div>`
     : '';
 
+  const pdue = peopleStats && peopleStats.follow_due !== undefined
+    ? Number(peopleStats.follow_due || 0) : 0;
+  const pstale = peopleStats && peopleStats.overdue !== undefined ? Number(peopleStats.overdue || 0) : 0;
+  const peopleHtml = (pdue || pstale)
+    ? `<div class="card alert-card"><div class="card-head"><h3>人员跟进提醒</h3><a class="btn sm" href="#/people">去通讯录 →</a></div>
+        <div class="alert-list">
+          ${pdue ? `<a class="alert-row" href="#/people"><span class="badge warn">待跟进</span><span>${pdue} 人到了约定的跟进日期</span></a>` : ''}
+          ${pstale ? `<a class="alert-row" href="#/people"><span class="badge warn">久未联系</span><span>${pstale} 位居民超过 ${esc(String(peopleStats.overdue_days))} 天没有联系记录</span></a>` : ''}
+        </div></div>`
+    : '';
+
   const recent = (d.recent || []).slice(0, 8).map(r => `<a class="recent-item" href="#/project/${enc(r.project)}/activity/${enc(r.activity)}">
       <div class="t"><b>${esc(r.activity)}</b><span>${esc(projectShort(ps.find(p => p.name === r.project) || { name: r.project }))}</span></div>
       ${statusBadge(r.status)}
@@ -97,6 +111,7 @@ export async function pageDashboard() {
 
       <div class="dash-side">
         ${alertsHtml}
+        ${peopleHtml}
         <div class="card">
           <div class="card-head"><h3>最近活动动态</h3><span class="muted">最新修改</span></div>
           ${recent ? `<div class="recent-list">${recent}</div>` : empty('暂无改动记录')}

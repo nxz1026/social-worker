@@ -1959,4 +1959,28 @@ POST /api/projects/{name}/activities/{dirname}/trash/restore  # 恢复（Web 端
 > 受信桥接（如 `sw-bridge`）持 `admin` API Key 携带 `X-Feishu-Open-Id: ou_xxx` 时，自动按 `user_feishu_bindings` 切换为对应飞书社工的真实身份与项目权限（未绑定返回 403），`auth_type` 记为 `feishu_bridge`；所有 `require_web_session` / `require_admin` 接口均按 `auth_type == "session"` 白名单校验，统一拒绝 `api_key` 与 `feishu_bridge`。  
 > `/api/ai-tone/detect` 与 `/api/materials/ai-tone/detect` 支持 `use_decision: true` 开启决策模型二次过滤规范政务表述误报。
 
+### 14.10 人员通讯录（`/api/people*`）
+
+详细权限矩阵、字段分级、导入模板与隐私约束见 [`人员通讯录使用说明.md`](人员通讯录使用说明.md)。所有列表/详情默认只返回脱敏手机号，查看明文须走 `POST /api/people/{person_id}/reveal`；无项目归属人员属于「公共库」；预留 `sensitive` 槽位当前版本不读写不导出。
+
+| 方法 | 路径 | 鉴权 | 用途 | 请求体 / 参数 |
+|---|---|---|---|---|
+| GET | `/api/people` | 登录 | 列表与检索（按项目范围裁剪，越权不可见） | `q?,category?,tag?,status?,project?,building?,overdue?,follow_due?,mine?,sort?,limit?,offset?` |
+| GET | `/api/people/stats` | 登录 | 统计汇总（待跟进/超期仅 editor/admin 返回） | `overdue?`（默认 30） |
+| GET | `/api/people/by-activity` | 登录 | 按活动查询关联人员 | `project,activity` |
+| GET | `/api/people/export` | **admin（仅 Web）** | 导出 CSV（公式注入防护 + `no-store` + 审计） | `status?`（默认 `active`） |
+| POST | `/api/people/import` | **仅 Web（editor/admin）** | CSV/xlsx 两步导入 | multipart `file,projects?,dry_run?,on_duplicate?` |
+| POST | `/api/people/merge` | 写（项目内 `write`） | 合并重复人员（保留源记录原项目归属） | `{target_id,source_ids}` |
+| POST | `/api/people` | 写（项目内 `write`） | 新增人员（疑似重复返回 409 `DUPLICATE`） | `{name,category?,phone?,...,projects?,force?}` |
+| GET | `/api/people/{person_id}` | 登录（无权 404） | 人员详情（viewer 仅 L1 字段） | — |
+| PATCH | `/api/people/{person_id}` | 写（项目内 `write`） | 编辑人员 | 部分字段 dict |
+| POST | `/api/people/{person_id}/status` | 写（项目内 `write`） | 状态变更（归档/搬离/离职/已故/恢复） | `{status,reason?}` |
+| POST | `/api/people/{person_id}/reveal` | **仅 Web（editor/admin）** | 查看明文电话（`no-store` + 审计） | — |
+| DELETE | `/api/people/{person_id}` | **admin（仅 Web）** | 彻底删除并级联清理（须传 `confirm=yes`） | `confirm=yes` |
+| GET | `/api/people/{person_id}/notes` | 登录（editor/admin） | 查看互动记录 | — |
+| POST | `/api/people/{person_id}/notes` | 写（项目内 `write`） | 追加互动记录（自动推进 `last_contact_at`） | `{content,noted_at?,next_follow_at?,activity_project?,activity_dir?,source?}` |
+| PATCH | `/api/people/{person_id}/notes/{note_id}` | 写（仅本人或 admin） | 修改互动记录 | `{content}` |
+| POST | `/api/people/{person_id}/activities` | 写（项目内 `write`） | 关联活动 | `{project,activity_dir,role?}` |
+| DELETE | `/api/people/{person_id}/activities` | 写（项目内 `write`） | 取消活动关联 | `project,activity_dir` |
+
 ---

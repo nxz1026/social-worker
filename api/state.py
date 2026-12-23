@@ -60,6 +60,7 @@ _API_OCR_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".tif", ".tif
 _SENSITIVE_DETAIL_KEYS = {
     "password", "passwd", "pwd", "token", "api_key", "apikey", "key",
     "secret", "context", "content",
+    "phone", "phone2", "address_detail", "sensitive",
 }
 
 # API Key 只用于 Agent 干活，不能接管用户管理与审计（审计 P0-1）。

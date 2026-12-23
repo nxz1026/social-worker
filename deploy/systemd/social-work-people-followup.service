@@ -1,0 +1,12 @@
+[Unit]
+Description=社工通讯录：每日跟进提醒汇总（只发人数，不含个人信息）
+After=network-online.target postgresql.service
+OnFailure=social-work-alert@%n.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/srv/social-work
+Environment=HOME=/home/ubuntu
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 /srv/social-work/scripts/people_followup_notify.py
+TimeoutStartSec=120
