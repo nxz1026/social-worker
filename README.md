@@ -45,12 +45,12 @@
 | **声明式模板套（`suite.yaml`）** | [`engine/suites.py`](engine/suites.py) 实现双层加载（`<templates_library>/<套名>/suite.yaml` 覆盖 `config/suites/<套名>.yaml`），将机构全称、动态编码前缀、逻辑名映射、表格扩展行数从代码彻底解耦——**新增机构零 Python 代码接入**；提供 `GET /api/template-suites/{suite}/schema` 自助校验接口 |
 | **防空壳与数据质量防护** | `/api/sw/run` 对叙事类模板（计划书/简报/总结/监督记录）自动校验核心正文字段，缺失时返回 `incomplete_content: true` + `warnings`，支持 `strict_content: true` 拒落盘；`engine/fill.py` 写盘后自动执行 OOXML 完整性自愈（还原 `ns1`/`ns2` 前缀、补齐 `mc:Ignorable` 声明、按 ECMA-376 规范重排 `<w:pPr>`/`<w:rPr>`/`<w:tcBorders>`）并保护页眉独立 `<w:tab/>`；自动校验活动编号机构前缀与立项月是否串号、`项目社工人数` 精确推导数字；满意度类表单自动取纯活动日期、计划书自动按 `project.yaml` 指标折算单期预算上限并注入项目申报书冷化材料 |
 | **多文风写作与骨架覆盖** | [`engine/llm_prompts.py`](engine/llm_prompts.py) 的 `TASKS` 注册表配合 [`config/llm_style.yaml`](config/llm_style.yaml) 提供 4 种文风（`务实` 默认 / `平实` / `党建` / `轻松活泼`），每种挂 `engine/llm_styles/<文风>/` 下真实样例做 few-shot；文风可用 `schema` / `rules` 按 task 改写骨架（`轻松活泼` 把简报换成「先给画面 → 过程顺叙 → 意象收束」并放宽到 700 字）；`GET /api/sw/capabilities` 的 `llm.styles` 与 Web 端下拉自动同步 |
-| **4 阶段引导、Bento 工作台与督导审阅闭环** | Web 前端升级为 5 区 Bento 工作台（今日工作台 / 项目空间 / 知识中心 / 模板与自动化 / 个人中心 + AI 看板与审计），顶栏支持 `/` 快捷键**双模式 Spotlight 检索**（`项目活动检索` 查进度/目录/预警 + `知识库检索`）；活动详情页采用 4 阶段进度条 + 双栏工坊（现场采集与整理 + AI 写作与排版工坊），集成去 AI 味对比采纳、照片自动插表、ZIP 批量传图、单活动导出/README、清单人工覆盖、单场新建/编号回填、异地备份状态/日志/配额、批量任务中心（6 动作）、服务端 env/yaml 凭据回显与 API Key 吊销 |
+| **4 阶段引导、Bento 工作台与督导审阅闭环** | Web 前端升级为 5 区 Bento 工作台（今日工作台 / 项目空间 / 知识中心 / 模板与自动化 / 个人中心 + AI 看板与审计），顶栏支持 `/` 快捷键**双模式 Spotlight 检索**（`项目活动检索` 查进度/目录/预警 + `知识库检索`）；活动详情页采用 4 阶段进度条 + 渐进式工具栏（5 个高频操作 + `更多工具` 折叠菜单），生成弹窗按项目套件自动路由模板、支持 `llm.styles` 文风下拉与 `/api/sw/run` 异步队列进度轮询；普通社工个人中心隐藏底层模型/密钥配置卡与运维菜单，仅管理员可见 |
 | **现场采集与飞书集成** | [`engine/field_notes.py`](engine/field_notes.py) 并发安全存储现场速记并作为最高优先级一手事实注入 Prompt；[`engine/feishu_client.py`](engine/feishu_client.py) 封装飞书图片/语音下载与自带 `speech_to_text` 语音识别；提供 `/api/feishu/*` 回调与绑定接口，同时可与独立长连接桥接 `sw-bridge` 无缝对接 |
 | **飞书日历同步** | [`api/shared/calendar_sync.py`](api/shared/calendar_sync.py) 实现 Google + 飞书双写模式：飞书同步独立于 Google backend，支持幂等更新（`+update` 而非重复 `+create`）；全天事件自动处理时区格式；可通过 `SW_FEISHU_CAL_SYNC` 环境变量单独控制开关；状态持久化至 `.calendar_sync.json` |
 | **Agent 接口与 PG 异步队列** | `/api/sw/*` 提供能力自述（含 `git_sha` / `started_at`）、一步生成配图、批量执行（`POST /api/sw/batch` 支持 `check` / `generate` / `readme` / `backfill_code` / `tidy` / `upload` 6 动作与 `dry_run` 预演）；[`api/shared/sw_tasks.py`](api/shared/sw_tasks.py) 生产环境持久化至 PostgreSQL `sw_tasks` 表，支持 `stage`/`percent` 进度、启动孤儿任务自动回收与超时收敛 |
 | **模型兜底、自研去 AI 味与质量账本** | `decision_llm` 3 层兜底（接入 15 项不适用判定、督导提交 AI 预审门禁与去 AI 味误报过滤）、[`engine/kb_backend.py`](engine/kb_backend.py) 3 层兜底（`pgvector` 连接池 / `cognee` / 关键词检索）、100% 自主可控去 AI 味规则库（[`config/ai_tone_rules.yaml`](config/ai_tone_rules.yaml) + `ai_tone_feedback` 受控进化）；[`engine/llm_metrics.py`](engine/llm_metrics.py) + `GET /api/admin/llm-metrics`；[`engine/alert.py`](engine/alert.py) 7 节点飞书告警 |
-| **高可用工程底座** | [`api/db.py`](api/db.py) 提供零额外依赖的线程安全 PostgreSQL 连接池与带咨询锁的编号 SQL 迁移（`migrations/001`–`005`）；[`deploy.sh`](deploy.sh) 内置部署前资产门禁、代码快照备份、静态目录递归权限修复与健康检查失败自动回滚 |
+| **高可用工程底座与安全加固** | [`api/db.py`](api/db.py) 提供零额外依赖的线程安全 PostgreSQL 连接池与带咨询锁的编号 SQL 迁移（`migrations/001`–`005`）；全站落盘统一采用 [`engine/common.py`](engine/common.py) 同目录原子写（`atomic_write_text/bytes`）消除 `.tmp` 并发竞态；Web 会话守卫采用 `auth_type == "session"` 白名单拦截 `api_key`/`feishu_bridge` 越权，飞书回调默认 fail-closed 且防抢绑；[`deploy.sh`](deploy.sh) 内置部署前资产门禁、代码快照备份、静态目录递归权限修复与健康检查失败自动回滚；[`Dockerfile.tenant`](Dockerfile.tenant) 内置 LibreOffice 与完整运行配置 |
 
 ---
 
@@ -66,7 +66,7 @@ social-worker/
 │   ├── auth.py / apikey.py / admin.py / user_creds.py
 │   ├── routes/          # projects / activities / materials / assets / agent / feishu_field /
 │   │                    # ai_tone / docs / kb / backup / queue / wx / misc
-│   └── shared/          # domain / agent_ops / sw_tasks / feishu_field / photos / paths / audit
+│   └── shared/          # domain / agent_ops / sw_tasks / feishu_field / bg_jobs / photos / paths / audit
 ├── engine/              # 纯业务引擎
 │   ├── suites.py        # 声明式 suite.yaml 模板套加载与校验
 │   ├── field_notes.py   # 活动现场速记存储（ylock）与 Prompt 格式化
@@ -79,7 +79,7 @@ social-worker/
 ├── config/
 │   ├── suites/          # 内置模板套契约（益嘉仁.yaml / 昱辰.yaml / 分水自主实施.yaml）
 │   └── ...              # api.yaml / tenant.yaml.sample / llm_style.yaml / 分类词典
-├── landing/             # 公开官网（shegong.me）
+├── landing/             # 公开官网（shegong.me，中英文双语 + Nginx 按 IP 自动切换）
 ├── scripts/             # CLI、飞书通知、巡检、备份、同步、资产验收、长连接 Worker
 ├── deploy/              # Nginx 配置与 systemd service/timer 清单
 ├── docs/                # 全站文档（索引见 docs/README.md）

@@ -1786,8 +1786,8 @@ POST /api/projects/{name}/activities/{dirname}/trash/restore  # 恢复（Web 端
 | PUT | `/api/admin/users/{uid}/credentials` | 改用户凭据 | `{llm?,decision_llm?,embedding?,ima?,feishu?}` |
 | DELETE | `/api/admin/users/{uid}/credentials/{provider}` | 清空用户凭据 | — |
 | GET | `/api/me/credentials` | 读当前用户自己的凭据（脱敏，含 `sources`: `user`/`admin`/`env`/`empty`，未在 DB 覆盖时自动脱敏回显服务端 `.env`/`config/api.yaml` 默认值） | — |
-| PUT | `/api/me/credentials` | 改当前用户自己的凭据 | `{llm?,decision_llm?,embedding?,ima?,feishu?}` |
-| DELETE | `/api/me/credentials/{provider}` | 清空当前用户自己的凭据（回退 admin） | — |
+| PUT | `/api/me/credentials` | 改当前用户自己的凭据（**仅 Web 会话**，拒绝 API Key / `feishu_bridge`） | `{llm?,decision_llm?,embedding?,ima?,feishu?}` |
+| DELETE | `/api/me/credentials/{provider}` | 清空当前用户自己的凭据（**仅 Web 会话**，回退 admin） | — |
 | GET | `/api/admin/audit` | 审计日志 | `limit` 1–500 |
 
 ### 14.3 项目
@@ -1913,7 +1913,7 @@ POST /api/projects/{name}/activities/{dirname}/trash/restore  # 恢复（Web 端
 | GET | `/api/template-suites` | 登录 | 可用模板套列表与默认套 | — |
 | GET | `/api/templates` | 登录 | 模板清单（支持 `?suite=`，默认 `益嘉仁`） | — |
 | POST | `/api/template-suites` | admin | 新建模板套 | — |
-| POST | `/api/template-suites/{suite}/templates` | admin | 上传模板到指定套 | — |
+| POST | `/api/template-suites/{suite}/templates` | admin | 上传模板到指定套（单文件上限 20MB，超限返回 413） | — |
 | POST | `/api/readme/refresh` | **admin** | 全量重写索引 | — |
 | POST | `/api/sync/feishu` | **admin** | 后台飞书同步 | `{project?}` |
 | POST | `/api/cognee/index` | **admin** | 后台 Cognee 入库 | `{project?}` |
@@ -1947,14 +1947,14 @@ POST /api/projects/{name}/activities/{dirname}/trash/restore  # 恢复（Web 端
 | GET | `/api/template-suites/{suite}/schema` | 登录 | 查询模板套 `suite.yaml` 配置、校验结果与占位符清单 | — |
 | GET | `/api/admin/llm-metrics` | **admin** | LLM 调用质量、耗时与自检分汇总 | `days`（默认 30） |
 | GET | `/api/admin/ai-tone/feedback` | **admin** | 去 AI 味采纳率与高误报候选规则汇总（受控进化审批依据） | `days`（默认 30） |
-| POST | `/api/feishu/events` | 回调令牌 | 飞书事件订阅回调（`url_verification` / `im.message.receive_v1`） | 飞书事件 JSON |
-| POST | `/api/feishu/card` | 回调令牌 | 飞书互动卡片按钮回调 | 飞书卡片 JSON |
+| POST | `/api/feishu/events` | 回调令牌（fail-closed） | 飞书事件订阅回调（`url_verification` / `im.message.receive_v1`；未配 `FEISHU_VERIFICATION_TOKEN` 拒收 403） | 飞书事件 JSON |
+| POST | `/api/feishu/card` | 回调令牌（fail-closed） | 飞书互动卡片按钮回调（同上，常量时间比对） | 飞书卡片 JSON |
 | GET | `/api/feishu/binding` | 登录 | 查询当前用户已绑定的飞书 `open_id` | — |
-| POST | `/api/feishu/bind` | **仅 Web** | 绑定当前用户与飞书 `open_id` | `{token?\|open_id?,tenant_key?}` |
+| POST | `/api/feishu/bind` | **仅 Web** | 绑定当前用户与飞书 `open_id`（普通用户须传一次性 `token`，裸 `open_id` 仅限 admin；抢绑他人返回 409） | `{token?\|open_id?,tenant_key?}` |
 | DELETE | `/api/feishu/binding` | **仅 Web** | 解绑飞书 `open_id` | `open_id?` |
 
 > `/api/sw/run` 同步新增质量防护参数与字段：纯模板填充叙事类模板缺核心正文时返回 `incomplete_content: true` 与 `warnings`，传 `strict_content: true` 则返回 `400 INCOMPLETE_CONTENT` 拒落盘；活动编号机构前缀或立项月与项目规则不一致时自动写入 `warnings`；写作类任务自动附带轻量 `ai_tone` 检测提示。  
-> 受信桥接（如 `sw-bridge`）持 `admin` API Key 携带 `X-Feishu-Open-Id: ou_xxx` 时，自动按 `user_feishu_bindings` 切换为对应飞书社工的真实身份与项目权限（未绑定返回 403）。  
+> 受信桥接（如 `sw-bridge`）持 `admin` API Key 携带 `X-Feishu-Open-Id: ou_xxx` 时，自动按 `user_feishu_bindings` 切换为对应飞书社工的真实身份与项目权限（未绑定返回 403），`auth_type` 记为 `feishu_bridge`；所有 `require_web_session` / `require_admin` 接口均按 `auth_type == "session"` 白名单校验，统一拒绝 `api_key` 与 `feishu_bridge`。  
 > `/api/ai-tone/detect` 与 `/api/materials/ai-tone/detect` 支持 `use_decision: true` 开启决策模型二次过滤规范政务表述误报。
 
 ---
