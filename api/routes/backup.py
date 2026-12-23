@@ -5,19 +5,16 @@
 """
 from __future__ import annotations
 
-import os
 import re
-import subprocess
 import sys
-import threading
-from datetime import datetime
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from api.deps import db, require_admin
 from api.shared import audit as _audit_mod
-from api.state import REPO_ROOT, ROOT, TZ
+from api.shared.bg_jobs import BackgroundJobManager
+from api.state import REPO_ROOT, ROOT
 from scripts import sw_backup
 
 router = APIRouter()
@@ -36,76 +33,35 @@ def _log_file() -> Path:
     return _STATE / _LOG_FILE
 
 
+_MANAGER = BackgroundJobManager(
+    pid_path=_pid_file,
+    log_path=_log_file,
+    job_marker=_JOB,
+    busy_message=lambda pid: f"已有备份任务在跑（pid {pid}）",
+    tail_size=8000,
+)
+
+
 def _job_processes() -> list[int]:
     """本机正在跑的备份进程（含定时/手工起的，不只看 pid 文件）。"""
-    pids = []
-    for entry in Path("/proc").iterdir():
-        if not entry.name.isdigit():
-            continue
-        try:
-            cmd = (entry / "cmdline").read_bytes().replace(b"\0", b" ").decode("utf-8", "replace")
-        except OSError:
-            continue
-        if _JOB in cmd:
-            pids.append(int(entry.name))
-    return pids
+    return _MANAGER._job_processes()
 
 
 def _running_pid() -> int | None:
-    path = _pid_file()
-    try:
-        pid = int(path.read_text(encoding="utf-8").strip())
-    except (OSError, ValueError):
-        path.unlink(missing_ok=True)
-        return None
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        path.unlink(missing_ok=True)
-        return None
-    except PermissionError:
-        return pid
-    try:
-        cmd = Path(f"/proc/{pid}/cmdline").read_bytes().replace(b"\0", b" ").decode("utf-8", "replace")
-    except OSError:
-        return pid
-    if _JOB in cmd:
-        return pid
-    path.unlink(missing_ok=True)
-    return None
+    return _MANAGER._running_pid()
 
 
-def _reap(proc: subprocess.Popen, path: Path) -> None:
-    proc.wait()
-    try:
-        if path.read_text(encoding="utf-8").strip() == str(proc.pid):
-            path.unlink()
-    except OSError:
-        pass
+def _reap(proc, path: Path) -> None:
+    _MANAGER._reap(proc, path)
 
 
 def _tail(path: Path, size: int = 8000) -> str:
-    try:
-        with path.open("rb") as fh:
-            fh.seek(0, os.SEEK_END)
-            total = fh.tell()
-            fh.seek(max(0, total - size))
-            text = fh.read().decode("utf-8", "replace")
-    except OSError:
-        return ""
-    return text.split("\n", 1)[1] if total > size and "\n" in text else text
-
-
-_SEP = re.compile(r"(?m)^(?:==== .*|\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\].*)$")
+    return _MANAGER._tail(path, size)
 
 
 def _blocks(text: str) -> list[str]:
     """按一次运行的开头切块，丢掉不含 EXIT= 的残块（日志尾巴）。"""
-    if not text:
-        return []
-    starts = [m.start() for m in _SEP.finditer(text)]
-    parts = [text[a:b] for a, b in zip(starts, starts[1:] + [len(text)])]
-    return [p.strip() for p in parts if p.strip() and "EXIT=" in p]
+    return _MANAGER._blocks(text)
 
 
 def _split_projects(raw) -> list[str] | None:
@@ -122,51 +78,32 @@ def _split_projects(raw) -> list[str] | None:
 
 
 def _start_job(mode: str, projects: list[str] | None, include_top: bool,
-               top: list[str] | None, dry_run: bool) -> datetime:
-    with _LOCK:
-        pid = _running_pid()
-        if pid is None:
-            others = _job_processes()
-            pid = others[0] if others else None
-        if pid is not None:
-            raise HTTPException(409, f"已有备份任务在跑（pid {pid}）")
-        script = REPO_ROOT / "scripts" / _JOB
+               top: list[str] | None, dry_run: bool):
+    script = REPO_ROOT / "scripts" / _JOB
+
+    def _check() -> None:
         if not script.is_file():
             raise HTTPException(500, f"备份脚本不存在：{script}")
-        _STATE.mkdir(parents=True, exist_ok=True)
-        started = datetime.now(TZ)
-        with _log_file().open("a", encoding="utf-8") as fh:
-            fh.write(f"==== {started:%Y-%m-%d %H:%M:%S}\n")
-            fh.flush()
-            env = os.environ.copy()
-            env.setdefault("PYTHONUNBUFFERED", "1")
-            env.setdefault("HOME", os.environ.get("HOME") or str(Path.home()))
-            env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
-            cmd = [sys.executable, str(script), "--mode", mode]
-            if projects:
-                cmd += ["--projects", ",".join(projects)]
-            if not include_top:
-                cmd += ["--skip-top"]
-            if top:
-                cmd += ["--top", ",".join(top)]
-            if dry_run:
-                cmd += ["--dry-run"]
-            proc = subprocess.Popen(cmd, stdout=fh, stderr=subprocess.STDOUT,
-                                    cwd=str(ROOT), env=env, start_new_session=True)
-        pid_path = _pid_file()
-        pid_path.write_text(str(proc.pid), encoding="utf-8")
-        threading.Thread(target=_reap, args=(proc, pid_path), daemon=True).start()
-        return started
 
+    def _cmd() -> list[str]:
+        cmd = [sys.executable, str(script), "--mode", mode]
+        if projects:
+            cmd += ["--projects", ",".join(projects)]
+        if not include_top:
+            cmd += ["--skip-top"]
+        if top:
+            cmd += ["--top", ",".join(top)]
+        if dry_run:
+            cmd += ["--dry-run"]
+        return cmd
 
-_LOCK = threading.Lock()
+    return _MANAGER._start_job(_cmd, cwd=ROOT, extra_check=_check)
 
 
 @router.get("/api/backup/plan")
 def api_backup_plan(projects: str = "", skip_top: bool = False,
                     user=Depends(require_admin)):
     """备份预览：项目/顶层各多少文件、多大、传到哪。只读，不碰云端。"""
-    require_admin(user)
     only = _split_projects(projects) if projects else None
     return sw_backup.plan_dict(only_projects=only, include_top=not skip_top)
 
@@ -174,7 +111,6 @@ def api_backup_plan(projects: str = "", skip_top: bool = False,
 @router.get("/api/backup/remote")
 def api_backup_remote(user=Depends(require_admin)):
     """云端现状：配额 + 已备份文件清单。"""
-    require_admin(user)
     return {"about": sw_backup.remote_about(), "tree": sw_backup.remote_tree()}
 
 
@@ -183,7 +119,6 @@ def api_backup_run(body: dict, request: Request, user=Depends(require_admin),
                    conn=Depends(db)):
     """起后台备份任务。body: {mode?: "upload"|"check", projects?: [...],
     include_top?: bool, top?: [...], dry_run?: bool}。已在跑 → 409。"""
-    require_admin(user)
     if not isinstance(body, dict):
         raise HTTPException(400, "请求体必须是 JSON 对象")
     mode = str(body.get("mode") or "upload")
@@ -202,7 +137,7 @@ def api_backup_run(body: dict, request: Request, user=Depends(require_admin),
                      detail={"mode": mode, "projects": projects,
                              "include_top": include_top, "top": top,
                              "dry_run": dry_run},
-                     ip=request.client.host)
+                     ip=request.client.host if request.client else "")
     return {"ok": True, "started_at": started.isoformat(), "mode": mode}
 
 
@@ -210,7 +145,6 @@ def api_backup_run(body: dict, request: Request, user=Depends(require_admin),
 def api_backup_runs(limit: int = Query(20, ge=1, le=100),
                     user=Depends(require_admin)):
     """最近若干次备份运行（从日志切块，含 EXIT 码与摘要行）。"""
-    require_admin(user)
     text = _log_file().read_text(encoding="utf-8", errors="replace") \
         if _log_file().is_file() else ""
     items = []
@@ -227,6 +161,5 @@ def api_backup_runs(limit: int = Query(20, ge=1, le=100),
 @router.get("/api/backup/status")
 def api_backup_status(user=Depends(require_admin)):
     """当前任务状态：是否在跑、pid、日志尾。"""
-    require_admin(user)
     pid = _running_pid()
     return {"running": pid is not None, "pid": pid, "tail": _tail(_log_file())}

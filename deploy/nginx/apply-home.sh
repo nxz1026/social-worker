@@ -93,7 +93,7 @@ title="$(curl -sk -H "Host: $HOST_HEADER" https://127.0.0.1/ | grep -o '<title>[
 log "自检："
 printf '  根路径标题：%s\n' "${title#<title>}"
 check /            200 "对外主页"
-check /style.css   200 "主页样式"
+check /en/        200 "英文主页"
 check /portal/     401 "门户（Basic Auth 仍生效）"
 check /app/        200 "工作台前端"
 check /sw/         301 "旧入口跳 /app/"

@@ -75,6 +75,7 @@ for d in "${DIRS[@]}"; do
         --exclude '__pycache__' --exclude '*.pyc' --exclude '*.bak-*' \
         --exclude 'feishu-flow.yaml' --exclude 'notify.yaml' \
         --exclude 'server_endpoint.txt' --exclude 'api.yaml' \
+        --exclude '_shots' \
         "$src/" "$PROD/$d/"
 done
 
@@ -93,11 +94,13 @@ if [ -z "$DRY" ]; then
 fi
 
 # 2026-12-05 审计：rsync 不带 --delete，开发仓删掉的模块会永远滞留在生产。
-# 不加全局 --delete：生产目录有只在那儿存在的文件（如 scripts/audit_log.py，
-# scripts/delete.py 与 scan-inbox.py 会 import 它）。改为显式清单，删前留 .bak。
+# 不加全局 --delete：改为显式清单，删前留 .bak。
 RETIRED_FILES=(
     "engine/doc_mirror.py"
     "tests/test_engine_doc_mirror.py"
+    "landing/style.css"
+    "landing/main.js"
+    "landing/favicon.svg"
 )
 for f in "${RETIRED_FILES[@]}"; do
     if [ -f "$PROD/$f" ]; then

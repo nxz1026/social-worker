@@ -20,7 +20,8 @@ from api.shared.domain import (DEFAULT_TEMPLATE_SUITE, _load_script,
                                activity_yaml_data, list_template_suites,
                                project_allowed, template_library,
                                validate_suite_name)
-from api.state import (ROOT, SCRIPTS, SETTINGS, TEMPLATES_DIR, TYPE_MAP, TZ)
+from api.state import (ROOT, SCRIPTS, SETTINGS, TEMPLATES_DIR, TYPE_MAP, TZ,
+                       _ARCHIVE_MAX_BYTES)
 from engine import checks as _checks
 from engine import cognee_index as _cognee_index
 from engine import fill as _fill
@@ -330,8 +331,8 @@ def api_create_template_suite(body: dict, user=Depends(require_admin), conn=Depe
 
 
 @router.post("/api/template-suites/{suite}/templates")
-async def api_upload_template(suite: str, file: UploadFile = File(...),
-                              user=Depends(require_admin), conn=Depends(db)):
+def api_upload_template(suite: str, file: UploadFile = File(...),
+                        user=Depends(require_admin), conn=Depends(db)):
     """向指定模板套上传模板文件（.docx/.xlsx，仅 admin）。"""
     suite_name = validate_suite_name(suite)
     suite_dir = template_library() / suite_name
@@ -344,7 +345,10 @@ async def api_upload_template(suite: str, file: UploadFile = File(...),
     if suffix not in (".docx", ".xlsx"):
         raise HTTPException(400, "仅支持 .docx 或 .xlsx 模板文件")
     dest = suite_dir / filename
-    content = await file.read()
+    max_bytes = _ARCHIVE_MAX_BYTES
+    content = file.file.read(max_bytes + 1)
+    if len(content) > max_bytes:
+        raise HTTPException(413, f"模板文件过大，超过上限 {max_bytes // (1024 * 1024)}MB")
     if not content:
         raise HTTPException(400, "上传文件为空")
     dest.write_bytes(content)

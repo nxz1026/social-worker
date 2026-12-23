@@ -76,9 +76,9 @@ class _Fixed:
         return self.row
 
 
-ADMIN = {"id": 4, "username": "admin", "role": "admin"}
-OWNER = {"id": 5, "username": "pyy", "role": "editor"}
-OTHER = {"id": 6, "username": "lj", "role": "editor"}
+ADMIN = {"id": 4, "username": "admin", "role": "admin", "auth_type": "session"}
+OWNER = {"id": 5, "username": "pyy", "role": "editor", "auth_type": "session"}
+OTHER = {"id": 6, "username": "lj", "role": "editor", "auth_type": "session"}
 
 
 @pytest.fixture

@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 
 from . import apikey as _apikey
 from . import keysafe as _keysafe
-from .deps import current_user, db, require_admin
+from .deps import current_user, db, require_admin, require_web_session
 from .errors import ApiError
 from .shared.audit import audit
 from . import state as _state
@@ -154,7 +154,7 @@ def api_logout(request: Request, user=Depends(current_user), conn=Depends(db)):
     with conn.cursor() as cur:
         cur.execute("DELETE FROM sessions WHERE token=%s", (token,))
     conn.commit()
-    audit(conn, user["id"], "logout", ip=request.client.host)
+    audit(conn, user["id"], "logout", ip=_client_ip(request))
     return {"ok": True}
 
 
@@ -226,7 +226,7 @@ def api_create_key(body: dict, request: Request, conn=Depends(db),
     audit(conn, user["id"], "create_api_key", target=f"api_key:{key_id}",
           detail={"user": username, "name": name, "prefix": prefix,
                   "expires_at": str(expires_at) if expires_at else None},
-          ip=request.client.host)
+          ip=_client_ip(request))
     return {
         "key": plain,
         "id": key_id,
@@ -239,7 +239,7 @@ def api_create_key(body: dict, request: Request, conn=Depends(db),
 
 def _require_web_session(user) -> None:
     """Key 管理类端点只认 Web 会话（2026-12-05 审计 P0）。"""
-    if user.get("auth_type") == "api_key":
+    if user.get("auth_type") != "session":
         raise HTTPException(
             403, "API Key 不能访问凭据管理接口（只允许 Web 登录会话）")
 
@@ -271,7 +271,7 @@ def api_reveal_key(key_id: int, request: Request, conn=Depends(db),
         raise ApiError(409, "SECRET_UNREADABLE",
                        "该 Key 的加密明文无法解密（密钥文件已更换），请重新签发")
     audit(conn, user["id"], "reveal_api_key", target=f"api_key:{key_id}",
-          detail={"prefix": row[1]}, ip=request.client.host)
+          detail={"prefix": row[1]}, ip=_client_ip(request))
     return {"id": key_id, "key": plain, "prefix": row[1]}
 
 
@@ -347,7 +347,7 @@ def api_revoke_key(key_id: int, request: Request, conn=Depends(db),
         changed = cur.rowcount
     conn.commit()
     audit(conn, user["id"], "revoke_api_key", target=f"api_key:{key_id}",
-          detail={"name": row[1], "changed": changed}, ip=request.client.host)
+          detail={"name": row[1], "changed": changed}, ip=_client_ip(request))
     return {"ok": True, "id": key_id, "revoked": bool(changed)}
 
 
@@ -366,14 +366,15 @@ def me_get_credentials(conn=Depends(db), user=Depends(current_user)):
 
 @router.put("/api/me/credentials")
 def me_put_credentials(body: dict, request: Request,
-                       conn=Depends(db), user=Depends(current_user)):
+                       conn=Depends(db), user=Depends(require_web_session)):
+    _require_web_session(user)
     from . import user_creds as _uc
     updated = {}
     for prov in _uc.PROVIDERS:
         if prov in body and isinstance(body[prov], dict):
             updated[prov] = _uc.upsert_user_cred(conn, user["id"], prov, body[prov])
     audit(conn, user["id"], "update_my_credentials", target=str(user["id"]),
-          detail={"providers": list(updated.keys())}, ip=request.client.host)
+          detail={"providers": list(updated.keys())}, ip=_client_ip(request))
     return {
         "ok": True,
         "credentials": _uc.get_user_masked_creds(conn, user["id"]),
@@ -383,13 +384,14 @@ def me_put_credentials(body: dict, request: Request,
 
 @router.delete("/api/me/credentials/{provider}")
 def me_delete_credential(provider: str, request: Request,
-                         conn=Depends(db), user=Depends(current_user)):
+                         conn=Depends(db), user=Depends(require_web_session)):
+    _require_web_session(user)
     from . import user_creds as _uc
     if provider not in _uc.PROVIDERS:
         raise HTTPException(400, f"不支持的凭据类型: {provider}")
     _uc.delete_user_cred(conn, user["id"], provider)
     audit(conn, user["id"], "delete_my_credential", target=f"{user['id']}:{provider}",
-          ip=request.client.host)
+          ip=_client_ip(request))
     return {
         "ok": True,
         "credentials": _uc.get_user_masked_creds(conn, user["id"]),

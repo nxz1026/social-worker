@@ -14,6 +14,8 @@ from urllib import error as urllib_error
 from urllib import request as urllib_request
 from urllib.parse import quote
 
+from engine.common import atomic_write_text
+
 log = logging.getLogger(__name__)
 
 SYNC_STATE_FILE = ".calendar_sync.json"
@@ -336,9 +338,7 @@ def _load_sync_state(act_dir: Path) -> dict[str, Any]:
 
 def _save_sync_state(act_dir: Path, state: dict[str, Any]) -> None:
     path = act_dir / SYNC_STATE_FILE
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
-    tmp.replace(path)
+    atomic_write_text(path, json.dumps(state, ensure_ascii=False, indent=2))
 
 
 def _http_json(method: str, url: str, payload: dict[str, Any], timeout: float = 5.0) -> tuple[int, dict[str, Any]]:

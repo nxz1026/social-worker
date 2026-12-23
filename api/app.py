@@ -15,7 +15,6 @@ import sys
 from pathlib import Path
 
 import psycopg
-import yaml
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
@@ -30,12 +29,12 @@ for _p in (str(_REPO_ROOT), str(_API_DIR)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-import keysafe as _keysafe  # noqa: E402
 # 必须用包名 api.settings 而非裸名 settings：api/ 在 sys.path 里，
 # 裸名与 api.settings 会被 Python 当成**两个不同模块**各执行一次，
 # 产出两个 SETTINGS 单例（实测 is 判断为 False、dataclass 类型也不同）。
 # 改一份不影响另一份，是隐性故障源。
 from api.settings import SETTINGS  # noqa: E402
+from api import keysafe as _keysafe  # noqa: E402,F401 (re-export for tests)
 
 from api.deps import project_short  # noqa: E402
 from api.errors import ApiError  # noqa: E402
@@ -51,7 +50,7 @@ from api.shared.domain import (  # noqa: E402,F401
     check_api_upload_name,
 )
 from api.state import (  # noqa: E402
-    PG_DSN, REPO_ROOT, ROOT, SCRIPTS, _ALIAS_CACHE, _API_OCR_EXTS)
+    PG_DSN, REPO_ROOT, ROOT, SCRIPTS, _API_OCR_EXTS)
 
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
@@ -289,36 +288,6 @@ async def validation_error_handler(request: Request, exc: RequestValidationError
 
 # ---------- 项目别名 ----------
 from api.shared.domain import _cached_project_aliases, _legacy_project_name  # noqa: E402,F401
-
-def _legacy_project_name(value: str) -> str:
-    """把历史台账 / 归档回执里的 huimin、huadu 归一到中文项目名。
-
-    只用于读旧数据：user_projects 授权键本身只存项目名或 short，
-    不再经过这里的别名兜底。
-    """
-    raw = str(value or "").strip()
-    if not raw:
-        return ""
-    # 已经是项目名 / short：直接归一
-    try:
-        for item in _projects.list_projects():
-            name = str(item.get("name") or "")
-            if raw in (name, project_short(item)):
-                return name
-    except Exception as exc:
-        log.debug("按项目列表归一旧项目名失败 (%s): %s", raw, exc)
-    # 旧别名：config/project_aliases.yaml 里 huimin → 惠民、huadu → 花都
-    group = _cached_project_aliases().get(raw) or []
-    if group:
-        try:
-            for item in _projects.list_projects():
-                name = str(item.get("name") or "")
-                short = project_short(item)
-                if any(word in name or word in short for word in group):
-                    return name
-        except Exception as exc:
-            log.debug("按旧别名匹配项目名失败 (%s): %s", raw, exc)
-    return raw
 
 
 def _collect_dep_names(dep) -> set[str]:

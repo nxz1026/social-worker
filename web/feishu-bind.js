@@ -34,8 +34,13 @@
       }).catch(function () { done = false; });
   }
   tryBind();
+  var attempts = 0;
+  var MAX_ATTEMPTS = 100; // 600ms × 100 ≈ 60 秒，未登录时不再永久空转
   var timer = setInterval(function () {
     if (done) { clearInterval(timer); return; }
+    attempts += 1;
+    if (attempts > MAX_ATTEMPTS) { clearInterval(timer); return; }
     tryBind();
+    if (done) clearInterval(timer);
   }, 600);
 })();

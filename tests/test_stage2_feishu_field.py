@@ -223,13 +223,17 @@ def test_feishu_http_routes_challenge_and_field_notes(tmp_path: Path, monkeypatc
     # 1. 错误 token 拒收 403
     with pytest.raises(HTTPException) as ei:
         feishu_routes.api_feishu_events(
-            {"type": "url_verification", "challenge": "abc", "token": "wrong"}, conn=None
+            feishu_routes.FeishuEventCallbackBody(
+                type="url_verification", challenge="abc", token="wrong"),
+            conn=None,
         )
     assert ei.value.status_code == 403
 
     # 2. 正确 token 返回 challenge
     r_ok = feishu_routes.api_feishu_events(
-        {"type": "url_verification", "challenge": "abc", "token": "sec_tok_123"}, conn=None
+        feishu_routes.FeishuEventCallbackBody(
+            type="url_verification", challenge="abc", token="sec_tok_123"),
+        conn=None,
     )
     assert r_ok == {"challenge": "abc"}
 
@@ -248,7 +252,7 @@ def test_feishu_http_routes_challenge_and_field_notes(tmp_path: Path, monkeypatc
     # 4. 绑定/查询/解绑端点
     tok = ff.create_bind_token("ou_route_bind", tenant_key="t_demo")
     r_bind = feishu_routes.api_bind_feishu(
-        {"token": tok}, request=_FakeReq(), user=fake_user, conn=None
+        _FakeReq(), user=fake_user, conn=None, body={"token": tok}
     )
     assert r_bind["ok"] is True and r_bind["binding"]["open_id"] == "ou_route_bind"
     assert any(b["open_id"] == "ou_route_bind" for b in feishu_routes.api_get_feishu_binding(user=fake_user, conn=None)["items"])

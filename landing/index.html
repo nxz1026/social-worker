@@ -129,7 +129,7 @@ footer .brand{font-size:.96rem}footer .mark{width:28px;height:28px;border-radius
 @media (max-width:850px){.nav{display:none}.hero-grid{grid-template-columns:1fr;gap:29px}.hero h1{font-size:clamp(2.7rem,8.4vw,4.7rem)}.hero{padding:48px 0 32px}.product{max-width:620px}.feature{padding:16px}.faq-grid{grid-template-columns:1fr;gap:0}.entry,.price{padding:16px}}
 @media (max-width:620px){html{scroll-padding-top:73px}.wrap{width:calc(100% - 36px)}.top .wrap{height:60px;gap:7px}.brand{font-size:1rem;gap:7px}.brand .mark{width:29px;height:29px;border-radius:7px}.brand .mark svg{width:17px;height:17px}.top-actions{gap:9px}.top .btn{min-height:37px;padding:6px 9px}.top-actions .login{font-size:.82rem}.hero{padding-top:35px}.hero h1{font-size:clamp(2.3rem,8.2vw,3.2rem);margin:15px 0 13px}.hero p{margin-bottom:19px}.product{padding:13px;border-radius:15px}.product-map{margin-bottom:8px}.windowbody{padding:15px 12px 12px}.metrics{grid-template-columns:repeat(2,1fr)}.metric{padding:14px 9px}.metric:nth-child(2){border-right:0}.metric:nth-child(-n+2){border-bottom:1px solid var(--line)}.metric:nth-child(even){padding-left:14px}section.band{padding:49px 0}.section-intro{margin-bottom:23px}.workflow{grid-template-columns:1fr}.flow-tabs{flex-direction:row;overflow:auto;border-right:0;border-bottom:1px solid var(--line);padding:8px}.flow-tabs .tab{white-space:nowrap;padding:7px 10px;min-height:37px}.flow-content{grid-template-columns:1fr;gap:12px}.feature-list{grid-template-columns:repeat(2,1fr)}.feature{padding:12px 9px}.feature:nth-child(3n){border-right:1px solid #cddbcc}.feature:nth-child(even){border-right:0;padding-left:12px}.feature:nth-child(-n+4){border-bottom:1px solid #cddbcc}.entries,.prices{grid-template-columns:1fr;gap:9px}.apply .wrap{grid-template-columns:1fr}.apply .contact{text-align:left}.apply{padding:39px 0}}
 @media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
-@media (max-width:620px){.top .admin,footer .admin{display:none}}
+@media (max-width:620px){.top .login,footer .login{display:none}}
 </style>
 </head>
 <body id="top">
@@ -139,7 +139,7 @@ footer .brand{font-size:.96rem}footer .mark{width:28px;height:28px;border-radius
  <div class="wrap">
   <a class="brand" href="#top"><span class="mark"><svg aria-hidden="true"><use href="#logo"/></svg></span>社工工作台</a>
   <nav class="nav" aria-label="主导航"><a href="#flow">工作流</a><a href="#features">核心能力</a><a href="#use">接入方式</a><a href="#price">内测与价格</a><a href="#faq">常见问题</a></nav>
-  <div class="top-actions"><a class="login" href="/app/">进入工作台</a><a class="login admin" href="/portal/" title="内部管理台，需登录">管理入口</a><a class="lang-switch" href="?lang=en" data-set-lang="en" lang="en" title="Switch to English">EN</a><a class="btn btn-primary" href="#apply">申请内测</a></div>
+  <div class="top-actions"><a class="login" href="/app/">进入工作台</a><a class="lang-switch" href="?lang=en" data-set-lang="en" lang="en" title="Switch to English">EN</a><a class="btn btn-primary" href="#apply">申请内测</a></div>
  </div>
 </header>
 <main id="main">
@@ -231,9 +231,9 @@ footer .brand{font-size:.96rem}footer .mark{width:28px;height:28px;border-radius
  <div class="wrap">
   <div class="section-intro"><span class="eyebrow">接入方式</span><h2>用你已经在用的工具</h2><p>内测通过后提供技能包、API Key、接口文档和可用服务端，不需要安装桌面客户端。</p></div>
   <div class="entries">
-   <article class="entry"><span class="eyebrow">WorkBuddy / CodeBuddy</span><h3>用一句话发起任务</h3><p>安装社工工作台技能，Agent 负责规划与调用，工作台负责生成和校验。</p><blockquote class="sample">“把某社区 11 月的活动材料补齐。”</blockquote></article>
-   <article class="entry"><span class="eyebrow">HTTP API</span><h3>接进现有流程</h3><p>建项目、拆活动、生成材料、校验与归档，都可以通过 API 调用。</p><p><a class="textlink" href="#api-example">查看接口示例</a></p></article>
-   <article class="entry"><span class="eyebrow">ima</span><h3>手机查阅必要资料</h3><p>可以把必要文档定时同步至 ima。ima 是随身副本，工作台仍保留主库。</p></article>
+   <article class="entry"><span class="eyebrow">Web 工作台</span><h3>浏览器打开即用</h3><p>4 阶段引导 + 15/19 项归档核对 + 督导审阅，一键导出结项验收包。</p><p><a class="btn btn-primary" href="/app/" style="margin-top:12px">进入工作台</a></p></article>
+   <article class="entry"><span class="eyebrow">飞书现场采集</span><h3>一线社工发文字/语音/照片给机器人</h3><p>活动现场素材自动沉淀为活动速记与素材，回工作台一键出稿。</p></article>
+   <article class="entry"><span class="eyebrow">自动化集成</span><h3>WorkBuddy / HTTP API / ima</h3><p>支持 Agent 技能包、HTTP API 对接现有 OA，以及可选 ima 移动查阅。</p><p><a class="textlink" href="#api-example">查看接口示例</a></p></article>
   </div>
   <details class="api" id="api-example"><summary>HTTP API 示例</summary><div class="snippet"><p>示例里的 $API 换成你的服务地址。建项目导项目书要 editor / admin 权限，登录令牌或机构获授权的 API Key 都行（建项目的人自动拿到该项目写权限）；生成材料用项目内的 API Key。</p><pre id="code"># 1) 项目书 → 项目 + 活动清单（editor/admin：登录令牌或 API Key，建项目后自动获写权限）
 TOKEN="$(curl -s -X POST "$API/login" -H "content-type: application/json" \
@@ -254,8 +254,8 @@ curl -X POST "$API/projects/$PROJECT_ID/activities/11-01/llm-fill" \
   <div class="section-intro"><span class="eyebrow">内测与价格</span><h2>先跑通一个真实活动</h2><p>内测阶段不收费。正式方案按机构规模和部署方式报价。</p></div>
   <div class="prices">
    <article class="price featured"><span class="tag">限 20 家机构</span><h3>内测版</h3><div class="number">¥0</div><ul><li>包含完整功能、API 和技能包</li><li>一对一建项目、跑通首个活动</li><li>需要按模板反馈使用问题</li></ul><a class="btn btn-primary" href="#apply">申请内测</a></article>
-   <article class="price"><span class="tag">按席位年付</span><h3>团队版</h3><div class="number">面议</div><ul><li>多项目、多账号、权限与审计</li><li>机构模板定制与迁移</li><li>工作时段响应</li></ul><a class="btn btn-alt" href="mailto:nd0104@126.com?subject=%E5%92%A8%E8%AF%A2%E7%A4%BE%E5%B7%A5%E5%B7%A5%E4%BD%9C%E5%8F%B0%E5%9B%A2%E9%98%9F%E7%89%88">咨询团队版</a></article>
-   <article class="price"><span class="tag">一次性部署与年度维护</span><h3>私有部署</h3><div class="number">面议</div><ul><li>部署在自己的服务器或内网</li><li>外部依赖可开关、可审计</li><li>可与现有 OA、飞书或 ima 对接</li></ul><a class="btn btn-alt" href="mailto:nd0104@126.com?subject=%E5%92%A8%E8%AF%A2%E7%A4%BE%E5%B7%A5%E5%B7%A5%E4%BD%9C%E5%8F%B0%E7%A7%81%E6%9C%89%E9%83%A8%E7%BD%B2">咨询私有部署</a></article>
+   <article class="price"><span class="tag">按席位年付</span><h3>团队版</h3><div class="number">面议</div><ul><li>多项目、多账号、权限与审计</li><li>机构模板定制与迁移</li><li>工作时段响应</li></ul><a class="btn btn-alt" href="mailto:jack.nie@shegong.me?subject=%E5%92%A8%E8%AF%A2%E7%A4%BE%E5%B7%A5%E5%B7%A5%E4%BD%9C%E5%8F%B0%E5%9B%A2%E9%98%9F%E7%89%88">咨询团队版</a></article>
+   <article class="price"><span class="tag">一次性部署与年度维护</span><h3>私有部署</h3><div class="number">面议</div><ul><li>部署在自己的服务器或内网</li><li>外部依赖可开关、可审计</li><li>可与现有 OA、飞书或 ima 对接</li></ul><a class="btn btn-alt" href="mailto:jack.nie@shegong.me?subject=%E5%92%A8%E8%AF%A2%E7%A4%BE%E5%B7%A5%E5%B7%A5%E4%BD%9C%E5%8F%B0%E7%A7%81%E6%9C%89%E9%83%A8%E7%BD%B2">咨询私有部署</a></article>
   </div>
  </div>
 </section>
@@ -264,7 +264,7 @@ curl -X POST "$API/projects/$PROJECT_ID/activities/11-01/llm-fill" \
   <div class="section-intro"><span class="eyebrow">常见问题</span><h2>用之前，先了解这些</h2><p>包括资料如何存放，以及生成文书时哪些信息会离开服务器。</p></div>
   <div class="faqs">
    <details><summary>需要下载软件吗？</summary><p>不需要。技能包装入 WorkBuddy 等 Agent，也可以直接在脚本或自建应用里调用 API。</p></details>
-   <details><summary>我的资料存在哪？</summary><p>项目原件、照片和发票保存在你控制的服务器。生成文书时，相关字段和资料片段会发给你配置的模型服务——服务商、地址、模型在 <code>config/api.yaml</code> 的 <code>llm</code> 段，可换成自建或本地模型，也可只用本地规则填充。ima 与飞书同步均为可选的单向推送。</p></details>
+   <details><summary>我的资料存在哪？</summary><p>项目原件、照片和发票保存在你控制的服务器。生成文书时，相关字段和资料片段会发给你配置的模型服务——可在系统设置中切换为机构自建或本地模型，也可仅用本地规则填充。ima 与飞书同步均为可选的单向推送。</p></details>
    <details><summary>能写哪些文书？</summary><p>活动侧支持计划书、通知、签到表、预算表、简报、总结、图注和满意度汇总。个案侧支持个案记录、家访提纲、服务计划、活动方案、项目申报和评估报告。报账侧只做汇总与校验，不代编决算表或报销单。</p></details>
    <details><summary>和 ima 是什么关系？</summary><p>ima 是可选的随身副本，不是主库。启用后，工作台每天 21:40 单向同步必要文档，只推送，不删除源文件。</p></details>
    <details><summary>能只用 API、不装 Agent 吗？</summary><p>可以。项目、活动、材料、照片、发票校验、归档与检索均有对应接口。</p></details>
@@ -273,12 +273,12 @@ curl -X POST "$API/projects/$PROJECT_ID/activities/11-01/llm-fill" \
  </div>
 </section>
 <section class="apply" id="apply">
- <div class="wrap"><div><small>免费内测 · 限 20 家机构</small><h2>拿一个项目来试试</h2><p>邮件写上机构名、在手项目数和最耗时的一类材料。三个工作日内回复。</p></div><div><a class="btn btn-lime" href="mailto:nd0104@126.com?subject=%E7%94%B3%E8%AF%B7%E7%A4%BE%E5%B7%A5%E5%B7%A5%E4%BD%9C%E5%8F%B0%E5%86%85%E6%B5%8B&amp;body=%E6%9C%BA%E6%9E%84%E5%90%8D%EF%BC%9A%0A%E5%9C%A8%E6%89%8B%E9%A1%B9%E7%9B%AE%E6%95%B0%EF%BC%9A%0A%E6%9C%80%E8%80%97%E6%97%B6%E7%9A%84%E6%9D%90%E6%96%99%EF%BC%9A%0A%E7%8E%B0%E5%9C%A8%E6%80%8E%E4%B9%88%E5%81%9A%EF%BC%9A">发申请邮件</a><a class="contact" href="mailto:nd0104@126.com">nd0104@126.com</a></div></div>
+ <div class="wrap"><div><small>免费内测 · 限 20 家机构</small><h2>拿一个项目来试试</h2><p>邮件写上机构名、在手项目数和最耗时的一类材料。三个工作日内回复。</p></div><div><a class="btn btn-lime" href="mailto:jack.nie@shegong.me?subject=%E7%94%B3%E8%AF%B7%E7%A4%BE%E5%B7%A5%E5%B7%A5%E4%BD%9C%E5%8F%B0%E5%86%85%E6%B5%8B&amp;body=%E6%9C%BA%E6%9E%84%E5%90%8D%EF%BC%9A%0A%E5%9C%A8%E6%89%8B%E9%A1%B9%E7%9B%AE%E6%95%B0%EF%BC%9A%0A%E6%9C%80%E8%80%97%E6%97%B6%E7%9A%84%E6%9D%90%E6%96%99%EF%BC%9A%0A%E7%8E%B0%E5%9C%A8%E6%80%8E%E4%B9%88%E5%81%9A%EF%BC%9A">发申请邮件</a><button type="button" class="btn btn-alt" id="copy-template" style="margin-top:8px">复制申请模板</button><span id="copy-tpl-status" role="status" style="font-size:.85rem;color:var(--lime);margin-left:8px"></span><a class="contact" href="mailto:jack.nie@shegong.me">jack.nie@shegong.me</a></div></div>
 </section>
 </main>
 <footer><div class="wrap">
  <a class="brand" href="#top"><span class="mark"><svg aria-hidden="true"><use href="#logo"/></svg></span>社工工作台</a>
- <nav aria-label="页脚导航"><a href="#faq">常见问题</a><a href="mailto:nd0104@126.com">联系</a><a href="/app/">工作台</a><a class="admin" href="/portal/">管理入口</a><a href="?lang=en" data-set-lang="en" lang="en">English</a></nav>
+ <nav aria-label="页脚导航"><a href="#faq">常见问题</a><a href="mailto:jack.nie@shegong.me">联系</a><a href="/app/">工作台</a><a href="?lang=en" data-set-lang="en" lang="en">English</a></nav>
  <small>© 2026 社工工作台 · shegong.me</small>
 </div></footer>
 <script>
@@ -311,6 +311,12 @@ document.getElementById('copy-code').addEventListener('click',async ()=>{
  const code=document.getElementById('code'),status=document.getElementById('copy-status');
  try{await navigator.clipboard.writeText(code.textContent);status.textContent='已复制';}
  catch{const range=document.createRange();range.selectNodeContents(code);const selected=window.getSelection();selected.removeAllRanges();selected.addRange(range);status.textContent='已选中，请手动复制';}
+});
+document.getElementById('copy-template').addEventListener('click',async ()=>{
+ const tpl='机构名：\n在手项目数：\n最耗时的材料：\n现在怎么做：';
+ const status=document.getElementById('copy-tpl-status');
+ try{await navigator.clipboard.writeText(tpl);status.textContent='已复制，请在邮件客户端中粘贴';setTimeout(()=>{status.textContent='';},4000);}
+ catch{const range=document.createRange();range.selectNodeContents(document.getElementById('copy-template'));const selected=window.getSelection();selected.removeAllRanges();selected.addRange(range);status.textContent='已选中，请手动复制';}
 });
 </script>
 </body>

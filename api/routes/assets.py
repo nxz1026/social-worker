@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import io
 import json
 import mimetypes
 import re
@@ -20,6 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from engine import caption as _caption
 from engine import office_convert as _office
 from engine import tidy as _tidy
+from engine.common import atomic_write_bytes
 
 from api.deps import current_user, db, require_write
 from api.shared import audit as _audit_mod
@@ -427,9 +429,9 @@ def _photo_thumb(path: Path) -> str:
                 img.thumbnail((_THUMB_WIDTH, _THUMB_WIDTH * 4))
                 if img.mode != "RGB":
                     img = img.convert("RGB")
-                tmp = target.with_suffix(".tmp")
-                img.save(tmp, "JPEG", quality=72)
-                tmp.replace(target)
+                buf = io.BytesIO()
+                img.save(buf, "JPEG", quality=72)
+                atomic_write_bytes(target, buf.getvalue())
         return "data:image/jpeg;base64," + base64.b64encode(
             target.read_bytes()).decode()
     except Exception:

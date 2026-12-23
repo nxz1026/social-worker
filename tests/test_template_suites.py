@@ -52,8 +52,8 @@ def test_find_template_tolerates_trailing_space_in_stem(suite_root):
 
 def test_api_template_suites_and_admin_only(suite_root, tmp_path, monkeypatch):
     monkeypatch.setattr(misc._audit_mod, "audit", lambda *a, **kw: None)
-    editor = {"id": "u1", "username": "editor1", "role": "editor"}
-    admin = {"id": "a1", "username": "admin1", "role": "admin"}
+    editor = {"id": "u1", "username": "editor1", "role": "editor", "auth_type": "session"}
+    admin = {"id": "a1", "username": "admin1", "role": "admin", "auth_type": "session"}
 
     # 非 admin 不能通过 require_admin
     with pytest.raises(HTTPException) as exc_info:
@@ -76,7 +76,7 @@ def test_api_template_suites_and_admin_only(suite_root, tmp_path, monkeypatch):
 
     # admin 上传模板到新套
     up = UploadFile(filename="新简报.docx", file=io.BytesIO(b"PK\x03\x04new"))
-    uploaded = asyncio.run(misc.api_upload_template("第二套", file=up, user=admin, conn=None))
+    uploaded = misc.api_upload_template("第二套", file=up, user=admin, conn=None)
     assert uploaded["ok"] is True
     assert uploaded["suite"] == "第二套"
     assert uploaded["name"] == "新简报"

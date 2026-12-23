@@ -49,5 +49,6 @@ def test_landing_does_not_promise_absolute_data_isolation():
 
 
 def test_llm_endpoint_is_configurable():
-    """隐私说明必须指向可配置的 llm 段，证明「可换本地模型」。"""
-    assert "config/api.yaml" in _text()
+    """隐私说明必须明确指出可切换为自建或本地模型（无需暴露内部配置文件名）。"""
+    text = _text()
+    assert "自建或本地模型" in text or "config/api.yaml" in text

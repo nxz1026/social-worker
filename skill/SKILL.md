@@ -9,15 +9,40 @@ description: 社工工作助手：检索知识库（政策文件、项目资料�
 Web 界面是 `/app/`（2026-12 起由 `/sw/` 更名），API 前缀仍是 `/sw-api/`。
 完整端点见 [`docs/API-使用说明.md`](../docs/API-使用说明.md) §14（全站唯一 API 文档，线上 `/sw-api/api/public/api-doc.md` 即本文件）。
 
+## 项目与模板发现
+
+项目列表不再硬编码，通过以下接口动态发现：
+
+- `GET /api/projects` — 返回当前可见的全部项目及对应活动列表
+- `GET /api/sw/capabilities` — 返回支持的项目、任务类型、文风（`llm.styles`）及可用模板套件
+
+调用前先确认 `SOCIALWORK_API` 已设置，且 token 有效。
+
 ## 命令
 
 | 命令 | 什么时候用 |
 |---|---|
 | `api.sh archive <文件路径> [项目]` | **收到文件只调这条** |
-| `api.sh search "<查询>" [项目]` | 检索（项目 huadu/huimin） |
+| `api.sh search "<查询>" [项目]` | 检索知识库 |
 | `api.sh list [项目]` | 文档列表 |
 
-项目：huadu（花都）/ huimin（惠民）。
+项目参数省略时，先调 `GET /api/projects` 获取可用项目列表再选择。
+
+## 核心工作流接口
+
+### 能力与任务
+
+- `GET /api/sw/capabilities` — 查看支持的项目、任务、文风 `llm.styles`，用于确认当前部署支持哪些操作
+- `POST /api/sw/run` — 发起生成任务；body 中可设 `async: true` 走异步模式
+- `GET /api/sw/tasks/{task_id}` — 轮询异步任务状态，直到 `status` 为 `done` / `failed`
+
+### 现场速记
+
+- `POST /api/projects/{project}/activities/{activity}/field-notes` — 一线社工在活动现场通过飞书机器人或手动提交的文字/语音/照片速记，自动沉淀为活动速记与素材
+
+### 结项验收包
+
+- `GET /api/projects/{project}/export-pack` — 导出结项验收包，包含全部活动材料、归档核对结果与报账汇总
 
 ## 公众号 / 网页资料入库
 

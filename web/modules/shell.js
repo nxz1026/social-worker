@@ -199,8 +199,8 @@ export async function renderSidebar() {
     <a class="nav-link" data-nav="kb" href="#/kb">${icon('docs')}<span>知识中心</span></a>
     ${group('auto', 'sync', '模板与自动化',
       `<a class="nav-link" data-nav="templates" href="#/templates"><span>文书模板库</span></a>
-       <a class="nav-link" data-nav="sync" href="#/sync"><span>同步 · 备份 · 批处理</span></a>`,
-      '#/sync')}
+       <a class="nav-link" data-nav="sync" data-admin="1" href="#/sync"><span>同步 · 备份 · 批处理</span></a>`,
+      isAdmin() ? '#/sync' : '#/templates')}
     <a class="nav-link" data-nav="credentials" href="#/settings/credentials">${icon('key')}<span>个人中心</span></a>
     ${me && me.role === 'admin' ? group('admin', 'users', '系统管理',
       `<a class="nav-link" data-nav="admin-projects" href="#/admin/projects"><span>项目管理</span></a>

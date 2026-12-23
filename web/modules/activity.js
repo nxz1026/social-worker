@@ -61,26 +61,26 @@ export async function pageActivity(name, dirname, params) {
 
       <div class="act-workbench">
         <div class="act-wb-card">
-          <h4>现场采集与整理</h4>
+          <h4>常用操作</h4>
           <div class="act-wb-actions">
             <button class="btn sm" data-act="open-photo-upload" ${canWrite() ? '' : 'disabled title="需 editor/admin"'}>📷 上传照片</button>
-            <button class="btn sm" data-act="open-photo-zip" ${canWrite() ? '' : 'disabled title="需 editor/admin"'}>📦 ZIP 批量传图</button>
             <button class="btn sm" data-act="act-upload" ${canWrite() ? '' : 'disabled title="需 editor/admin"'}>上传文件</button>
-            <button class="btn sm" data-act="open-invoice" ${canWrite() ? '' : 'disabled title="需 editor/admin"'}>报销校验</button>
-            <button class="btn sm" data-act="open-tidy" ${canWrite() ? '' : 'disabled title="需 editor/admin"'}>自动整理</button>
-            <button class="btn ghost sm" data-act="open-trash">回收站</button>
-          </div>
-        </div>
-        <div class="act-wb-card">
-          <h4>AI 写作与排版工坊</h4>
-          <div class="act-wb-actions">
             <button class="btn primary sm" data-act="open-fill" ${canWrite() ? '' : 'disabled title="需 editor/admin"'}>✨ 生成材料</button>
-            <button class="btn sm" data-act="open-ai-tone" ${canWrite() ? '' : 'disabled title="需 editor/admin"'}>🧹 一键去 AI 味</button>
-            <button class="btn sm" data-act="open-caption" ${canWrite() ? '' : 'disabled title="需 editor/admin"'}>生成图注</button>
-            <button class="btn sm" data-act="do-images-fill" ${canWrite() ? '' : 'disabled title="需 editor/admin"'}>🖼 照片自动插表</button>
-            <button class="btn sm" data-act="open-sat" ${canWrite() ? '' : 'disabled title="需 editor/admin"'}>满意度统计</button>
+            <button class="btn sm" data-act="open-invoice" ${canWrite() ? '' : 'disabled title="需 editor/admin"'}>报销校验</button>
             <button class="btn sm" data-act="do-check">重新核对</button>
-            ${isAdmin() ? '<button class="btn ghost sm" data-act="sync-feishu">同步飞书</button>' : ''}
+            <details class="more-tools">
+              <summary class="btn ghost sm">更多工具 ▾</summary>
+              <div class="more-tools-menu">
+                <button class="btn sm" data-act="open-photo-zip" ${canWrite() ? '' : 'disabled title="需 editor/admin"'}>📦 ZIP 批量传图</button>
+                <button class="btn sm" data-act="open-tidy" ${canWrite() ? '' : 'disabled title="需 editor/admin"'}>自动整理</button>
+                <button class="btn ghost sm" data-act="open-trash">回收站</button>
+                <button class="btn sm" data-act="open-ai-tone" ${canWrite() ? '' : 'disabled title="需 editor/admin"'}>🧹 一键去 AI 味</button>
+                <button class="btn sm" data-act="open-caption" ${canWrite() ? '' : 'disabled title="需 editor/admin"'}>生成图注</button>
+                <button class="btn sm" data-act="do-images-fill" ${canWrite() ? '' : 'disabled title="需 editor/admin"'}>🖼 照片自动插表</button>
+                <button class="btn sm" data-act="open-sat" ${canWrite() ? '' : 'disabled title="需 editor/admin"'}>满意度统计</button>
+                ${isAdmin() ? '<button class="btn ghost sm" data-act="sync-feishu">同步飞书</button>' : ''}
+              </div>
+            </details>
           </div>
         </div>
       </div>
@@ -925,7 +925,8 @@ function prefillData(proj, detail, dirname) {
 export async function openFillModal() {
   if (!actCtx) return;
   const { projectName, dirname, project, detail } = actCtx;
-  const allTpls = await ensureTemplates();
+  const projSuite = (project && (project.template_suite || project.suite)) || null;
+  const allTpls = await ensureTemplates(false, projSuite);
   // 决算表/报销单只用于「上传后校验」：系统生成出来都是空壳，必须人工按
   // 实际票据填。后端在 /api/templates 用 fillable=false 标出来（2026-11-24）。
   const tpls = allTpls.filter(t => t.fillable !== false);
@@ -940,6 +941,8 @@ export async function openFillModal() {
     <div class="form-grid">
       <label class="field"><span>模板</span><select id="fillTpl">${options}</select></label>
       <label class="field"><span>输出文件名（留空 = 模板名）</span><input id="fillOut" placeholder="如 01-活动计划.docx"></label>
+      <label class="field" id="fillStyleField"><span>文风</span>
+        <select id="fillStyle"><option value="">默认文风</option></select></label>
     </div>
     <label class="field" style="flex-direction:row;align-items:center;gap:8px;margin:4px 0 10px">
       <input type="checkbox" id="fillUseLlm" style="width:auto;margin:0">
@@ -954,6 +957,20 @@ export async function openFillModal() {
   `, `<button class="btn" data-close-modal>取消</button>
       <button class="btn primary" data-act="fill-submit">提交生成</button>`, true);
 
+  // 文风清单由 /capabilities 下发；拉取失败时静默隐藏，不影响生成
+  api('/sw/capabilities').then(cap => {
+    const sel = el('#fillStyle');
+    if (!sel) return;
+    const styles = (cap && cap.llm && cap.llm.styles) || [];
+    const defStyle = (cap && cap.llm && cap.llm.default_style) || '';
+    if (!styles.length) return;
+    sel.innerHTML = styles.map(s => `<option value="${esc(s)}"${s === defStyle ? ' selected' : ''}>${esc(s)}</option>`).join('');
+    if (defStyle && styles.includes(defStyle)) sel.value = defStyle;
+  }).catch(() => {
+    const field = el('#fillStyleField');
+    if (field) field.classList.add('hidden');
+  });
+
   const tplSel = el('#fillTpl');
   const renderForm = () => {
     const t = tpls.find(x => x.name === tplSel.value) || tpls[0];
@@ -961,23 +978,23 @@ export async function openFillModal() {
     el('#fillPh').innerHTML = phs.length
       ? phs.map(p => `<span class="chip">${esc(p)}</span>`).join('')
       : '<span class="muted">该模板没有占位符</span>';
-    // 这些模板的内容段只能由 LLM 产出，不勾就是一片空白 → 强制勾选并置灰。
-    // 必须是 LLM_TASK_BY_TPL 的 key 的子集：映射里有、这里没有 = 可选 LLM。
-    // 活动通知是可选 LLM（少量数据也能出文，正文段没有 LLM 也能用），
-    // 因此只在 LLM_TASK_BY_TPL 里注册 'notice'，**不加**到本列表（2026-11-24）。
-    const REQUIRED_LLM = ['计划书', '简报', '总结报告', '监督记录'];
+    // 内容段只能由 LLM 产出的模板强制勾选并置灰；其余按推断出的 task 判定。
+    // plan/brief/summary/supervision 必选 LLM；notice 可选；推断不出 task 则不支持 LLM。
+    const task = inferLlmTask(t.name);
+    const need = REQUIRED_LLM_TASKS.includes(task);
     const box = el('#fillUseLlm');
     if (box) {
-      const need = REQUIRED_LLM.includes(t.name);
-      // 切模板时按模板重置，避免把上一个模板的勾选状态带过来
+      const supported = !!task;
       box.checked = need;
-      box.disabled = need;
+      box.disabled = need || !supported;
       el('#fillLlmLabel').textContent = need
         ? '使用 LLM 生成内容（该模板必须用 LLM，不可取消）'
-        : '使用 LLM 生成内容（可选：先用知识库+项目资料冷化，再填模板）';
+        : (supported
+          ? '使用 LLM 生成内容（可选：先用知识库+项目资料冷化，再填模板）'
+          : '该模板不使用 LLM 生成（仅用系统数据填充）');
       el('#fillLlmHint').textContent = need
         ? '该模板的背景、目的、目标、总结等段落没有现成数据，只能由 LLM 依据项目书与知识库生成。'
-        : '不勾选则只用系统已有数据直接填充。';
+        : (supported ? '不勾选则只用系统已有数据直接填充。' : '');
     }
     el('#fillForm').innerHTML = phs.map(p => {
       const key = phKey(p);
@@ -997,9 +1014,8 @@ export async function openFillModal() {
 }
 
 /* 模板名 → LLM 任务名。这五类模板有 LLM 内容段。
-   漏映射的模板会被下面的 `|| 'plan'` 兜底成 plan，生成出 13 个计划书字段，
-   一个都填不进模板 —— 总结报告曾因此整篇留空（2026-11-24 查出）。
-   活动通知：只生成「活动简介」一句正文（task notice），可选 LLM。
+   先查精确映射，再按关键词匹配不同套件的模板名（如 08新闻稿模板 / 05活动简报 /
+   06活动总结 / 10监督记录表）；其余返回 null（非 LLM 必选）。
    与 engine/llm.py 的 TASKS 及 api/routes/agent.py 的 _SW_TASK_TEMPLATE 保持一致。*/
 const LLM_TASK_BY_TPL = {
   '计划书': 'plan',
@@ -1008,12 +1024,45 @@ const LLM_TASK_BY_TPL = {
   '监督记录': 'supervision',
   '活动通知': 'notice',
 };
+const REQUIRED_LLM_TASKS = ['plan', 'brief', 'summary', 'supervision'];
+
+function inferLlmTask(tplName) {
+  const raw = String(tplName || '').replace(/\.(docx|xlsx)$/i, '');
+  const bare = raw.replace(/^\d+[-_.\s]*/, '');
+  const exact = LLM_TASK_BY_TPL[raw] || LLM_TASK_BY_TPL[bare];
+  if (exact) return exact;
+  if (/计划/.test(bare)) return 'plan';
+  if (/简报|新闻稿/.test(bare)) return 'brief';
+  if (/总结/.test(bare)) return 'summary';
+  if (/监督/.test(bare)) return 'supervision';
+  if (/通知/.test(bare)) return 'notice';
+  return null;
+}
+
+/* 轮询异步任务 /sw/tasks/{id}，每 2s 更新 #fillMsg 的阶段与百分比。
+   成功返回 result；失败抛错。 */
+async function pollSwTask(taskId) {
+  for (;;) {
+    await new Promise(resolve => setTimeout(resolve, 2000));
+    const t = await api(`/sw/tasks/${enc(taskId)}`);
+    const msg = el('#fillMsg');
+    if (msg && t) {
+      const stage = t.stage || (t.status === 'pending' ? '排队中' : '生成中');
+      const pct = t.percent != null ? ` ${t.percent}%` : '';
+      msg.innerHTML = `<span class="muted">${esc(stage)}${pct}…</span>`;
+    }
+    if (!t || t.status === 'done') return (t && t.result) || {};
+    if (t.status === 'failed') throw new Error(t.error || 'LLM 异步任务失败');
+  }
+}
 
 export async function submitFill() {
   if (!actCtx) return;
-  const { projectName, dirname } = actCtx;
+  const { projectName, dirname, project } = actCtx;
+  const projSuite = (project && (project.template_suite || project.suite)) || null;
   const tpl = el('#fillTpl').value;
   const out = el('#fillOut').value.trim();
+  const style = el('#fillStyle') ? el('#fillStyle').value : '';
   const data = {};
   els('[data-fill-key]').forEach(inp => {
     const key = inp.dataset.fillKey;
@@ -1024,22 +1073,22 @@ export async function submitFill() {
   const body = { template: tpl, data };
   if (out) body.output = out;
   const useLlm = !!(el('#fillUseLlm') && el('#fillUseLlm').checked);
+  const task = inferLlmTask(tpl);
+  const llmEnabled = useLlm && !!task;
   // 勾了 LLM 就走 LLM（不管有没有改字段）：
   // 原实现在「勾选 + 改过字段」时静默走普通 fill，LLM 根本不执行，
   // 用户以为用了 LLM 其实没用（2026-11-24 查出的 bug）。
   // 复用的是 _llm 留档：有留档直接取，没有才调 LLM，避免重复等 2–4 分钟。
   const untouched = Object.keys(data).length === 0;
-  if (useLlm) {
-    el('#fillMsg').innerHTML = '<span class="muted">正在用 LLM 冷化生成（约 2–4 分钟，'
+  if (llmEnabled) {
+    el('#fillMsg').innerHTML = '<span class="muted">正在提交 LLM 生成任务（约 2–4 分钟，'
       + '依据项目书与知识库）…</span>';
   } else {
     el('#fillMsg').innerHTML = '<span class="muted">生成中…</span>';
   }
   try {
     let r;
-    if (useLlm) {
-      const task = LLM_TASK_BY_TPL[tpl.replace(/^\d+-/, '').replace(/\.(docx|xlsx)$/i, '')]
-        || 'plan';
+    if (llmEnabled) {
       // 先看有没有留档：有就只补 LLM 字段（秒出），没有才真调 LLM
       let cached = null;
       try {
@@ -1056,9 +1105,40 @@ export async function submitFill() {
         });
         r.grounding_used = '复用留档';
       } else {
-        r = await api(`/projects/${enc(projectName)}/activities/${enc(dirname)}/llm-fill`, {
-          method: 'POST', body: { task, template: tpl, ...(out ? { output: out } : {}) },
-        });
+        const llmBody = {
+          task,
+          template: tpl,
+          style,
+          ...(out ? { output: out } : {}),
+          ...(projSuite ? { suite: projSuite } : {}),
+          ...(Object.keys(data).length ? { data } : {}),
+        };
+        let job;
+        try {
+          job = await api('/sw/run', {
+            method: 'POST',
+            body: {
+              project: projectName,
+              activity: dirname,
+              ...llmBody,
+              async: true,
+            },
+          });
+        } catch (e) {
+          // 旧后端没有异步 /sw/run 时回退同步 /llm-fill（仍带 style）
+          if (e && (e.status === 404 || e.status === 405 || e.status === 501)) {
+            r = await api(`/projects/${enc(projectName)}/activities/${enc(dirname)}/llm-fill`, {
+              method: 'POST', body: llmBody,
+            });
+          } else {
+            throw e;
+          }
+        }
+        if (!r) {
+          if (job && job.task_id) r = await pollSwTask(job.task_id);
+          else if (job) r = job;
+          else throw new Error('异步任务未返回结果');
+        }
       }
     } else {
       r = await api(`/projects/${enc(projectName)}/activities/${enc(dirname)}/fill`, {

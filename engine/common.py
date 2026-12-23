@@ -7,6 +7,8 @@ engine/photos.py、api/status.py 等多处的重复实现，避免同类异常�
 from __future__ import annotations
 
 import hashlib
+import os
+import tempfile
 from pathlib import Path
 
 import yaml
@@ -44,21 +46,52 @@ def load_manifest(root: Path) -> dict:
     return data
 
 
+def atomic_write_bytes(path: Path, data: bytes) -> None:
+    """原子写字节：同目录唯一临时文件 + os.replace，失败清理临时文件。"""
+    p = Path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp_name: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="wb",
+            dir=str(p.parent),
+            prefix=f".{p.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as fh:
+            tmp_name = fh.name
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_name, p)
+    except BaseException:
+        if tmp_name:
+            try:
+                Path(tmp_name).unlink(missing_ok=True)
+            except OSError:
+                pass
+        raise
+
+
+def atomic_write_text(path: Path, text: str, encoding: str = "utf-8") -> None:
+    """原子写文本：同目录唯一临时文件 + os.replace。"""
+    atomic_write_bytes(path, text.encode(encoding))
+
+
 def save_manifest(root: Path, data: dict) -> Path:
     """原子写回台账：<root>/state/manifest.yaml。"""
     p = manifest_file(root)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_suffix(".yaml.tmp")
-    tmp.write_text(
+    atomic_write_text(
+        p,
         yaml.safe_dump(data, allow_unicode=True, sort_keys=False),
-        encoding="utf-8",
     )
-    tmp.replace(p)
     return p
 
 
-def sha256_of(path: Path, chunk_size: int = 1 << 16) -> str:
-    """分块计算文件 SHA-256 十六进制摘要。"""
+def sha256_of(path: Path | bytes | bytearray | memoryview, chunk_size: int = 1 << 16) -> str:
+    """分块计算文件 SHA-256 十六进制摘要；传入字节时直接计算内容摘要。"""
+    if isinstance(path, (bytes, bytearray, memoryview)):
+        return hashlib.sha256(bytes(path)).hexdigest()
     h = hashlib.sha256()
     with Path(path).open("rb") as fh:
         for chunk in iter(lambda: fh.read(chunk_size), b""):

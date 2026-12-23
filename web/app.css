@@ -1116,3 +1116,36 @@ body {
   .view { padding: 16px 14px 36px; }
   .top-spotlight { min-width: 180px !important; }
 }
+
+/* 活动页"更多工具"折叠菜单 */
+.more-tools {
+  position: relative;
+  display: inline-block;
+}
+.more-tools > summary {
+  list-style: none;
+  cursor: pointer;
+  user-select: none;
+}
+.more-tools > summary::-webkit-details-marker {
+  display: none;
+}
+.more-tools-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 100;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 160px;
+}
+.more-tools-menu .btn {
+  width: 100%;
+  text-align: left;
+}

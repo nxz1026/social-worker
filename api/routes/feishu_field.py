@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+import hmac
 import logging
 import os
 from typing import Any
@@ -71,16 +72,16 @@ class FieldNoteCreateBody(BaseModel):
 
 
 def _verify_feishu_token(body: dict[str, Any]) -> None:
-    """若环境变量配置了 FEISHU_VERIFICATION_TOKEN，严格校验回调令牌。"""
+    """严格校验飞书回调令牌：未配置或为空时 Fail-Closed 拒绝。"""
     expected = (os.environ.get("FEISHU_VERIFICATION_TOKEN") or "").strip()
     if not expected:
-        return
+        raise HTTPException(403, "未配置 FEISHU_VERIFICATION_TOKEN，拒绝处理飞书回调")
     got = str(
         body.get("token")
         or ((body.get("header") or {}).get("token"))
         or ""
     ).strip()
-    if got != expected:
+    if not hmac.compare_digest(got, expected):
         raise HTTPException(403, "飞书回调 verification token 校验失败")
 
 
@@ -138,8 +139,6 @@ def api_bind_feishu(
     body: FeishuBindBody | None = None,
 ):
     """将当前工作台账号与飞书 open_id 绑定（支持卡片临时 token 或显式 open_id，仅允许 Web 会话）。"""
-    if user.get("auth_type") == "api_key":
-        raise HTTPException(403, "飞书账号绑定仅允许 Web 登录会话操作")
     data = body.model_dump() if isinstance(body, FeishuBindBody) else (body or {})
     token = str(data.get("token") or "").strip()
     open_id = str(data.get("open_id") or "").strip()
@@ -153,8 +152,16 @@ def api_bind_feishu(
         tenant_key = rec.get("tenant_key") or tenant_key
     elif not open_id:
         raise HTTPException(400, "请提供 token 或 open_id")
+    elif user.get("role") != "admin":
+        raise HTTPException(403, "请通过飞书机器人发送的绑定链接完成绑定")
 
-    bound = _ff.bind_feishu_user(conn, user["id"], open_id, tenant_key=tenant_key)
+    try:
+        bound = _ff.bind_feishu_user(
+            conn, user["id"], open_id, tenant_key=tenant_key,
+            allow_reassign=(user.get("role") == "admin"),
+        )
+    except ValueError as e:
+        raise HTTPException(409, str(e)) from None
     if conn is not None:
         _audit_mod.audit(
             conn, user["id"], "feishu_bind",
@@ -173,8 +180,6 @@ def api_unbind_feishu(
     conn=Depends(db),
 ):
     """解绑当前用户的飞书 open_id（仅允许 Web 会话）。"""
-    if user.get("auth_type") == "api_key":
-        raise HTTPException(403, "飞书账号解绑仅允许 Web 登录会话操作")
     removed = _ff.delete_user_binding(conn, user["id"], open_id=open_id.strip())
     if conn is not None:
         _audit_mod.audit(

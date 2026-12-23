@@ -307,8 +307,13 @@ def _parse_llm_task_map() -> dict[str, str]:
 def _parse_required_llm() -> list[str]:
     text = APP_JS.read_text(encoding="utf-8")
     match = re.search(r"const REQUIRED_LLM = \[(.*?)\];", text, re.S)
-    assert match, "web/app.js 里找不到 REQUIRED_LLM"
-    return re.findall(r"'([^']+)'", match.group(1))
+    if match:
+        return re.findall(r"'([^']+)'", match.group(1))
+    # 2026-12-23：支持多套件模板名后，前端改用 REQUIRED_LLM_TASKS 按 task 判定必填
+    match_tasks = re.search(r"const REQUIRED_LLM_TASKS = \[(.*?)\];", text, re.S)
+    assert match_tasks, "web/modules/activity.js 里找不到 REQUIRED_LLM 或 REQUIRED_LLM_TASKS"
+    req_tasks = set(re.findall(r"'([^']+)'", match_tasks.group(1)))
+    return [name for name, task in _parse_llm_task_map().items() if task in req_tasks]
 
 
 def test_frontend_map_covers_every_llm_template():

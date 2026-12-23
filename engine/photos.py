@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import contextlib
 import fcntl
-import hashlib
 import json
 import os
 import secrets
@@ -24,6 +23,8 @@ from io import BytesIO
 from pathlib import Path
 
 from PIL import Image
+
+from engine.common import sha256_of
 
 PHOTO_DIRS = {"10-物资照片资料", "11-活动照片资料", "12-发票"}
 # 默认照片子目录：上传端点固定落到这里
@@ -109,11 +110,6 @@ def compress_image(src: bytes | Path, max_edge: int = MAX_EDGE,
         with Image.open(BytesIO(data)) as orig:
             return data, orig.width, orig.height
     return encoded, rgb.width, rgb.height
-
-
-def sha256_of(data: bytes) -> str:
-    """图片内容哈希：去重的主依据。"""
-    return hashlib.sha256(bytes(data)).hexdigest()
 
 
 # ---------------- 命名与序号 ----------------

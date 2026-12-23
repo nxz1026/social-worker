@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from api.apikey import is_readonly_key
 from api.deps import current_user, db, require_admin
 from api.state import REPO_ROOT, ROOT, TZ
+from engine.common import atomic_write_text
 
 _SCRIPTS = REPO_ROOT / "scripts"
 if str(_SCRIPTS) not in sys.path:
@@ -50,10 +51,10 @@ def _load() -> list[dict]:
 
 def _save(items: list[dict]) -> None:
     path = _state_dir() / QUEUE_FILE
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps({"items": items[-MAX_ITEMS:]}, ensure_ascii=False, indent=1), encoding="utf-8")
-    tmp.replace(path)
+    atomic_write_text(
+        path,
+        json.dumps({"items": items[-MAX_ITEMS:]}, ensure_ascii=False, indent=1),
+    )
 
 def queue_stats() -> tuple[int, int]:
     """(总条数, pending 条数)。"""

@@ -65,10 +65,19 @@ def mark_event_seen(event_id: str, ttl_seconds: float = 600.0) -> bool:
 # 账号绑定（open_id <-> user_id）
 # --------------------------------------------------------------------------
 
+def _prune_bind_tokens(now: float) -> None:
+    """清理已过期的绑定 token（调用方需持有 _MEM_LOCK）。"""
+    expired = [k for k, v in _BIND_TOKENS.items()
+               if float(v.get("expires_at") or 0) <= now]
+    for k in expired:
+        _BIND_TOKENS.pop(k, None)
+
+
 def create_bind_token(open_id: str, tenant_key: str = "") -> str:
     tok = secrets.token_urlsafe(24)
     now = time.time()
     with _MEM_LOCK:
+        _prune_bind_tokens(now)
         _BIND_TOKENS[tok] = {
             "open_id": open_id,
             "tenant_key": tenant_key,
@@ -83,22 +92,47 @@ def consume_bind_token(token: str) -> dict[str, Any] | None:
         return None
     now = time.time()
     with _MEM_LOCK:
+        _prune_bind_tokens(now)
         rec = _BIND_TOKENS.pop(tok, None)
     if not rec or rec["expires_at"] < now:
         return None
     return rec
 
 
-def bind_feishu_user(conn, user_id: int, open_id: str, tenant_key: str = "") -> dict[str, Any]:
+def bind_feishu_user(
+    conn,
+    user_id: int,
+    open_id: str,
+    tenant_key: str = "",
+    allow_reassign: bool = False,
+) -> dict[str, Any]:
     oid = str(open_id or "").strip()
     if not oid:
         raise ValueError("open_id 不能为空")
     if conn is None:
         with _MEM_LOCK:
+            prev = _MEM_BINDINGS.get(oid)
+            if (
+                prev is not None
+                and int(prev.get("user_id") or 0) != int(user_id)
+                and not allow_reassign
+            ):
+                raise ValueError("该飞书账号已绑定其他工作台用户，请先解绑")
             rec = {"open_id": oid, "user_id": int(user_id), "tenant_key": tenant_key}
             _MEM_BINDINGS[oid] = rec
             return rec
     with conn.cursor() as cur:
+        cur.execute(
+            "SELECT user_id FROM user_feishu_bindings WHERE open_id = %s",
+            (oid,),
+        )
+        existing = cur.fetchone()
+        if (
+            existing is not None
+            and int(existing[0]) != int(user_id)
+            and not allow_reassign
+        ):
+            raise ValueError("该飞书账号已绑定其他工作台用户，请先解绑")
         cur.execute(
             """
             INSERT INTO user_feishu_bindings (open_id, user_id, tenant_key)

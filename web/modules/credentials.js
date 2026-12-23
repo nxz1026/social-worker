@@ -102,25 +102,30 @@ function collectProviderPayload(card, meta) {
 }
 
 export async function pageCredentials(params) {
-  setTitle('个人参数与凭据');
+  const admin = isAdmin();
+  setTitle(admin ? '个人参数与凭据' : '个人账号与飞书绑定');
   const view = $('view');
   view.innerHTML = '<div class="card"><div class="muted">加载参数配置…</div></div>';
 
-  const targetUid = isAdmin() && params && params.get('uid') ? params.get('uid') : '';
+  const targetUid = admin && params && params.get('uid') ? params.get('uid') : '';
   const isEditingOther = Boolean(targetUid && String(targetUid) !== String(me.id));
   const apiBase = targetUid ? `/admin/users/${encodeURIComponent(targetUid)}/credentials` : '/me/credentials';
 
-  const [data, usersResp] = await Promise.all([
-    api(apiBase),
-    isAdmin() ? api('/admin/users').catch(() => null) : Promise.resolve(null),
+  const [data, usersResp, myKeysRes] = await Promise.all([
+    admin
+      ? api(apiBase)
+      : Promise.resolve({ username: me.username, role: me.role, credentials: {}, sources: {} }),
+    admin ? api('/admin/users').catch(() => null) : Promise.resolve(null),
+    admin ? Promise.resolve(null) : api('/sw/keys').catch(() => ({ items: [] })),
   ]);
 
   const creds = data.credentials || {};
   const sources = data.sources || {};
   const isAdminTarget = data.role === 'admin';
   const users = (usersResp && usersResp.items) || [];
+  const myKeys = (myKeysRes && myKeysRes.items) || [];
 
-  const userSwitcher = isAdmin() && users.length
+  const userSwitcher = admin && users.length
     ? `<label class="cred-user-switch">
          <span class="muted">切换编辑对象：</span>
          <select id="credUserSelect">
@@ -202,6 +207,10 @@ export async function pageCredentials(params) {
         </div>
         <span class="pill ${boundList.length ? 'ok' : ''}">${boundList.length ? `已绑定 ${boundList.length} 个` : '未绑定'}</span>
       </div>
+      <div class="hint" style="margin-bottom:10px">
+        绑定引导：在飞书机器人对话中发送「绑定」获取绑定链接或扫码入口；也可打开带
+        <code>?feishu_bind=&lt;口令&gt;</code> 的链接，或用下方「生成绑定口令」后发给机器人完成绑定。
+      </div>
       ${feishuBindTok ? `<div class="stage-nba" style="margin-bottom:10px">
         <span>检测到来自飞书的账号绑定请求，点击右侧按钮立即完成绑定。</span>
         <button class="btn primary sm" type="button" id="btnConfirmFeishuTok">确认绑定飞书账号</button>
@@ -223,24 +232,57 @@ export async function pageCredentials(params) {
     </section>
   `;
 
+  const personalKeysCard = admin ? '' : `
+    <section class="card cred-card" id="personalAccountCard">
+      <div class="cred-card-head">
+        <div>
+          <h3>修改密码 / 个人 API Key</h3>
+          <p class="muted">修改登录密码请联系管理员在「系统管理 → 用户与权限」中重置；新签发 API Key 也需管理员操作。您可在此查看、显示或吊销自己的 API Key。</p>
+        </div>
+        <span class="pill">${esc(me.username)}</span>
+      </div>
+      <div class="cred-fields">
+        <div class="kv-row" style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+          <span>修改密码</span>
+          <span class="muted">请联系管理员重置密码</span>
+        </div>
+        ${myKeys.length
+          ? myKeys.map(k => `<div class="kv-row" style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+              <span class="mono">${esc(k.name || '未命名')} · ${esc(k.prefix || '')}${k.revoked ? '（已吊销）' : (k.active === false ? '（已失效）' : '')}</span>
+              <span>
+                ${k.active ? `<button class="btn sm" type="button" data-reveal-key="${k.id}">显示</button>` : ''}
+                ${!k.revoked ? `<button class="btn ghost sm" type="button" data-revoke-key="${k.id}">吊销</button>` : ''}
+              </span>
+            </div>`).join('')
+          : '<div class="muted" style="font-size:13px">暂无个人 API Key。</div>'}
+        <div id="keyRevealOut" class="muted" style="margin-top:6px;font-size:12px"></div>
+      </div>
+    </section>
+  `;
+
   view.innerHTML = `
     <div class="cred-page">
       <div class="card cred-banner">
         <div>
-          <h2>${isAdminTarget ? '全局默认参数与凭据（admin）' : `个人参数与凭据 · ${esc(data.username || me.username)}`}</h2>
+          <h2>${admin
+            ? (isAdminTarget ? '全局默认参数与凭据（admin）' : `个人参数与凭据 · ${esc(data.username || me.username)}`)
+            : '个人账号与飞书绑定'}</h2>
           <p class="muted" style="margin-top:4px">
-            ${isAdminTarget
-              ? '您正在编辑 admin 的全局默认参数：所有未单独配置的普通用户将自动继承这里的配置；凭据字段采用服务端加密存储。'
-              : '系统默认继承 admin 的全局配置。您在此填写并保存任意模块后，将自动覆盖 admin 的对应参数；随时可点击「恢复继承 admin」清空回退。'}
+            ${admin
+              ? (isAdminTarget
+                ? '您正在编辑 admin 的全局默认参数：所有未单独配置的普通用户将自动继承这里的配置；凭据字段采用服务端加密存储。'
+                : '系统默认继承 admin 的全局配置。您在此填写并保存任意模块后，将自动覆盖 admin 的对应参数；随时可点击「恢复继承 admin」清空回退。')
+              : '管理您的飞书账号绑定与个人 API Key；系统模型与工程密钥由管理员统一维护。'}
           </p>
         </div>
         <div class="cred-banner-actions">
           ${userSwitcher}
-          <button class="btn primary" type="button" id="btnSaveAllCreds">保存全部更改</button>
+          ${admin ? '<button class="btn primary" type="button" id="btnSaveAllCreds">保存全部更改</button>' : ''}
         </div>
       </div>
       ${feishuBindCard}
-      <div class="cred-grid">${cardsHtml}</div>
+      ${personalKeysCard}
+      ${admin ? `<div class="cred-grid">${cardsHtml}</div>` : ''}
     </div>
   `;
 
@@ -308,6 +350,41 @@ export async function pageCredentials(params) {
         await pageCredentials(params);
       } catch (e) {
         toast(e.message || '解绑失败', 'err');
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  });
+
+  view.querySelectorAll('[data-reveal-key]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const id = btn.dataset.revealKey;
+      btn.disabled = true;
+      try {
+        const r = await api(`/sw/keys/${enc(id)}/reveal`, { method: 'POST' });
+        const out = $('keyRevealOut');
+        if (out) out.innerHTML = `API Key 明文：<code class="mono">${esc(r.key || '')}</code>`;
+        if (navigator.clipboard && r.key) navigator.clipboard.writeText(r.key).catch(() => {});
+        toast('已显示并复制 API Key', 'ok');
+      } catch (e) {
+        toast(e.message || '查看失败', 'err');
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  });
+
+  view.querySelectorAll('[data-revoke-key]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const id = btn.dataset.revokeKey;
+      if (!confirm('确认吊销该 API Key？吊销后立即失效。')) return;
+      btn.disabled = true;
+      try {
+        await api(`/sw/keys/${enc(id)}`, { method: 'DELETE' });
+        toast('API Key 已吊销', 'ok');
+        await pageCredentials(params);
+      } catch (e) {
+        toast(e.message || '吊销失败', 'err');
       } finally {
         btn.disabled = false;
       }

@@ -36,7 +36,8 @@ from api.routes.misc import (  # noqa: E402
     api_cognee_datasets, api_cognee_index, api_dashboard, api_sync_feishu, api_templates)
 
 ADMIN = {"id": 1, "username": "admin", "role": "admin",
-         "projects": {"huimin": "write", "huadu": "write", "jili": "write"}}
+         "projects": {"huimin": "write", "huadu": "write", "jili": "write"},
+         "auth_type": "session"}
 EDITOR = {"id": 2, "username": "editor", "role": "editor", "projects": {"huimin": "write"}}
 VIEWER = {"id": 3, "username": "viewer", "role": "viewer", "projects": {"huimin": "readonly"}}
 

@@ -18,7 +18,7 @@ import app  # noqa: E402
 from api.routes.materials import api_regen_readme
 from api.routes.misc import api_refresh_all_readme
 
-ADMIN = {"id": 1, "username": "admin", "role": "admin", "projects": {"测试项目": "write"}}
+ADMIN = {"id": 1, "username": "admin", "role": "admin", "projects": {"测试项目": "write"}, "auth_type": "session"}
 VIEWER = {"id": 3, "username": "viewer", "role": "viewer", "projects": {"测试项目": "readonly"}}
 
 ACT = "01-走访调研-第一期"

@@ -26,24 +26,6 @@ class EmbeddingError(RuntimeError):
     """向量模型接口调用失败或维度不匹配。"""
 
 
-def chunk_text(text: str, *, size: int = 500, overlap: int = 50) -> list[str]:
-    """按固定长度与重叠窗口切分正文。"""
-    clean = re.sub(r"\s+", " ", (text or "")).strip()
-    if not clean:
-        return []
-    if len(clean) <= size:
-        return [clean]
-    step = max(1, size - overlap)
-    chunks: list[str] = []
-    for i in range(0, len(clean), step):
-        part = clean[i : i + size].strip()
-        if part:
-            chunks.append(part)
-        if i + size >= len(clean):
-            break
-    return chunks
-
-
 def embed_texts(texts: list[str], *, cfg: dict | None = None) -> list[list[float]]:
     """调用 OpenAI 兼容 /embeddings 接口，返回浮点向量列表。"""
     if not texts:

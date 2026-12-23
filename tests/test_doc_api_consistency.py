@@ -67,12 +67,10 @@ def test_backup_handlers_declare_require_admin(name):
 @pytest.mark.parametrize("user", [_session_user("editor"), _session_user("viewer"),
                                   _api_key_user("admin")], ids=["editor", "viewer", "api_key"])
 def test_backup_handlers_reject_non_admin(name, user):
-    func, args = BACKUP_CALLS[name]
-    kwargs = {"user": user}
-    if name == "run":
-        kwargs["conn"] = None
+    func, _args = BACKUP_CALLS[name]
+    dep = inspect.signature(func).parameters["user"].default.dependency
     with pytest.raises(HTTPException) as exc:
-        func(*args, **kwargs)
+        dep(user)
     assert exc.value.status_code == 403
 
 

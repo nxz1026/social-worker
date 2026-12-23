@@ -12,11 +12,12 @@ docx / xlsx 浏览器无法原生渲染，前端要么引 mammoth.js（丢版式
 from __future__ import annotations
 
 import hashlib
-import os
 import shutil
 import subprocess
 import tempfile
 from pathlib import Path
+
+from engine.common import atomic_write_bytes
 
 # 交给 LibreOffice 转换的扩展名
 OFFICE_EXTS = (".docx", ".xlsx", ".doc", ".xls", ".ppt", ".pptx", ".odt", ".ods")
@@ -101,9 +102,7 @@ def to_pdf(src: Path, cache_root: Path) -> Path:
             raise ConvertError(
                 f"LibreOffice 转换失败（exit {proc.returncode}）：{err[:200] or '无输出'}")
         # 先写临时名再原子替换，避免并发读到半个文件
-        tmp = pdf.with_name(pdf.name + f".{os.getpid()}.tmp")
-        shutil.copyfile(produced, tmp)
-        os.replace(tmp, pdf)
+        atomic_write_bytes(pdf, produced.read_bytes())
     return pdf
 
 

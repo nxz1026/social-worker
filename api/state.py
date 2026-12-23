@@ -38,7 +38,6 @@ TYPE_MAP = {
 }
 
 # ---------- 进程内缓存 ----------
-_ALIAS_CACHE: dict[str, dict[str, list[str]]] = {}
 COGNEE_BASE = "http://127.0.0.1:8000"
 _COGNEE_CACHE: dict[str, tuple[float, list[dict] | None]] = {}
 _COGNEE_TTL = 15

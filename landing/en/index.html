@@ -129,7 +129,7 @@ footer .brand{font-size:.96rem}footer .mark{width:28px;height:28px;border-radius
 @media (max-width:850px){.nav{display:none}.hero-grid{grid-template-columns:1fr;gap:29px}.hero h1{font-size:clamp(2.4rem,7.2vw,4rem)}.hero{padding:48px 0 32px}.product{max-width:620px}.feature{padding:16px}.faq-grid{grid-template-columns:1fr;gap:0}.entry,.price{padding:16px}}
 @media (max-width:620px){html{scroll-padding-top:73px}.wrap{width:calc(100% - 36px)}.top .wrap{height:60px;gap:7px}.brand{font-size:.96rem;gap:7px}.brand .mark{width:29px;height:29px;border-radius:7px}.brand .mark svg{width:17px;height:17px}.top-actions{gap:8px}.top .btn{min-height:37px;padding:6px 9px}.top-actions .login{font-size:.82rem}.hero{padding-top:35px}.hero h1{font-size:clamp(2.1rem,7.8vw,3rem);margin:15px 0 13px}.hero p{margin-bottom:19px}.product{padding:13px;border-radius:15px}.product-map{margin-bottom:8px}.windowbody{padding:15px 12px 12px}.metrics{grid-template-columns:repeat(2,1fr)}.metric{padding:14px 9px}.metric:nth-child(2){border-right:0}.metric:nth-child(-n+2){border-bottom:1px solid var(--line)}.metric:nth-child(even){padding-left:14px}section.band{padding:49px 0}.section-intro{margin-bottom:23px}.workflow{grid-template-columns:1fr}.flow-tabs{flex-direction:row;overflow:auto;border-right:0;border-bottom:1px solid var(--line);padding:8px}.flow-tabs .tab{white-space:nowrap;padding:7px 10px;min-height:37px}.flow-content{grid-template-columns:1fr;gap:12px}.feature-list{grid-template-columns:repeat(2,1fr)}.feature{padding:12px 9px}.entries,.prices{grid-template-columns:1fr;gap:9px}.apply .wrap{grid-template-columns:1fr}.apply .contact{text-align:left}.apply{padding:39px 0}}
 @media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
-@media (max-width:620px){.top .admin,footer .admin{display:none}}
+@media (max-width:620px){.top .login,footer .login{display:none}}
 </style>
 </head>
 <body id="top">
@@ -139,7 +139,7 @@ footer .brand{font-size:.96rem}footer .mark{width:28px;height:28px;border-radius
  <div class="wrap">
   <a class="brand" href="#top"><span class="mark"><svg aria-hidden="true"><use href="#logo"/></svg></span>Social Work Workbench</a>
   <nav class="nav" aria-label="Main navigation"><a href="#flow">Workflow</a><a href="#features">Capabilities</a><a href="#use">Integrations</a><a href="#price">Beta &amp; Pricing</a><a href="#faq">FAQ</a></nav>
-  <div class="top-actions"><a class="login" href="/app/">Open App</a><a class="login admin" href="/portal/" title="Internal admin portal (sign-in required)">Admin</a><a class="lang-switch" href="?lang=zh" data-set-lang="zh" lang="zh-CN" title="切换到中文">中文</a><a class="btn btn-primary" href="#apply">Join Beta</a></div>
+  <div class="top-actions"><a class="login" href="/app/">Open App</a><a class="lang-switch" href="?lang=zh" data-set-lang="zh" lang="zh-CN" title="切换到中文">中文</a><a class="btn btn-primary" href="#apply">Join Beta</a></div>
  </div>
 </header>
 <main id="main">
@@ -231,9 +231,9 @@ footer .brand{font-size:.96rem}footer .mark{width:28px;height:28px;border-radius
  <div class="wrap">
   <div class="section-intro"><span class="eyebrow">Integrations</span><h2>Works with the tools you already use</h2><p>Approved beta agencies receive the skill pack, API key, documentation, and hosted endpoint—no desktop installer needed.</p></div>
   <div class="entries">
-   <article class="entry"><span class="eyebrow">WorkBuddy / CodeBuddy</span><h3>Trigger tasks in plain language</h3><p>Install the Social Work Workbench skill. The agent handles planning and calls while the workbench generates and validates.</p><blockquote class="sample">“Complete the missing materials for November’s community event.”</blockquote></article>
-   <article class="entry"><span class="eyebrow">HTTP API</span><h3>Plug into existing pipelines</h3><p>Create projects, split activities, generate documents, validate, and archive—all via HTTP API.</p><p><a class="textlink" href="#api-example">View API example</a></p></article>
-   <article class="entry"><span class="eyebrow">ima</span><h3>Browse key files on mobile</h3><p>Sync essential documents to ima on a schedule. ima serves as a mobile copy while the workbench keeps the master record.</p></article>
+   <article class="entry"><span class="eyebrow">Web Workbench</span><h3>Open in browser, ready to go</h3><p>4-stage guided workflow, 15/19 archive checklist, supervisor review—one-click project closure pack export.</p><p><a class="btn btn-primary" href="/app/" style="margin-top:12px">Open App</a></p></article>
+   <article class="entry"><span class="eyebrow">Feishu Field Capture</span><h3>Practitioners send text / voice / photos to a bot</h3><p>On-site materials automatically become activity notes and assets—back in the workbench for one-click drafting.</p></article>
+   <article class="entry"><span class="eyebrow">Automation Integrations</span><h3>WorkBuddy / HTTP API / ima</h3><p>Agent skill pack, HTTP API for existing OA integration, and optional ima mobile browsing.</p><p><a class="textlink" href="#api-example">View API example</a></p></article>
   </div>
   <details class="api" id="api-example"><summary>HTTP API Example</summary><div class="snippet"><p>Replace $API with your service URL. Creating a project from a proposal requires editor/admin access (login token or authorized API key); generating materials uses a project-scoped API key.</p><pre id="code"># 1) Proposal → Project + activity list (editor/admin)
 TOKEN="$(curl -s -X POST "$API/login" -H "content-type: application/json" \
@@ -254,8 +254,8 @@ curl -X POST "$API/projects/$PROJECT_ID/activities/11-01/llm-fill" \
   <div class="section-intro"><span class="eyebrow">Beta &amp; Pricing</span><h2>Run one real activity first</h2><p>The beta is free. Production plans are quoted based on team size and deployment model.</p></div>
   <div class="prices">
    <article class="price featured"><span class="tag">Limited to 20 agencies</span><h3>Beta</h3><div class="number">¥0</div><ul><li>Full features, API, and skill pack</li><li>1-on-1 onboarding for your first event</li><li>Structured feedback template</li></ul><a class="btn btn-primary" href="#apply">Apply for Beta</a></article>
-   <article class="price"><span class="tag">Annual per-seat</span><h3>Team</h3><div class="number">Custom</div><ul><li>Multi-project, multi-user RBAC &amp; audit logs</li><li>Custom agency templates &amp; migration</li><li>Business-hours support</li></ul><a class="btn btn-alt" href="mailto:nd0104@126.com?subject=Social%20Work%20Workbench%20Team%20Plan">Inquire</a></article>
-   <article class="price"><span class="tag">One-time setup + annual care</span><h3>Self-Hosted</h3><div class="number">Custom</div><ul><li>Deploy on your own server or intranet</li><li>Toggleable, auditable external integrations</li><li>Connects with OA, Feishu, or ima</li></ul><a class="btn btn-alt" href="mailto:nd0104@126.com?subject=Social%20Work%20Workbench%20Self-Hosted%20Plan">Inquire</a></article>
+   <article class="price"><span class="tag">Annual per-seat</span><h3>Team</h3><div class="number">Custom</div><ul><li>Multi-project, multi-user RBAC &amp; audit logs</li><li>Custom agency templates &amp; migration</li><li>Business-hours support</li></ul><a class="btn btn-alt" href="mailto:jack.nie@shegong.me?subject=Social%20Work%20Workbench%20Team%20Plan">Inquire</a></article>
+   <article class="price"><span class="tag">One-time setup + annual care</span><h3>Self-Hosted</h3><div class="number">Custom</div><ul><li>Deploy on your own server or intranet</li><li>Toggleable, auditable external integrations</li><li>Connects with OA, Feishu, or ima</li></ul><a class="btn btn-alt" href="mailto:jack.nie@shegong.me?subject=Social%20Work%20Workbench%20Self-Hosted%20Plan">Inquire</a></article>
   </div>
  </div>
 </section>
@@ -264,7 +264,7 @@ curl -X POST "$API/projects/$PROJECT_ID/activities/11-01/llm-fill" \
   <div class="section-intro"><span class="eyebrow">FAQ</span><h2>Good to know before you start</h2><p>How your files are stored, and what leaves your server when generating documents.</p></div>
   <div class="faqs">
    <details><summary>Do I need to install desktop software?</summary><p>No. Install the skill pack into an agent like WorkBuddy, or call the HTTP API directly from scripts or your own apps.</p></details>
-   <details><summary>Where is my data stored?</summary><p>Project originals, photos, and invoices remain on a server you control. During drafting, only relevant fields and excerpts are sent to the model provider configured in <code>config/api.yaml</code> under <code>llm</code>. You can use a local/self-hosted model or rule-based filling only. ima and Feishu sync are optional one-way pushes.</p></details>
+   <details><summary>Where is my data stored?</summary><p>Project originals, photos, and invoices remain on a server you control. During drafting, only relevant fields and excerpts are sent to the model provider configured in system settings—you can switch to a self-hosted or local model, or use rule-based filling only. ima and Feishu sync are optional one-way pushes.</p></details>
    <details><summary>Which documents are supported?</summary><p>Activities: plans, notices, sign-in sheets, budgets, briefings, summaries, captions, and satisfaction summaries. Casework: case notes, home-visit outlines, service plans, activity proposals, grant applications, and evaluation reports. Accounting: aggregation and cross-checks only.</p></details>
    <details><summary>How does it relate to ima?</summary><p>ima is an optional mobile copy, not the primary database. When enabled, essential files sync one-way daily at 21:40 without deleting source files.</p></details>
    <details><summary>Can I use only the API without an agent?</summary><p>Yes. Projects, activities, documents, photos, invoice checks, archiving, and search all have dedicated endpoints.</p></details>
@@ -273,12 +273,12 @@ curl -X POST "$API/projects/$PROJECT_ID/activities/11-01/llm-fill" \
  </div>
 </section>
 <section class="apply" id="apply">
- <div class="wrap"><div><small>Free Beta · Limited to 20 Agencies</small><h2>Try it on a real project</h2><p>Email us your agency name, active project count, and most time-consuming document type. We reply within 3 business days.</p></div><div><a class="btn btn-lime" href="mailto:nd0104@126.com?subject=Social%20Work%20Workbench%20Beta%20Application&amp;body=Agency%20Name%3A%0AActive%20Projects%3A%0AMost%20Time-Consuming%20Document%3A%0ACurrent%20Workflow%3A">Send Application Email</a><a class="contact" href="mailto:nd0104@126.com">nd0104@126.com</a></div></div>
+ <div class="wrap"><div><small>Free Beta · Limited to 20 Agencies</small><h2>Try it on a real project</h2><p>Email us your agency name, active project count, and most time-consuming document type. We reply within 3 business days.</p></div><div><a class="btn btn-lime" href="mailto:jack.nie@shegong.me?subject=Social%20Work%20Workbench%20Beta%20Application&amp;body=Agency%20Name%3A%0AActive%20Projects%3A%0AMost%20Time-Consuming%20Document%3A%0ACurrent%20Workflow%3A">Send Application Email</a><button type="button" class="btn btn-alt" id="copy-template" style="margin-top:8px">Copy Template</button><span id="copy-tpl-status" role="status" style="font-size:.85rem;color:var(--lime);margin-left:8px"></span><a class="contact" href="mailto:jack.nie@shegong.me">jack.nie@shegong.me</a></div></div>
 </section>
 </main>
 <footer><div class="wrap">
  <a class="brand" href="#top"><span class="mark"><svg aria-hidden="true"><use href="#logo"/></svg></span>Social Work Workbench</a>
- <nav aria-label="Footer navigation"><a href="#faq">FAQ</a><a href="mailto:nd0104@126.com">Contact</a><a href="/app/">App</a><a class="admin" href="/portal/">Admin</a><a href="?lang=zh" data-set-lang="zh" lang="zh-CN">中文</a></nav>
+ <nav aria-label="Footer navigation"><a href="#faq">FAQ</a><a href="mailto:jack.nie@shegong.me">Contact</a><a href="/app/">App</a><a href="?lang=zh" data-set-lang="zh" lang="zh-CN">中文</a></nav>
  <small>© 2026 Social Work Workbench · shegong.me</small>
 </div></footer>
 <script>
@@ -311,6 +311,12 @@ document.getElementById('copy-code').addEventListener('click',async ()=>{
  const code=document.getElementById('code'),status=document.getElementById('copy-status');
  try{await navigator.clipboard.writeText(code.textContent);status.textContent='Copied';}
  catch{const range=document.createRange();range.selectNodeContents(code);const selected=window.getSelection();selected.removeAllRanges();selected.addRange(range);status.textContent='Selected—press Ctrl+C to copy';}
+});
+document.getElementById('copy-template').addEventListener('click',async ()=>{
+ const tpl='Agency Name:\nActive Projects:\nMost Time-Consuming Document:\nCurrent Workflow:';
+ const status=document.getElementById('copy-tpl-status');
+ try{await navigator.clipboard.writeText(tpl);status.textContent='Copied — paste into your email client';setTimeout(()=>{status.textContent='';},4000);}
+ catch{const range=document.createRange();range.selectNodeContents(document.getElementById('copy-template'));const selected=window.getSelection();selected.removeAllRanges();selected.addRange(range);status.textContent='Selected—press Ctrl+C to copy';}
 });
 </script>
 </body>

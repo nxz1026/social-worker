@@ -16,12 +16,17 @@ function kbCenterTabs(active) {
   return `<div class="sw-tabs">
     <a class="sw-tab ${active === 'proj' ? 'active' : ''}" href="#/search">项目文档与检索</a>
     <a class="sw-tab ${active === 'pub' ? 'active' : ''}" href="#/kb">公共知识库</a>
-    <a class="sw-tab ${active === 'src' ? 'active' : ''}" href="#/kb/src">公众号抓取源</a>
   </div>`;
 }
 
 function kbTabs(active) {
-  const tabs = [['overview', '概览'], ['docs', '文档'], ['search', '语义检索'], ['src', '抓取源'], ['settings', '参数']];
+  const admin = isAdmin();
+  const tabs = [
+    ['overview', '概览'],
+    ['docs', '文档'],
+    ['search', '语义检索'],
+    ...(admin ? [['src', '公众号抓取源'], ['settings', '参数']] : [])
+  ];
   return `<div class="tabs">${tabs.map(([k, label]) =>
     `<button data-act="kb-tab" data-tab="${k}" class="${active === k ? 'active' : ''}">${label}</button>`).join('')}</div>`;
 }
@@ -31,7 +36,8 @@ export async function pageKb(tab, sub) {
   if (tab === 'search') return pageKbSearch();
   if (tab === 'src') return pageKbSrc();
   if (tab === 'settings') return pageKbSettings();
-  const which = tab === 'docs' ? 'docs' : 'overview';
+  const admin = isAdmin();
+  const which = tab === 'docs' ? 'docs' : (admin ? 'overview' : 'docs');
   setTitle('公共知识库');
   $('view').innerHTML = loading();
   let stats;
@@ -273,6 +279,7 @@ function kbSrcStatusHtml() {
 function kbSrcShell() {
   return `
     ${pageHead('公共知识库', '公众号抓取源与运行参数')}
+    ${kbCenterTabs('pub')}
     <div class="card">
       ${kbTabs('src')}
       <div id="kbSrcStatus"></div>
@@ -315,6 +322,7 @@ function kbSrcRenderQueue() {
   }).join('') || `<tr><td colspan="5">${empty('队列为空')}</td></tr>`;
 }
 async function pageKbSrc() {
+  if (!isAdmin()) { $('view').innerHTML = empty('需要 admin 权限'); return; }
   setTitle('公共知识库 · 抓取源');
   $('view').innerHTML = loading();
   try {
@@ -392,6 +400,7 @@ function kbSettingsShell(d, runs) {
   }).join('');
   return `
     ${pageHead('公共知识库', '公众号抓取源与运行参数')}
+    ${kbCenterTabs('pub')}
     <div class="card">
       ${kbTabs('settings')}
       <form id="kbSetForm">
@@ -449,6 +458,7 @@ function kbSettingsCollect() {
   };
 }
 async function pageKbSettings() {
+  if (!isAdmin()) { $('view').innerHTML = empty('需要 admin 权限'); return; }
   setTitle('公共知识库 · 参数与运行');
   $('view').innerHTML = loading();
   let d, runs;

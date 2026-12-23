@@ -33,7 +33,7 @@ HUIMIN = "惠民社区保障资金项目"
 JILI = "花都社区激励资金项目"
 
 ADMIN = {"id": 4, "username": "admin", "real_name": "聂聃", "role": "admin",
-         "projects": {HUIMIN: "write", JILI: "write"}}
+         "projects": {HUIMIN: "write", JILI: "write"}, "auth_type": "session"}
 
 
 class Req:

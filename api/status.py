@@ -20,6 +20,8 @@ from pathlib import Path
 
 import yaml
 
+from engine.common import sha256_of
+
 _ENTITY_RE = re.compile(r"\[\[([^\]|]+)(?:\|[^\]]+)?\]\]")
 
 _MD5_CACHE: dict[tuple[str, int, int], str] = {}
@@ -54,10 +56,6 @@ def _hash_file(path: Path, algo: str, use_cache: bool = False) -> str:
 
 def md5_of(path: Path, use_cache: bool = True) -> str:
     return _hash_file(Path(path), "md5", use_cache=use_cache)
-
-
-def sha256_of(path: Path) -> str:
-    return _hash_file(Path(path), "sha256")
 
 
 

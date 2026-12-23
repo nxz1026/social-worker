@@ -1,7 +1,8 @@
 # 应用镜像（多租户 / pgvector 后端）
 #
-# 注意：仓库根目录的 Dockerfile 是 **Cognee 服务端镜像**（FROM cognee/cognee:main），
-# 线上 8001 进程与 social-work-cognee 容器都依赖它，不能挪作他用。
+# 注意：仓库根目录的 Dockerfile 是 **Cognee 服务端镜像**，其基础镜像已固定到
+# digest（cognee/cognee@sha256:...，不再写 :main 浮动 tag），线上 8001 进程与
+# social-work-cognee 容器都依赖它，不能挪作他用。
 # 本文件只打包 API 服务本身，供 docker-compose.tenant.yml 构建 app 服务。
 FROM python:3.12-slim
 
@@ -14,6 +15,7 @@ WORKDIR /app
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends curl libpq5 poppler-utils \
+    libreoffice-writer libreoffice-calc fonts-noto-cjk \
  && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.tenant.txt /app/requirements.tenant.txt
@@ -29,6 +31,14 @@ COPY docs ./docs
 COPY migrations ./migrations
 COPY config/config.yaml ./config/config.yaml
 COPY config/ai_tone_rules.yaml ./config/ai_tone_rules.yaml
+COPY config/llm_style.yaml ./config/llm_style.yaml
+COPY config/md_templates ./config/md_templates
+COPY config/project_aliases.yaml ./config/project_aliases.yaml
+COPY config/excluded_templates.txt ./config/excluded_templates.txt
+COPY config/image_policy.yaml ./config/image_policy.yaml
+COPY config/category_keywords.yaml ./config/category_keywords.yaml
+COPY config/rule_weights.yaml ./config/rule_weights.yaml
+COPY config/entities.yaml ./config/entities.yaml
 COPY config/suites ./config/suites
 
 RUN mkdir -p /app/data/state /app/data/projects /app/data/inbox /app/data/templates

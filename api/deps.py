@@ -86,8 +86,8 @@ def current_user(request: Request, conn=Depends(db)):
 
 
 def require_web_session(user=Depends(current_user)):
-    """仅允许 Web 登录会话（x-token）操作，拒绝 API Key。"""
-    if user.get("auth_type") == "api_key":
+    """仅允许 Web 登录会话（x-token）操作，拒绝 API Key / 桥接身份。"""
+    if user.get("auth_type") != "session":
         raise HTTPException(403, "该操作仅允许 Web 登录会话执行")
     return user
 
@@ -126,7 +126,7 @@ def require_delete(user=Depends(current_user)):
 
 
 def require_admin(user=Depends(current_user)):
-    if user.get("auth_type") == "api_key":
+    if user.get("auth_type") != "session":
         raise HTTPException(
             403, "API Key 不能访问管理接口（用户管理与审计只允许 Web 登录会话）")
     if user["role"] != "admin":

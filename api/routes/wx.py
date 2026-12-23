@@ -6,7 +6,7 @@ dev 回退仓库根）下。
 """
 from __future__ import annotations
 
-import json, os, re, shutil, subprocess, sys, threading
+import json, os, re, shutil, subprocess, sys
 from datetime import datetime
 from pathlib import Path
 
@@ -16,10 +16,11 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from api.deps import (current_user, ensure_write, project_access, require_admin,
                       require_write)
 from api.routes.queue import queue_stats
+from api.shared.bg_jobs import BackgroundJobManager
 from api.state import REPO_ROOT, ROOT, TZ
+from engine.common import atomic_write_text
 
 router = APIRouter()
-_RUN_LOCK = threading.Lock()   # /wx/run 的「查 pid → 写 pid」必须原子，否则并发会双启动
 _PROJECT = "共享参考资料"          # 队列、运行记录、设置都落在这个项目
 DEFAULT_CATEGORIES = ["政策文件", "时事资讯"]
 DEFAULT_TIMES = ["09:10", "21:10"]
@@ -71,10 +72,10 @@ def _save_cfg(raw: dict) -> None:
     path = _config_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     _backup(path)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(yaml.dump(raw, Dumper=_CfgDumper, allow_unicode=True, sort_keys=False),
-                   encoding="utf-8")
-    tmp.replace(path)
+    atomic_write_text(
+        path,
+        yaml.dump(raw, Dumper=_CfgDumper, allow_unicode=True, sort_keys=False),
+    )
 
 def _norm_categories(value) -> list[str]:
     if isinstance(value, str):
@@ -181,10 +182,7 @@ def _timer_sync(times: list[str], enabled: bool) -> None:
     backup = None
     if new != old:
         backup = _backup(path)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_name(path.name + ".tmp")
-        tmp.write_text(new, encoding="utf-8")
-        tmp.replace(path)
+        atomic_write_text(path, new)
         res = _systemctl("daemon-reload", timeout=15)
         if res.returncode:
             _timer_rollback(path, backup, existed)
@@ -231,69 +229,21 @@ def _timer_log() -> Path:
     return _state_path("wx-news.log")
 
 
-def _job_processes() -> list[int]:
-    """本机正在跑的 wx_news_job 进程。
-
-    只看 pid 文件会漏掉定时器（systemd）起的进程：那份 stdout 不经过
-    _start_job，也就不会写 pid 文件，于是定时器在跑时手动触发还能再起一份。
-    """
-    pids = []
-    for entry in Path("/proc").iterdir():
-        if not entry.name.isdigit():
-            continue
-        try:
-            cmd = (entry / "cmdline").read_bytes().replace(b"\0", b" ").decode("utf-8", "replace")
-        except OSError:
-            continue
-        if "wx_news_job" in cmd:
-            pids.append(int(entry.name))
-    return pids
+_MANAGER = BackgroundJobManager(
+    pid_path=lambda: _pid_file(),
+    log_path=lambda: _manual_log(),
+    job_marker="wx_news_job",
+    busy_message=lambda pid: f"已有任务在跑（pid {pid}）",
+    tail_size=LOG_TAIL_BYTES,
+)
 
 
 def _running_pid() -> int | None:
-    path = _pid_file()
-    try:
-        pid = int(path.read_text(encoding="utf-8").strip())
-    except (OSError, ValueError):
-        path.unlink(missing_ok=True)
-        return None
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        path.unlink(missing_ok=True)
-        return None
-    except PermissionError:
-        return pid
-    try:
-        cmd = Path(f"/proc/{pid}/cmdline").read_bytes().replace(b"\0", b" ").decode("utf-8", "replace")
-    except OSError:
-        return pid
-    if "wx_news_job" in cmd:
-        return pid
-    path.unlink(missing_ok=True)
-    return None
+    return _MANAGER._running_pid()
 
-def _reap(proc: subprocess.Popen, path: Path) -> None:
-    proc.wait()
-    try:
-        if path.read_text(encoding="utf-8").strip() == str(proc.pid):
-            path.unlink()
-    except OSError:
-        pass
 
-def _tail(path: Path, size: int) -> str:
-    with path.open("rb") as fh:
-        fh.seek(0, os.SEEK_END)
-        total = fh.tell()
-        fh.seek(max(0, total - size))
-        text = fh.read().decode("utf-8", "replace")
-    return text.split("\n", 1)[1] if total > size and "\n" in text else text
-
-# 一次运行的开头：手动触发写 "==== 2026-12-04 13:02:11"，定时器单元没有分隔行，
-# 以任务第一条日志 "[2026-12-04 13:02:11] 开始" 开头。按这两种行切块，两份日志
-# 用同一套规则；切完丢掉不含 EXIT= 的残块（日志尾巴、systemd 的 Started/Finished
-# 行），否则「正在运行」和「最近一次」会误判。
-_SEP = re.compile(r"(?m)^(?:==== .*|\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\].*)$")
+def _tail(path: Path, size: int = LOG_TAIL_BYTES) -> str:
+    return _MANAGER._tail(path, size)
 
 
 def _blocks(text: str) -> list[str]:
@@ -303,11 +253,7 @@ def _blocks(text: str) -> list[str]:
     交替分支的 split 会多切一刀（实测同一文本 finditer 给 2 段、split 给 3 段），
     这里自己按 match 边界切，行为与 finditer 一致。
     """
-    if not text:
-        return []
-    starts = [m.start() for m in _SEP.finditer(text)]
-    parts = [text[a:b] for a, b in zip(starts, starts[1:] + [len(text)])]
-    return [p.strip() for p in parts if p.strip() and "EXIT=" in p]
+    return _MANAGER._blocks(text)
 
 
 _SUMMARY = re.compile(
@@ -447,35 +393,20 @@ def wx_settings_put(body: dict, user=Depends(require_admin)):
 
 def _start_job():
     """起一个后台 wx_news_job 进程（查 pid → 写 pid 必须原子）。"""
-    with _RUN_LOCK:
-        pid = _running_pid()
-        if pid is None:
-            others = _job_processes()
-            pid = others[0] if others else None
-        if pid is not None:
-            raise HTTPException(409, f"已有任务在跑（pid {pid}）")
-        config, script = _config_path(), _root() / "scripts" / "wx_news_job.py"
+    config, script = _config_path(), _root() / "scripts" / "wx_news_job.py"
+
+    def _check() -> None:
         if not config.is_file():
             raise HTTPException(400, f"配置文件不存在：{config}")
         if not script.is_file():
             raise HTTPException(500, f"抓取脚本不存在：{script}")
-        log = _manual_log()
-        log.parent.mkdir(parents=True, exist_ok=True)
-        started = datetime.now(TZ)
-        with log.open("a", encoding="utf-8") as fh:
-            fh.write(f"==== {started:%Y-%m-%d %H:%M:%S}\n")
-            fh.flush()
-            env = os.environ.copy()
-            env.setdefault("PYTHONUNBUFFERED", "1")
-            env.setdefault("HOME", os.environ.get("HOME") or str(Path.home()))
-            env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
-            proc = subprocess.Popen([sys.executable, str(script), "--config", str(config)],
-                                    stdout=fh, stderr=subprocess.STDOUT, cwd=str(ROOT),
-                                    env=env, start_new_session=True)
-        pid_path = _pid_file()
-        pid_path.write_text(str(proc.pid), encoding="utf-8")
-        threading.Thread(target=_reap, args=(proc, pid_path), daemon=True).start()
-        return {"ok": True, "started_at": started.isoformat()}
+
+    started = _MANAGER._start_job(
+        lambda: [sys.executable, str(script), "--config", str(config)],
+        cwd=ROOT,
+        extra_check=_check,
+    )
+    return {"ok": True, "started_at": started.isoformat()}
 
 
 @router.post("/api/wx/run")

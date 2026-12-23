@@ -23,7 +23,7 @@ os.environ.setdefault(
 import app  # noqa: E402
 from engine import projects as _projects  # noqa: E402
 
-ADMIN = {"id": 1, "username": "admin", "role": "admin", "projects": {}}
+ADMIN = {"id": 1, "username": "admin", "role": "admin", "projects": {}, "auth_type": "session"}
 EDITOR = {"id": 2, "username": "editor", "role": "editor", "projects": {}}
 
 
