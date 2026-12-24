@@ -97,6 +97,7 @@ fi
 # 不加全局 --delete：改为显式清单，删前留 .bak。
 RETIRED_FILES=(
     "engine/doc_mirror.py"
+    "engine/people.py"
     "tests/test_engine_doc_mirror.py"
     "landing/style.css"
     "landing/main.js"

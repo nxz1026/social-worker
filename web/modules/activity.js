@@ -1,6 +1,6 @@
 // 社工管理界面 · 拆分模块 activity.js（原生 ES Module）
 import { renderFieldNotesCardHtml, renderStageGuideHtml } from './activity-stage.js';
-import { mountActivityPeople } from './people.js';
+import { mountActivityPeople } from './people-activity.js';
 import { route } from './project-wizard.js';
 import { canWrite, closeModal, ensureProjects, ensureTemplates, errorState, openModal, setTitle } from './shell.js';
 /* ============================================================
