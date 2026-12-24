@@ -12,9 +12,11 @@ from typing import Any
 
 _MEM_LOCK = threading.Lock()
 _BIND_TOKENS: dict[str, dict[str, Any]] = {}
+_LOGIN_TOKENS: dict[str, dict[str, Any]] = {}
 _MEM_BINDINGS: dict[str, dict[str, Any]] = {}
 
 BIND_TOKEN_TTL_SECONDS = 15 * 60
+LOGIN_TOKEN_TTL_SECONDS = 60
 
 
 # --------------------------------------------------------------------------
@@ -51,6 +53,44 @@ def consume_bind_token(token: str) -> dict[str, Any] | None:
         _prune_bind_tokens(now)
         rec = _BIND_TOKENS.pop(tok, None)
     if not rec or rec["expires_at"] < now:
+        return None
+    return rec
+
+
+def _prune_login_tokens(now: float) -> None:
+    """清理已过期的免登票据（调用方需持有 _MEM_LOCK）。"""
+    expired = [k for k, v in _LOGIN_TOKENS.items()
+               if float(v.get("expires_at") or 0) <= now]
+    for k in expired:
+        _LOGIN_TOKENS.pop(k, None)
+
+
+def create_login_token(open_id: str) -> str:
+    """签发 60 秒一次性 Web 免登票据（仅用于已绑定的飞书用户）。"""
+    oid = str(open_id or "").strip()
+    if not oid:
+        raise ValueError("open_id 不能为空")
+    tok = secrets.token_urlsafe(24)
+    now = time.time()
+    with _MEM_LOCK:
+        _prune_login_tokens(now)
+        _LOGIN_TOKENS[tok] = {
+            "open_id": oid,
+            "expires_at": now + LOGIN_TOKEN_TTL_SECONDS,
+        }
+    return tok
+
+
+def consume_login_token(token: str) -> dict[str, Any] | None:
+    """单次消费免登票据；过期或已使用返回 None。"""
+    tok = str(token or "").strip()
+    if not tok:
+        return None
+    now = time.time()
+    with _MEM_LOCK:
+        _prune_login_tokens(now)
+        rec = _LOGIN_TOKENS.pop(tok, None)
+    if not rec or float(rec.get("expires_at") or 0) < now:
         return None
     return rec
 

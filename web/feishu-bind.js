@@ -1,9 +1,30 @@
-// 飞书卡片内嵌落地：首屏处理 ?feishu_bind=<token> 参数。
-// 登录态（localStorage 有 sw_token）下轮询一次即发 /sw-api/api/feishu/bind 完成绑定，
-// 并清掉 URL 参数、落到 #/settings/credentials。
+// 飞书卡片内嵌落地：
+// 1) 首屏处理 ?feishu_login=<ticket> 一键免登直达（立即从地址栏抹除票据，保留 hash 目标页）；
+// 2) 首屏处理 ?feishu_bind=<token> 参数（轮询 sw_token 后发绑定，落到 #/settings/credentials）。
 // 非 module、普通同步脚本（index.html 里紧跟其它 <script> 之后加载），时序与原先的内联版本一致。
 (function () {
   var qs = new URLSearchParams(location.search);
+  var loginTok = (qs.get('feishu_login') || '').trim();
+  if (loginTok) {
+    qs.delete('feishu_login');
+    var cleanRest = qs.toString();
+    try {
+      history.replaceState(null, '', location.pathname + (cleanRest ? '?' + cleanRest : '') + location.hash);
+    } catch (e) {}
+    window.__feishuLoginPromise = fetch('/sw-api/api/feishu/login-by-token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: loginTok })
+    }).then(function (r) {
+      return r.json().then(function (d) { return { ok: r.ok, d: d }; });
+    }).then(function (res) {
+      if (res.ok && res.d && res.d.ok && res.d.token) {
+        try { localStorage.setItem('sw_token', res.d.token); } catch (e) {}
+        return res.d.token;
+      }
+      return '';
+    }).catch(function () { return ''; });
+  }
   var bindTok = (qs.get('feishu_bind') || '').trim();
   if (!bindTok) return;
   window.__feishuBindHandled = true;

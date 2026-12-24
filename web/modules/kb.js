@@ -509,6 +509,13 @@ export async function kbSettingsRun() {
   }
 }/* 启动 */
 (async function boot() {
+  if (window.__feishuLoginPromise) {
+    try {
+      const ssoTok = await window.__feishuLoginPromise;
+      if (ssoTok) token = ssoTok;
+      else token = localStorage.getItem('sw_token') || token;
+    } catch { /* ignore */ }
+  }
   if (!token) { showLogin(); return; }
   try {
     me = await api('/me');

@@ -65,6 +65,69 @@ def api_create_feishu_bind_token(
     return {"ok": True, "token": tok}
 
 
+class FeishuLoginByTokenBody(BaseModel):
+    """用飞书卡片一次性免登票据换取 Web 会话 token。"""
+
+    token: str = Field(..., min_length=1, description="60 秒一次性免登票据")
+
+
+@router.post("/api/sw/feishu/login-token")
+def api_create_feishu_login_token(
+    body: dict | None = None,
+    user=Depends(current_user),
+    conn=Depends(db),
+):
+    """由受信桥接（admin API Key）为已绑定且启用的飞书用户签发 60s 一次性免登票据。"""
+    if user.get("role") != "admin":
+        raise HTTPException(403, "仅管理员或受信桥接可签发免登票据")
+    data = body if isinstance(body, dict) else {}
+    open_id = str(data.get("open_id") or "").strip()
+    if not open_id:
+        raise HTTPException(400, "open_id 必填")
+    bound = _ff.resolve_bound_user(conn, open_id)
+    if not bound:
+        raise HTTPException(403, "该飞书账号尚未绑定或对应用户已禁用")
+    tok = _ff.create_login_token(open_id)
+    return {"ok": True, "token": tok, "expires_in": _ff.LOGIN_TOKEN_TTL_SECONDS}
+
+
+@router.post("/api/feishu/login-by-token")
+def api_feishu_login_by_token(
+    body: FeishuLoginByTokenBody,
+    request: Request,
+    conn=Depends(db),
+):
+    """消费一次性免登票据，签发真实 Web session token（不记录票据明文）。"""
+    tok = str(body.token or "").strip()
+    rec = _ff.consume_login_token(tok)
+    if not rec:
+        raise HTTPException(401, "免登链接已过期或已使用，请重新打开或手动登录")
+    open_id = str(rec.get("open_id") or "").strip()
+    bound = _ff.resolve_bound_user(conn, open_id)
+    if not bound:
+        raise HTTPException(403, "该飞书账号未绑定有效的工作台用户")
+    from api.auth import create_session
+
+    ip = _audit_mod.client_ip(request)
+    ua = request.headers.get("user-agent", "")[:200]
+    sess_tok = create_session(conn, bound["id"], ip, ua)
+    if conn is not None:
+        _audit_mod.audit(
+            conn,
+            bound["id"],
+            "feishu_sso_login",
+            target=bound["username"],
+            detail={"role": bound["role"]},
+            ip=ip,
+        )
+    return {
+        "ok": True,
+        "token": sess_tok,
+        "username": bound["username"],
+        "role": bound["role"],
+    }
+
+
 @router.post("/api/feishu/bind")
 def api_bind_feishu(
     request: Request,
