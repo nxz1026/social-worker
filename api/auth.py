@@ -1,6 +1,7 @@
 """账号与 API Key：密码哈希、会话、登录登出、Key 管理。"""
 from __future__ import annotations
 
+import os
 import secrets
 import time
 from datetime import datetime, timedelta, timezone
@@ -30,10 +31,43 @@ def verify_pw(pw: str, h: str) -> bool:
     except Exception:
         return False
 
+MOBILE_CLIENT_TYPES = {"harmony", "mobile"}
+MOBILE_TOKEN_TTL_HOURS = int(os.environ.get("SW_MOBILE_TOKEN_TTL_HOURS", str(30 * 24)))
+
+
+def _normalize_client_type(raw: str | None) -> str:
+    ct = str(raw or "web").strip().lower()
+    return ct if ct in MOBILE_CLIENT_TYPES else "web"
+
+
+def _ttl_for_client(client_type: str) -> int:
+    if client_type in MOBILE_CLIENT_TYPES:
+        return MOBILE_TOKEN_TTL_HOURS
+    return int(getattr(_state, "TOKEN_TTL_HOURS", TOKEN_TTL_HOURS) or TOKEN_TTL_HOURS)
+
+
+def _client_type_from_ua(ua: str | None) -> str:
+    text = str(ua or "")
+    for ct in MOBILE_CLIENT_TYPES:
+        if text.startswith(f"[{ct}]"):
+            return ct
+    return "web"
+
+
 # ---------- 认证 ----------
-def create_session(conn, user_id: int, ip: str, ua: str) -> str:
+def create_session(
+    conn,
+    user_id: int,
+    ip: str,
+    ua: str,
+    *,
+    ttl_hours: int | None = None,
+) -> str:
     token = secrets.token_urlsafe(32)
-    exp = datetime.now(TZ) + timedelta(hours=TOKEN_TTL_HOURS)
+    eff_ttl = int(ttl_hours) if ttl_hours is not None else int(
+        getattr(_state, "TOKEN_TTL_HOURS", TOKEN_TTL_HOURS) or TOKEN_TTL_HOURS
+    )
+    exp = datetime.now(TZ) + timedelta(hours=eff_ttl)
     with conn.cursor() as cur:
         cur.execute(
             "INSERT INTO sessions(user_id, token, expires_at, ip, ua) VALUES(%s,%s,%s,%s,%s)",
@@ -45,7 +79,7 @@ def create_session(conn, user_id: int, ip: str, ua: str) -> str:
 def get_user(conn, token: str):
     with conn.cursor() as cur:
         cur.execute(
-            """SELECT u.id, u.username, u.role, u.enabled, s.expires_at, u.real_name
+            """SELECT u.id, u.username, u.role, u.enabled, s.expires_at, u.real_name, s.ua
                FROM sessions s JOIN users u ON u.id = s.user_id
                WHERE s.token = %s""",
             (token,),
@@ -57,7 +91,8 @@ def get_user(conn, token: str):
     exp = row[4]
     if exp < now:
         return None
-    ttl_hours = int(getattr(_state, "TOKEN_TTL_HOURS", TOKEN_TTL_HOURS) or TOKEN_TTL_HOURS)
+    ua = row[6] if len(row) > 6 else ""
+    ttl_hours = _ttl_for_client(_client_type_from_ua(ua))
     if ttl_hours > 0 and (exp - now) < timedelta(hours=ttl_hours / 2):
         new_exp = now + timedelta(hours=ttl_hours)
         try:
@@ -154,9 +189,24 @@ def api_login(request: Request, body: dict, conn=Depends(db)):
     if not row[3]:
         raise HTTPException(403, "账号已禁用")
     _clear_login_fail(key)
-    token = create_session(conn, row[0], ip, request.headers.get("user-agent", ""))
-    audit(conn, row[0], "login", ip=ip)
-    return {"token": token, "username": username, "role": row[2]}
+    client_type = _normalize_client_type(body.get("client_type"))
+    ttl_hours = _ttl_for_client(client_type)
+    raw_ua = request.headers.get("user-agent", "")
+    device_id = str(body.get("device_id") or "").strip()[:64]
+    if client_type in MOBILE_CLIENT_TYPES:
+        tag = f"[{client_type}]" + (f" device={device_id}" if device_id else "")
+        stored_ua = f"{tag} {raw_ua}"[:250]
+    else:
+        stored_ua = raw_ua
+    token = create_session(conn, row[0], ip, stored_ua, ttl_hours=ttl_hours)
+    audit(conn, row[0], "login", ip=ip, detail={"client_type": client_type, "ttl_hours": ttl_hours})
+    return {
+        "token": token,
+        "username": username,
+        "role": row[2],
+        "client_type": client_type,
+        "ttl_hours": ttl_hours,
+    }
 
 @router.get("/api/me")
 def api_me(user=Depends(current_user)):

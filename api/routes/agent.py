@@ -804,3 +804,32 @@ def api_sw_delete_activity_file(p: str, a: str, body: dict,
 def api_sw_list_trash(p: str, a: str, user=Depends(current_user)):
     """列出活动回收站内容（删除后想找回时用）。"""
     return list_activity_trash(p, a, user)
+
+
+@router.post("/api/sw/transcribe")
+def api_sw_transcribe(
+    file: UploadFile = File(...),
+    language: str = Form("zh"),
+    _user=Depends(current_user),
+):
+    """服务端语音转文字兜底（供鸿蒙端 Core Speech Kit 失败或方言场景调用）。"""
+    from engine import asr as _asr
+
+    raw = file.file.read(_asr.MAX_AUDIO_BYTES + 1)
+    if not raw:
+        raise ApiError(400, "EMPTY_AUDIO", "音频文件为空")
+    if len(raw) > _asr.MAX_AUDIO_BYTES:
+        mb = _asr.MAX_AUDIO_BYTES // (1024 * 1024)
+        raise ApiError(413, "AUDIO_TOO_LARGE", f"音频文件超过上限 {mb} MB")
+    try:
+        return _asr.transcribe_audio_bytes(
+            raw,
+            filename=file.filename or "audio.m4a",
+            language=language,
+        )
+    except ValueError as exc:
+        raise ApiError(400, "INVALID_AUDIO", str(exc)) from exc
+    except OverflowError as exc:
+        raise ApiError(413, "AUDIO_TOO_LARGE", str(exc)) from exc
+    except _asr.AsrUnavailableError as exc:
+        raise ApiError(503, "ASR_UNAVAILABLE", str(exc), "请检查本机 faster-whisper 环境") from exc
