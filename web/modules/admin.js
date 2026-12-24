@@ -61,6 +61,7 @@ export async function pageUsers(params) {
       <td>${esc(u.username)}</td>
       <td><span class="badge ${u.role === 'admin' ? 'info' : u.role === 'editor' ? 'ok' : 'muted'}">${esc(u.role)}</span></td>
       <td>${u.enabled ? '<span class="badge ok">启用</span>' : '<span class="badge err">禁用</span>'}</td>
+      <td class="nowrap">${u.feishu_bound ? '<span class="badge ok" title="可使用飞书卡片一键免登">已绑</span>' : '<span class="badge muted">未绑</span>'}</td>
       <td class="muted" title="${esc(permText(u.projects))}">${esc(permText(u.projects))}
         ${u.role === 'admin' ? '' : `<button class="btn sm" data-act="user-perms" data-uid="${u.id}">项目权限</button>`}</td>
       <td class="nowrap">${keyCell(u, latestKey[u.id])}</td>
@@ -122,8 +123,8 @@ export async function pageUsers(params) {
     <div class="card pad0">
       <div class="card-head" style="padding:16px 16px 0"><h3>用户列表</h3><span class="muted">${users.length} 个</span></div>
       <div class="table-wrap"><table>
-        <thead><tr><th>真实姓名</th><th>用户名</th><th>角色</th><th>状态</th><th>项目权限</th><th>API Key</th><th>操作</th></tr></thead>
-        <tbody>${rows || `<tr><td colspan="7">${empty('暂无用户')}</td></tr>`}</tbody>
+        <thead><tr><th>真实姓名</th><th>用户名</th><th>角色</th><th>状态</th><th>飞书</th><th>项目权限</th><th>API Key</th><th>操作</th></tr></thead>
+        <tbody>${rows || `<tr><td colspan="8">${empty('暂无用户')}</td></tr>`}</tbody>
       </table></div>
     </div>`;
 }
@@ -282,6 +283,16 @@ export async function saveUser(uid) {
 }
 
 
+function _auditCatMatch(action, cat) {
+  const a = String(action || '').toLowerCase();
+  if (!cat || cat === 'all') return true;
+  if (cat === 'people') return a.startsWith('people_');
+  if (cat === 'feishu') return a.startsWith('feishu_');
+  if (cat === 'auth') return a.includes('login') || a.includes('user') || a.includes('key') || a.includes('logout');
+  if (cat === 'docs') return !a.startsWith('people_') && !a.startsWith('feishu_') && !a.includes('login') && !a.includes('user') && !a.includes('key');
+  return true;
+}
+
 export async function pageAudit() {
   setTitle('AI 看板与审计');
   if (!isAdmin()) { $('view').innerHTML = empty('需要 admin 权限'); return; }
@@ -290,7 +301,11 @@ export async function pageAudit() {
     renderAiOpsBoardHtml(),
     api('/admin/audit?limit=100'),
   ]);
-  const rows = (d.items || []).map(r => `<tr>
+  const allItems = d.items || [];
+  const renderRows = (cat) => {
+    const filtered = allItems.filter(r => _auditCatMatch(r.action, cat));
+    if (!filtered.length) return `<tr><td colspan="7">${empty('当前筛选下暂无审计记录')}</td></tr>`;
+    return filtered.map(r => `<tr>
       <td class="nowrap">${esc(fmtTime(r.ts))}</td>
       <td>${esc(r.username || '—')}</td>
       <td><span class="badge muted">${esc(r.action || '')}</span></td>
@@ -299,14 +314,35 @@ export async function pageAudit() {
       <td class="mono">${esc(r.ip || '—')}</td>
       <td class="muted" title="${esc(r.detail || '')}">${esc(String(r.detail || '').slice(0, 80))}</td>
     </tr>`).join('');
+  };
 
   $('view').innerHTML = `
     ${pageHead('AI 看板与审计', 'LLM 调用监控、去 AI 味采纳统计与最近 100 条操作审计')}
     ${aiBoard}
     <div class="card pad0">
+      <div class="card-head" style="padding:14px 16px 10px">
+        <h3>最近操作审计</h3>
+        <div class="row" style="gap:8px;align-items:center">
+          <label class="muted" for="auditCatFilter" style="font-size:12.5px">筛选</label>
+          <select id="auditCatFilter" style="width:auto">
+            <option value="all">全部（${allItems.length}）</option>
+            <option value="people">隐私与通讯录（people_*）</option>
+            <option value="feishu">飞书绑定与免登（feishu_*）</option>
+            <option value="auth">登录与账号 / Key</option>
+            <option value="docs">活动与文档</option>
+          </select>
+        </div>
+      </div>
       <div class="table-wrap"><table>
         <thead><tr><th>时间</th><th>用户</th><th>动作</th><th>项目</th><th>对象</th><th>IP</th><th>详情</th></tr></thead>
-        <tbody>${rows || `<tr><td colspan="7">${empty('暂无审计记录')}</td></tr>`}</tbody>
+        <tbody id="auditTbody">${renderRows('all')}</tbody>
       </table></div>
     </div>`;
+  const sel = $('auditCatFilter');
+  if (sel) {
+    sel.addEventListener('change', () => {
+      const tb = $('auditTbody');
+      if (tb) tb.innerHTML = renderRows(sel.value);
+    });
+  }
 }

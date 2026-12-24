@@ -22,11 +22,22 @@ def admin_users(conn=Depends(db), user=Depends(require_admin)):
             "SELECT id, username, real_name, role, enabled, created_at "
             "FROM users ORDER BY id")
         rows = cur.fetchall()
+    bound_ids: set[int] = set()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT DISTINCT user_id FROM user_feishu_bindings")
+            bound_ids = {int(r[0]) for r in cur.fetchall() if r and r[0] is not None}
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
     out = []
     for r in rows:
         out.append({
             "id": r[0], "username": r[1], "real_name": r[2] or "",
             "role": r[3], "enabled": r[4], "created_at": str(r[5]),
+            "feishu_bound": int(r[0]) in bound_ids,
             # admin 靠角色恒有全部权限，这里同样给出配置里的全部项目
             "projects": user_projects(conn, r[0], r[3]),
         })

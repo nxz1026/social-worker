@@ -8,6 +8,7 @@
 > 原先重复的「补充端点全量对齐」已并入 §14 删除。同日新增「动态项目归档」（§11.1.3）：
 > `projects/` 下新建的项目也能通过 `POST /api/docs` 归档，不再 500「未知项目」。
 > **2026-12-11 实测同步**：当前服务共 102 条路由 / 123 个 OpenAPI 操作（全量实测无 500）；`require_admin` 接口（`/api/admin/*`、`/api/projects/{name}/permissions-audit`、`DELETE /api/docs/{token}`）显式拒绝 `api_key` 通道（返回 403），仅允许 Web 登录会话（`x-token`）。
+> **2026-12-24（v4 / v4.1）同步**：当前服务共 **129 个路径 / 158 个 OpenAPI 操作**（含人员通讯录 `/api/people*` 17 个操作、飞书一键免登 SSO 2 个端点）；Web 登录会话（`x-token`）有效期调整为 **7 天（168 小时）滑动续期**（剩余不足一半自动顺延）；`GET /api/dashboard` 新增优先级 **`todos`** 待办列表与 15s 内存缓存（写操作即时失效）；`GET /api/admin/users` 新增 `feishu_bound` 字段标识用户是否已绑定飞书。
 
 ## 1. 网络接入
 
@@ -61,7 +62,7 @@ curl https://shegong.me/sw-api/api/sw/capabilities   # 200，正常 JSON
 |---|---|---|
 | `Authorization` | `Bearer sk-sw-xxx` | API Key 认证（**首选**） |
 | `x-api-key` | `sk-sw-xxx` | 同上，二选一 |
-| `x-token` | `<session>` | Web 登录态，管理操作用 |
+| `x-token` | `<session>` | Web 登录态，管理操作用（**7 天 / 168h 有效期，剩余不足一半自动滑动续期**） |
 | `Content-Type` | `application/json` | 除文件上传外 |
 | `Content-Type` | `multipart/form-data` | 文件上传时 |
 
@@ -1629,7 +1630,7 @@ curl -X POST -H "X-Token: $TOKEN" \
 
 | 端点 | 说明 |
 |---|---|
-| `GET  /api/dashboard` | 仪表盘：项目/活动数、完整性、最近活动（登录即可，不要求 admin） |
+| `GET  /api/dashboard` | 仪表盘：项目/活动数、完整性、最近活动，以及优先级 `todos`（督导退回 / 结项临期 / 滞后未齐 / 待审阅 / 通讯录待跟进）；内置 15s TTL 内存缓存并在写操作后即时失效（登录即可，不要求 admin） |
 | `GET  /api/template-suites` | 可用模板套列表与默认套（默认 `益嘉仁`，已内置第二套 `分水自主实施`、第三套 `昱辰`） |
 | `GET  /api/templates?suite=<套名>` | 指定模板套下的模板清单：`name` / `suite` / `kind` / `placeholders` / `fillable` / `reason`（不传 `suite` 默认 `益嘉仁`，支持 `分水自主实施`、`昱辰`） |
 | `POST /api/template-suites` | 新建模板套（仅 `admin`），body: `{"name": "第二套"}` |
@@ -1921,7 +1922,7 @@ POST /api/projects/{name}/activities/{dirname}/trash/restore  # 恢复（Web 端
 | POST | `/api/sync/feishu` | **admin** | 后台飞书同步 | `{project?}` |
 | POST | `/api/cognee/index` | **admin** | 后台 Cognee 入库 | `{project?}` |
 | GET | `/api/cognee/datasets` | 登录 | 数据集列表 | — |
-| GET | `/api/dashboard` | 登录 | 仪表盘 | — |
+| GET | `/api/dashboard` | 登录 | 仪表盘（含 `projects` / `recent` / `alerts` / `todos`，15s 缓存） | — |
 | POST | `/api/ai-tone/detect` | 登录 | AI 腔调检测（单文本） | `{text,doc_type}` |
 | POST | `/api/ai-tone/rewrite` | 登录 | AI 腔调改写（单文本） | `{text,doc_type,findings}` |
 | POST | `/api/materials/ai-tone/detect` | 登录 | 材料级腔调检测（带项目/活动上下文） | `{text,doc_type,project,activity}` |
@@ -1951,8 +1952,11 @@ POST /api/projects/{name}/activities/{dirname}/trash/restore  # 恢复（Web 端
 | GET | `/api/admin/llm-metrics` | **admin** | LLM 调用质量、耗时与自检分汇总 | `days`（默认 30） |
 | GET | `/api/admin/ai-tone/feedback` | **admin** | 去 AI 味采纳率与高误报候选规则汇总（受控进化审批依据） | `days`（默认 30） |
 | GET | `/api/feishu/binding` | 登录 | 查询当前用户已绑定的飞书 `open_id` | — |
+| POST | `/api/sw/feishu/bind-token` | **admin / 受信桥接** | 为未绑定飞书用户签发 15 分钟一次性绑定 token | `{open_id,tenant_key?}` |
 | POST | `/api/feishu/bind` | **仅 Web** | 绑定当前用户与飞书 `open_id`（普通用户须传一次性 `token`，裸 `open_id` 仅限 admin；抢绑他人返回 409） | `{token?\|open_id?,tenant_key?}` |
 | DELETE | `/api/feishu/binding` | **仅 Web** | 解绑飞书 `open_id` | `open_id?` |
+| POST | `/api/sw/feishu/login-token` | **admin / 受信桥接** | 为已绑定且启用的飞书用户签发 60 秒一次性 Web 免登票据（未绑定/禁用返回 403） | `{open_id}` |
+| POST | `/api/feishu/login-by-token` | 公开 | 单次消费免登票据换取 7 天 Web 会话（过期/重放返回 401，审计 `feishu_sso_login` 不记票据明文） | `{token}` |
 
 > 飞书事件订阅与互动卡片回调的长连接已统一归口至独立服务 `sw-bridge`，本服务不再提供 `/api/feishu/events` 与 `/api/feishu/card` 回调端点。
 
