@@ -203,6 +203,7 @@ def test_capabilities_no_auth():
     assert out["auth"]["header"].startswith("Authorization: Bearer")
     paths = {item["path"] for item in out["endpoints"]}
     assert "/api/sw/run" in paths and "/api/sw/capabilities" not in paths
+    assert out["endpoints"][0]["path"] == "/api/sw/activities"
     # 文风清单由 config/llm_style.yaml 驱动，新增文风不必改能力接口
     assert "轻松活泼" in out["llm"]["styles"]
     assert out["llm"]["default_style"] == "务实"
@@ -411,6 +412,142 @@ def test_admin_cannot_disable_self():
         assert role == "admin" and enabled is True
     finally:
         conn.close()
+
+
+# ---------------- 跨项目一步检索活动 ----------------
+
+@pytest.fixture
+def multi_env(tmp_path, monkeypatch):
+    """两个项目 + 多个已有/计划活动，覆盖关键词/编号/状态/权限隔离。"""
+    root = tmp_path / "projects"
+
+    p1 = root / "惠民项目"
+    (p1 / "活动" / "11-共治行动-第一期").mkdir(parents=True)
+    (p1 / "活动" / "12-政策宣讲-第二期").mkdir(parents=True)
+    (p1 / "惠民项目.yaml").write_text(
+        yaml.safe_dump({
+            "project": {"short": "惠民简称", "code_rules": {}},
+            "indicators": [
+                {"name": "共治行动", "count": 2},
+                {"name": "政策宣讲", "count": 2},
+            ],
+        }, allow_unicode=True, sort_keys=False),
+        encoding="utf-8",
+    )
+    (p1 / "活动" / "11-共治行动-第一期" / "activity.yaml").write_text(
+        yaml.safe_dump({
+            "活动名称": "共治邻里议事会",
+            "code": "CDYJR2026008-C-1110001",
+            "活动时间": "2026-11-10",
+            "status": "imported",
+            "workflow": {"stage": "submitted"},
+        }, allow_unicode=True, sort_keys=False),
+        encoding="utf-8",
+    )
+    (p1 / "活动" / "12-政策宣讲-第二期" / "activity.yaml").write_text(
+        yaml.safe_dump({
+            "活动名称": "医保政策宣讲",
+            "code": "CDYJR2026008-C-1115002",
+            "活动时间": "2026-11-15",
+            "status": "created",
+            "workflow": {"stage": "approved"},
+        }, allow_unicode=True, sort_keys=False),
+        encoding="utf-8",
+    )
+
+    p2 = root / "花都项目"
+    (p2 / "活动" / "01-端午包粽子-第一期").mkdir(parents=True)
+    (p2 / "花都项目.yaml").write_text(
+        yaml.safe_dump({
+            "project": {"short": "花都简称", "code_rules": {}},
+            "indicators": [{"name": "端午包粽子", "count": 1}],
+        }, allow_unicode=True, sort_keys=False),
+        encoding="utf-8",
+    )
+    (p2 / "活动" / "01-端午包粽子-第一期" / "activity.yaml").write_text(
+        yaml.safe_dump({
+            "活动名称": "端午邻里情",
+            "code": "CDYJR2026009-C-0601001",
+            "活动时间": "2026-06-01",
+            "status": "imported",
+            "workflow": {"stage": "draft"},
+        }, allow_unicode=True, sort_keys=False),
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(app._projects, "PROJECTS_ROOT", root)
+    monkeypatch.setattr(app, "ROOT", tmp_path)
+    monkeypatch.setattr("api.state.ROOT", tmp_path)
+    return root
+
+
+def test_sw_search_activities_filters(multi_env):
+    # 默认全量（只扫磁盘已有）
+    res = agent_routes.api_sw_search_activities(user=ADMIN)
+    assert res["total"] == 3 and res["returned"] == 3
+    assert all(item["exists"] is True for item in res["items"])
+
+    # q 多词 AND（跨项目简称 + 活动名）
+    res_q = agent_routes.api_sw_search_activities(q="惠民简称 议事会", user=ADMIN)
+    assert res_q["total"] == 1
+    assert res_q["items"][0]["dirname"] == "11-共治行动-第一期"
+    assert res_q["items"][0]["name"] == "共治邻里议事会"
+
+    # code 过滤
+    res_code = agent_routes.api_sw_search_activities(code="1115002", user=ADMIN)
+    assert res_code["total"] == 1
+    assert res_code["items"][0]["dirname"] == "12-政策宣讲-第二期"
+
+    # project 按简称 / 全名过滤
+    assert agent_routes.api_sw_search_activities(project="花都简称", user=ADMIN)["total"] == 1
+    assert agent_routes.api_sw_search_activities(project="惠民项目", user=ADMIN)["total"] == 2
+    assert agent_routes.api_sw_search_activities(project="花都", user=ADMIN)["total"] == 1
+
+    # status 同时匹配 status 和 workflow_stage
+    assert agent_routes.api_sw_search_activities(status="imported", user=ADMIN)["total"] == 2
+    res_wf = agent_routes.api_sw_search_activities(status="approved", user=ADMIN)
+    assert res_wf["total"] == 1
+    assert res_wf["items"][0]["workflow_stage"] == "approved"
+
+    # limit 截断
+    res_lim = agent_routes.api_sw_search_activities(limit=2, user=ADMIN)
+    assert res_lim["total"] == 3 and res_lim["returned"] == 2
+
+
+def test_sw_search_activities_include_planned_and_dedup(multi_env):
+    res = agent_routes.api_sw_search_activities(
+        project="惠民简称", include_planned=True, user=ADMIN)
+    # 惠民有 2 个已有目录（匹配 2 条指标），另外 2 条未建目录计划项 → 共 4 条不重复
+    assert res["total"] == 4
+    by_dir = {item["dirname"]: item for item in res["items"]}
+    assert by_dir["11-共治行动-第一期"]["exists"] is True
+    assert by_dir["11-共治行动-第一期"]["indicator"] == "共治行动"
+    assert by_dir["12-政策宣讲-第二期"]["exists"] is True
+    assert by_dir["12-政策宣讲-第二期"]["indicator"] == "政策宣讲"
+    planned_only = [item for item in res["items"] if not item["exists"]]
+    assert len(planned_only) == 2
+
+    # 传 code/status 时未建目录项自然不匹配
+    assert agent_routes.api_sw_search_activities(
+        project="惠民简称", include_planned=True, code="CDYJR", user=ADMIN)["total"] == 2
+    assert agent_routes.api_sw_search_activities(
+        project="惠民简称", include_planned=True, status="submitted", user=ADMIN)["total"] == 1
+
+
+def test_sw_search_activities_permission_isolation(multi_env):
+    only_huimin = {
+        "id": 21,
+        "username": "ro_hm",
+        "role": "editor",
+        "projects": {"惠民简称": "readonly"},
+        "auth_type": "api_key",
+    }
+    res = agent_routes.api_sw_search_activities(user=only_huimin)
+    assert res["total"] == 2
+    assert {item["project"] for item in res["items"]} == {"惠民项目"}
+    assert all(item["access"] == "readonly" for item in res["items"])
+    # 无权项目显式查询也返回空
+    assert agent_routes.api_sw_search_activities(project="花都项目", user=only_huimin)["total"] == 0
 
 
 def _fake_request():

@@ -220,6 +220,45 @@ DELETE /api/sw/keys/{key_id}   # 吊销（软删，写 revoked_at）
 
 ## 4. 读操作
 
+### 4.0 跨项目一步检索活动（推荐 AI Agent 优先入口）
+
+AI Agent 新会话无需先「列项目 → 逐个列活动 → 逐个查详情」，直接调用本接口即可按关键词、编号、项目或状态一次定位目标活动（服务端直扫磁盘，无缓存，数据实时一致）。
+
+```bash
+curl -H "Authorization: Bearer sk-sw-xxx" \
+  "https://<host>/sw-api/api/sw/activities?q=共治行动&project=huimin&limit=20"
+```
+
+| 参数 | 类型 | 默认 | 说明 |
+|---|---|---|---|
+| `q` | string | `""` | 关键词（空白分词 AND 匹配，大小写不敏感），匹配 `project`、`project_short`、`dirname`、`name`、`code`、`indicator` |
+| `project` | string | `""` | 按项目全名或简称过滤（精确匹配优先，否则子串包含，大小写不敏感） |
+| `code` | string | `""` | 按活动编号精确或子串匹配（大小写不敏感） |
+| `status` | string | `""` | 按 `activity.yaml` 的 `status` 或 `workflow.stage` 精确匹配（大小写不敏感） |
+| `include_planned` | bool | `false` | 为 `true` 时同时合并尚未建目录的计划活动（`exists: false`），已建目录不重复 |
+| `limit` | int | `50` | 返回条数上限，自动夹紧在 `1..200` |
+
+```json
+{
+  "total": 1,
+  "returned": 1,
+  "items": [
+    {
+      "project": "惠民社区保障资金项目",
+      "project_short": "huimin",
+      "access": "write",
+      "dirname": "11-共治行动-第一期",
+      "name": "共治行动第一期",
+      "code": "CDYJR2026008-C-1110002",
+      "date": "2026-11-10",
+      "status": "imported",
+      "workflow_stage": "draft",
+      "exists": true
+    }
+  ]
+}
+```
+
 ### 4.1 列项目
 
 ```bash

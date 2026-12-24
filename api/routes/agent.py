@@ -43,7 +43,7 @@ def _detect_git_sha() -> str:
 _GIT_SHA = _detect_git_sha()
 
 from api.deps import (can_write, check_project, current_user, db,
-                      ensure_write, require_delete)
+                      ensure_write, project_short, require_delete)
 from api.errors import ApiError
 from api.shared.agent_ops import (SW_VERSION, _atomic_write,
                                   _sw_activity_dir, _sw_decode_upload,
@@ -51,12 +51,13 @@ from api.shared.agent_ops import (SW_VERSION, _atomic_write,
                                   delete_activity_file, execute_batch,
                                   list_activity_trash, unified_search,
                                   upload_project_file)
-from api.shared.domain import project_allowed
+from api.shared.domain import activity_yaml_data, project_allowed
 from api.shared.photos import (_archive_collect, _match_activity_dir,
                                precheck_photos, upload_photos,
                                upload_photos_archive)
 from api.state import (_ARCHIVE_MAX_BYTES, _ARCHIVE_MAX_UNCOMPRESSED,
                        _PHOTO_MAX_PIXELS, _PHOTO_MAX_TOTAL_BYTES)
+from engine import activities as _activities
 from engine import projects as _projects
 from engine import llm as _llm
 from engine import kb_backend as _kb_backend
@@ -408,6 +409,12 @@ def api_sw_capabilities():
             "default_style": default_style,
         },
         "endpoints": [
+            {"method": "GET", "path": "/api/sw/activities",
+             "desc": "跨项目一步检索活动（按关键词/编号/项目/状态直查，免逐个遍历项目）",
+             "params": {"q": "可选，空格分词 AND 匹配", "project": "可选，项目全名或简称",
+                        "code": "可选，活动编号", "status": "可选，status 或 workflow_stage",
+                        "include_planned": "可选，true 时合并未建目录计划项",
+                        "limit": "可选，默认 50，上限 200"}},
             {"method": "GET", "path": "/api/sw/projects", "desc": "列项目", "params": {}},
             {"method": "GET", "path": "/api/sw/projects/{p}/activities",
              "desc": "列活动", "params": {"p": "项目名"}},
@@ -451,6 +458,140 @@ def api_sw_capabilities():
             "LLM_FAILED": "LLM 生成失败",
         },
     }
+
+
+@router.get("/api/sw/activities")
+def api_sw_search_activities(
+    q: str = "",
+    project: str = "",
+    code: str = "",
+    status: str = "",
+    include_planned: bool = False,
+    limit: int = 50,
+    user=Depends(current_user),
+):
+    """跨项目一步检索活动（直扫磁盘，无缓存）。
+
+    按关键词（空白分词 AND）、项目（全名/简称，精确优先）、编号、状态过滤；
+    默认只返回磁盘已有活动目录，include_planned=true 时合并尚未建目录的计划项。
+    """
+    q_tokens = [tok.lower() for tok in str(q or "").split() if tok.strip()]
+    proj_q = str(project or "").strip().lower()
+    code_q = str(code or "").strip().lower()
+    status_q = str(status or "").strip().lower()
+    lim = max(1, min(int(limit or 50), 200))
+
+    allowed_projects: list[tuple[dict, str]] = []
+    for item in _projects.list_projects():
+        if not project_allowed(user, item):
+            continue
+        allowed_projects.append((item, project_short(item)))
+
+    if proj_q:
+        exact = [
+            pair for pair in allowed_projects
+            if pair[0]["name"].lower() == proj_q or pair[1].lower() == proj_q
+        ]
+        if exact:
+            selected = exact
+        else:
+            selected = [
+                pair for pair in allowed_projects
+                if proj_q in pair[0]["name"].lower() or proj_q in pair[1].lower()
+            ]
+    else:
+        selected = allowed_projects
+
+    matched: list[dict] = []
+    for item, p_short in selected:
+        p_name = item["name"]
+        access = "write" if can_write(user, p_name) else "readonly"
+        p_dir = Path(_projects.PROJECTS_ROOT) / p_name
+        existing = _activities.list_existing_activities(p_dir)
+
+        indicator_by_dir: dict[str, str] = {}
+        unbuilt_planned: list[dict] = []
+        if include_planned and isinstance(item.get("data"), dict):
+            planned = _activities.plan_activities(item["data"])
+            paired, _missing, _extra = _activities.pair_planned(planned, existing)
+            for p_item in paired:
+                actual = p_item.get("existing")
+                ind = str(p_item.get("indicator_name") or "")
+                if actual:
+                    if ind:
+                        indicator_by_dir[str(actual)] = ind
+                else:
+                    unbuilt_planned.append(p_item)
+
+        candidates: list[dict] = []
+        seen_dirs: set[str] = set()
+        for dirname in existing:
+            seen_dirs.add(dirname)
+            act = activity_yaml_data(_projects.activity_dir(p_name, dirname))
+            wf = act.get("workflow") if isinstance(act.get("workflow"), dict) else {}
+            entry: dict = {
+                "project": p_name,
+                "project_short": p_short,
+                "access": access,
+                "dirname": dirname,
+                "name": str(act.get("活动名称") or act.get("name") or dirname),
+                "code": str(act.get("code") or ""),
+                "date": str(act.get("活动时间") or ""),
+                "status": str(act.get("status") or ""),
+                "workflow_stage": str(wf.get("stage") or "draft"),
+                "exists": True,
+            }
+            ind = indicator_by_dir.get(dirname)
+            if ind:
+                entry["indicator"] = ind
+            candidates.append(entry)
+
+        if include_planned:
+            for p_item in unbuilt_planned:
+                dirname = str(p_item.get("dirname") or "")
+                if not dirname or dirname in seen_dirs:
+                    continue
+                seen_dirs.add(dirname)
+                entry = {
+                    "project": p_name,
+                    "project_short": p_short,
+                    "access": access,
+                    "dirname": dirname,
+                    "name": dirname,
+                    "code": "",
+                    "date": "",
+                    "status": "",
+                    "workflow_stage": "",
+                    "exists": False,
+                }
+                ind = str(p_item.get("indicator_name") or "")
+                if ind:
+                    entry["indicator"] = ind
+                candidates.append(entry)
+
+        for entry in candidates:
+            if code_q and code_q not in entry["code"].lower():
+                continue
+            if status_q and status_q not in (
+                entry["status"].lower(),
+                entry["workflow_stage"].lower(),
+            ):
+                continue
+            if q_tokens:
+                hay = " ".join((
+                    entry["project"],
+                    entry["project_short"],
+                    entry["dirname"],
+                    entry["name"],
+                    entry["code"],
+                    entry.get("indicator", ""),
+                )).lower()
+                if not all(tok in hay for tok in q_tokens):
+                    continue
+            matched.append(entry)
+
+    sliced = matched[:lim]
+    return {"total": len(matched), "returned": len(sliced), "items": sliced}
 
 
 @router.get("/api/sw/projects")

@@ -15,51 +15,23 @@ export async function openActivitySearchModal(q) {
     true
   );
   try {
-    const dash = await api('/dashboard');
+    const actUrl = '/sw/activities?include_planned=true&limit=100' + (kw ? '&q=' + enc(kw) : '');
+    const [dash, actRes] = await Promise.all([
+      api('/dashboard'),
+      api(actUrl).catch(() => ({ items: [] })),
+    ]);
     const ps = dash.projects || [];
     const matchedProjs = kw
       ? ps.filter(p => `${p.name || ''} ${projectShort(p)}`.toLowerCase().includes(low))
       : ps;
 
-    const actLists = await Promise.all(
-      ps.map(p => api(`/projects/${enc(p.name)}/activities`)
-        .then(res => ({ project: p, res }))
-        .catch(() => ({ project: p, res: { planned: [], existing: [] } })))
-    );
-
-    const matchedActs = [];
-    for (const { project, res } of actLists) {
-      const pLabel = projectShort(project);
-      const existingSet = new Set(res.existing || []);
-      const seen = new Set();
-      for (const item of (res.planned || [])) {
-        const dir = item.existing || item.dirname || '';
-        if (!dir || seen.has(dir)) continue;
-        seen.add(dir);
-        const hay = `${project.name} ${pLabel} ${dir} ${item.indicator || ''}`.toLowerCase();
-        if (!kw || hay.includes(low)) {
-          matchedActs.push({
-            project: project.name,
-            projectLabel: pLabel,
-            dirname: dir,
-            exists: existingSet.has(dir),
-          });
-        }
-      }
-      for (const dir of (res.existing || [])) {
-        if (seen.has(dir)) continue;
-        seen.add(dir);
-        const hay = `${project.name} ${pLabel} ${dir}`.toLowerCase();
-        if (!kw || hay.includes(low)) {
-          matchedActs.push({
-            project: project.name,
-            projectLabel: pLabel,
-            dirname: dir,
-            exists: true,
-          });
-        }
-      }
-    }
+    const matchedActs = (actRes.items || []).map(item => ({
+      project: item.project,
+      projectLabel: item.project_short || item.project,
+      dirname: item.dirname,
+      code: item.code || '',
+      exists: !!item.exists,
+    }));
 
     const alerts = (dash.alerts || []).filter(a =>
       !kw || `${a.project || ''} ${a.activity || ''} ${a.message || ''}`.toLowerCase().includes(low)
@@ -91,7 +63,7 @@ export async function openActivitySearchModal(q) {
           <thead><tr><th>项目</th><th>活动目录</th><th>状态</th><th></th></tr></thead>
           <tbody>${matchedActs.slice(0, 40).map(a => `<tr>
             <td class="muted">${esc(a.projectLabel)}</td>
-            <td>${a.exists ? `<a href="#/project/${enc(a.project)}/activity/${enc(a.dirname)}" data-close-modal>${esc(a.dirname)}</a>` : esc(a.dirname)}</td>
+            <td>${a.exists ? `<a href="#/project/${enc(a.project)}/activity/${enc(a.dirname)}" data-close-modal>${esc(a.dirname)}</a>` : esc(a.dirname)}${a.code ? `<div class="muted" style="font-size:11px">${esc(a.code)}</div>` : ''}</td>
             <td class="nowrap">${a.exists ? '<span class="badge ok">已建目录</span>' : '<span class="badge muted">未建目录</span>'}</td>
             <td class="nowrap">${a.exists ? `<a class="btn sm" href="#/project/${enc(a.project)}/activity/${enc(a.dirname)}" data-close-modal>打开</a>` : ''}</td>
           </tr>`).join('')}</tbody>
