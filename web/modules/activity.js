@@ -291,6 +291,7 @@ function renderFileRows(entries, sub, check) {
       <span class="sz">${isDir ? '目录' : esc(fmtBytes(item.size))}</span>
       <span class="tm">${esc(fmtTime(item.mtime))}</span>
       <span class="op">
+        ${!isDir && hasNativeOpenFile() ? `<button class="btn sm primary" data-act="open-native" data-path="${esc(path)}">用 WPS/Word 打开</button>` : ''}
         ${isDir ? '' : `<button class="btn sm" data-act="download" data-path="${esc(path)}">下载</button>`}
         ${canWrite() ? `<button class="btn sm danger" data-act="del-file" data-path="${esc(path)}">删除</button>` : ''}
       </span>
@@ -316,6 +317,31 @@ export async function gotoSub(path) {
   if (!actCtx) return;
   const { projectName, dirname } = actCtx;
   location.hash = `#/project/${enc(projectName)}/activity/${enc(dirname)}?sub=${enc(path)}`;
+}
+
+function hasNativeOpenFile() {
+  return Boolean(window.SW_HOST && typeof window.SW_HOST.openFile === 'function');
+}
+
+export async function openActivityFileNative(path) {
+  if (!actCtx || !hasNativeOpenFile()) return;
+  const { projectName, dirname } = actCtx;
+  const url = `${API}/projects/${enc(projectName)}/activities/${enc(dirname)}/download?path=${enc(path)}`;
+  const filename = String(path).split('/').pop() || 'file';
+  try {
+    const res = await window.SW_HOST.openFile({
+      url,
+      filename,
+      project: projectName,
+      activity: dirname,
+      relPath: path,
+      watchForSync: true,
+    });
+    if (res && res.ok) toast('已打开本地文档，保存后将提示同步回工作台', 'ok');
+    else toast((res && res.message) || '打开失败', 'err');
+  } catch (err) {
+    toast((err && err.message) || '调用本地程序失败', 'err');
+  }
 }
 
 export async function downloadActivityFile(path) {
@@ -393,9 +419,12 @@ function inlineMd(s) {
     .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
 }
 
-// 弹窗底部按钮：下载 + 关闭（下载复用原有 downloadActivityFile）
+// 弹窗底部按钮：WPS/Word 打开（桌面端）+ 下载 + 关闭
 function previewFoot(path) {
-  return `<button class="btn primary" data-act="preview-download" data-path="${esc(path)}">下载</button>
+  const nativeBtn = hasNativeOpenFile()
+    ? `<button class="btn primary" data-act="preview-open-native" data-path="${esc(path)}">用 WPS/Word 打开</button>`
+    : '';
+  return `${nativeBtn}<button class="btn${nativeBtn ? '' : ' primary'}" data-act="preview-download" data-path="${esc(path)}">下载</button>
     <button class="btn" data-close-modal>关闭</button>`;
 }
 

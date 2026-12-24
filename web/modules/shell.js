@@ -4,6 +4,8 @@ import { parseHash, route } from './project-wizard.js';
 export function showLogin() {
   $('loginCard').classList.remove('hidden');
   $('appShell').classList.add('hidden');
+  const dock = $('copilotDock');
+  if (dock) dock.classList.add('hidden');
   closeModal();
 }
 

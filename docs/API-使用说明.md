@@ -2003,6 +2003,7 @@ POST /api/projects/{name}/activities/{dirname}/trash/restore  # 恢复（Web 端
 
 > `/api/sw/run` 同步新增质量防护参数与字段：纯模板填充叙事类模板缺核心正文时返回 `incomplete_content: true` 与 `warnings`，传 `strict_content: true` 则返回 `400 INCOMPLETE_CONTENT` 拒落盘；活动编号机构前缀或立项月与项目规则不一致时自动写入 `warnings`；写作类任务自动附带轻量 `ai_tone` 检测提示。  
 > `/api/sw/run` 支持可选参数 `extra_instructions`（社工口语补充要求，透传至 LLM Prompt）与 `auto_backup: true`（覆盖前自动备份旧版至活动 `.trash/` 并返回 `backup_path`，配合 `POST /api/copilot/undo` 一键恢复）。  
+> `POST /api/projects/{name}/activities/{dirname}/upload` 支持可选表单参数 `overwrite=true`（同名文件覆盖前自动备份旧版至 `.trash/` 并返回 `backup_path`，供桌面端 WPS/Word 修改后一键回传同步）。  
 > 受信桥接（如 `sw-bridge`）持 `admin` API Key 携带 `X-Feishu-Open-Id: ou_xxx` 时，自动按 `user_feishu_bindings` 切换为对应飞书社工的真实身份与项目权限（未绑定返回 403），`auth_type` 记为 `feishu_bridge`；所有 `require_web_session` / `require_admin` 接口均按 `auth_type == "session"` 白名单校验，统一拒绝 `api_key` 与 `feishu_bridge`。  
 > `/api/ai-tone/detect` 与 `/api/materials/ai-tone/detect` 支持 `use_decision: true` 开启决策模型二次过滤规范政务表述误报。
 

@@ -1,5 +1,7 @@
-// 社工管理界面 · 垂直业务 AI 副驾（Chat-First 对话即入口）
+// 社工管理界面 · 垂直业务 AI 副驾（支持 #/copilot 全屏页 + 右侧可收起侧边栏 #copilotDock）
 import { setTitle } from './shell.js';
+
+const DOCK_PREF_KEY = 'sw_cp_dock';
 
 const cpState = {
   sessionId: '',
@@ -7,10 +9,25 @@ const cpState = {
   messages: [],
   activeProject: '',
   activeActivity: '',
+  pageProject: '',
+  pageActivity: '',
   suggestions: [],
   sending: false,
   statusText: '',
+  dockOpen: false,
+  onFullPage: false,
+  loaded: false,
 };
+
+let _syncListenerBound = false;
+
+function _hasNativeOpenFile() {
+  return Boolean(window.SW_HOST && typeof window.SW_HOST.openFile === 'function');
+}
+
+function _hasNativeSyncFile() {
+  return Boolean(window.SW_HOST && typeof window.SW_HOST.syncModifiedFile === 'function');
+}
 
 function _renderMiniMd(raw) {
   let s = esc(String(raw || ''));
@@ -19,12 +36,13 @@ function _renderMiniMd(raw) {
   return s.replace(/\n/g, '<br>');
 }
 
-function _hasNativeOpenFile() {
-  return Boolean(window.SW_HOST && typeof window.SW_HOST.openFile === 'function');
-}
-
 function _activityHref(project, activity) {
   return `#/project/${enc(project)}/activity/${enc(activity)}`;
+}
+
+function _activeRoot() {
+  if (cpState.onFullPage) return $('view');
+  return $('copilotDock');
 }
 
 function _renderCard(card) {
@@ -132,34 +150,77 @@ function _renderSessions() {
   }).join('');
 }
 
-function _renderView() {
-  const ctxBar = cpState.activeProject && cpState.activeActivity
-    ? `<div class="cp-ctx-bar">
-        <span>当前活动：<strong>${esc(cpState.activeProject)} / ${esc(cpState.activeActivity)}</strong></span>
-        <button type="button" class="link-btn" data-cp-clear-ctx="1">清除</button>
-      </div>`
-    : '';
+function _renderContextBar() {
+  if (cpState.activeProject && cpState.activeActivity) {
+    return `<div class="cp-ctx-bar">
+      <span>当前活动：<strong>${esc(cpState.activeProject)} / ${esc(cpState.activeActivity)}</strong></span>
+      <button type="button" class="link-btn" data-cp-clear-ctx="1">清除</button>
+    </div>`;
+  }
+  if (cpState.pageProject && cpState.pageActivity) {
+    return `<div class="cp-ctx-bar cp-ctx-hint">
+      <span>当前浏览：${esc(cpState.pageActivity)}</span>
+      <button type="button" class="link-btn" data-cp-bind-page="1">关联到对话</button>
+    </div>`;
+  }
+  return '';
+}
+
+function _renderInto(root, compact) {
+  if (!root) return;
+  const ctxBar = _renderContextBar();
   const statusBar = cpState.statusText
     ? `<div class="cp-status"><span class="cp-dot"></span>${esc(cpState.statusText)}</div>`
     : '';
+  const composerHtml = `<form class="cp-composer" id="${compact ? 'cpDockForm' : 'cpForm'}" action="javascript:void(0)">
+    <textarea id="${compact ? 'cpDockInput' : 'cpInput'}" rows="2" placeholder="直接说：帮我生成 XX 活动计划书，预算 1200…" ${cpState.sending ? 'disabled' : ''}></textarea>
+    <button type="submit" class="btn primary sm" ${cpState.sending ? 'disabled' : ''}>${cpState.sending ? '处理中…' : '发送'}</button>
+  </form>`;
 
-  $('view').innerHTML = `<div class="cp-layout">
-    <aside class="cp-side">
-      <button type="button" class="btn primary sm block" data-cp-new="1">+ 新对话</button>
-      <div class="cp-sess-list">${_renderSessions()}</div>
-    </aside>
-    <section class="cp-main">
+  if (compact) {
+    const opts = cpState.sessions.map(s =>
+      `<option value="${esc(s.id)}"${s.id === cpState.sessionId ? ' selected' : ''}>${esc(s.title || '新对话')}</option>`
+    ).join('');
+    root.innerHTML = `<div class="cp-dock-inner">
+      <div class="cp-dock-head">
+        <strong>✦ AI 助手</strong>
+        <div class="cp-dock-tools">
+          ${cpState.sessions.length ? `<select class="cp-dock-sel" data-cp-sel-sess aria-label="切换对话"><option value="">新对话</option>${opts}</select>` : ''}
+          <button type="button" class="btn ghost sm" data-cp-new="1" title="新对话">＋</button>
+          <a class="btn ghost sm" href="#/copilot" title="全屏打开">↗</a>
+          <button type="button" class="icon-btn" data-cp-close-dock="1" title="收起侧边栏" aria-label="收起侧边栏">×</button>
+        </div>
+      </div>
       ${ctxBar}
-      <div class="cp-feed" id="cpFeed">${_renderMessages()}${statusBar}</div>
-      <form class="cp-composer" id="cpForm" action="javascript:void(0)">
-        <textarea id="cpInput" rows="2" placeholder="直接说：帮我生成 XX 活动计划书，预算 1200…" ${cpState.sending ? 'disabled' : ''}></textarea>
-        <button type="submit" class="btn primary" id="cpSend" ${cpState.sending ? 'disabled' : ''}>${cpState.sending ? '处理中…' : '发送'}</button>
-      </form>
-    </section>
-  </div>`;
-  const feed = $('cpFeed');
-  if (feed) feed.scrollTop = feed.scrollHeight;
-  _bindEvents();
+      <div class="cp-feed" id="cpDockFeed">${_renderMessages()}${statusBar}</div>
+      ${composerHtml}
+    </div>`;
+    const feed = $('cpDockFeed');
+    if (feed) feed.scrollTop = feed.scrollHeight;
+  } else {
+    root.innerHTML = `<div class="cp-layout">
+      <aside class="cp-side">
+        <button type="button" class="btn primary sm block" data-cp-new="1">+ 新对话</button>
+        <div class="cp-sess-list">${_renderSessions()}</div>
+      </aside>
+      <section class="cp-main">
+        ${ctxBar}
+        <div class="cp-feed" id="cpFeed">${_renderMessages()}${statusBar}</div>
+        ${composerHtml}
+      </section>
+    </div>`;
+    const feed = $('cpFeed');
+    if (feed) feed.scrollTop = feed.scrollHeight;
+  }
+  _bindEvents(root, compact);
+}
+
+function _rerender() {
+  if (cpState.onFullPage) {
+    _renderInto($('view'), false);
+  } else if (cpState.dockOpen) {
+    _renderInto($('copilotDock'), true);
+  }
 }
 
 async function _loadSessions() {
@@ -180,7 +241,14 @@ async function _loadSuggestions() {
   }
 }
 
+async function _ensureLoaded() {
+  if (cpState.loaded) return;
+  await Promise.all([_loadSessions(), _loadSuggestions()]);
+  cpState.loaded = true;
+}
+
 async function _openSession(sessionId) {
+  if (!sessionId) { _startNewChat(); return; }
   try {
     const res = await api('/copilot/sessions/' + enc(sessionId));
     cpState.sessionId = res.id || sessionId;
@@ -188,7 +256,7 @@ async function _openSession(sessionId) {
     cpState.activeProject = res.active_project || '';
     cpState.activeActivity = res.active_activity || '';
     cpState.statusText = '';
-    _renderView();
+    _rerender();
   } catch (e) {
     toast(e.message || '打开对话失败', 'err');
   }
@@ -200,8 +268,8 @@ function _startNewChat() {
   cpState.activeProject = '';
   cpState.activeActivity = '';
   cpState.statusText = '';
-  _renderView();
-  const inp = $('cpInput');
+  _rerender();
+  const inp = $(cpState.onFullPage ? 'cpInput' : 'cpDockInput');
   if (inp) inp.focus();
 }
 
@@ -213,7 +281,7 @@ async function _sendMessage(text) {
   cpState.messages.push({ role: 'user', content: clean, cards: [] });
   const draftMsg = { role: 'assistant', content: '', cards: [] };
   cpState.messages.push(draftMsg);
-  _renderView();
+  _rerender();
 
   try {
     const headers = { 'Content-Type': 'application/json' };
@@ -233,7 +301,7 @@ async function _sendMessage(text) {
       toast('登录已失效，请重新登录', 'err');
       cpState.sending = false;
       cpState.statusText = '';
-      _renderView();
+      _rerender();
       return;
     }
     if (!res.ok || !res.body) {
@@ -269,7 +337,7 @@ async function _sendMessage(text) {
   } finally {
     cpState.sending = false;
     cpState.statusText = '';
-    _renderView();
+    _rerender();
   }
 }
 
@@ -297,12 +365,12 @@ function _handleSseEvent(ev, payload, draftMsg) {
     if (payload.active_activity) cpState.activeActivity = payload.active_activity;
     if (!draftMsg.content && payload.reply) draftMsg.content = payload.reply;
   }
-  _renderView();
+  _rerender();
 }
 
-function _bindEvents() {
-  const form = $('cpForm');
-  const input = $('cpInput');
+function _bindEvents(root, compact) {
+  const form = $(compact ? 'cpDockForm' : 'cpForm');
+  const input = $(compact ? 'cpDockInput' : 'cpInput');
   if (form && input) {
     form.addEventListener('submit', e => {
       e.preventDefault();
@@ -320,17 +388,27 @@ function _bindEvents() {
     });
   }
 
-  const root = $('view');
-  if (!root) return;
-
   root.querySelectorAll('[data-cp-new]').forEach(btn => {
     btn.onclick = () => _startNewChat();
+  });
+  root.querySelectorAll('[data-cp-close-dock]').forEach(btn => {
+    btn.onclick = () => setCopilotDockOpen(false);
+  });
+  root.querySelectorAll('[data-cp-sel-sess]').forEach(sel => {
+    sel.onchange = () => _openSession(sel.value || '');
   });
   root.querySelectorAll('[data-cp-clear-ctx]').forEach(btn => {
     btn.onclick = () => {
       cpState.activeProject = '';
       cpState.activeActivity = '';
-      _renderView();
+      _rerender();
+    };
+  });
+  root.querySelectorAll('[data-cp-bind-page]').forEach(btn => {
+    btn.onclick = () => {
+      cpState.activeProject = cpState.pageProject;
+      cpState.activeActivity = cpState.pageActivity;
+      _rerender();
     };
   });
   root.querySelectorAll('[data-cp-prompt]').forEach(btn => {
@@ -354,7 +432,7 @@ function _bindEvents() {
         await api('/copilot/sessions/' + enc(sid), { method: 'DELETE' });
         if (cpState.sessionId === sid) _startNewChat();
         await _loadSessions();
-        _renderView();
+        _rerender();
       } catch (err) {
         toast(err.message || '删除失败', 'err');
       }
@@ -413,7 +491,7 @@ function _bindEvents() {
         }
         toast(res.status === 'executed' ? '已确认执行' : '已取消该操作', res.status === 'executed' ? 'ok' : 'info');
         if (cpState.sessionId) await _openSession(cpState.sessionId);
-        else _renderView();
+        else _rerender();
       } catch (err) {
         toast(err.message || '操作失败', 'err');
       }
@@ -421,10 +499,103 @@ function _bindEvents() {
   });
 }
 
+function _bindSyncBannerListener() {
+  if (_syncListenerBound) return;
+  _syncListenerBound = true;
+  window.addEventListener('sw-host:file-modified', e => {
+    const detail = (e && e.detail) || {};
+    const banner = $('swSyncBanner');
+    if (!banner || !detail.watchId) return;
+    banner.innerHTML = `<span class="sw-sync-text">检测到本地修改：<strong>${esc(detail.filename || '')}</strong>，是否同步回工作台？（旧版自动备份）</span>
+      <span class="sw-sync-ops">
+        <button type="button" class="btn primary sm" id="swSyncNow">立即同步</button>
+        <button type="button" class="btn ghost sm" id="swSyncDismiss">忽略</button>
+      </span>`;
+    banner.classList.remove('hidden');
+    const dismiss = $('swSyncDismiss');
+    if (dismiss) dismiss.onclick = () => banner.classList.add('hidden');
+    const nowBtn = $('swSyncNow');
+    if (nowBtn) {
+      nowBtn.onclick = async () => {
+        if (!_hasNativeSyncFile()) return;
+        nowBtn.disabled = true;
+        nowBtn.textContent = '同步中…';
+        try {
+          const res = await window.SW_HOST.syncModifiedFile(detail.watchId);
+          if (res && res.ok) {
+            banner.classList.add('hidden');
+            toast(`已同步《${detail.filename || ''}》回工作台${res.backupPath ? '（旧版已备份）' : ''}`, 'ok');
+          } else {
+            toast((res && res.message) || '同步失败，请稍后重试', 'err');
+            nowBtn.disabled = false;
+            nowBtn.textContent = '重试同步';
+          }
+        } catch (err) {
+          toast((err && err.message) || '同步失败', 'err');
+          nowBtn.disabled = false;
+          nowBtn.textContent = '重试同步';
+        }
+      };
+    }
+  });
+}
+
+export function setCopilotDockOpen(open, { persist = true } = {}) {
+  cpState.dockOpen = Boolean(open);
+  if (persist) {
+    try { localStorage.setItem(DOCK_PREF_KEY, cpState.dockOpen ? '1' : '0'); } catch { /* ignore */ }
+  }
+  const dock = $('copilotDock');
+  const btn = $('btnToggleCopilot');
+  if (dock) dock.classList.toggle('hidden', !cpState.dockOpen || cpState.onFullPage);
+  if (btn) btn.classList.toggle('active', cpState.dockOpen && !cpState.onFullPage);
+  if (cpState.dockOpen && !cpState.onFullPage) {
+    _ensureLoaded().then(() => _rerender());
+  }
+}
+
+export function toggleCopilotDock() {
+  if (cpState.onFullPage) {
+    location.hash = '#/dashboard';
+    return;
+  }
+  setCopilotDockOpen(!cpState.dockOpen);
+}
+
+export function syncCopilotDock(parts) {
+  _bindSyncBannerListener();
+  cpState.onFullPage = parts[0] === 'copilot';
+  if (parts[0] === 'project' && parts[1] && parts[2] === 'activity' && parts[3]) {
+    cpState.pageProject = parts[1];
+    cpState.pageActivity = parts[3];
+  } else {
+    cpState.pageProject = '';
+    cpState.pageActivity = '';
+  }
+
+  const dock = $('copilotDock');
+  const btn = $('btnToggleCopilot');
+  if (cpState.onFullPage) {
+    if (dock) dock.classList.add('hidden');
+    if (btn) btn.classList.remove('active');
+    return;
+  }
+
+  let saved = null;
+  try { saved = localStorage.getItem(DOCK_PREF_KEY); } catch { saved = null; }
+  const isDash = !parts.length || parts[0] === 'dashboard';
+  const shouldOpen = saved === '1' || (saved === null && isDash && window.innerWidth >= 1180);
+  setCopilotDockOpen(shouldOpen, { persist: false });
+}
+
 export async function pageCopilot() {
+  _bindSyncBannerListener();
+  cpState.onFullPage = true;
+  const dock = $('copilotDock');
+  if (dock) dock.classList.add('hidden');
   setTitle('AI 助手');
-  await Promise.all([_loadSessions(), _loadSuggestions()]);
-  _renderView();
+  await _ensureLoaded();
+  _renderInto($('view'), false);
   const inp = $('cpInput');
   if (inp) inp.focus();
 }

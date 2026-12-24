@@ -1,7 +1,7 @@
 // 社工管理界面 · 拆分模块 project-wizard.js（原生 ES Module）
 import { pageActivity } from './activity.js';
 import { pageAudit, pageUsers } from './admin.js';
-import { pageCopilot } from './copilot.js';
+import { pageCopilot, syncCopilotDock } from './copilot.js';
 import { pageCredentials } from './credentials.js';
 import { pageDoc, pageSearch } from './docs.js';
 import { pageKb } from './kb.js';
@@ -239,6 +239,7 @@ export async function route() {
   const { parts, params } = parseHash();
   actCtx = null;
   updateActiveNav(parts);
+  syncCopilotDock(parts);
   closeModal();
   try {
     if (!parts.length) {

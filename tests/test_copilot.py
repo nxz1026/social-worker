@@ -399,3 +399,75 @@ def test_confirm_action_lifecycle_and_user_isolation(tmp_path: Path, monkeypatch
     sug_res = cp_routes.api_copilot_suggestions(user=cp_users["editor_a"])
     items = sug_res["items"]
     assert 1 <= len(items) <= 3
+
+
+def test_activity_upload_overwrite_with_auto_backup(tmp_path: Path, monkeypatch, cp_users):
+    import io
+    from starlette.datastructures import UploadFile as StarletteUploadFile
+    from api.routes import assets as asset_routes
+
+    ws = _setup_workspace(tmp_path, monkeypatch)
+    monkeypatch.setattr(asset_routes._audit_mod, "audit", lambda *a, **k: None)
+
+    def _make_upload(name: str, data: bytes) -> StarletteUploadFile:
+        return StarletteUploadFile(filename=name, file=io.BytesIO(data))
+
+    # 1) 首次上传成功
+    r1 = asset_routes.api_activity_upload(
+        "惠民社区保障资金项目",
+        "08-端午节手工制作活动-第一期",
+        file=_make_upload("01-活动计划书.docx", b"version-1"),
+        sub="",
+        create_sub=False,
+        overwrite=False,
+        user=cp_users["editor_a"],
+        conn=None,
+    )
+    assert r1["path"] == "01-活动计划书.docx"
+    assert "backup_path" not in r1
+    target = ws["a1"] / "01-活动计划书.docx"
+    assert target.read_bytes() == b"version-1"
+
+    # 2) 未传 overwrite → 409
+    with pytest.raises(HTTPException) as ei:
+        asset_routes.api_activity_upload(
+            "惠民社区保障资金项目",
+            "08-端午节手工制作活动-第一期",
+            file=_make_upload("01-活动计划书.docx", b"version-2"),
+            sub="",
+            create_sub=False,
+            overwrite=False,
+            user=cp_users["editor_a"],
+            conn=None,
+        )
+    assert ei.value.status_code == 409
+    assert target.read_bytes() == b"version-1"
+
+    # 3) overwrite=True → 覆盖并自动备份旧版至 .trash/
+    r2 = asset_routes.api_activity_upload(
+        "惠民社区保障资金项目",
+        "08-端午节手工制作活动-第一期",
+        file=_make_upload("01-活动计划书.docx", b"version-2"),
+        sub="",
+        create_sub=False,
+        overwrite=True,
+        user=cp_users["editor_a"],
+        conn=None,
+    )
+    assert r2["backup_path"].startswith(".trash/")
+    assert target.read_bytes() == b"version-2"
+
+    # 4) 可通过 /api/copilot/undo 恢复第一版
+    undo_res = cp_routes.api_copilot_undo(
+        cp_routes.UndoBody(
+            project="惠民社区保障资金项目",
+            activity="08-端午节手工制作活动-第一期",
+            backup_path=r2["backup_path"],
+            target_path=r2["path"],
+        ),
+        _FakeReq(),
+        user=cp_users["editor_a"],
+        conn=None,
+    )
+    assert undo_res["ok"] is True
+    assert target.read_bytes() == b"version-1"

@@ -1,7 +1,8 @@
 // 社工管理界面 · 拆分模块 events.js（原生 ES Module）
 import { addFieldNote, openWorkflowRejectModal, runWorkflowAction, submitWorkflowReject } from './activity-stage.js';
 import { applyCaptions, fillSatSummary, generateCaptions, openCaptionModal, openInvoiceModal, openSatModal, refreshSatStats, saveScores, submitInvoiceReport, syncCapCount } from './activity-tools.js';
-import { applyLlm, applyTidy, clearReview, deleteActivityFile, doProjectFileUpload, downloadActivityFile, gotoSub, openActivityUploadModal, openFillModal, openPhotoUploadModal, openPreview, openProjectFileModal, openReviewModal, openTidyModal, openTrash, recheckActivity, refreshActivity, restoreFromTrash, runLlm, runPhotoPrecheck, submitFill, submitReview, uploadActivityFile, uploadPhotos } from './activity.js';
+import { applyLlm, applyTidy, clearReview, deleteActivityFile, doProjectFileUpload, downloadActivityFile, gotoSub, openActivityFileNative, openActivityUploadModal, openFillModal, openPhotoUploadModal, openPreview, openProjectFileModal, openReviewModal, openTidyModal, openTrash, recheckActivity, refreshActivity, restoreFromTrash, runLlm, runPhotoPrecheck, submitFill, submitReview, uploadActivityFile, uploadPhotos } from './activity.js';
+import { toggleCopilotDock } from './copilot.js';
 import { copyText, createUser, issueUserKey, keyLegacy, openUserEdit, openUserPerms, pageUsers, revealKey, saveUser, saveUserPerms } from './admin.js';
 import { deleteDoc, loadDocsPane, pageDoc, runSearch, uploadDoc } from './docs.js';
 import { kbSettingsRun, kbSettingsSave, kbSrcAdd, kbSrcDel, kbSrcRun, kbState, pageKb, runKbSearch } from './kb.js';
@@ -76,8 +77,10 @@ document.addEventListener('click', async e => {
       else location.hash = `#/project/${enc(actCtx.projectName)}/activity/${enc(actCtx.dirname)}`;
       return;
     }
+    if (act === 'open-native') { e.preventDefault(); await openActivityFileNative(node.dataset.path); return; }
     if (act === 'download') { e.preventDefault(); await downloadActivityFile(node.dataset.path); return; }
     if (act === 'preview') { e.preventDefault(); await openPreview(node.dataset.path); return; }
+    if (act === 'preview-open-native') { await openActivityFileNative(node.dataset.path); return; }
     if (act === 'preview-download') { await downloadActivityFile(node.dataset.path); return; }
     if (act === 'del-file') { await deleteActivityFile(node.dataset.path); return; }
     if (act === 'open-trash') { await openTrash(); return; }
@@ -480,5 +483,8 @@ $('btnLogout').addEventListener('click', async () => {
 $('btnToggleSidebar').addEventListener('click', () => {
   $('appShell').classList.toggle('collapsed');
 });
+
+const _cpToggleBtn = $('btnToggleCopilot');
+if (_cpToggleBtn) _cpToggleBtn.addEventListener('click', () => toggleCopilotDock());
 
 window.addEventListener('hashchange', () => { route(); });

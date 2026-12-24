@@ -181,14 +181,15 @@ def api_activity_upload(
     file: UploadFile = File(...),
     sub: str = Form(""),            # 目标子目录（空 = 活动根）
     create_sub: bool = Form(False), # true 时若 sub 不存在则自动创建
+    overwrite: bool = Form(False),  # true 时覆盖同名文件，并自动备份旧版至 .trash/
     user=Depends(require_write),
     conn=Depends(db),
 ):
-    """往活动目录上传文件。返回 {path, size, sha256}。
+    """往活动目录上传文件。返回 {path, size, sha256, backup_path?}。
 
     校验链：写权限 → 项目/活动目录存在 → sub 逐级存在（create_sub=true 时自动创建）→
-    文件名规范 → 编号归属 → 同名冲突 → 流式落盘并限大小。文件名以 NN- 开头且该核对项
-    已齐时，仍返回 200，但附带 warning 提醒会重复。
+    文件名规范 → 编号归属 → 同名冲突（overwrite=true 时自动备份旧版至 .trash/）→ 流式落盘并限大小。
+    文件名以 NN- 开头且该核对项已齐时，仍返回 200，但附带 warning 提醒会重复。
     """
     from api.settings import SETTINGS
 
@@ -201,42 +202,80 @@ def api_activity_upload(
     warning = _activity_numbering_warning(act_dir, filename)
 
     dest = target_dir / filename
-    if dest.exists():
-        raise HTTPException(409, f"同名文件已存在：{filename}（请改名或先删除）")
+    # 直接调用端点函数时 FastAPI 默认值可能是 FormInfo 对象（truthy），须显式收敛为 bool
+    do_overwrite = overwrite if isinstance(overwrite, bool) else False
+    if dest.exists() and not do_overwrite:
+        raise HTTPException(409, f"同名文件已存在：{filename}（请改名、先删除或传 overwrite=true）")
 
     max_mb = int(SETTINGS.upload.get("max_mb", 50))
     max_bytes = max_mb * 1024 * 1024
     digest = hashlib.sha256()
     size = 0
-    try:
-        # "xb" 独占创建：并发同名上传时只有一个能成功，其余走 409
-        with open(dest, "xb") as fh:
-            while True:
-                chunk = file.file.read(1 << 20)
-                if not chunk:
-                    break
-                size += len(chunk)
-                if size > max_bytes:
-                    raise HTTPException(413, f"文件超过 {max_mb} MB 限制")
-                digest.update(chunk)
-                fh.write(chunk)
-    except FileExistsError:
-        raise HTTPException(409, f"同名文件已存在：{filename}（请改名或先删除）")
-    except HTTPException:
-        dest.unlink(missing_ok=True)      # 超限 / 中断不留半截文件
-        raise
-    except Exception:
-        dest.unlink(missing_ok=True)
-        raise
+    backup_rel = ""
+
+    if dest.exists() and do_overwrite:
+        import os
+        tmp_path = target_dir / f".{filename}.{os.getpid()}.upload.tmp"
+        try:
+            with open(tmp_path, "wb") as fh:
+                while True:
+                    chunk = file.file.read(1 << 20)
+                    if not chunk:
+                        break
+                    size += len(chunk)
+                    if size > max_bytes:
+                        raise HTTPException(413, f"文件超过 {max_mb} MB 限制")
+                    digest.update(chunk)
+                    fh.write(chunk)
+            stamp = datetime.now(TZ).strftime("%Y%m%d-%H%M%S")
+            trash_dir = act_dir / ".trash"
+            trash_dir.mkdir(parents=True, exist_ok=True)
+            backup_dst = trash_dir / f"{stamp}_{dest.name}"
+            n = 1
+            while backup_dst.exists():
+                backup_dst = trash_dir / f"{stamp}-{n}_{dest.name}"
+                n += 1
+            shutil.copy2(dest, backup_dst)
+            backup_rel = backup_dst.relative_to(act_dir.resolve()).as_posix()
+            os.replace(tmp_path, dest)
+        except Exception:
+            tmp_path.unlink(missing_ok=True)
+            raise
+    else:
+        try:
+            # "xb" 独占创建：并发同名上传时只有一个能成功，其余走 409
+            with open(dest, "xb") as fh:
+                while True:
+                    chunk = file.file.read(1 << 20)
+                    if not chunk:
+                        break
+                    size += len(chunk)
+                    if size > max_bytes:
+                        raise HTTPException(413, f"文件超过 {max_mb} MB 限制")
+                    digest.update(chunk)
+                    fh.write(chunk)
+        except FileExistsError:
+            raise HTTPException(409, f"同名文件已存在：{filename}（请改名或先删除）")
+        except HTTPException:
+            dest.unlink(missing_ok=True)      # 超限 / 中断不留半截文件
+            raise
+        except Exception:
+            dest.unlink(missing_ok=True)
+            raise
 
     sha = digest.hexdigest()
     rel = dest.relative_to(act_dir.resolve()).as_posix()
+    detail = {"activity": dirname, "size": size, "sha256": sha}
+    if backup_rel:
+        detail["backup_path"] = backup_rel
+        detail["overwrite"] = True
     _audit_mod.audit(conn, user["id"], "upload_activity_file", project=name,
-                     target=rel, detail={"activity": dirname, "size": size,
-                                         "sha256": sha})
+                     target=rel, detail=detail)
     from api.shared.dashboard_svc import invalidate_dashboard_cache
     invalidate_dashboard_cache()
     out = {"path": rel, "size": size, "sha256": sha}
+    if backup_rel:
+        out["backup_path"] = backup_rel
     if warning:
         out["warning"] = warning
     return out
