@@ -2046,6 +2046,19 @@ POST /api/projects/{name}/activities/{dirname}/trash/restore  # 恢复（Web 端
 | POST | `/api/copilot/actions/{action_id}/confirm` | 登录（仅本人/admin） | 确认或取消高风险操作（`submit_review`/`create_activity`/`delete_file`；已处理返回 409） | `{decision:"confirm"|"cancel"}` |
 | POST | `/api/copilot/undo` | 写 | 从活动 `.trash/` 备份原子恢复覆盖前旧版 | `{project,activity,backup_path,target_path}` |
 
+### 14.12 桌面客户端日志、安全远程调试与自动更新（`/api/client/*`、`/api/sw/client-*`、`/api/public/desktop/*`）
+
+| 方法 | 路径 | 鉴权 | 用途 | 请求体 / 参数 |
+|---|---|---|---|---|
+| POST | `/api/client/logs` | 登录 | 接收客户端自动上报的脱敏日志（单批 ≤ 100 条） | `{client_id,app_version?,os_info?,entries:[{level,category,message,detail?}]}` |
+| GET | `/api/sw/client-logs` | **admin** | 检索客户端上报日志（支持 Web 会话或 admin API Key） | `client_id?,level?,category?,limit?` |
+| GET | `/api/client/debug/poll` | 登录 | 客户端主动轮询白名单诊断指令并上报心跳 | `client_id,app_version?,os_info?` |
+| POST | `/api/client/debug/report/{command_id}` | 登录 | 回传诊断指令执行结果 | `{status:"done"|"failed",result}` |
+| POST | `/api/sw/client-debug/dispatch` | **admin** | 下发白名单指令（仅 `dump_logs`/`health_check`/`reload_ui`/`check_update`） | `{client_id,command,payload?}` |
+| GET | `/api/sw/client-debug/commands` | **admin** | 查看近期诊断指令与在线客户端心跳 | `client_id?,limit?` |
+| GET | `/api/public/desktop/latest.json` | 公开 | Tauri 2 Updater 更新清单（无更新返回 204） | — |
+| GET | `/api/public/desktop/download/{filename}` | 公开 | 下载已签名安装包或 `.sig`（严格防目录穿越） | — |
+
 ---
 
 ## 15. 官方参考 Skill（独立文件，在线免鉴权获取）

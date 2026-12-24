@@ -67,3 +67,13 @@
 
 ### 关联客户端构建
 - `social-worker-desktop` commit `a49e4c9` 已通过 GitHub Actions `windows-latest` 构建（run `51579596108`），产出免管理员中文 NSIS 安装包。
+
+---
+
+## M1.2：客户端自动日志、安全远程调试、自动更新源与 Jade Studio 全新视觉重构（2026-12-24）
+
+### 范围
+1. **`migrations/008_client_telemetry.sql`**：幂等创建 `client_logs`（自动上报脱敏日志）与 `client_debug_commands`（安全白名单远程调试指令队列）。
+2. **`api/routes/client_ops.py`**：日志上报/管理员检索、远程调试 poll/report/dispatch（仅允许 `dump_logs`/`health_check`/`reload_ui`/`check_update`）、自建 Tauri Updater 更新源 `/api/public/desktop/latest.json` 与 `/download/{filename}`。
+3. **`scripts/publish_desktop_release.sh`**：一键从 GitHub Actions 拉取签名后的 `.exe` + `.exe.sig` 发布至 `/srv/social-work/state/desktop-releases/`。
+4. **Web 端「Jade Studio」桌面视觉重构**：重写 `web/app.css` 修复浅色模式下侧边栏/顶栏硬编码暗色问题，升级 2 列主数据网格、单行核对清单、现代化 KPI 与 Copilot 右侧工作区。
