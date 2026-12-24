@@ -1,328 +1,739 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="Social Work Workbench: focus on frontline service while documents, reconciliation, people directory, and archive checklists build themselves.">
-<title>Social Work Workbench | Focus on the Field, Auto-Build Every Deliverable</title>
-<meta name="theme-color" content="#194534">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Social Work Workbench · Give Paperwork Hours Back to the Community</title>
+<meta name="description" content="A four-client AI paperwork engine built for frontline social workers and nonprofits. One prompt drafts plans, field photos build briefings, WPS saves auto-sync, fact-locked de-AI rewriting, and self-healing Word/Excel templates.">
 <meta property="og:type" content="website">
-<meta property="og:title" content="Social Work Workbench | Focus on the Field, Auto-Build Every Deliverable">
-<meta property="og:description" content="Proposal breakdown, Feishu field capture, one-click AI drafting, 3-way reconciliation, masked people directory, and supervisor review—zero endless spreadsheet overtime.">
+<meta property="og:title" content="Social Work Workbench · Give Paperwork Hours Back to the Community">
+<meta property="og:description" content="Web + Windows Desktop + HarmonyOS Field App + Feishu Bot sharing one Copilot brain. Make documentation feel effortless.">
 <meta property="og:url" content="https://shegong.me/en/">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231c4939'/%3E%3Cpath fill='none' stroke='%23d2ecb5' stroke-width='2' stroke-linejoin='round' d='m6 13 10-5 10 5-10 5Zm0 5 10 5 10-5'/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%230f3d32'/%3E%3Cpath fill='none' stroke='%23b8f2d0' stroke-width='2.2' stroke-linejoin='round' d='m6 13 10-5 10 5-10 5Zm0 5 10 5 10-5'/%3E%3C/svg%3E">
 <style>
-:root{--ink:#1a2421;--soft:#5b6863;--primary:#1d6f5e;--green:#155749;--lime:#d9f3e7;--paper:#f7f6f2;--line:#e6e3dc;--sage:#e8f3f0;--white:#fff;--mono:ui-monospace,SFMono-Regular,Consolas,monospace;--body:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
+:root{
+  --bg:#faf8f4;
+  --surface:#ffffff;
+  --surface-2:#f2efe8;
+  --forest:#0f3d32;
+  --forest-2:#175243;
+  --mint:#b8f2d0;
+  --mint-soft:#e8f7ee;
+  --coral:#e87040;
+  --coral-soft:#fdf0ea;
+  --ink:#14211d;
+  --muted:#51605b;
+  --line:#e3dfd5;
+  --shadow:0 24px 60px -28px rgba(15,61,50,.28);
+  --shadow-sm:0 10px 28px -18px rgba(15,61,50,.22);
+  --radius:22px;
+  --font:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,"Helvetica Neue",sans-serif;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;
+}
 *{box-sizing:border-box}
-html{scroll-behavior:smooth;scroll-padding-top:90px}
-body{margin:0;background:var(--paper);color:var(--ink);font:1rem/1.65 var(--body);-webkit-font-smoothing:antialiased}
-a{color:inherit;text-decoration:none}button{font:inherit}button,summary{cursor:pointer}
-button:focus-visible,a:focus-visible,summary:focus-visible{outline:3px solid #477f60;outline-offset:4px}
-[hidden]{display:none!important}
-.wrap{width:min(1240px,calc(100% - 96px));margin-inline:auto}
-.skip{position:fixed;top:8px;left:12px;padding:10px 16px;background:white;z-index:4;transform:translateY(-150%)}.skip:focus{transform:none}
-.top{background:rgba(247,246,242,.88);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);position:sticky;top:0;z-index:3;border-bottom:1px solid var(--line)}
-.top .wrap{height:72px;display:flex;align-items:center;justify-content:space-between;gap:26px}
-.brand{display:inline-flex;align-items:center;gap:11px;white-space:nowrap;font-weight:760;font-size:1.1rem;letter-spacing:.01em}
-.mark{width:36px;height:36px;border-radius:10px;background:linear-gradient(135deg,var(--primary),var(--green));color:#fff;display:grid;place-items:center;flex:none;box-shadow:0 3px 10px rgba(29,111,94,.24)}
-.mark svg{width:21px;height:21px}
-.nav,.top-actions,.actions{display:flex;align-items:center;gap:22px}
-.nav a,.top-actions .login{font-size:.9rem;color:var(--soft);font-weight:600;white-space:nowrap;transition:color .15s}
-.nav a:hover,.top-actions .login:hover,.textlink:hover{color:var(--primary);text-decoration:none}
-.lang-switch{border:1px solid var(--line);border-radius:999px;padding:4px 11px;font-size:.82rem!important;line-height:1.2;background:var(--white);color:var(--soft);font-weight:650;white-space:nowrap;transition:border-color .15s,color .15s,background .15s}.lang-switch:hover{border-color:var(--primary);color:var(--primary);background:var(--sage)}
-.top-actions{gap:16px}
-.btn{border:1px solid var(--primary);border-radius:10px;display:inline-flex;align-items:center;justify-content:center;gap:9px;min-height:46px;padding:10px 20px;font-size:.95rem;font-weight:650;line-height:1.3;white-space:nowrap;transition:background .15s,border-color .15s,transform .15s,box-shadow .15s}
-.btn-primary{background:var(--primary);color:var(--white);box-shadow:0 2px 8px rgba(29,111,94,.2)}.btn-primary:hover{background:var(--green);border-color:var(--green);transform:translateY(-1px);box-shadow:0 6px 16px rgba(29,111,94,.26)}
-.btn-alt{color:var(--primary);background:var(--white);border-color:var(--line)}.btn-alt:hover{background:var(--sage);border-color:var(--primary)}
-.top .btn{min-height:40px;padding:8px 15px;font-size:.875rem}
-.hero{position:relative;overflow:hidden;padding:82px 0 64px}
-.hero::before{content:"";position:absolute;inset:0;background:radial-gradient(ellipse at 82% 28%,rgba(29,111,94,.10) 0%,transparent 58%),radial-gradient(ellipse at 14% 12%,rgba(245,158,11,.06) 0%,transparent 48%);pointer-events:none}
-.hero .wrap{position:relative}
-.hero-grid{display:grid;grid-template-columns: .94fr 1.06fr;align-items:center;gap:56px}
-.eyebrow{display:inline-flex;align-items:center;gap:9px;color:var(--primary);font-size:.875rem;font-weight:720;letter-spacing:.03em;text-transform:uppercase}
-.pill{font-size:.875rem;display:inline-flex;line-height:1.2;align-items:center;gap:8px;padding:7px 14px;border-radius:999px;background:var(--sage);border:1px solid rgba(29,111,94,.18);font-weight:680;color:var(--primary)}
-.pill::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--primary)}
-.hero h1{font-size:clamp(2.45rem,4.6vw,4.1rem);line-height:1.12;letter-spacing:-.035em;margin:21px 0 20px;font-weight:820}
-.hero h1 span{color:var(--primary)}
-.hero p{max-width:34rem;font-size:clamp(1.02rem,1.25vw,1.14rem);color:var(--soft);margin:0 0 26px}
-.hero .actions{gap:10px;flex-wrap:wrap}
-.hero-note{color:var(--soft);font-size:.875rem;margin-top:17px}
-.product{min-width:0;position:relative;padding:26px;border-radius:22px;background:linear-gradient(145deg,#e8f3f0 0%,#efeae0 100%);border:1px solid var(--line);isolation:isolate;overflow:hidden;box-shadow:0 20px 50px -24px rgba(26,36,33,.16)}
-.product::before{position:absolute;inset:0;content:"";z-index:-1;background-image:linear-gradient(rgba(29,111,94,.08) 1px,transparent 1px),linear-gradient(90deg,rgba(29,111,94,.08) 1px,transparent 1px);background-size:28px 28px;mask-image:linear-gradient(143deg,transparent 11%,black)}
-.product-map{display:flex;justify-content:space-between;color:var(--primary);margin:0 1px 15px;font-size:.875rem;font-weight:720;letter-spacing:.015em}
-.product-map span:last-child{font:500 .72rem/1.7 var(--mono);color:var(--soft)}
-.breadcrumb{font-weight:600;font-size:.82rem;color:var(--soft);margin:0 0 10px}
-.window{background:#fff;border:1px solid var(--line);border-radius:16px;overflow:hidden;box-shadow:0 18px 38px -18px rgba(26,36,33,.22)}
-.windowbar{border-bottom:1px solid var(--line);background:#faf9f6;padding:11px 16px;display:flex;align-items:center;gap:8px;font-weight:700;font-size:.87rem}
-.windowbar .mark{width:24px;height:24px;border-radius:5px}.windowbar svg{width:14px;height:14px}
-.windowbar .chip{margin-left:auto}
-.chip{border-radius:5px;padding:3px 7px;color:#335647;background:#edf4e9;font-size:.75rem;font-weight:700;white-space:nowrap}
-.windowbody{padding:20px 16px 16px}
-.demo-title{font-size:clamp(1.15rem,2.15vw,1.48rem);line-height:1.3;margin:0;font-weight:800}
-.demo-desc{font-size:.85rem;color:#4b6254;margin:5px 0 12px}
-.demo-tabs{display:flex;align-items:center;gap:4px;padding-bottom:8px;border-bottom:1px solid #e3e9e1;margin-bottom:4px;flex-wrap:wrap}
-.tab{border:0;background:transparent;color:#4b6354;font-size:.875rem;font-weight:700;border-radius:6px;min-height:36px;padding:5px 10px}
-.tab:hover{background:#f1f5ef}.tab[aria-selected="true"]{background:#e0efdc;color:#235341}
-.checklist{min-height:143px;margin:0;padding:0;list-style:none}
-.checklist li{display:flex;align-items:center;gap:8px;font-size:.875rem;min-height:39px;border-bottom:1px solid #e7ede5}
-.checklist li:last-child{border-bottom:0}
-.checklist .state{margin-left:auto;font-size:.8rem;font-weight:700;color:#356149;white-space:nowrap}
-.doc{width:20px;height:20px;display:grid;place-items:center;border-radius:5px;background:#eef4eb;color:#2b5742;flex:none}
-.doc svg{width:13px;height:13px}
-.demofoot{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;background:#f0f6ec;border-radius:7px;font-size:.8rem;color:#315941;font-weight:720}
-.fig{font-size:.875rem;color:#466453;margin:11px 0 0}
-.metrics{border-block:1px solid var(--line);display:grid;grid-template-columns:repeat(4,1fr);margin-top:0}
-.metric{padding:24px 23px 25px;border-right:1px solid var(--line)}
-.metric:last-child{border-right:0}.metric strong{display:block;line-height:1.25;font-size:1.37rem;font-weight:820;letter-spacing:-.02em}
-.metric span{color:var(--soft);font-size:.875rem}
-section.band{padding:78px 0}section.band+.band{border-top:1px solid var(--line)}
-.section-intro{max-width:49rem;margin:0 0 34px}.section-intro .eyebrow{margin-bottom:6px}
-h2{font-size:clamp(1.9rem,3.4vw,2.9rem);font-weight:830;line-height:1.18;letter-spacing:-.035em;margin:0 0 13px}
-.section-intro p,.page-text{color:var(--soft);margin:0}
-.workflow{display:grid;grid-template-columns:minmax(11rem,23.5%) minmax(0,1fr);background:#fff;border:1px solid var(--line);border-radius:16px;overflow:hidden}
-.flow-tabs{display:flex;flex-direction:column;align-items:stretch;gap:4px;background:#edf3ea;border-right:1px solid var(--line);padding:12px}
-.flow-tabs .tab{text-align:left;padding:10px 13px;min-height:43px;font-size:.95rem}
-.flow-tabs .tab[aria-selected="true"]{background:var(--primary);color:white}
-.flow-content{padding:clamp(22px,4vw,49px);display:grid;gap:24px;grid-template-columns:1.2fr .8fr;align-content:center}
-.flow-content h3,.entry h3,.price h3{font-size:1.4rem;font-weight:805;margin:.2em 0 .3em;line-height:1.28}
-.flow-content p{color:var(--soft);margin:0}.flow-content ul{padding:0;margin:8px 0 0;list-style:none}.flow-content li{display:flex;gap:9px;margin:0 0 8px}.flow-content li::before{content:"✓";font-weight:750;color:#3c6d4f}
-.output{padding:16px 18px;background:#f1f6ed;border-radius:10px;border:1px solid #e0eade;align-self:center}
-.output strong{font-size:.875rem;color:#376046}.output li{font-size:.93rem}
-#features{background:#f0eee8}
-.feature-list{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;border-block:0}
-.feature{padding:24px;border:1px solid var(--line);border-radius:14px;background:var(--white);box-shadow:0 2px 10px rgba(26,36,33,.03);transition:transform .15s,box-shadow .15s}
-.feature:hover{transform:translateY(-2px);box-shadow:0 10px 24px -12px rgba(26,36,33,.12)}
-.feature-icon{display:grid;place-items:center;width:36px;height:36px;color:var(--primary);background:var(--sage);border:1px solid rgba(29,111,94,.16);border-radius:10px;font-size:.8rem;font-weight:800;font-family:var(--mono)}
-.feature h3{font-size:1.1rem;margin:14px 0 6px;line-height:1.25}.feature p{color:var(--soft);margin:0}
-.entries,.prices{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
-.entry,.price{min-width:0;border:1px solid var(--line);border-radius:16px;padding:24px;background:#fff;box-shadow:0 2px 10px rgba(26,36,33,.03);transition:transform .15s,box-shadow .15s}
-.entry:hover,.price:hover{transform:translateY(-2px);box-shadow:0 12px 28px -14px rgba(26,36,33,.12)}
-.entry .eyebrow{font-weight:800}.entry p,.price p,.price ul{color:var(--soft)}
-.entry p,.price p{margin:.5em 0 0}
-.sample{margin:14px 0 0;padding:10px 12px;background:#edf4e9;border-radius:6px;color:#2c5340}
-.api{border:1px solid var(--line);border-radius:12px;margin-top:16px;background:#fff}
-.api summary,.faqs summary{padding:15px 18px;font-weight:730}
-.snippet{margin:0 15px 15px;background:#173a2d;color:#f1f8ed;border-radius:8px;padding:15px;overflow:auto}
-.snippet p{margin:0 0 8px;color:#d4e8d3;font-size:.9rem}.snippet pre{font: .86rem/1.6 var(--mono);margin:0 0 12px;overflow:auto;white-space:pre}
-.copy{border:1px solid #90ac98;color:#fff;background:transparent;border-radius:5px;padding:4px 9px}
-.price{display:flex;flex-direction:column;align-items:flex-start}
-.price.featured{border-color:var(--primary);background:linear-gradient(180deg,var(--sage) 0%,#fff 55%);box-shadow:0 12px 28px -14px rgba(29,111,94,.22)}.price .tag{display:inline-block;font-size:.82rem;padding:3px 10px;border-radius:999px;background:var(--sage);color:var(--primary);font-weight:700}
-.price .number{font-size:2.12rem;line-height:1.1;margin-top:12px;font-weight:850}
-.price ul{padding-left:1.2em;margin:14px 0 18px}
+html{scroll-behavior:smooth;background:var(--bg);color:var(--ink);font-family:var(--font);-webkit-font-smoothing:antialiased}
+body{margin:0;line-height:1.65;overflow-x:hidden;background:
+  radial-gradient(900px 520px at 88% -8%,rgba(184,242,208,.48),transparent 62%),
+  radial-gradient(700px 440px at -6% 18%,rgba(232,112,64,.10),transparent 60%),
+  var(--bg)}
+a{color:inherit;text-decoration:none}
+.wrap{max-width:1180px;margin:0 auto;padding:0 22px}
+.skip{position:absolute;left:-9999px;top:8px;z-index:99;padding:10px 14px;border-radius:10px;background:var(--forest);color:#fff}
+.skip:focus{left:12px}
+
+header{position:sticky;top:0;z-index:40;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);
+  background:rgba(250,248,244,.82);border-bottom:1px solid rgba(227,223,213,.7)}
+.head{display:flex;align-items:center;gap:18px;height:68px}
+.brand{display:inline-flex;align-items:center;gap:10px;font-weight:800;font-size:1.02rem;letter-spacing:-.02em;color:var(--forest)}
+.brand .mark{width:34px;height:34px;border-radius:10px;background:var(--forest);display:grid;place-items:center;box-shadow:0 6px 16px -8px rgba(15,61,50,.5)}
+.brand svg{width:20px;height:20px}
+.nav{display:flex;gap:18px;margin-left:14px;font-size:.9rem;color:var(--muted);font-weight:500}
+.nav a:hover{color:var(--forest)}
+.top-actions{margin-left:auto;display:flex;align-items:center;gap:10px}
+.login{font-size:.9rem;font-weight:600;color:var(--forest);padding:8px 12px;border-radius:10px}
+.login:hover{background:var(--mint-soft)}
+.lang-switch{font-size:.82rem;font-weight:700;padding:6px 10px;border-radius:999px;border:1px solid var(--line);color:var(--muted);background:#fff}
+.lang-switch:hover{border-color:var(--forest);color:var(--forest)}
+
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:11px 18px;border-radius:12px;
+  font-size:.93rem;font-weight:700;cursor:pointer;border:1px solid transparent;transition:transform .16s ease,background .16s ease}
+.btn:hover{transform:translateY(-1px)}
+.btn-primary{background:var(--forest);color:#fff;box-shadow:0 12px 24px -14px rgba(15,61,50,.7)}
+.btn-primary:hover{background:var(--forest-2)}
+.btn-alt{background:#fff;color:var(--forest);border-color:var(--line)}
+.btn-alt:hover{border-color:var(--forest);background:var(--mint-soft)}
+.btn-mint{background:var(--mint);color:var(--forest)}
+.btn-mint:hover{background:#ccf7de}
+.btn-sm{padding:8px 13px;font-size:.85rem;border-radius:10px}
+
+.hero{padding:58px 0 48px}
+.hero-grid{display:grid;grid-template-columns:1.05fr .95fr;gap:42px;align-items:center}
+.eyebrow{display:inline-flex;align-items:center;gap:8px;padding:6px 13px;border-radius:999px;
+  background:#fff;border:1px solid var(--line);font-size:.82rem;font-weight:700;color:var(--forest);box-shadow:var(--shadow-sm)}
+.eyebrow .dot{width:8px;height:8px;border-radius:50%;background:var(--coral);box-shadow:0 0 0 4px rgba(232,112,64,.2)}
+h1{font-size:clamp(2.45rem,4.9vw,3.9rem);line-height:1.06;letter-spacing:-.04em;margin:18px 0 18px;color:var(--forest);font-weight:900}
+h1 em{font-style:normal;position:relative;display:inline-block;z-index:0}
+h1 em::after{content:"";position:absolute;left:-4px;right:-4px;bottom:4px;height:14px;background:var(--mint);border-radius:6px;z-index:-1}
+.hero-lead{font-size:1.08rem;color:var(--muted);max-width:560px;margin:0 0 26px}
+.hero-cta{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+.hero-pills{display:flex;flex-wrap:wrap;gap:10px;margin-top:26px;font-size:.82rem;color:var(--muted)}
+.hero-pills span{display:inline-flex;align-items:center;gap:6px;padding:5px 11px;border-radius:999px;background:rgba(255,255,255,.78);border:1px solid var(--line)}
+
+.sim{background:var(--forest);color:#eef8f2;border-radius:26px;padding:20px;box-shadow:var(--shadow);position:relative;overflow:hidden}
+.sim::before{content:"";position:absolute;inset:-40% -20% auto auto;width:320px;height:320px;border-radius:50%;
+  background:radial-gradient(circle,rgba(184,242,208,.24),transparent 65%);pointer-events:none}
+.sim-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding-bottom:14px;border-bottom:1px solid rgba(255,255,255,.12);font-size:.8rem;color:#c9e6d8}
+.sim-dots{display:flex;gap:6px}
+.sim-dots i{width:9px;height:9px;border-radius:50%;background:rgba(255,255,255,.28)}
+.sim-dots i:first-child{background:#f28b66}
+.sim-dots i:nth-child(2){background:#f7cf6c}
+.sim-dots i:nth-child(3){background:#9ee6ba}
+.sim-prompts{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0}
+.sim-btn{border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.07);color:#f3fbf6;
+  padding:7px 12px;border-radius:999px;font-size:.8rem;font-weight:600;cursor:pointer;transition:.16s}
+.sim-btn:hover,.sim-btn.active{background:var(--mint);color:var(--forest);border-color:var(--mint)}
+.sim-screen{background:rgba(9,36,29,.62);border:1px solid rgba(255,255,255,.1);border-radius:18px;padding:16px}
+.sim-chat{font-size:.88rem;background:rgba(255,255,255,.08);padding:10px 13px;border-radius:12px 12px 4px 12px;margin-bottom:12px;color:#fff}
+.sim-ai{font-size:.86rem;line-height:1.58;color:#d6f2e2;margin-bottom:14px}
+.sim-files{display:grid;gap:8px}
+.sim-file{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 12px;border-radius:11px;background:rgba(255,255,255,.95);color:var(--ink);font-size:.84rem;font-weight:600}
+.sim-file small{font-weight:700;padding:3px 8px;border-radius:999px;background:var(--mint-soft);color:var(--forest);font-size:.73rem;white-space:nowrap}
+.sim-file small.warn{background:var(--coral-soft);color:#b8481d}
+.sim-foot{display:flex;align-items:center;justify-content:space-between;margin-top:12px;font-size:.76rem;color:#b2d7c4;gap:8px}
+
+.stats-strip{margin:18px 0 10px;background:#fff;border:1px solid var(--line);border-radius:20px;
+  display:grid;grid-template-columns:repeat(4,1fr);overflow:hidden;box-shadow:var(--shadow-sm)}
+.stat{padding:22px 20px;border-right:1px solid var(--line)}
+.stat:last-child{border-right:none}
+.stat b{display:block;font-size:1.75rem;letter-spacing:-.04em;color:var(--forest);line-height:1.15}
+.stat span{font-size:.84rem;color:var(--muted)}
+
+section{padding:72px 0}
+.sec-head{max-width:740px;margin-bottom:36px}
+.sec-tag{display:inline-block;font-size:.78rem;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:var(--coral);margin-bottom:10px}
+h2{font-size:clamp(1.85rem,3.4vw,2.65rem);line-height:1.12;letter-spacing:-.03em;margin:0 0 12px;color:var(--forest)}
+.sec-lead{font-size:1.02rem;color:var(--muted);margin:0}
+
+.ba-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:18px}
+.ba-card{background:#fff;border:1px solid var(--line);border-radius:var(--radius);padding:22px;display:grid;gap:14px;box-shadow:var(--shadow-sm)}
+.ba-card h3{margin:0;font-size:1.06rem;color:var(--forest)}
+.ba-row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.ba-box{border-radius:14px;padding:13px 14px;font-size:.86rem}
+.ba-old{background:#f5f3ee;color:#6c6a63;border:1px dashed #d6d1c5}
+.ba-new{background:var(--mint-soft);color:var(--forest);border:1px solid #bfe7cf;font-weight:600}
+.ba-box small{display:block;font-size:.72rem;font-weight:800;letter-spacing:.05em;text-transform:uppercase;margin-bottom:4px;opacity:.85}
+
+.tabs-shell{background:#fff;border:1px solid var(--line);border-radius:26px;padding:24px;box-shadow:var(--shadow-sm)}
+.tablist{display:flex;flex-wrap:wrap;gap:8px;border-bottom:1px solid var(--line);padding-bottom:16px;margin-bottom:24px}
+.tab-btn{padding:10px 16px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--muted);
+  font-size:.9rem;font-weight:700;cursor:pointer;transition:.16s}
+.tab-btn[aria-selected="true"]{background:var(--forest);color:#fff;border-color:var(--forest)}
+.tabpanel{display:grid;grid-template-columns:1.08fr .92fr;gap:28px;align-items:center}
+.tabpanel[hidden]{display:none}
+.tp-badge{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:var(--coral-soft);color:#b8481d;font-size:.76rem;font-weight:800;margin-bottom:10px}
+.tabpanel h3{font-size:1.5rem;letter-spacing:-.025em;margin:0 0 10px;color:var(--forest)}
+.tp-list{margin:16px 0 20px;padding:0;list-style:none;display:grid;gap:9px;font-size:.92rem;color:var(--ink)}
+.tp-list li{padding-left:24px;position:relative}
+.tp-list li::before{content:"✓";position:absolute;left:0;top:0;color:var(--forest);font-weight:900}
+.tp-mock{background:var(--surface-2);border:1px solid var(--line);border-radius:20px;padding:20px}
+.mock-card{background:#fff;border:1px solid var(--line);border-radius:15px;padding:14px 16px;margin-bottom:10px;box-shadow:0 8px 18px -14px rgba(15,61,50,.2)}
+.mock-card:last-child{margin-bottom:0}
+.mock-card b{display:block;font-size:.9rem;color:var(--forest);margin-bottom:4px}
+.mock-card span{font-size:.82rem;color:var(--muted)}
+
+.bento{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+.bento-card{background:#fff;border:1px solid var(--line);border-radius:var(--radius);padding:24px;box-shadow:var(--shadow-sm);display:flex;flex-direction:column;gap:10px}
+.bento-card.wide{grid-column:span 2;background:var(--forest);color:#f2fbf6;border-color:var(--forest)}
+.bento-card.wide h3{color:#fff}
+.bento-card.wide p{color:#c9e6d8}
+.bento-card.wide .b-tag{background:rgba(184,242,208,.18);color:var(--mint)}
+.b-tag{display:inline-flex;width:fit-content;padding:4px 10px;border-radius:999px;background:var(--mint-soft);color:var(--forest);font-size:.75rem;font-weight:800}
+.bento-card h3{margin:0;font-size:1.15rem;color:var(--forest);letter-spacing:-.02em}
+.bento-card p{margin:0;font-size:.91rem;color:var(--muted)}
+.b-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:auto;padding-top:8px}
+.b-chips span{font-size:.75rem;font-weight:600;padding:4px 9px;border-radius:8px;background:rgba(15,61,50,.06);color:var(--forest)}
+.bento-card.wide .b-chips span{background:rgba(255,255,255,.12);color:#e9f9f0}
+
+.flow{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
+.step{background:#fff;border:1px solid var(--line);border-radius:20px;padding:22px}
+.step-num{font-family:var(--mono);font-size:.78rem;font-weight:800;color:var(--coral);background:var(--coral-soft);padding:3px 9px;border-radius:999px;display:inline-block;margin-bottom:12px}
+.step h3{margin:0 0 8px;font-size:1.06rem;color:var(--forest)}
+.step p{margin:0;font-size:.87rem;color:var(--muted)}
+
+.api-box{margin-top:26px;background:#102922;color:#e7f6ee;border-radius:22px;padding:22px 24px}
+.api-box summary{cursor:pointer;font-weight:800;font-size:1rem;list-style:none;display:flex;align-items:center;justify-content:space-between;gap:12px}
+.api-box summary::-webkit-details-marker{display:none}
+.api-box summary small{font-weight:600;font-size:.82rem;color:var(--mint)}
+.api-meta{font-size:.86rem;color:#b7dac8;margin:14px 0 12px}
+pre{margin:0;padding:16px;border-radius:14px;background:#081914;border:1px solid rgba(255,255,255,.1);overflow-x:auto;font-family:var(--mono);font-size:.8rem;line-height:1.58;color:#d6f5e3}
+.api-actions{display:flex;align-items:center;gap:10px;margin-top:12px}
+
+.price-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+.price{background:#fff;border:1px solid var(--line);border-radius:var(--radius);padding:26px;display:flex;flex-direction:column;gap:12px;box-shadow:var(--shadow-sm)}
+.price.feat{background:var(--forest);color:#fff;border-color:var(--forest);transform:translateY(-4px)}
+.price.feat p,.price.feat li{color:#cfeadf}
+.price.feat .p-tag{background:var(--mint);color:var(--forest)}
+.p-tag{display:inline-flex;width:fit-content;padding:4px 10px;border-radius:999px;background:var(--mint-soft);color:var(--forest);font-size:.75rem;font-weight:800}
+.price h3{margin:0;font-size:1.22rem}
+.p-num{font-size:2rem;font-weight:900;letter-spacing:-.04em;line-height:1.1}
+.price ul{margin:4px 0 14px;padding:0;list-style:none;display:grid;gap:8px;font-size:.89rem;color:var(--muted)}
+.price li::before{content:"• ";color:var(--coral);font-weight:900}
 .price .btn{margin-top:auto}
-.faq-grid{display:grid;grid-template-columns:.72fr 1.28fr;gap:48px}.faqs{border-top:1px solid var(--line)}
-.faqs details{border-bottom:1px solid var(--line)}
-.faqs summary,.api summary{list-style:none;display:flex;align-items:center;justify-content:space-between;gap:12px}
-.faqs summary::-webkit-details-marker,.api summary::-webkit-details-marker{display:none}
-.faqs summary::after,.api summary::after{content:"+";font-size:1.2rem;color:#427157}
-.faqs details[open] summary::after,.api[open] summary::after{content:"−"}
-.faqs details p{margin:0;padding:0 18px 16px;color:var(--soft)}
-.apply{background:linear-gradient(135deg,#155749 0%,#1d6f5e 100%);color:#fff;padding:60px 0}
-.apply .wrap{display:grid;grid-template-columns:1fr auto;align-items:center;gap:24px}
-.apply small{font-size:.875rem;color:var(--lime);font-weight:740}
-.apply h2{margin:4px 0 8px}.apply p{margin:0;color:#d7e7dd}
-.btn-lime{background:var(--lime);color:var(--ink);border-color:var(--lime)}.btn-lime:hover{background:#e6f5d3}
-.apply .contact{margin-top:8px;color:#d7e7dd;font-size:.875rem;display:block;text-align:center;text-decoration:underline;text-underline-offset:3px}
-footer .wrap{padding:30px 0;display:flex;justify-content:space-between;align-items:center;gap:21px;flex-wrap:wrap}
-footer small,footer nav a{font-size:.875rem;color:var(--soft)}footer nav{display:flex;gap:16px;flex-wrap:wrap}
-footer .brand{font-size:.96rem}footer .mark{width:28px;height:28px;border-radius:6px}footer .mark svg{width:17px;height:17px}
-@media (max-width:1080px){.wrap{width:min(1240px,calc(100% - 60px))}.hero-grid{gap:29px}.product{padding:20px}.nav,.top-actions{gap:14px}}
-@media (max-width:850px){.nav{display:none}.hero-grid{grid-template-columns:1fr;gap:29px}.hero h1{font-size:clamp(2.4rem,7.2vw,4rem)}.hero{padding:48px 0 32px}.product{max-width:620px}.feature{padding:16px}.faq-grid{grid-template-columns:1fr;gap:0}.entry,.price{padding:16px}}
-@media (max-width:620px){html{scroll-padding-top:73px}.wrap{width:calc(100% - 36px)}.top .wrap{height:60px;gap:7px}.brand{font-size:.96rem;gap:7px}.brand .mark{width:29px;height:29px;border-radius:7px}.brand .mark svg{width:17px;height:17px}.top-actions{gap:8px}.top .btn{min-height:37px;padding:6px 9px}.top-actions .login{font-size:.82rem}.hero{padding-top:35px}.hero h1{font-size:clamp(2.1rem,7.8vw,3rem);margin:15px 0 13px}.hero p{margin-bottom:19px}.product{padding:13px;border-radius:15px}.product-map{margin-bottom:8px}.windowbody{padding:15px 12px 12px}.metrics{grid-template-columns:repeat(2,1fr)}.metric{padding:14px 9px}.metric:nth-child(2){border-right:0}.metric:nth-child(-n+2){border-bottom:1px solid var(--line)}.metric:nth-child(even){padding-left:14px}section.band{padding:49px 0}.section-intro{margin-bottom:23px}.workflow{grid-template-columns:1fr}.flow-tabs{flex-direction:row;overflow:auto;border-right:0;border-bottom:1px solid var(--line);padding:8px}.flow-tabs .tab{white-space:nowrap;padding:7px 10px;min-height:37px}.flow-content{grid-template-columns:1fr;gap:12px}.feature-list{grid-template-columns:repeat(2,1fr)}.feature{padding:12px 9px}.entries,.prices{grid-template-columns:1fr;gap:9px}.apply .wrap{grid-template-columns:1fr}.apply .contact{text-align:left}.apply{padding:39px 0}}
-@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
-@media (max-width:620px){.top .login,footer .login{display:none}}
+
+.faq{display:grid;gap:10px;max-width:860px}
+.faq details{background:#fff;border:1px solid var(--line);border-radius:16px;padding:16px 20px}
+.faq summary{cursor:pointer;font-weight:700;color:var(--forest);font-size:.98rem;list-style:none;display:flex;justify-content:space-between;align-items:center}
+.faq summary::after{content:"+";font-size:1.25rem;color:var(--coral);font-weight:500}
+.faq details[open] summary::after{content:"−"}
+.faq p{margin:10px 0 0;font-size:.91rem;color:var(--muted)}
+
+.cta{padding:26px 0 84px}
+.cta-card{background:linear-gradient(135deg,#0f3d32 0%,#1a5948 65%,#124638 100%);color:#fff;border-radius:30px;padding:46px 42px;
+  display:grid;grid-template-columns:1.2fr .8fr;gap:30px;align-items:center;box-shadow:var(--shadow);position:relative;overflow:hidden}
+.cta-card::after{content:"";position:absolute;right:-60px;bottom:-80px;width:280px;height:280px;border-radius:50%;
+  background:radial-gradient(circle,rgba(184,242,208,.22),transparent 65%);pointer-events:none}
+.cta-card small{color:var(--mint);font-weight:800;font-size:.8rem;letter-spacing:.06em;text-transform:uppercase}
+.cta-card h2{color:#fff;margin:8px 0 12px}
+.cta-card p{color:#cfeadf;margin:0;font-size:.98rem}
+.cta-actions{display:flex;flex-direction:column;gap:10px;align-items:stretch}
+.cta-mail{text-align:center;color:var(--mint);font-family:var(--mono);font-size:.9rem;margin-top:4px}
+
+footer{border-top:1px solid var(--line);padding:28px 0 42px;color:var(--muted);font-size:.86rem}
+.foot{display:flex;flex-wrap:wrap;align-items:center;gap:18px;justify-content:space-between}
+.foot nav{display:flex;flex-wrap:wrap;gap:18px}
+.foot nav a:hover{color:var(--forest)}
+
+@media(max-width:960px){
+  .hero-grid,.tabpanel,.cta-card{grid-template-columns:1fr}
+  .stats-strip,.flow,.bento,.price-grid{grid-template-columns:repeat(2,1fr)}
+  .bento-card.wide{grid-column:span 2}
+  .stat:nth-child(2){border-right:none}
+  .stat:nth-child(-n+2){border-bottom:1px solid var(--line)}
+  .nav{display:none}
+}
+@media(max-width:620px){
+  .head{height:60px}
+  .stats-strip,.flow,.bento,.price-grid,.ba-grid,.ba-row{grid-template-columns:1fr}
+  .bento-card.wide{grid-column:span 1}
+  .stat{border-right:none;border-bottom:1px solid var(--line)}
+  .stat:last-child{border-bottom:none}
+  .cta-card{padding:32px 22px}
+  .login{display:none}
+}
 </style>
 </head>
 <body id="top">
-<svg aria-hidden="true" width="0" height="0" style="position:absolute"><symbol id="logo" viewBox="0 0 24 24"><path d="m3 9 9-4.5L21 9l-9 4.5L3 9Zm0 5 9 4.5 9-4.5" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></symbol><symbol id="fileicon" viewBox="0 0 20 20"><path d="M5 3h6l4 4v10H5zm6 0v5h4m-7 3h4m-4 3h4" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round" stroke-linecap="round"/></symbol></svg>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="logo" viewBox="0 0 32 32">
+    <path fill="none" stroke="#b8f2d0" stroke-width="2.2" stroke-linejoin="round" d="m6 13 10-5 10 5-10 5Zm0 5 10 5 10-5"/>
+  </symbol>
+</svg>
 <a class="skip" href="#main">Skip to main content</a>
-<header class="top">
- <div class="wrap">
-  <a class="brand" href="#top"><span class="mark"><svg aria-hidden="true"><use href="#logo"/></svg></span>Social Work Workbench</a>
-  <nav class="nav" aria-label="Main navigation"><a href="#flow">Workflow</a><a href="#features">Capabilities</a><a href="#use">Integrations</a><a href="#price">Beta &amp; Pricing</a><a href="#faq">FAQ</a></nav>
-  <div class="top-actions"><a class="login" href="/app/">Open App</a><a class="lang-switch" href="?lang=zh" data-set-lang="zh" lang="zh-CN" title="切换到中文">中文</a><a class="btn btn-primary" href="#apply">Join Beta</a></div>
- </div>
-</header>
-<main id="main">
-<section class="hero" aria-labelledby="hero-title">
- <div class="wrap hero-grid">
-  <div>
-   <span class="pill">Agency Beta Open · Mobile &amp; Feishu 2.0 Upgraded</span>
-   <h1 id="hero-title">Focus on the Field.<br><span>Deliverables Build Themselves.</span></h1>
-   <p>Free social workers from endless paperwork. Send voice notes and photos in Feishu for instant archiving, auto-draft full document packs, reconcile three expense sheets, and manage a masked people directory—from intake to final closure audit.</p>
-   <div class="actions"><a class="btn btn-primary" href="#apply">Apply for Free Beta</a><a class="btn btn-alt" href="#flow">Explore the 7 Steps</a></div>
-   <div class="hero-note">Zero desktop installer · 60s Feishu SSO deep-link · 7-day rolling session · API &amp; Self-hostable</div>
-  </div>
-  <figure class="product" style="margin:0">
-   <div class="product-map"><span>Project Material Progress</span><span>WORKSPACE / DEMO</span></div>
-   <div class="window">
-    <div class="windowbar"><span class="mark"><svg aria-hidden="true"><use href="#logo"/></svg></span>Project Workspace <span class="chip">Sample Data</span></div>
-    <div class="windowbody">
-     <div class="breadcrumb">Project Archive / November Events</div>
-     <div class="demo-title">Community Service Project</div>
-     <div class="demo-desc">Neighborhood Support Event</div>
-     <div class="demo-tabs" role="tablist" aria-label="Sample material stages">
-      <button class="tab" type="button" role="tab" aria-controls="demo-0" aria-selected="true" id="demo-tab-0">Pre-Event</button>
-      <button class="tab" type="button" role="tab" aria-controls="demo-1" aria-selected="false" tabindex="-1" id="demo-tab-1">Field + Briefing</button>
-      <button class="tab" type="button" role="tab" aria-controls="demo-2" aria-selected="false" tabindex="-1" id="demo-tab-2">Reconciliation</button>
-      <button class="tab" type="button" role="tab" aria-controls="demo-3" aria-selected="false" tabindex="-1" id="demo-tab-3">People</button>
-     </div>
-     <div role="tabpanel" aria-labelledby="demo-tab-0" id="demo-0" tabindex="0"><ul class="checklist">
-      <li><span class="doc"><svg aria-hidden="true"><use href="#fileicon"/></svg></span>Activity Plan<span class="state">Generated</span></li>
-      <li><span class="doc"><svg aria-hidden="true"><use href="#fileicon"/></svg></span>Notice &amp; Sign-in Sheet<span class="state">Generated</span></li>
-      <li><span class="doc"><svg aria-hidden="true"><use href="#fileicon"/></svg></span>Supplies &amp; Budget Sheet<span class="state">Generated</span></li>
-     </ul><div class="demofoot"><span>Pre-event package</span><span>5 files ready for review</span></div></div>
-     <div role="tabpanel" aria-labelledby="demo-tab-1" id="demo-1" tabindex="0" hidden><ul class="checklist">
-      <li><span class="doc"><svg aria-hidden="true"><use href="#fileicon"/></svg></span>Feishu Voice Notes &amp; Photos<span class="state">Auto-filed</span></li>
-      <li><span class="doc"><svg aria-hidden="true"><use href="#fileicon"/></svg></span>Briefing &amp; Captions<span class="state">In-place update</span></li>
-      <li><span class="doc"><svg aria-hidden="true"><use href="#fileicon"/></svg></span>Summary &amp; Feedback<span class="state">Supervisor review</span></li>
-     </ul><div class="demofoot"><span>Post-event package</span><span>One-tap SSO to review</span></div></div>
-     <div role="tabpanel" aria-labelledby="demo-tab-2" id="demo-2" tabindex="0" hidden><ul class="checklist">
-      <li><span class="doc"><svg aria-hidden="true"><use href="#fileicon"/></svg></span>Settlement Sheet<span class="state">¥1,260.00</span></li>
-      <li><span class="doc"><svg aria-hidden="true"><use href="#fileicon"/></svg></span>Reimbursement Form<span class="state">¥1,260.00</span></li>
-      <li><span class="doc"><svg aria-hidden="true"><use href="#fileicon"/></svg></span>Invoice Details<span class="state">¥1,260.00</span></li>
-     </ul><div class="demofoot"><span>3-way check</span><span>Amounts match</span></div></div>
-     <div role="tabpanel" aria-labelledby="demo-tab-3" id="demo-3" tabindex="0" hidden><ul class="checklist">
-      <li><span class="doc"><svg aria-hidden="true"><use href="#fileicon"/></svg></span>Ms. Zhang · Senior Resident<span class="state">138****1001</span></li>
-      <li><span class="doc"><svg aria-hidden="true"><use href="#fileicon"/></svg></span>Follow-up Reminders<span class="state">2 due today</span></li>
-      <li><span class="doc"><svg aria-hidden="true"><use href="#fileicon"/></svg></span>Full-Number Reveal Audit<span class="state">Logged</span></li>
-     </ul><div class="demofoot"><span>People Directory</span><span>Project-scoped · Masked</span></div></div>
+
+<header>
+  <div class="wrap head">
+    <a class="brand" href="#top"><span class="mark"><svg aria-hidden="true"><use href="#logo"/></svg></span>Social Work Workbench</a>
+    <nav class="nav" aria-label="Main navigation">
+      <a href="#compare">Time Saved</a>
+      <a href="#clients">4 Clients</a>
+      <a href="#engines">Core Engines</a>
+      <a href="#flow">Workflow</a>
+      <a href="#price">Beta &amp; Pricing</a>
+      <a href="#faq">FAQ</a>
+    </nav>
+    <div class="top-actions">
+      <a class="login" href="/app/">Open App</a>
+      <a class="lang-switch" href="?lang=zh" data-set-lang="zh" lang="zh-CN" title="切换到中文">中文</a>
+      <a class="btn btn-primary btn-sm" href="#apply">Join Beta</a>
     </div>
-   </div>
-   <figcaption class="fig">Switch tabs above to preview deliverables at each stage.</figcaption>
-  </figure>
- </div>
-</section>
-<div class="wrap metrics" aria-label="Workbench overview">
- <div class="metric"><strong>18 Types</strong><span>Templates generated in one click</span></div><div class="metric"><strong>15 / 19 Checks</strong><span>Automated archive QA audit</span></div><div class="metric"><strong>60s SSO</strong><span>Feishu card straight to activity</span></div><div class="metric"><strong>Masked PII</strong><span>Scoped directory &amp; audit trail</span></div>
-</div>
-<section class="band" id="flow">
- <div class="wrap">
-  <div class="section-intro"><span class="eyebrow">Workflow</span><h2>One Project, Seven Stages</h2><p>Organize records around each activity instead of piling up files. Every step has clear inputs and outputs, so you can see what is missing before archiving.</p></div>
-  <div class="workflow">
-   <div class="flow-tabs" role="tablist" aria-label="Seven workflow stages" data-responsive>
-    <button class="tab" type="button" role="tab" aria-controls="flow-0" aria-selected="true" id="flow-tab-0">Intake</button>
-    <button class="tab" type="button" role="tab" aria-controls="flow-1" aria-selected="false" tabindex="-1" id="flow-tab-1">Pre-Event</button>
-    <button class="tab" type="button" role="tab" aria-controls="flow-2" aria-selected="false" tabindex="-1" id="flow-tab-2">Post-Event</button>
-    <button class="tab" type="button" role="tab" aria-controls="flow-3" aria-selected="false" tabindex="-1" id="flow-tab-3">Expenses</button>
-    <button class="tab" type="button" role="tab" aria-controls="flow-4" aria-selected="false" tabindex="-1" id="flow-tab-4">Archive</button>
-    <button class="tab" type="button" role="tab" aria-controls="flow-5" aria-selected="false" tabindex="-1" id="flow-tab-5">Knowledge Base</button>
-    <button class="tab" type="button" role="tab" aria-controls="flow-6" aria-selected="false" tabindex="-1" id="flow-tab-6">Mobile Access</button>
-   </div>
-   <div>
-    <div class="flow-content" role="tabpanel" aria-labelledby="flow-tab-0" id="flow-0" tabindex="0"><div><span class="eyebrow">Start with the proposal</span><h3>Turn KPIs into activities</h3><p>Import a DOCX, PDF, or Markdown proposal to extract the project name, targets, and timeline. Missing fields are left blank with prompts—never guessed.</p></div><div class="output"><strong>Outputs</strong><ul><li>Project profile</li><li>Activity directory mapped to KPIs</li></ul></div></div>
-    <div class="flow-content" role="tabpanel" aria-labelledby="flow-tab-1" id="flow-1" tabindex="0" hidden><div><span class="eyebrow">Pre-event prep</span><h3>One record, multiple documents</h3><p>Plans, notices, sign-in sheets, and budgets share a single source of truth to cut duplicate data entry.</p></div><div class="output"><strong>Outputs</strong><ul><li>Activity plan &amp; notice</li><li>Sign-in sheet, supplies &amp; budget</li></ul></div></div>
-    <div class="flow-content" role="tabpanel" aria-labelledby="flow-tab-2" id="flow-2" tabindex="0" hidden><div><span class="eyebrow">Wrap-up</span><h3>Draft briefings from event photos</h3><p>Group photos by segment, pick the best shots, and generate a briefing with captions ready for human editing.</p></div><div class="output"><strong>Outputs</strong><ul><li>Briefing, summary &amp; captions</li><li>Satisfaction summary</li></ul></div></div>
-    <div class="flow-content" role="tabpanel" aria-labelledby="flow-tab-3" id="flow-3" tabindex="0" hidden><div><span class="eyebrow">Reconciliation</span><h3>Align all three expense sheets</h3><p>Parse invoices and cross-check settlement sheets, reimbursement forms, and invoice logs. Any discrepancy is flagged clearly.</p></div><div class="output"><strong>Outputs</strong><ul><li>Invoice detail summary</li><li>Amount mismatch alerts</li></ul></div></div>
-    <div class="flow-content" role="tabpanel" aria-labelledby="flow-tab-4" id="flow-4" tabindex="0" hidden><div><span class="eyebrow">Pre-archive audit</span><h3>Catch gaps before submission</h3><p>15 activity-level and 19 project-level checks pinpoint missing files, wrong names, and missing signatures down to the exact document.</p></div><div class="output"><strong>Outputs</strong><ul><li>Activity checklist report</li><li>Project-level audit results</li></ul></div></div>
-    <div class="flow-content" role="tabpanel" aria-labelledby="flow-tab-5" id="flow-5" tabindex="0" hidden><div><span class="eyebrow">Reusable references</span><h3>Start drafting from what you know</h3><p>Run read-only search across shared materials and past articles to ground future writing in real agency knowledge.</p></div><div class="output"><strong>Outputs</strong><ul><li>Shared reference library</li><li>Searchable writing context</li></ul></div></div>
-    <div class="flow-content" role="tabpanel" aria-labelledby="flow-tab-6" id="flow-6" tabindex="0" hidden><div><span class="eyebrow">On the go</span><h3>Check materials away from your desk</h3><p>When ima is enabled, essential documents sync one-way every day at 21:40. Push-only—source files are never deleted.</p></div><div class="output"><strong>Outputs</strong><ul><li>ima mobile copy</li><li>Originals retained on your server</li></ul></div></div>
-   </div>
   </div>
- </div>
-</section>
-<section class="band" id="features">
- <div class="wrap">
-  <div class="section-intro" id="why"><span class="eyebrow">Capabilities</span><h2>Crush Repetitive Paperwork, Deliver Audit-Ready Quality</h2><p>IDs, dates, and amounts follow strict rules—zero guesswork. Briefings and summaries draw directly from field voice notes and photos, backed by AI pre-checks and supervisor review.</p></div>
-  <div class="feature-list">
-   <article class="feature"><span class="feature-icon" aria-hidden="true">01</span><h3>Instant Proposal Breakdown</h3><p>Upload a proposal to create project profiles and every activity folder automatically—with clear prompts for missing fields.</p></article>
-   <article class="feature"><span class="feature-icon" aria-hidden="true">02</span><h3>Feishu Field Assistant 2.0</h3><p>Mobile-native cards with auto-stash, 4h one-tap continue, in-place card refreshes for briefings &amp; Q&amp;A, and no chat spam.</p></article>
-   <article class="feature"><span class="feature-icon" aria-hidden="true">03</span><h3>Photo &amp; Note-First Drafting</h3><p>Compress, deduplicate, and group photos before auto-drafting illustrated briefings, captions, and de-AI-ified summaries.</p></article>
-   <article class="feature"><span class="feature-icon" aria-hidden="true">04</span><h3>Masked People Directory</h3><p>Manage residents, staff, volunteers, and partners with masked phones, audited reveal, daily follow-up alerts, and project isolation.</p></article>
-   <article class="feature"><span class="feature-icon" aria-hidden="true">05</span><h3>3-Way Expense &amp; File QA</h3><p>Cross-check settlement, reimbursement, and invoice logs alongside 15/19-point archive audits pinpointing every gap.</p></article>
-   <article class="feature"><span class="feature-icon" aria-hidden="true">06</span><h3>To-Do &amp; Stage-Focused UI</h3><p>Priority to-dos up front, stage-aware primary actions on desktop &amp; mobile, and 7-day rolling sessions.</p></article>
-  </div>
- </div>
-</section>
-<section class="band" id="use">
- <div class="wrap">
-  <div class="section-intro"><span class="eyebrow">Integrations</span><h2>Works with the tools you already use</h2><p>Approved beta agencies receive the skill pack, API key, documentation, and hosted endpoint—no desktop installer needed.</p></div>
-  <div class="entries">
-   <article class="entry"><span class="eyebrow">Web Workbench</span><h3>Ready in Any Browser &amp; Phone</h3><p>Priority to-dos, stage-focused toolbar, people directory, 15/19 QA audits, supervisor review, and one-click closure pack export.</p><p><a class="btn btn-primary" href="/app/" style="margin-top:12px">Open App</a></p></article>
-   <article class="entry"><span class="eyebrow">Feishu Field Assistant 2.0</span><h3>Voice, Photos &amp; Text—All Automated</h3><p>In-place card updates, resident lookups, follow-ups, briefings, and 60s SSO deep links straight into the exact activity page.</p></article>
-   <article class="entry"><span class="eyebrow">Automation Integrations</span><h3>WorkBuddy / HTTP API / ima</h3><p>129 standardized API paths and an agent skill pack to connect existing OAs, plus optional ima mobile copies.</p><p><a class="textlink" href="#api-example">View API example</a></p></article>
-  </div>
-  <details class="api" id="api-example"><summary>HTTP API Example</summary><div class="snippet"><p>Replace $API with your service URL. Creating a project from a proposal requires editor/admin access (login token or authorized API key); generating materials uses a project-scoped API key.</p><pre id="code"># 1) Proposal → Project + activity list (editor/admin)
-TOKEN="$(curl -s -X POST "$API/login" -H "content-type: application/json" \
-  -d '{"username":"...","password":"..."}' | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')"
-curl -X POST "$API/projects/from-docx" \
-  -H "Authorization: Bearer $TOKEN" \
+</header>
+
+<main id="main">
+  <section class="hero">
+    <div class="wrap hero-grid">
+      <div>
+        <span class="eyebrow"><span class="dot"></span>v6 Live · Web / Windows / HarmonyOS / Feishu</span>
+        <h1>Give paperwork hours<br><em>back to people.</em></h1>
+        <p class="hero-lead">Built for 99% non-technical frontline social workers. <strong>Speak one sentence or snap a few photos</strong> — activity plans, illustrated briefings, satisfaction rollups, invoice ledgers, and 15-item audit packs build themselves, with fact-locked de-AI rewriting built right in.</p>
+        <div class="hero-cta">
+          <a class="btn btn-primary" href="#apply">Try Free on One Project</a>
+          <a class="btn btn-alt" href="/app/">Launch Web App →</a>
+        </div>
+        <div class="hero-pills">
+          <span>✓ 4.3 MB Zero-Admin Windows App</span>
+          <span>✓ 30-Day HarmonyOS Session</span>
+          <span>✓ WPS Ctrl+S Silent Sync</span>
+          <span>✓ 144 OpenAPI Paths</span>
+        </div>
+      </div>
+
+      <div class="sim" aria-label="Interactive paperwork simulator">
+        <div class="sim-bar">
+          <div class="sim-dots"><i></i><i></i><i></i></div>
+          <span>AI Copilot · Live Preview (Sample)</span>
+          <span>Copilot + Personal Skill</span>
+        </div>
+        <div class="sim-prompts" role="tablist" aria-label="Demo scenarios">
+          <button type="button" class="sim-btn active" role="tab" aria-selected="true" data-sim="plan">Draft Activity Plan</button>
+          <button type="button" class="sim-btn" role="tab" aria-selected="false" data-sim="brief">6 Photos → Briefing</button>
+          <button type="button" class="sim-btn" role="tab" aria-selected="false" data-sim="deai">Fact-Locked De-AI</button>
+        </div>
+        <div class="sim-screen">
+          <div class="sim-chat" id="sim-chat">“Draft a Double Ninth Festival tea party plan, budget ¥1,200, for 30 older residents.”</div>
+          <div class="sim-ai" id="sim-ai">Applied your agency template &amp; personal writing style: expanded a 6-row schedule table, reconciled ¥1,200.00 budget totals, and ran light de-AI polish with zero altered numbers.</div>
+          <div class="sim-files" id="sim-files">
+            <div class="sim-file"><span>01-Activity-Plan.docx</span><small>Ready · Open in WPS</small></div>
+            <div class="sim-file"><span>02-Notice-and-Sign-In.docx</span><small>Auto-linked</small></div>
+            <div class="sim-file"><span>03-Budget-and-Supplies.xlsx</span><small>SUM Formulas Verified</small></div>
+          </div>
+          <div class="sim-foot">
+            <span id="sim-foot-l">Time: ~18 sec (vs ~2 hrs manually)</span>
+            <span id="sim-foot-r">✓ Deduplicated backup saved</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="wrap">
+      <div class="stats-strip">
+        <div class="stat"><b>4 Clients</b><span>Web · Windows · HarmonyOS · Feishu</span></div>
+        <div class="stat"><b>15-Item Audit</b><span>See every missing file &amp; sign-off</span></div>
+        <div class="stat"><b>7 De-AI Modes</b><span>Zero altered numbers, dates, or IDs</span></div>
+        <div class="stat"><b>144 APIs</b><span>Open &amp; self-hostable for any agency</span></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="compare">
+    <div class="wrap">
+      <div class="sec-head">
+        <span class="sec-tag">Before vs After</span>
+        <h2>Less late-night formatting. More time in the neighborhood.</h2>
+        <p class="sec-lead">You deliver the care. The workbench handles renaming, table cloning, photo rotation, captions, de-AI editing, and final compliance packs.</p>
+      </div>
+      <div class="ba-grid">
+        <article class="ba-card">
+          <h3>📝 Pre-Event Drafting</h3>
+          <div class="ba-row">
+            <div class="ba-box ba-old"><small>Before</small>Copying old Word files, fixing broken borders, and hunting down last month's community name — 2 hours gone.</div>
+            <div class="ba-box ba-new"><small>After</small>Tell Copilot one sentence. Plan, notice, sign-in sheet, and budget generate together with auto-expanded rows.</div>
+          </div>
+        </article>
+        <article class="ba-card">
+          <h3>📸 Post-Event Briefings</h3>
+          <div class="ba-row">
+            <div class="ba-box ba-old"><small>Before</small>Moving phone photos to PC, renaming each file, rotating portrait shots, writing captions — half a day lost.</div>
+            <div class="ba-box ba-new"><small>After</small>Drop photos via HarmonyOS or Feishu. Auto-classified (activity/supplies/receipt), EXIF-rotated, and turned into an illustrated brief.</div>
+          </div>
+        </article>
+        <article class="ba-card">
+          <h3>✨ De-AI Polishing Without Hallucinations</h3>
+          <div class="ba-row">
+            <div class="ba-box ba-old"><small>Before</small>Supervisors reject robotic clichés, yet generic AI tools accidentally change participant counts and budgets.</div>
+            <div class="ba-box ba-new"><small>After</small>In-place <code>.docx</code> rewrite preserving fonts &amp; images. Any altered number, date, money, or code triggers automatic revert.</div>
+          </div>
+        </article>
+        <article class="ba-card">
+          <h3>📦 Final Project Audit Pack</h3>
+          <div class="ba-row">
+            <div class="ba-box ba-old"><small>Before</small>Digging through dozens of folders the night before funder inspection hoping invoices match the ledger.</div>
+            <div class="ba-box ba-new"><small>After</small>Live 15-item checklist, automated satisfaction &amp; invoice rollups, online supervisor review, one-click ZIP export.</div>
+          </div>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section id="clients">
+    <div class="wrap">
+      <div class="sec-head">
+        <span class="sec-tag">Four-Client Harmony</span>
+        <h2>At your desk, on a home visit, or in chat — one shared brain.</h2>
+        <p class="sec-lead">Every client connects to the same accounts, archives, and evolving personal Copilot skill.</p>
+      </div>
+      <div class="tabs-shell">
+        <div class="tablist" role="tablist" aria-label="Clients">
+          <button class="tab-btn" role="tab" aria-selected="true" aria-controls="tp-web" id="tab-web" tabindex="0">🌐 Web App</button>
+          <button class="tab-btn" role="tab" aria-selected="false" aria-controls="tp-win" id="tab-win" tabindex="-1">💻 Windows Desktop</button>
+          <button class="tab-btn" role="tab" aria-selected="false" aria-controls="tp-hm" id="tab-hm" tabindex="-1">📱 HarmonyOS Field App</button>
+          <button class="tab-btn" role="tab" aria-selected="false" aria-controls="tp-fs" id="tab-fs" tabindex="-1">💬 Feishu Bot</button>
+        </div>
+
+        <div class="tabpanel" role="tabpanel" id="tp-web" aria-labelledby="tab-web">
+          <div>
+            <span class="tp-badge">Zero Install · Browser Ready</span>
+            <h3>Today's Workbench + Collapsible Copilot Dock</h3>
+            <p class="sec-lead">Directors track agency-wide progress while frontline staff focus straight on missing files and follow-ups.</p>
+            <ul class="tp-list">
+              <li>Live risk alerts and accurate 15-item completion rings (empty drafts never show 100%)</li>
+              <li>Context-aware Copilot side dock synced with the current project and activity</li>
+              <li>Internal temp folders &amp; markdown caches hidden so staff only see clean deliverables</li>
+              <li>People CRM, permission audits, and one-click project acceptance ZIP exports</li>
+            </ul>
+            <a class="btn btn-primary btn-sm" href="/app/">Open Web App →</a>
+          </div>
+          <div class="tp-mock">
+            <div class="mock-card"><b>📊 Agency Cockpit</b><span>24 live activities · real-time missing-item tracking</span></div>
+            <div class="mock-card"><b>✨ Isolated User Skills</b><span>Remembers each worker's habits &amp; phrasing automatically</span></div>
+            <div class="mock-card"><b>🔒 Role-Based Access</b><span>readonly / write / admin scoping with masked PII</span></div>
+          </div>
+        </div>
+
+        <div class="tabpanel" role="tabpanel" id="tp-win" aria-labelledby="tab-win" hidden>
+          <div>
+            <span class="tp-badge">v0.4.0 Live · 4.3 MB Per-User Installer</span>
+            <h3>Deeply fused with WPS &amp; Microsoft Word</h3>
+            <p class="sec-lead">Keep writing in the editor you already love — pressing Ctrl+S silently syncs back to the workbench.</p>
+            <ul class="tp-list">
+              <li>One-click open in local WPS/Word with <strong>automatic save-back sync</strong></li>
+              <li>Smart deduplicated backups (SHA-256 + 10-min cooldown) and 409 conflict protection</li>
+              <li>Two-way Excel sync for satisfaction scores &amp; attendance sheets; one-click PDF print</li>
+              <li>Explorer right-click send, native Windows toast alerts, and signed auto-updates</li>
+            </ul>
+            <a class="btn btn-primary btn-sm" href="#apply">Request Beta Installer</a>
+          </div>
+          <div class="tp-mock">
+            <div class="mock-card"><b>🟢 Synced Back Automatically</b><span>01-Plan.docx (previous version safely backed up)</span></div>
+            <div class="mock-card"><b>🧩 Tauri 2 Native Shell</b><span>Fast, lightweight, zero admin UAC prompt required</span></div>
+            <div class="mock-card"><b>🔔 Real-Time Feishu Toasts</b><span>Click notification to jump straight to the activity</span></div>
+          </div>
+        </div>
+
+        <div class="tabpanel" role="tabpanel" id="tp-hm" aria-labelledby="tab-hm" hidden>
+          <div>
+            <span class="tp-badge">Native ArkTS + ArkWeb · Internal Beta</span>
+            <h3>Purpose-built for home visits &amp; live events</h3>
+            <p class="sec-lead">Four oversized native field tabs cover 90% of mobile work, while ArkWeb handles full 15-item views cleanly.</p>
+            <ul class="tp-list">
+              <li><strong>AI Copilot Tab</strong>: Hold-to-speak via Core Speech Kit + server Whisper fallback</li>
+              <li><strong>Field Capture Tab</strong>: Camera/album multi-upload + offline queue for weak signal areas</li>
+              <li><strong>People Visits Tab</strong>: Follow-up queue, audited phone reveal &amp; dial, instant visit notes</li>
+              <li><strong>30-Day Rolling Session</strong>: Stop re-entering passwords in the field</li>
+            </ul>
+            <a class="btn btn-alt btn-sm" href="#apply">Join HarmonyOS Beta</a>
+          </div>
+          <div class="tp-mock">
+            <div class="mock-card"><b>🎤 Dual-Engine Voice</b><span>On-device Core Speech Kit + faster-whisper server fallback</span></div>
+            <div class="mock-card"><b>📡 Offline-First Queue</b><span>Drafts &amp; photos survive dead zones with one-tap retry</span></div>
+            <div class="mock-card"><b>📞 Privacy-Safe Calling</b><span>Numbers stay masked until tapped for audited dialing</span></div>
+          </div>
+        </div>
+
+        <div class="tabpanel" role="tabpanel" id="tp-fs" aria-labelledby="tab-fs" hidden>
+          <div>
+            <span class="tp-badge">v6 Thin Adapter · Live Long-Connection</span>
+            <h3>Send a photo or voice clip. Done.</h3>
+            <p class="sec-lead">No app switching needed. Every text and voice message forwards straight to the main Copilot server.</p>
+            <ul class="tp-list">
+              <li>Auto-triages activity photos, supplies, and receipts into the right folder</li>
+              <li>Voice transcribed via local Whisper and routed through the same personal Copilot skill</li>
+              <li>4-hour stale protection stashes uploads first and prompts selection — zero lost photos</li>
+              <li>60-second single-use SSO links open the exact activity inside the Web app</li>
+            </ul>
+            <a class="btn btn-alt btn-sm" href="#apply">Connect Feishu Bot</a>
+          </div>
+          <div class="tp-mock">
+            <div class="mock-card"><b>📸 Batch Auto-Filed</b><span>6 event photos routed to Event 11 folder</span></div>
+            <div class="mock-card"><b>🧠 One Shared Brain</b><span>Zero duplicated rules — new Web features arrive instantly</span></div>
+            <div class="mock-card"><b>🔗 Extensible Adapters</b><span>Clean adapter contract ready for future IM tools</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="engines">
+    <div class="wrap">
+      <div class="sec-head">
+        <span class="sec-tag">Core Engines · v6</span>
+        <h2>Six engines engineered to make paperwork disappear.</h2>
+        <p class="sec-lead">Not a generic chat wrapper — deterministic document mechanics, guardrails, and compliance checks built for real social-work agencies.</p>
+      </div>
+      <div class="bento">
+        <article class="bento-card wide">
+          <span class="b-tag">AI Copilot · Isolated User Skills</span>
+          <h3>An assistant that learns every worker's own style</h3>
+          <p>Each user gets an isolated, self-evolving Copilot skill remembering tone preferences, abbreviations, and workflow habits. Every write action asks confirmation first and supports undo — zero cross-project leaks.</p>
+          <div class="b-chips">
+            <span>Per-User Skill Isolation</span><span>Confirm + Undo Actions</span><span>Admin Toggle</span><span>4-Client Sync</span>
+          </div>
+        </article>
+        <article class="bento-card">
+          <span class="b-tag">De-AI Engine v2</span>
+          <h3>Natural prose. Locked facts.</h3>
+          <p>7 document-type rule sets (plan, brief, summary, supervision, case record, notice, report). Supports in-place <code>.docx</code> rewriting preserving images &amp; fonts, automatically reverting any altered number, date, amount, or ID.</p>
+          <div class="b-chips"><span>7 Doc Types</span><span>In-Place .docx</span><span>Auto-Demotion</span></div>
+        </article>
+        <article class="bento-card">
+          <span class="b-tag">Self-Healing Fill</span>
+          <h3>Works even on blank agency forms</h3>
+          <p>Supports <code>{{}}</code>, <code>【】</code>, <code>[]</code>, and <code>__key__</code> with synonym mapping, blank-table label autofill, Word dynamic row cloning, Excel merged-cell safety, <code>SUM</code> formula shifting, and silent <code>.doc/.xls</code> conversion.</p>
+          <div class="b-chips"><span>Blank Autofill</span><span>Row Cloning</span><span>EXIF Rotate</span><span>Inspect API</span></div>
+        </article>
+        <article class="bento-card">
+          <span class="b-tag">People CRM</span>
+          <h3>Client directory &amp; follow-ups</h3>
+          <p>Track residents, activity participation, and visit notes in one place. Masked phone numbers unlock only on audited request, with Excel import/export built in.</p>
+          <div class="b-chips"><span>Masked PII</span><span>Follow-Up Due</span><span>Activity Links</span></div>
+        </article>
+        <article class="bento-card">
+          <span class="b-tag">Finance &amp; Impact</span>
+          <h3>Surveys, receipts &amp; budgets</h3>
+          <p>Roll up satisfaction questionnaires into formatted Word reports, cross-check invoices against expense ledgers, and auto-tidy stray images into numbered folders.</p>
+          <div class="b-chips"><span>Survey Rollup</span><span>Invoice Check</span><span>Auto-Tidy</span></div>
+        </article>
+      </div>
+
+      <details class="api-box" id="api-example">
+        <summary>
+          <span>Developer API Examples (144 OpenAPI paths for Agents &amp; OA)</span>
+          <small>Expand curl examples ▾</small>
+        </summary>
+        <p class="api-meta">Authenticate using <code>Authorization: Bearer &lt;token&gt;</code> for both session tokens and API keys. <code>from-docx</code> accepts <code>editor / admin</code>; <code>llm-fill</code> takes a single <code>task</code> and <code>template</code>.</p>
+        <pre id="code"># 1. Parse a project proposal .docx into a full workspace (editor / admin)
+curl -X POST https://shegong.me/sw-api/api/projects/from-docx \
+  -H "Authorization: Bearer &lt;YOUR_TOKEN&gt;" \
   -F "file=@proposal.docx"
 
-# 2) Generate one deliverable for an activity (one task + template)
-curl -X POST "$API/projects/$PROJECT_ID/activities/11-01/llm-fill" \
-  -H "X-Api-Key: $SHEGONG_API_KEY" \
+# 2. Generate &amp; self-heal a deliverable (light de-AI + fact guardrail on by default)
+curl -X POST https://shegong.me/sw-api/api/projects/huimin/activities/11-tea-party/llm-fill \
+  -H "Authorization: Bearer &lt;YOUR_TOKEN&gt;" \
   -H "Content-Type: application/json" \
-  -d '{"task":"plan","template":"activity_plan"}'</pre><button type="button" class="copy" id="copy-code">Copy curl</button> <span id="copy-status" role="status"></span></div></details>
- </div>
-</section>
-<section class="band" id="price">
- <div class="wrap">
-  <div class="section-intro"><span class="eyebrow">Beta &amp; Pricing</span><h2>Run one real activity first</h2><p>The beta is free. Production plans are quoted based on team size and deployment model.</p></div>
-  <div class="prices">
-   <article class="price featured"><span class="tag">Limited to 20 agencies</span><h3>Beta</h3><div class="number">¥0</div><ul><li>Full features, API, and skill pack</li><li>1-on-1 onboarding for your first event</li><li>Structured feedback template</li></ul><a class="btn btn-primary" href="#apply">Apply for Beta</a></article>
-   <article class="price"><span class="tag">Annual per-seat</span><h3>Team</h3><div class="number">Custom</div><ul><li>Multi-project, multi-user RBAC &amp; audit logs</li><li>Custom agency templates &amp; migration</li><li>Business-hours support</li></ul><a class="btn btn-alt" href="mailto:jack.nie@shegong.me?subject=Social%20Work%20Workbench%20Team%20Plan">Inquire</a></article>
-   <article class="price"><span class="tag">One-time setup + annual care</span><h3>Self-Hosted</h3><div class="number">Custom</div><ul><li>Deploy on your own server or intranet</li><li>Toggleable, auditable external integrations</li><li>Connects with OA, Feishu, or ima</li></ul><a class="btn btn-alt" href="mailto:jack.nie@shegong.me?subject=Social%20Work%20Workbench%20Self-Hosted%20Plan">Inquire</a></article>
-  </div>
- </div>
-</section>
-<section class="band" id="faq">
- <div class="wrap faq-grid">
-  <div class="section-intro"><span class="eyebrow">FAQ</span><h2>Good to know before you start</h2><p>How your files are stored, and what leaves your server when generating documents.</p></div>
-  <div class="faqs">
-   <details><summary>Do I need to install desktop software?</summary><p>No. Install the skill pack into an agent like WorkBuddy, or call the HTTP API directly from scripts or your own apps.</p></details>
-   <details><summary>Where is my data stored?</summary><p>Project originals, photos, and invoices remain on a server you control. During drafting, only relevant fields and excerpts are sent to the model provider configured in system settings—you can switch to a self-hosted or local model, or use rule-based filling only. ima and Feishu sync are optional one-way pushes.</p></details>
-   <details><summary>Which documents are supported?</summary><p>Activities: plans, notices, sign-in sheets, budgets, briefings, summaries, captions, and satisfaction summaries. Casework: case notes, home-visit outlines, service plans, activity proposals, grant applications, and evaluation reports. Accounting: aggregation and cross-checks only.</p></details>
-   <details><summary>How does it relate to ima?</summary><p>ima is an optional mobile copy, not the primary database. When enabled, essential files sync one-way daily at 21:40 without deleting source files.</p></details>
-   <details><summary>Can I use only the API without an agent?</summary><p>Yes. Projects, activities, documents, photos, invoice checks, archiving, and search all have dedicated endpoints.</p></details>
-   <details><summary>How is sensitive case data handled?</summary><p>The People Directory includes masked phone numbers by default, project-level isolation, mandatory audit logs for revealing full numbers, and export access controls. For case text inside documents, agencies should still de-identify personal identifiers beforehand; use a self-hosted or local model (or rule-based filling only) and disable Feishu/ima sync as needed.</p></details>
-  </div>
- </div>
-</section>
-<section class="apply" id="apply">
- <div class="wrap"><div><small>Free Beta · Limited to 20 Agencies</small><h2>Try it on a real project</h2><p>Email us your agency name, active project count, and most time-consuming document type. We reply within 3 business days.</p></div><div><a class="btn btn-lime" href="mailto:jack.nie@shegong.me?subject=Social%20Work%20Workbench%20Beta%20Application&amp;body=Agency%20Name%3A%0AActive%20Projects%3A%0AMost%20Time-Consuming%20Document%3A%0ACurrent%20Workflow%3A">Send Application Email</a><button type="button" class="btn btn-alt" id="copy-template" style="margin-top:8px">Copy Template</button><span id="copy-tpl-status" role="status" style="font-size:.85rem;color:var(--lime);margin-left:8px"></span><a class="contact" href="mailto:jack.nie@shegong.me">jack.nie@shegong.me</a></div></div>
-</section>
+  -d '{"task":"brief","template":"briefing","style":"practical"}'</pre>
+        <div class="api-actions">
+          <button type="button" class="btn btn-mint btn-sm" id="copy-code">Copy Example</button>
+          <span id="copy-status" role="status" style="font-size:.84rem;color:var(--mint)"></span>
+          <a href="/sw-api/api/public/api-doc.md" target="_blank" rel="noopener" style="margin-left:auto;font-size:.85rem;color:var(--mint);text-decoration:underline">Full API Docs ↗</a>
+        </div>
+      </details>
+    </div>
+  </section>
+
+  <section id="flow" style="background:var(--surface-2);border-top:1px solid var(--line);border-bottom:1px solid var(--line)">
+    <div class="wrap">
+      <div class="sec-head">
+        <span class="sec-tag">End-to-End Flow</span>
+        <h2>From proposal in to audit ZIP out — four simple steps.</h2>
+      </div>
+      <div class="flow">
+        <article class="step">
+          <span class="step-num">STEP 01</span>
+          <h3>Upload Proposal</h3>
+          <p>Drop a project proposal to auto-extract metadata, budgets, naming codes, and every planned activity folder.</p>
+        </article>
+        <article class="step">
+          <span class="step-num">STEP 02</span>
+          <h3>Draft Pre-Event Pack</h3>
+          <p>Tell Copilot the theme and budget to generate plans, notices, sign-in sheets, and budgets. Tweak anytime in WPS.</p>
+        </article>
+        <article class="step">
+          <span class="step-num">STEP 03</span>
+          <h3>Capture in the Field</h3>
+          <p>Snap photos, dictate quick notes, and log resident visits on HarmonyOS or Feishu — offline-safe and auto-filed.</p>
+        </article>
+        <article class="step">
+          <span class="step-num">STEP 04</span>
+          <h3>Review &amp; Export ZIP</h3>
+          <p>Auto-build illustrated briefs, summaries, and ledgers, polish with fact-locked de-AI, pass supervisor review, export.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section id="price">
+    <div class="wrap">
+      <div class="sec-head">
+        <span class="sec-tag">Beta &amp; Deployment</span>
+        <h2>Pilot it on one real project and measure the hours saved.</h2>
+      </div>
+      <div class="price-grid">
+        <article class="price">
+          <span class="p-tag">First 20 Agencies</span>
+          <h3>Free Beta</h3>
+          <div class="p-num">$0</div>
+          <ul>
+            <li>Full Web, Windows desktop &amp; Feishu bot access</li>
+            <li>Hands-on onboarding for 1 live project</li>
+            <li>Early access to HarmonyOS field app beta</li>
+          </ul>
+          <a class="btn btn-alt" href="#apply">Apply for Free Beta</a>
+        </article>
+        <article class="price feat">
+          <span class="p-tag">Most Popular</span>
+          <h3>Team Plan</h3>
+          <div class="p-num">Custom</div>
+          <ul>
+            <li>Unlimited activities &amp; zero-code template suites</li>
+            <li>Per-user isolated Copilot skills &amp; agency cockpit</li>
+            <li>Feishu mirroring, scheduled backups &amp; priority support</li>
+          </ul>
+          <a class="btn btn-mint" href="mailto:jack.nie@shegong.me?subject=Social%20Work%20Workbench%20Team%20Plan">Email About Team Plan</a>
+        </article>
+        <article class="price">
+          <span class="p-tag">Compliance &amp; Gov</span>
+          <h3>Self-Hosted</h3>
+          <div class="p-num">Let's Talk</div>
+          <ul>
+            <li>Run inside your own server or private intranet</li>
+            <li>Switchable self-hosted or local models with auditable exits</li>
+            <li>Custom OA, Feishu, IMA &amp; domain integration</li>
+          </ul>
+          <a class="btn btn-alt" href="mailto:jack.nie@shegong.me?subject=Social%20Work%20Workbench%20Self-Hosted">Discuss Self-Hosting</a>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section id="faq" style="padding-top:12px">
+    <div class="wrap">
+      <div class="sec-head">
+        <span class="sec-tag">FAQ</span>
+        <h2>Common questions</h2>
+      </div>
+      <div class="faq">
+        <details open>
+          <summary>How is client privacy handled?</summary>
+          <p>Files and databases stay under the deployer's control with strict <code>readonly / write / admin</code> scoping and masked phone numbers. For strict compliance, you can switch to <strong>self-hosted or local models</strong> and disable external egress.</p>
+        </details>
+        <details>
+          <summary>Our staff aren't technical — will they actually use it?</summary>
+          <p>Yes. The Windows installer is 4.3 MB with no admin prompt, WPS saves sync automatically, and anyone can just ask Copilot in plain language instead of hunting through menus.</p>
+        </details>
+        <details>
+          <summary>Can it fill brand-new Word or Excel forms from different funders?</summary>
+          <p>Yes. The v6 self-healing engine supports multiple placeholder syntaxes, synonym mapping, blank-table label autofill, Word row cloning, Excel merged-cell safety, formula range shifting, and legacy <code>.doc/.xls</code> conversion.</p>
+        </details>
+        <details>
+          <summary>Could de-AI rewriting accidentally change budgets or headcounts?</summary>
+          <p>No. A built-in fact-preservation guardrail checks project codes, dates, money amounts, and counted figures before and after rewriting, automatically reverting any paragraph that drifts.</p>
+        </details>
+      </div>
+    </div>
+  </section>
+
+  <section class="cta" id="apply">
+    <div class="wrap">
+      <div class="cta-card">
+        <div>
+          <small>Free Beta · 20 Agencies</small>
+          <h2>Bring your messiest project.</h2>
+          <p>Send us your agency name, active project count, and most time-consuming document type. We reply within 3 business days.</p>
+        </div>
+        <div class="cta-actions">
+          <a class="btn btn-mint" href="mailto:jack.nie@shegong.me?subject=Social%20Work%20Workbench%20Beta%20Application&amp;body=Agency%20name%3A%0AActive%20projects%3A%0AMost%20time-consuming%20document%3A%0ACurrent%20workflow%3A">Send Application Email</a>
+          <button type="button" class="btn btn-alt" id="copy-template">Copy Email Template</button>
+          <span id="copy-tpl-status" role="status" style="text-align:center;font-size:.84rem;color:var(--mint)"></span>
+          <a class="cta-mail" href="mailto:jack.nie@shegong.me">jack.nie@shegong.me</a>
+        </div>
+      </div>
+    </div>
+  </section>
 </main>
-<footer><div class="wrap">
- <a class="brand" href="#top"><span class="mark"><svg aria-hidden="true"><use href="#logo"/></svg></span>Social Work Workbench</a>
- <nav aria-label="Footer navigation"><a href="#faq">FAQ</a><a href="mailto:jack.nie@shegong.me">Contact</a><a href="/app/">App</a><a href="?lang=zh" data-set-lang="zh" lang="zh-CN">中文</a></nav>
- <small>© 2026 Social Work Workbench · shegong.me</small>
-</div></footer>
+
+<footer>
+  <div class="wrap foot">
+    <a class="brand" href="#top"><span class="mark"><svg aria-hidden="true"><use href="#logo"/></svg></span>Social Work Workbench</a>
+    <nav aria-label="Footer navigation">
+      <a href="#compare">Time Saved</a>
+      <a href="#clients">4 Clients</a>
+      <a href="#faq">FAQ</a>
+      <a href="mailto:jack.nie@shegong.me">jack.nie@shegong.me</a>
+      <a href="/app/">Open App</a>
+      <a href="?lang=zh" data-set-lang="zh" lang="zh-CN">中文</a>
+    </nav>
+    <small>© 2026 Social Work Workbench · shegong.me</small>
+  </div>
+</footer>
+
 <script>
-const narrow=matchMedia('(max-width:620px)');
+const SIM_DATA={
+  plan:{
+    chat:'“Draft a Double Ninth Festival tea party plan, budget ¥1,200, for 30 older residents.”',
+    ai:'Applied your agency template & personal writing style: expanded a 6-row schedule table, reconciled ¥1,200.00 budget totals, and ran light de-AI polish with zero altered numbers.',
+    files:[
+      ['01-Activity-Plan.docx','Ready · Open in WPS',''],
+      ['02-Notice-and-Sign-In.docx','Auto-linked',''],
+      ['03-Budget-and-Supplies.xlsx','SUM Formulas Verified','']
+    ],
+    fl:'Time: ~18 sec (vs ~2 hrs manually)',
+    fr:'✓ Deduplicated backup saved'
+  },
+  brief:{
+    chat:'(Uploaded 6 photos + 15s voice clip via HarmonyOS / Feishu) “Build the illustrated briefing.”',
+    ai:'Triaged 4 event photos, 1 supply shot, and 1 receipt; EXIF-rotated portrait shots with captions; folded voice highlights into the draft for supervisor review.',
+    files:[
+      ['04-Illustrated-Briefing.docx','4 photos embedded',''],
+      ['12-Invoices/receipt.jpg','Auto-filed',''],
+      ['15-Item Checklist','13/15 ready · Missing sign-in','warn']
+    ],
+    fl:'Time: ~24 sec (vs ~1.5 hrs manually)',
+    fr:'✓ Sent 60s SSO review card'
+  },
+  deai:{
+    chat:'“Polish this closing summary in-place to remove AI phrasing — do not touch any numbers or dates.”',
+    ai:'Scanned 18 paragraphs and 2 tables, rewrote 5 cliché phrases while keeping all fonts & images. Fact guardrail passed: 0 altered codes, amounts, or headcounts.',
+    files:[
+      ['06-Closing-Summary.docx','5 paragraphs refined',''],
+      ['Fact Guardrail','IDs / amounts / counts 100% locked',''],
+      ['Personal Skill Updated','Learned practical phrasing','']
+    ],
+    fl:'Time: ~9 sec (vs ~40 min manually)',
+    fr:'✓ Original safely backed up'
+  }
+};
+document.querySelectorAll('.sim-btn').forEach(btn=>{
+  btn.addEventListener('click',()=>{
+    document.querySelectorAll('.sim-btn').forEach(b=>{b.classList.remove('active');b.setAttribute('aria-selected','false');});
+    btn.classList.add('active');btn.setAttribute('aria-selected','true');
+    const d=SIM_DATA[btn.dataset.sim];
+    document.getElementById('sim-chat').textContent=d.chat;
+    document.getElementById('sim-ai').textContent=d.ai;
+    document.getElementById('sim-files').innerHTML=d.files.map(f=>`<div class="sim-file"><span>${f[0]}</span><small class="${f[2]}">${f[1]}</small></div>`).join('');
+    document.getElementById('sim-foot-l').textContent=d.fl;
+    document.getElementById('sim-foot-r').textContent=d.fr;
+  });
+});
+
 document.querySelectorAll('[role=tablist]').forEach(group=>{
- const items=Array.from(group.querySelectorAll('[role=tab]'));
- const updateOrientation=()=>group.setAttribute('aria-orientation',group.hasAttribute('data-responsive')&&!narrow.matches?'vertical':'horizontal');
- updateOrientation(); narrow.addEventListener('change',updateOrientation);
- const select=(index,focus)=>{
-  items.forEach((item,i)=>{const selected=i===index;item.setAttribute('aria-selected',String(selected));item.tabIndex=selected?0:-1;document.getElementById(item.getAttribute('aria-controls')).hidden=!selected;});
-  if(focus){items[index].focus({preventScroll:true});items[index].scrollIntoView({block:'nearest',inline:'nearest',behavior:'instant'});}
- };
- items.forEach((item,i)=>item.addEventListener('click',()=>select(i,false)));
- group.addEventListener('keydown',event=>{
-  const i=items.indexOf(event.target);if(i<0)return;
-  const y=group.getAttribute('aria-orientation')==='vertical';
-  let next=null;
-  if(event.key===(y?'ArrowDown':'ArrowRight'))next=(i+1)%items.length;
-  if(event.key===(y?'ArrowUp':'ArrowLeft'))next=(i+items.length-1)%items.length;
-  if(event.key==='Home')next=0;
-  if(event.key==='End')next=items.length-1;
-  if(next!==null){event.preventDefault();select(next,true);}
- });
+  const items=Array.from(group.querySelectorAll('[role=tab][aria-controls]'));
+  if(!items.length)return;
+  const select=(idx,focus)=>{
+    items.forEach((it,i)=>{
+      const on=i===idx;
+      it.setAttribute('aria-selected',String(on));
+      it.tabIndex=on?0:-1;
+      document.getElementById(it.getAttribute('aria-controls')).hidden=!on;
+    });
+    if(focus)items[idx].focus();
+  };
+  items.forEach((it,i)=>it.addEventListener('click',()=>select(i,false)));
+  group.addEventListener('keydown',e=>{
+    const i=items.indexOf(e.target);if(i<0)return;
+    let next=null;
+    if(e.key==='ArrowRight')next=(i+1)%items.length;
+    if(e.key==='ArrowLeft')next=(i+items.length-1)%items.length;
+    if(e.key==='Home')next=0;
+    if(e.key==='End')next=items.length-1;
+    if(next!==null){e.preventDefault();select(next,true);}
+  });
 });
+
 document.querySelectorAll('[data-set-lang]').forEach(el=>{
- el.addEventListener('click',()=>{document.cookie='sw_lang='+el.dataset.setLang+'; path=/; max-age=31536000; SameSite=Lax';});
+  el.addEventListener('click',()=>{document.cookie='sw_lang='+el.dataset.setLang+'; path=/; max-age=31536000; SameSite=Lax';});
 });
-document.querySelector('a[href="#api-example"]').addEventListener('click',()=>{document.querySelector('#api-example').open=true;});
-document.getElementById('copy-code').addEventListener('click',async ()=>{
- const code=document.getElementById('code'),status=document.getElementById('copy-status');
- try{await navigator.clipboard.writeText(code.textContent);status.textContent='Copied';}
- catch{const range=document.createRange();range.selectNodeContents(code);const selected=window.getSelection();selected.removeAllRanges();selected.addRange(range);status.textContent='Selected—press Ctrl+C to copy';}
+
+document.getElementById('copy-code').addEventListener('click',async()=>{
+  const code=document.getElementById('code'),status=document.getElementById('copy-status');
+  try{await navigator.clipboard.writeText(code.textContent);status.textContent='Copied';setTimeout(()=>{status.textContent='';},3000);}
+  catch{status.textContent='Please copy manually';}
 });
-document.getElementById('copy-template').addEventListener('click',async ()=>{
- const tpl='Agency Name:\nActive Projects:\nMost Time-Consuming Document:\nCurrent Workflow:';
- const status=document.getElementById('copy-tpl-status');
- try{await navigator.clipboard.writeText(tpl);status.textContent='Copied — paste into your email client';setTimeout(()=>{status.textContent='';},4000);}
- catch{const range=document.createRange();range.selectNodeContents(document.getElementById('copy-template'));const selected=window.getSelection();selected.removeAllRanges();selected.addRange(range);status.textContent='Selected—press Ctrl+C to copy';}
+
+document.getElementById('copy-template').addEventListener('click',async()=>{
+  const tpl='Agency name:\nActive projects:\nMost time-consuming document:\nCurrent workflow:';
+  const status=document.getElementById('copy-tpl-status');
+  try{await navigator.clipboard.writeText(tpl);status.textContent='Copied — paste into your email to jack.nie@shegong.me';setTimeout(()=>{status.textContent='';},4500);}
+  catch{status.textContent='Email jack.nie@shegong.me directly';}
 });
 </script>
 </body>
