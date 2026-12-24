@@ -24,7 +24,11 @@ from engine import tidy as _tidy
 from engine.common import atomic_write_bytes
 
 from api.deps import current_user, db, require_write
-from api.services.activity_files import backup_file_before_overwrite
+from api.services.activity_files import (
+    backup_file_before_overwrite,
+    is_user_visible_entry,
+    is_user_visible_name,
+)
 from api.shared import audit as _audit_mod
 from api.shared.domain import (activity_meta_or_404, activity_sub_dir,
                                activity_upload_filename, activity_yaml_data,
@@ -54,13 +58,15 @@ def _file_item(path: Path) -> dict:
     return item
 
 def _count_files(directory: Path) -> int:
-    """目录下（递归）文件数，跳过隐藏目录（.trash 等）。"""
+    """目录下（递归）用户可见文件数，跳过隐藏与内部文件（.trash / _llm / .md 等）。"""
     total = 0
     for p in directory.rglob("*"):
         if not p.is_file():
             continue
         rel = p.relative_to(directory)
-        if any(part.startswith(".") for part in rel.parts):
+        if any(not is_user_visible_name(part, is_dir=True) for part in rel.parts[:-1]):
+            continue
+        if not is_user_visible_name(p.name, is_dir=False):
             continue
         total += 1
     return total
@@ -69,13 +75,13 @@ def _count_files(directory: Path) -> int:
 @router.get("/api/projects/{name}/activities/{dirname}/files")
 def api_activity_files(name: str, dirname: str, sub: str = "",
                        user=Depends(current_user)):
-    """列活动目录（或 sub 子目录）下的一级条目，按名称排序。"""
+    """列活动目录（或 sub 子目录）下的一级用户可见条目，按名称排序。"""
     act_dir, _meta = activity_meta_or_404(name, dirname, user)
     base = safe_rel_path(act_dir, sub, allow_empty=True)
     if not base.is_dir():
         raise HTTPException(404, f"目录不存在：{sub}")
     return [_file_item(p) for p in sorted(base.iterdir(), key=lambda x: x.name)
-            if not p.name.startswith(".")]
+            if is_user_visible_entry(p)]
 
 
 def _check_activity_code_owner(name: str, act_dir: Path) -> None:

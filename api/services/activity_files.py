@@ -15,6 +15,30 @@ from api.state import TZ
 OVERWRITE_BACKUP_COOLDOWN_SECONDS = 600
 OVERWRITE_BACKUP_MAX_KEEP = 3
 
+_HIDDEN_FILE_NAMES = {"activity.yaml", "scores.json", "thumbs.db", "desktop.ini"}
+_HIDDEN_DIR_NAMES = {"__pycache__"}
+_HIDDEN_FILE_SUFFIXES = (".md", ".markdown", ".tmp", ".bak")
+
+
+def is_user_visible_name(name: str, *, is_dir: bool = False) -> bool:
+    """判断活动内文件/文件夹名是否应对终端使用者展示。"""
+    s = str(name or "")
+    if not s or s.startswith(".") or s.startswith("_"):
+        return False
+    low = s.lower()
+    if is_dir:
+        return low not in _HIDDEN_DIR_NAMES
+    if low in _HIDDEN_FILE_NAMES or s.startswith("~$"):
+        return False
+    if low.endswith(_HIDDEN_FILE_SUFFIXES) or ".bak-" in low or ".bak." in low:
+        return False
+    return True
+
+
+def is_user_visible_entry(path: Path) -> bool:
+    """判断磁盘条目是否应对终端使用者展示。"""
+    return is_user_visible_name(path.name, is_dir=path.is_dir())
+
 
 class ActivityFileError(Exception):
     """领域错误：status + code + message，由路由层按 Web / Agent 契约转换。"""

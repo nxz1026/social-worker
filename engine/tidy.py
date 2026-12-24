@@ -78,8 +78,53 @@ def _is_canonical(path: Path, act_dir: Path, item: dict) -> bool:
     return len(rel.parts) >= 2 and any(rel.parts[0].startswith(p) for p in prefixes)
 
 
+_DOC_EXTS = {".docx", ".pdf", ".doc"}
+_PROTECTED_IMG_PREFIXES = ("03-", "04-", "09-")
+_PROTECTED_IMG_KEYWORDS = ("签到", "满意度", "问卷", "监督")
+_NOTICE_SCREENSHOT_KEYWORDS = ("截图", "图片", "照片", "海报", "宣传", "微信", "群", "招募", "朋友圈")
+_INVOICE_IMG_KEYWORDS = ("发票", "票据", "收据", "电子票", "付款截图", "转账截图", "支付凭证")
+_MATERIAL_IMG_KEYWORDS = (
+    "物资", "物料", "横幅", "背心", "手套", "礼品", "奖品",
+    "采购", "提示卡", "宣传单", "易拉宝", "展板", "条幅", "实物",
+)
+_EVIDENCE_IMG_KEYWORDS = (
+    "通知", "截图", "微信", "群", "海报", "宣传", "招募", "公告",
+    "佐证", "证明", "资质", "名册", "报名", "电话记录", "朋友圈", "推文", "kt板",
+)
+
+
+def _resolve_item_dir(act_dir: Path, item: dict) -> str:
+    """优先复用活动内已存在的同前缀子目录（如 10-物资照片资料/），不存在则回退规范名。"""
+    prefixes = checks._item_prefixes(item)
+    if not prefixes:
+        return item["name"]
+    act_path = Path(act_dir)
+    if act_path.is_dir():
+        for entry in sorted(act_path.iterdir(), key=lambda x: x.name):
+            if not entry.is_dir() or entry.name.startswith(".") or entry.name.startswith("_"):
+                continue
+            if any(entry.name.startswith(pre) for pre in prefixes):
+                return entry.name
+    return f"{prefixes[0]}{item['name']}"
+
+
+def _unique_target_rel(act_dir: Path, folder_name: str, filename: str, taken: set[str]) -> str:
+    """为搬入子目录的文件避让重名冲突，必要时追加 -2/-3 后缀。"""
+    rel = f"{folder_name}/{filename}"
+    if rel not in taken and not (act_dir / rel).exists():
+        return rel
+    p = Path(filename)
+    stem, suffix = p.stem, p.suffix
+    n = 2
+    while True:
+        cand = f"{folder_name}/{stem}-{n}{suffix}"
+        if cand not in taken and not (act_dir / cand).exists():
+            return cand
+        n += 1
+
+
 def _collect_loose_into_dir(act_dir: Path, item: dict) -> list[dict]:
-    """把根目录里以该项序号前缀开头的散落文件，归到「<前缀><项名>/」目录下。
+    """把根目录里以该项序号前缀开头的散落文件，归到对应编号目录下。
 
     只针对目录类项（kind 以 dir_ 开头）。返回 actions 列表。
     文件名保持原样搬进目录，不改名 —— 用户上传时已经带了序号。
@@ -90,13 +135,15 @@ def _collect_loose_into_dir(act_dir: Path, item: dict) -> list[dict]:
     prefixes = checks._item_prefixes(item)
     if not prefixes:
         return []
-    folder_name = f"{prefixes[0]}{item['name']}"
+    folder_name = _resolve_item_dir(act_dir, item)
     folder = Path(act_dir) / folder_name
     if folder.exists() and not folder.is_dir():
         return []
     out: list[dict] = []
     for path in sorted(Path(act_dir).iterdir()):
-        if not path.is_file() or path.name.startswith("."):
+        if not path.is_file() or path.name.startswith(".") or path.name.startswith("_"):
+            continue
+        if path.suffix.lower() in (".md", ".markdown"):
             continue
         if not any(path.name.startswith(p) for p in prefixes):
             continue
@@ -110,6 +157,78 @@ def _collect_loose_into_dir(act_dir: Path, item: dict) -> list[dict]:
             "reason": f"散在活动根目录，应归到 {folder_name}/",
         })
     return out
+
+
+def _classify_loose_images(
+    act_dir: Path,
+    already_planned: set[str],
+    taken: set[str],
+) -> list[dict]:
+    """将活动根目录散落的图片按语义归类到对应编号目录（发票/物资/其他佐证/活动照片）。"""
+    item_map = {it["no"]: it for it in checks.CHECKLIST}
+    has_notice_doc = any(
+        p.is_file()
+        and p.name.startswith("02-")
+        and p.suffix.lower() in _DOC_EXTS
+        for p in act_dir.iterdir()
+    )
+
+    actions: list[dict] = []
+    for path in sorted(act_dir.iterdir(), key=lambda x: x.name):
+        if not path.is_file() or path.name.startswith(".") or path.name.startswith("_"):
+            continue
+        if path.name in already_planned:
+            continue
+        if path.suffix.lower() not in checks.MEDIA_EXT:
+            continue
+
+        name = path.name
+        low = name.lower()
+
+        # 保护 1：带补充编号前缀的图片（如 25-物资领取表（签字）.jpg）
+        if _has_valid_ext_seq(path):
+            continue
+        # 保护 2：签字类主件图片（03-/04-/09- 或含签到/满意度/问卷/监督）
+        if name.startswith(_PROTECTED_IMG_PREFIXES) or any(kw in low for kw in _PROTECTED_IMG_KEYWORDS):
+            continue
+        # 保护 3：02- 开头但根目录无任何通知文档且不含截图/宣传词时，视为唯一通知主件保留
+        if name.startswith("02-") and not has_notice_doc and not any(kw in low for kw in _NOTICE_SCREENSHOT_KEYWORDS):
+            continue
+
+        target_no: int | None = None
+        reason = ""
+        if any(kw in low for kw in _INVOICE_IMG_KEYWORDS):
+            target_no = 12
+            reason = "散落发票/票据图片，归入"
+        elif any(kw in low for kw in _MATERIAL_IMG_KEYWORDS):
+            target_no = 10
+            reason = "散落物资/物料照片，归入"
+        elif name.startswith("02-") or any(kw in low for kw in _EVIDENCE_IMG_KEYWORDS):
+            target_no = 13
+            reason = "散落通知截图/宣传海报/佐证图片，归入"
+        elif not (len(name) >= 3 and name[:2].isdigit() and name[2] == "-"):
+            target_no = 11
+            reason = "散落活动现场照片，归入"
+
+        if target_no is None or target_no not in item_map:
+            continue
+        item = item_map[target_no]
+        folder_name = _resolve_item_dir(act_dir, item)
+        folder = act_dir / folder_name
+        if folder.exists() and not folder.is_dir():
+            continue
+        dst_rel = _unique_target_rel(act_dir, folder_name, name, taken)
+        taken.add(dst_rel)
+        already_planned.add(name)
+        actions.append({
+            "item": item["no"],
+            "item_name": item["name"],
+            "from": name,
+            "to": dst_rel,
+            "kind": "file_into_dir",
+            "reason": f"{reason} {folder_name}/",
+        })
+    return actions
 
 
 def plan(act_dir: Path) -> dict:
@@ -184,6 +303,11 @@ def plan(act_dir: Path) -> dict:
             "item": item["no"], "item_name": item["name"],
             "from": rel, "to": dst_name, "kind": "file", "reason": reason,
         })
+
+    # 散落图片智能归类（如 02-活动通知-截图*.jpg → 13-其他佐证/，复用已有同前缀目录）
+    already_planned = {a["from"] for a in actions}
+    taken.update(a["to"] for a in actions)
+    actions.extend(_classify_loose_images(act_dir, already_planned, taken))
 
     # 同名 .md 骨架跟着搬/改名
     for act in actions:

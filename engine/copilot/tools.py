@@ -397,10 +397,13 @@ class CopilotToolbox:
             for it in items
             if it.get("status") in ("missing", "partial")
         ]
+        from api.services.activity_files import is_user_visible_name
         files = sorted(
             p.relative_to(act_dir).as_posix()
             for p in act_dir.rglob("*")
-            if p.is_file() and not any(part.startswith(".") for part in p.relative_to(act_dir).parts)
+            if p.is_file()
+            and not any(not is_user_visible_name(part, is_dir=True) for part in p.relative_to(act_dir).parts[:-1])
+            and is_user_visible_name(p.name, is_dir=False)
         )
         return {
             "ok": True,

@@ -261,6 +261,7 @@ def api_rename_activity(name: str, dirname: str, body: dict,
 def api_activity_detail(name: str, dirname: str, user=Depends(current_user)):
     """活动详情：编号 / 状态 / 顶层文件 / 子目录文件数 / 15 项核对。"""
     from api.routes.assets import _count_files, _file_item
+    from api.services.activity_files import is_user_visible_entry
 
     act_dir, _meta = activity_meta_or_404(name, dirname, user)
     act = activity_yaml_data(act_dir)
@@ -268,7 +269,7 @@ def api_activity_detail(name: str, dirname: str, user=Depends(current_user)):
     files: list[dict] = []
     dirs: list[dict] = []
     for p in sorted(act_dir.iterdir(), key=lambda x: x.name):
-        if p.name.startswith("."):
+        if not is_user_visible_entry(p):
             continue
         if p.is_dir():
             dirs.append({"name": p.name, "count": _count_files(p)})

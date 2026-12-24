@@ -435,12 +435,17 @@ function renderFileRows(entries, sub) {
       ? list.filter(e => prefixes.some(p => String(e.name).startsWith(p)))
       : [];
   }
-  const HIDDEN_NAMES = new Set(['activity.yaml', '_photos.json', 'scores.json']);
+  const HIDDEN_NAMES = new Set(['activity.yaml', 'scores.json', 'thumbs.db', 'desktop.ini']);
+  const HIDDEN_DIRS = new Set(['__pycache__']);
   const visible = list.filter(e => {
-    if (!e || e.is_dir) return true;
+    if (!e || !e.name) return false;
     const name = String(e.name);
-    if (HIDDEN_NAMES.has(name)) return false;
-    if (name.startsWith('_') && name.endsWith('.md')) return false;
+    const low = name.toLowerCase();
+    if (name.startsWith('.') || name.startsWith('_')) return false;
+    if (e.is_dir) return !HIDDEN_DIRS.has(low);
+    if (HIDDEN_NAMES.has(low) || name.startsWith('~$')) return false;
+    if (low.endsWith('.md') || low.endsWith('.markdown') || low.endsWith('.tmp') || low.endsWith('.bak')) return false;
+    if (low.includes('.bak-') || low.includes('.bak.')) return false;
     return true;
   });
 

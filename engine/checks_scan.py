@@ -344,7 +344,15 @@ def _match(item: dict, entries: list[Path],
         return _match_signed_photo(item, act_dir, entries)
 
     if kind == "file":
-        found = [p for p in hits if p.is_file()]
+        def _file_rank(p: Path) -> tuple[int, str]:
+            ext = p.suffix.lower()
+            if ext in (".docx", ".pdf", ".doc", ".xlsx", ".xls"):
+                return (0, p.name)
+            if ext in (".md", ".markdown"):
+                return (2, p.name)
+            return (1, p.name)
+
+        found = sorted((p for p in hits if p.is_file()), key=_file_rank)
         if found:
             return found[0], f"命中 {found[0].name}", "ok"
         loose = _loose_find(item, act_dir, ANY_FILE_EXT)

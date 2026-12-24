@@ -156,7 +156,7 @@ def test_activity_detail(projects_root):
     assert out["dirname"] == "01-走访调研-第一期"
     assert out["code"] == "CDYJR2026008-C-16110001"
     assert out["status"] == "imported"
-    assert [f["name"] for f in out["files"]] == ["01-活动计划.docx", "activity.yaml"]
+    assert [f["name"] for f in out["files"]] == ["01-活动计划.docx"]
     assert out["dirs"] == [{"name": "11-活动照片", "count": 1}]
     assert len(out["check"]["items"]) == 15
 

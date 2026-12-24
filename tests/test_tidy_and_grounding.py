@@ -81,6 +81,88 @@ def test_tidy_leaves_canonical_alone(tmp_path):
     assert not [a for a in plan["actions"] if a["item"] == 3]
 
 
+def test_tidy_classifies_loose_images_and_reuses_existing_dirs(tmp_path):
+    """根目录散落图片按语义归类并复用已有同前缀目录，签字件/补充编号保持原位。"""
+    d = _act(tmp_path)
+    (d / "10-物资照片资料").mkdir()
+    (d / "11-活动照片资料").mkdir()
+    (d / "12-发票照片").mkdir()
+    (d / "13-其他佐证").mkdir()
+
+    (d / "02-活动通知.docx").write_bytes(b"doc")
+    (d / "02-活动通知-截图1.jpg").write_bytes(b"img1")
+    (d / "02-活动通知-截图2.jpg").write_bytes(b"img2")
+    (d / "通知图片.jpg").write_bytes(b"img3")
+    (d / "发票扫描.jpg").write_bytes(b"inv")
+    (d / "宣传横幅.jpg").write_bytes(b"mat")
+    (d / "七彩花郡1.jpg").write_bytes(b"act1")
+    (d / "6.jpg").write_bytes(b"act2")
+    # 保护项：不应搬走
+    (d / "03-签到表.jpg").write_bytes(b"sign")
+    (d / "25-物资领取表（签字）.jpg").write_bytes(b"ext")
+
+    # check() 对 02-活动通知 应优先命中 .docx 而非截图 .jpg
+    chk_before = checks.check(d)
+    notice_item = next(i for i in chk_before["items"] if i["no"] == 2)
+    assert notice_item["status"] == "ok"
+    assert notice_item["path"] == "02-活动通知.docx"
+
+    plan = tidy.plan(d)
+    mapping = {a["from"]: a["to"] for a in plan["actions"]}
+    assert mapping["02-活动通知-截图1.jpg"] == "13-其他佐证/02-活动通知-截图1.jpg"
+    assert mapping["02-活动通知-截图2.jpg"] == "13-其他佐证/02-活动通知-截图2.jpg"
+    assert mapping["通知图片.jpg"] == "13-其他佐证/通知图片.jpg"
+    assert mapping["发票扫描.jpg"] == "12-发票照片/发票扫描.jpg"
+    assert mapping["宣传横幅.jpg"] == "10-物资照片资料/宣传横幅.jpg"
+    assert mapping["七彩花郡1.jpg"] == "11-活动照片资料/七彩花郡1.jpg"
+    assert mapping["6.jpg"] == "11-活动照片资料/6.jpg"
+    assert "03-签到表.jpg" not in mapping
+    assert "25-物资领取表（签字）.jpg" not in mapping
+
+    res = tidy.apply(d, plan["actions"])
+    assert res["moved"] == len(plan["actions"]) and not res["errors"]
+    chk_after = checks.check(d)
+    notice_after = next(i for i in chk_after["items"] if i["no"] == 2)
+    assert notice_after["status"] == "ok"
+    assert (d / "03-签到表.jpg").is_file()
+    assert (d / "25-物资领取表（签字）.jpg").is_file()
+
+
+def test_activity_file_listing_hides_internal_and_md_files(tmp_path, monkeypatch):
+    """客户端文件列表与目录计数均隐藏 _llm / .md / _索引 / activity.yaml / _photos.json / .bak*。"""
+    from api.routes import activities as act_routes
+    from api.routes import assets as asset_routes
+
+    act_dir = _act(tmp_path)
+    (act_dir / "01-计划书.docx").write_bytes(b"doc")
+    (act_dir / "01-计划书.md").write_text("# md", encoding="utf-8")
+    (act_dir / "01-计划书.docx.bak-20261211").write_bytes(b"bak")
+    (act_dir / "_01-测试活动-资料索引.md").write_text("# idx", encoding="utf-8")
+    (act_dir / "_photos.json").write_text("{}", encoding="utf-8")
+    (act_dir / "activity.yaml").write_text("code: TEST\n", encoding="utf-8")
+    (act_dir / "_llm").mkdir()
+    (act_dir / "_llm" / "plan.json").write_text("{}", encoding="utf-8")
+    (act_dir / "11-活动照片资料").mkdir()
+    (act_dir / "11-活动照片资料" / "a.jpg").write_bytes(b"img")
+    (act_dir / "11-活动照片资料" / "a.md").write_text("# sidecar", encoding="utf-8")
+    (act_dir / "11-活动照片资料" / "Thumbs.db").write_bytes(b"db")
+
+    monkeypatch.setattr(act_routes, "activity_meta_or_404", lambda n, d, u, write=False: (act_dir, {"name": n}))
+    monkeypatch.setattr(asset_routes, "activity_meta_or_404", lambda n, d, u, write=False: (act_dir, {"name": n}))
+    user = {"id": 1, "username": "admin", "role": "admin", "projects": {"p": "write"}}
+
+    detail = act_routes.api_activity_detail("p", "01-测试活动", user=user)
+    assert [f["name"] for f in detail["files"]] == ["01-计划书.docx"]
+    assert detail["dirs"] == [{"name": "11-活动照片资料", "count": 1}]
+
+    root_files = asset_routes.api_activity_files("p", "01-测试活动", "", user=user)
+    assert sorted(f["name"] for f in root_files) == ["01-计划书.docx", "11-活动照片资料"]
+
+    sub_files = asset_routes.api_activity_files("p", "01-测试活动", "11-活动照片资料", user=user)
+    assert [f["name"] for f in sub_files] == ["a.jpg"]
+    assert asset_routes._count_files(act_dir / "11-活动照片资料") == 1
+
+
 def test_check_exposes_path(tmp_path):
     """check() 要带回命中路径，整理与排查都靠它。"""
     d = _act(tmp_path)
