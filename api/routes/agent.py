@@ -394,6 +394,11 @@ def api_sw_capabilities():
         "version": SW_VERSION,
         "git_sha": _GIT_SHA,
         "started_at": _STARTED_AT,
+        "docs": {
+            "api_doc": "/api/public/api-doc.md",
+            "skill": "/api/public/skill.md",
+            "skill_alt": "/api/sw/skill",
+        },
         "auth": {
             "header": "Authorization: Bearer sk-sw-xxx",
             "alt": "x-api-key: sk-sw-xxx",

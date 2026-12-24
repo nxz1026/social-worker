@@ -204,6 +204,8 @@ def test_capabilities_no_auth():
     paths = {item["path"] for item in out["endpoints"]}
     assert "/api/sw/run" in paths and "/api/sw/capabilities" not in paths
     assert out["endpoints"][0]["path"] == "/api/sw/activities"
+    assert out["docs"]["skill"] == "/api/public/skill.md"
+    assert out["docs"]["skill_alt"] == "/api/sw/skill"
     # 文风清单由 config/llm_style.yaml 驱动，新增文风不必改能力接口
     assert "轻松活泼" in out["llm"]["styles"]
     assert out["llm"]["default_style"] == "务实"
@@ -548,6 +550,17 @@ def test_sw_search_activities_permission_isolation(multi_env):
     assert all(item["access"] == "readonly" for item in res["items"])
     # 无权项目显式查询也返回空
     assert agent_routes.api_sw_search_activities(project="花都项目", user=only_huimin)["total"] == 0
+
+
+def test_public_skill_markdown():
+    from fastapi.responses import PlainTextResponse
+    resp = app.api_skill_markdown()
+    assert isinstance(resp, PlainTextResponse)
+    assert resp.media_type == "text/markdown; charset=utf-8"
+    body = resp.body.decode("utf-8")
+    assert body.startswith("---\n")
+    assert "name: social-worker-api" in body
+    assert "/api/sw/activities" in body
 
 
 def _fake_request():

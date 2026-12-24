@@ -114,6 +114,18 @@ def api_docs_markdown():
                              media_type="text/markdown; charset=utf-8")
 
 
+@app.get("/api/public/skill.md")
+@app.get("/api/sw/skill")
+def api_skill_markdown():
+    """官方参考 Skill（SKILL.md 原文，免鉴权，供 AI Agent 直接下载使用）。"""
+    from fastapi.responses import PlainTextResponse
+    doc = ROOT / "docs" / "SKILL.md"
+    if not doc.is_file():
+        raise HTTPException(404, "Skill 文档不存在")
+    return PlainTextResponse(doc.read_text(encoding="utf-8"),
+                             media_type="text/markdown; charset=utf-8")
+
+
 app.include_router(_auth_module.router)
 app.include_router(_admin_module.router)
 app.include_router(_r_docs.router)
