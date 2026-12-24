@@ -287,6 +287,14 @@ def plan(act_dir: Path) -> dict:
             skipped.append({"item": item["no"], "from": rel,
                             "reason": "成套扫描件的一部分，整体保持原样"})
             continue
+        # 根目录散落图片若仅被目录类项（10/11/12/13）的宽松关键词命中，
+        # 统一交给 _classify_loose_images 按语义归入对应文件夹，避免被改名留在根目录
+        if (
+            src.parent == act_dir
+            and src.suffix.lower() in checks.MEDIA_EXT
+            and str(item.get("kind") or "").startswith("dir_")
+        ):
+            continue
         dst_name = _target_name(item, src)
         if dst_name in taken or (act_dir / dst_name).exists():
             stem, suffix = dst_name.rsplit(".", 1) if "." in dst_name else (dst_name, "")

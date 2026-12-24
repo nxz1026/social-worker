@@ -163,6 +163,16 @@ def test_activity_file_listing_hides_internal_and_md_files(tmp_path, monkeypatch
     assert asset_routes._count_files(act_dir / "11-活动照片资料") == 1
 
 
+def test_tidy_root_notice_image_not_hijacked_by_item11(tmp_path):
+    """无现成 13- 目录时，根目录「通知图片.jpg」仍应归入 13-其他佐证/ 而非被改成 11-活动照片.jpg。"""
+    d = _act(tmp_path)
+    (d / "02-活动通知.docx").write_bytes(b"doc")
+    (d / "通知图片.jpg").write_bytes(b"img")
+    plan = tidy.plan(d)
+    mapping = {a["from"]: a["to"] for a in plan["actions"]}
+    assert mapping.get("通知图片.jpg") == "13-其他佐证/通知图片.jpg"
+
+
 def test_check_exposes_path(tmp_path):
     """check() 要带回命中路径，整理与排查都靠它。"""
     d = _act(tmp_path)
