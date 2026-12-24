@@ -57,6 +57,8 @@ def safe_rel_path(base: Path, rel: str, *, allow_empty: bool = False) -> Path:
         if decoded == raw_text:
             break
         raw_text = decoded
+    if "\x00" in raw_text:
+        raise HTTPException(400, "路径不能包含空字符")
     raw = raw_text.replace("\\", "/")
     if not raw:
         if allow_empty:

@@ -37,7 +37,7 @@ class FeishuBindBody(BaseModel):
 class FieldNoteCreateBody(BaseModel):
     """追加活动现场速记请求体。"""
 
-    text: str = Field(..., min_length=1, description="现场速记正文（人数、居民反馈、过程细节等）")
+    text: str = Field(..., min_length=1, max_length=10000, description="现场速记正文（人数、居民反馈、过程细节等，上限 10000 字）")
     source: str = Field(default="web", description="来源标识：web / feishu_text / feishu_voice")
     tag: str = Field(default="", description="可选标签")
 
