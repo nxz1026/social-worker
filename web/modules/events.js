@@ -1,7 +1,7 @@
 // 社工管理界面 · 拆分模块 events.js（原生 ES Module）
-import { addFieldNote, openWorkflowRejectModal, runWorkflowAction, submitWorkflowReject } from './activity-stage.js';
-import { applyCaptions, fillSatSummary, generateCaptions, openCaptionModal, openInvoiceModal, openSatModal, refreshSatStats, saveScores, submitInvoiceReport, syncCapCount } from './activity-tools.js';
-import { applyCheckFilter, applyLlm, applyTidy, clearChecklistFilter, clearReview, deleteActivityFile, doProjectFileUpload, downloadActivityFile, gotoSub, openActivityFileNative, openActivityUploadModal, openFillModal, openPhotoUploadModal, openPreview, openProjectFileModal, openReviewModal, openTidyModal, openTrash, recheckActivity, refreshActivity, restoreFromTrash, runLlm, runPhotoPrecheck, submitFill, submitReview, switchActivityWsTab, uploadActivityFile, uploadPhotos } from './activity.js';
+import { addFieldNote, openImportMinutesModal, openWorkflowRejectModal, runWorkflowAction, submitImportMinutes, submitWorkflowReject } from './activity-stage.js';
+import { applyCaptions, exportSatXlsx, fillSatSummary, generateCaptions, openCaptionModal, openInvoiceModal, openSatModal, openSatWpsExcel, refreshSatStats, saveScores, submitInvoiceReport, syncCapCount, triggerSatImportXlsx } from './activity-tools.js';
+import { applyCheckFilter, applyLlm, applyTidy, clearChecklistFilter, clearReview, deleteActivityFile, doProjectFileUpload, downloadActivityFile, gotoSub, openActivityFileNative, openActivityPrintPdf, openActivityUploadModal, openFillModal, openPhotoUploadModal, openPreview, openProjectFileModal, openReviewModal, openTidyModal, openTrash, recheckActivity, refreshActivity, restoreFromTrash, runLlm, runPhotoPrecheck, sendActivityFileToFeishu, submitFill, submitReview, switchActivityWsTab, uploadActivityFile, uploadPhotos } from './activity.js';
 import { toggleCopilotDock } from './copilot.js';
 import { copyText, createUser, issueUserKey, keyLegacy, openUserEdit, openUserPerms, pageUsers, revealKey, saveUser, saveUserPerms } from './admin.js';
 import { deleteDoc, loadDocsPane, pageDoc, runSearch, uploadDoc } from './docs.js';
@@ -105,6 +105,8 @@ document.addEventListener('click', async e => {
       return;
     }
     if (act === 'open-native') { e.preventDefault(); await openActivityFileNative(node.dataset.path); return; }
+    if (act === 'print-pdf') { e.preventDefault(); await openActivityPrintPdf(node.dataset.path); return; }
+    if (act === 'send-feishu') { e.preventDefault(); await sendActivityFileToFeishu(node.dataset.path); return; }
     if (act === 'download') { e.preventDefault(); await downloadActivityFile(node.dataset.path); return; }
     if (act === 'preview') { e.preventDefault(); await openPreview(node.dataset.path); return; }
     if (act === 'preview-open-native') { await openActivityFileNative(node.dataset.path); return; }
@@ -119,6 +121,14 @@ document.addEventListener('click', async e => {
     if (act === 'rev-submit') { await submitReview(node); return; }
     if (act === 'fn-add') {
       if (actCtx) await addFieldNote(actCtx.projectName, actCtx.dirname, refreshActivity);
+      return;
+    }
+    if (act === 'fn-import-minutes') {
+      if (actCtx) openImportMinutesModal();
+      return;
+    }
+    if (act === 'fn-import-minutes-submit') {
+      if (actCtx) await submitImportMinutes(actCtx.projectName, actCtx.dirname, refreshActivity);
       return;
     }
     if (act === 'wf-submit') {
@@ -262,6 +272,9 @@ document.addEventListener('click', async e => {
     if (act === 'cap-generate') { await generateCaptions(); return; }
     if (act === 'cap-apply') { await applyCaptions(); return; }
     if (act === 'open-sat') { await openSatModal(); return; }
+    if (act === 'sat-wps-excel') { await openSatWpsExcel(); return; }
+    if (act === 'sat-export-xlsx') { await exportSatXlsx(); return; }
+    if (act === 'sat-import-xlsx') { triggerSatImportXlsx(); return; }
     if (act === 'sat-save') { await saveScores(); return; }
     if (act === 'sat-fill') { await fillSatSummary(); return; }
     if (act === 'sat-del') {

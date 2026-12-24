@@ -686,6 +686,128 @@ def api_sat_fill(name: str, dirname: str,
             "明细": sat.detail_rows(entries)}
 
 
+@router.get("/api/projects/{name}/activities/{dirname}/satisfaction/export-xlsx")
+def api_sat_export_xlsx(name: str, dirname: str, user=Depends(current_user)):
+    """导出满意度录分表 .xlsx（供 WPS 表格编辑后自动回传导入）。"""
+    import io
+    import urllib.parse
+    import openpyxl
+    from openpyxl.styles import Alignment, Font, PatternFill
+    from fastapi.responses import StreamingResponse
+    from engine import satisfaction as _sat
+
+    act_dir, _meta = activity_meta_or_404(name, dirname, user)
+    rows = _sat.load_scores(act_dir)
+    if not rows:
+        try:
+            rows = _sat.list_survey_photos(act_dir)
+        except Exception:
+            rows = []
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "满意度录分"
+    headers = ["文件名", "分数(0-100)", "三题满意(是/否)", "意见建议(选填)"]
+    ws.append(headers)
+    fill = PatternFill(start_color="E6F4F1", end_color="E6F4F1", fill_type="solid")
+    for col_idx in range(1, len(headers) + 1):
+        cell = ws.cell(row=1, column=col_idx)
+        cell.font = Font(bold=True, color="0F766E")
+        cell.fill = fill
+        cell.alignment = Alignment(horizontal="center", vertical="center")
+    ws.freeze_panes = "A2"
+
+    for entry in rows:
+        sc = entry.get("score")
+        sat_val = entry.get("satisfied")
+        sat_str = "是" if sat_val is True else ("否" if sat_val is False else "")
+        ws.append([
+            str(entry.get("file") or ""),
+            "" if sc is None else sc,
+            sat_str,
+            str(entry.get("opinion") or ""),
+        ])
+
+    ws.column_dimensions["A"].width = 34
+    ws.column_dimensions["B"].width = 16
+    ws.column_dimensions["C"].width = 18
+    ws.column_dimensions["D"].width = 36
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    quoted = urllib.parse.quote(f"{dirname}-满意度录分.xlsx")
+    return StreamingResponse(
+        buf,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quoted}"},
+    )
+
+
+@router.post("/api/projects/{name}/activities/{dirname}/satisfaction/import-xlsx")
+async def api_sat_import_xlsx(
+    name: str,
+    dirname: str,
+    file: UploadFile = File(...),
+    user=Depends(require_write),
+):
+    """导入 WPS 编辑后的满意度录分表 .xlsx，原子写回 scores.json 并返回汇总统计。"""
+    import io
+    import openpyxl
+    from engine import satisfaction as _sat
+    from engine import ylock as _ylock
+
+    act_dir, _meta = activity_meta_or_404(name, dirname, user, write=True)
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(400, "上传的表格文件为空")
+    try:
+        wb = openpyxl.load_workbook(io.BytesIO(raw), data_only=True)
+    except Exception as exc:
+        raise HTTPException(400, f"无法解析 Excel 文件：{exc}") from None
+
+    ws = wb.active
+    entries: list[dict] = []
+    for idx, row in enumerate(ws.iter_rows(values_only=True), start=1):
+        if idx == 1:
+            continue
+        if not row or not str(row[0] or "").strip():
+            continue
+        fname = str(row[0]).strip()
+        raw_score = row[1] if len(row) > 1 else None
+        score = None
+        if raw_score is not None and str(raw_score).strip() != "":
+            try:
+                num = float(str(raw_score).strip())
+                score = int(num) if num.is_integer() else num
+            except ValueError:
+                raise HTTPException(400, f"第 {idx} 行分数格式错误：{raw_score}") from None
+        raw_sat = str(row[2] or "").strip().lower() if len(row) > 2 else ""
+        if raw_sat in ("是", "true", "1", "y", "yes", "✓", "满意"):
+            sat_flag: bool | None = True
+        elif raw_sat in ("否", "false", "0", "n", "no", "不满意"):
+            sat_flag = False
+        elif score is not None:
+            sat_flag = score >= 80
+        else:
+            sat_flag = None
+        entry: dict = {"file": fname, "score": score, "satisfied": sat_flag}
+        if len(row) > 3 and row[3] is not None and str(row[3]).strip():
+            entry["opinion"] = str(row[3]).strip()
+        entries.append(entry)
+
+    path = _sat.scores_path(act_dir)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _ylock.atomic_write_text(path, json.dumps(entries, ensure_ascii=False, indent=2) + "\n")
+    stats = _sat.summarize(entries) if entries else {"份数": 0, "总得分": 0, "平均分": 0, "满意率": "0%"}
+    return {
+        "ok": True,
+        "count": len(entries),
+        "stats": stats,
+        "path": path.relative_to(act_dir.resolve()).as_posix(),
+    }
+
+
 @router.get("/api/projects/{name}/activities/{dirname}/trash")
 def api_activity_trash_list(name: str, dirname: str,
                             user=Depends(current_user)):

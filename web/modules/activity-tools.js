@@ -231,10 +231,66 @@ function renderSatTable() {
       <tbody>${rows.map(satRow).join('')}</tbody></table></div>`
     : empty('04-满意度调查表资料/ 下没有问卷照片')}
     <div id="satMsg" style="margin-top:12px"></div>`;
+  const hasExcelSync = Boolean(window.SW_HOST && typeof window.SW_HOST.openExcelSync === 'function');
   $('modalFoot').innerHTML = `<button class="btn" data-close-modal>关闭</button>
+    ${hasExcelSync ? '<button class="btn" data-act="sat-wps-excel">用 WPS 表格编辑</button>' : '<button class="btn" data-act="sat-export-xlsx">导出 Excel</button><button class="btn" data-act="sat-import-xlsx">导入 Excel</button>'}
     <button class="btn" data-act="sat-save">保存分数</button>
     <button class="btn primary" data-act="sat-fill">生成汇总表</button>`;
   refreshSatStats();
+}
+
+export async function openSatWpsExcel() {
+  if (!actCtx) return;
+  const { projectName, dirname } = actCtx;
+  const base = `${API}/projects/${enc(projectName)}/activities/${enc(dirname)}/satisfaction`;
+  try {
+    const res = await window.SW_HOST.openExcelSync({
+      downloadUrl: `${base}/export-xlsx`,
+      importUrl: `${base}/import-xlsx`,
+      filename: `${dirname}-满意度录分.xlsx`,
+      project: projectName,
+      activity: dirname,
+      kind: 'satisfaction',
+    });
+    if (res && res.ok) toast('已打开 WPS 表格，填完 Ctrl+S 即自动回传刷新', 'ok');
+    else toast((res && res.message) || '打开 WPS 表格失败', 'err');
+  } catch (err) {
+    toast((err && err.message) || '打开 WPS 表格失败', 'err');
+  }
+}
+
+export async function exportSatXlsx() {
+  if (!actCtx) return;
+  const url = `${API}${actBase()}/satisfaction/export-xlsx`;
+  const r = await fetch(url, { headers: token ? { 'x-token': token } : {} });
+  if (!r.ok) { toast('导出失败', 'err'); return; }
+  const blob = await r.blob();
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `${actCtx.dirname}-满意度录分.xlsx`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+
+export function triggerSatImportXlsx() {
+  if (!actCtx) return;
+  const inp = document.createElement('input');
+  inp.type = 'file';
+  inp.accept = '.xlsx,.xlsm';
+  inp.onchange = async () => {
+    const f = inp.files && inp.files[0];
+    if (!f) return;
+    const fd = new FormData();
+    fd.append('file', f);
+    try {
+      const r = await api(actBase() + '/satisfaction/import-xlsx', { method: 'POST', body: fd });
+      toast(`已导入 ${r.count} 条评分`, 'ok');
+      await openSatModal();
+    } catch (e) {
+      toast('导入失败：' + e.message, 'err');
+    }
+  };
+  inp.click();
 }
 
 export function refreshSatStats() {

@@ -23,9 +23,14 @@ export async function mountActivityPeople(project, dirname) {
   const items = r.items || [];
   const tabCnt = document.querySelector('#actTabPeople .tab-count');
   if (tabCnt) tabCnt.textContent = String(items.length);
+  const hasExcelSync = Boolean(window.SW_HOST && typeof window.SW_HOST.openExcelSync === 'function');
   host.innerHTML = `<div class="card">
     <div class="card-head"><h3>参与人员 <span class="muted">${items.length} 人</span></h3>
-      ${actCtx2.canLink ? '<span><button class="btn sm" data-pp="act-bulk">批量加入（粘贴名单）</button> <button class="btn sm primary" data-pp="act-add">+ 添加</button></span>' : ''}</div>
+      ${actCtx2.canLink ? `<span class="row" style="gap:6px">
+        ${hasExcelSync ? '<button class="btn sm" data-pp="act-wps-excel">用 WPS 表格编辑名单</button>' : '<button class="btn sm" data-pp="act-export-xlsx">导出名单</button><button class="btn sm" data-pp="act-import-xlsx">导入名单</button>'}
+        <button class="btn sm" data-pp="act-bulk">批量粘贴名单</button>
+        <button class="btn sm primary" data-pp="act-add">+ 添加</button>
+      </span>` : ''}</div>
     ${items.length ? `<div class="pp-list">${items.map(p => `<div class="pp-row">
         <a class="pp-main" href="#/people/${p.id}"><span class="pp-name">${esc(p.name)} <span class="badge">${esc(p.category_label)}</span>${p.activity_role === 'organizer' ? ' <span class="badge">组织者</span>' : ''}</span>
           <span class="pp-sub">${esc(p.address_building || p.org || '')} ${esc(p.phone_masked || '')}</span></a>
@@ -110,6 +115,45 @@ document.addEventListener('click', async e => {
       await mountActivityPeople(actCtx2.project, actCtx2.dir);
     } else if (act === 'act-bulk') openActBulk();
     else if (act === 'act-bulk-run') await runActBulk();
+    else if (act === 'act-wps-excel') {
+      const base = `${API}/projects/${enc(actCtx2.project)}/activities/${enc(actCtx2.dir)}/people`;
+      const res = await window.SW_HOST.openExcelSync({
+        downloadUrl: `${base}/export-xlsx`,
+        importUrl: `${base}/import-xlsx`,
+        filename: `${actCtx2.dir}-参与人员名单.xlsx`,
+        project: actCtx2.project,
+        activity: actCtx2.dir,
+        kind: 'people',
+      });
+      if (res && res.ok) toast('已打开 WPS 表格，填完 Ctrl+S 即自动回传关联', 'ok');
+      else toast((res && res.message) || '打开失败', 'err');
+    } else if (act === 'act-export-xlsx') {
+      const url = `${API}/projects/${enc(actCtx2.project)}/activities/${enc(actCtx2.dir)}/people/export-xlsx`;
+      const r = await fetch(url, { headers: token ? { 'x-token': token } : {} });
+      if (!r.ok) throw new Error('导出失败');
+      const blob = await r.blob();
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `${actCtx2.dir}-参与人员名单.xlsx`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    } else if (act === 'act-import-xlsx') {
+      const inp = document.createElement('input');
+      inp.type = 'file';
+      inp.accept = '.xlsx,.xlsm';
+      inp.onchange = async () => {
+        const f = inp.files && inp.files[0];
+        if (!f) return;
+        const fd = new FormData();
+        fd.append('file', f);
+        try {
+          const r = await api(`/projects/${enc(actCtx2.project)}/activities/${enc(actCtx2.dir)}/people/import-xlsx`, { method: 'POST', body: fd });
+          toast(`已导入：关联 ${r.linked} 人，新建 ${r.created} 人`, 'ok');
+          await mountActivityPeople(actCtx2.project, actCtx2.dir);
+        } catch (e) { toast(errMsg(e), 'err'); }
+      };
+      inp.click();
+    }
   } catch (err) {
     toast(err.status === 409 ? '通讯录里已有同名的人，请从搜索结果里选择' : errMsg(err), 'err');
   }

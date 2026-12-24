@@ -361,3 +361,139 @@ def _write_gate(user: dict) -> None:
         raise PeopleError(403, "READONLY", "该 API Key 为只读权限，不能执行写操作")
     if user.get("role") not in ("admin", "editor"):
         raise PeopleError(403, "FORBIDDEN", "无写权限（需 editor/admin）")
+
+
+_CAT_REV = {"居民": "resident", "工作人员": "staff", "志愿者": "volunteer", "合作单位": "partner"}
+_CAT_CN = {"resident": "居民", "staff": "工作人员", "volunteer": "志愿者", "partner": "合作单位"}
+
+
+@router.get("/api/projects/{name}/activities/{dirname}/people/export-xlsx")
+def api_activity_people_export_xlsx(
+    name: str,
+    dirname: str,
+    user=Depends(current_user),
+    conn=Depends(db),
+):
+    """导出活动参与人员名单 .xlsx（供 WPS 表格编辑后自动回传导入）。"""
+    import io
+    import urllib.parse
+    import openpyxl
+    from openpyxl.styles import Alignment, Font, PatternFill
+    from fastapi.responses import StreamingResponse
+
+    def run():
+        proj = _canon_project(name)
+        items = _people.activity_people(conn, _actor(conn, user, [proj]), proj, dirname)
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = "参与人员名单"
+        headers = ["姓名", "类别(居民/工作人员/志愿者/合作单位)", "楼栋或单位", "角色(参与者/组织者)"]
+        ws.append(headers)
+        fill = PatternFill(start_color="E6F4F1", end_color="E6F4F1", fill_type="solid")
+        for col_idx in range(1, len(headers) + 1):
+            cell = ws.cell(row=1, column=col_idx)
+            cell.font = Font(bold=True, color="0F766E")
+            cell.fill = fill
+            cell.alignment = Alignment(horizontal="center", vertical="center")
+        ws.freeze_panes = "A2"
+
+        for p in items:
+            cat_cn = _CAT_CN.get(str(p.get("category") or "resident"), "居民")
+            loc = str(p.get("address_building") or p.get("org") or "")
+            role_cn = "组织者" if p.get("activity_role") == "organizer" else "参与者"
+            ws.append([str(p.get("name") or ""), cat_cn, loc, role_cn])
+
+        ws.column_dimensions["A"].width = 18
+        ws.column_dimensions["B"].width = 28
+        ws.column_dimensions["C"].width = 24
+        ws.column_dimensions["D"].width = 20
+
+        buf = io.BytesIO()
+        wb.save(buf)
+        buf.seek(0)
+        quoted = urllib.parse.quote(f"{dirname}-参与人员名单.xlsx")
+        return StreamingResponse(
+            buf,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quoted}"},
+        )
+
+    return _respond(run)
+
+
+@router.post("/api/projects/{name}/activities/{dirname}/people/import-xlsx")
+async def api_activity_people_import_xlsx(
+    name: str,
+    dirname: str,
+    request: Request,
+    file: UploadFile = File(...),
+    user=Depends(current_user),
+    conn=Depends(db),
+):
+    """导入 WPS 编辑后的活动参与人员名单 .xlsx，自动匹配/新建并关联活动。"""
+    import io
+    import openpyxl
+
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(400, "上传的表格文件为空")
+
+    def run():
+        _write_gate(user)
+        proj = _canon_project(name)
+        actor = _actor(conn, user, [proj])
+        try:
+            wb = openpyxl.load_workbook(io.BytesIO(raw), data_only=True)
+        except Exception as exc:
+            raise PeopleError(400, "INVALID_FILE", f"无法解析 Excel 文件：{exc}") from None
+
+        ws = wb.active
+        linked: list[str] = []
+        created: list[str] = []
+        ambiguous: list[str] = []
+        seen: set[str] = set()
+
+        for idx, row in enumerate(ws.iter_rows(values_only=True), start=1):
+            if idx == 1 or not row:
+                continue
+            pname = str(row[0] or "").strip()
+            if not pname or pname in seen:
+                continue
+            seen.add(pname)
+            raw_cat = str(row[1] or "").strip() if len(row) > 1 else ""
+            cat = _CAT_REV.get(raw_cat, raw_cat if raw_cat in _CAT_CN else "resident")
+            loc = str(row[2] or "").strip() if len(row) > 2 else ""
+            raw_role = str(row[3] or "").strip() if len(row) > 3 else ""
+            act_role = "organizer" if raw_role in ("组织者", "organizer") else "participant"
+
+            found = _people.list_people(conn, actor, q=pname, status="active", limit=50)
+            exact = [x for x in (found.get("items") or []) if x.get("name") == pname]
+            if len(exact) > 1:
+                ambiguous.append(pname)
+                continue
+            if len(exact) == 1:
+                pid = int(exact[0]["id"])
+                linked.append(pname)
+            else:
+                create_body: dict = {"name": pname, "category": cat, "projects": [proj]}
+                if loc:
+                    if cat in ("staff", "partner"):
+                        create_body["org"] = loc
+                    else:
+                        create_body["address_building"] = loc
+                new_p = _people.create_person(conn, actor, create_body, force=True)
+                pid = int(new_p["id"])
+                created.append(pname)
+            _people.link_activity(conn, actor, pid, proj, dirname, act_role)
+
+        _audit(conn, user, "people_activity_import_xlsx", request, target=dirname,
+               detail={"project": proj, "linked": len(linked), "created": len(created), "ambiguous": len(ambiguous)})
+        return {
+            "ok": True,
+            "total": len(seen),
+            "linked": len(linked),
+            "created": len(created),
+            "ambiguous": ambiguous,
+        }
+
+    return _respond(run)

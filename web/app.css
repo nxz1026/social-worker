@@ -598,7 +598,20 @@ select { padding-right: 8px; }
   gap: 12px;
   font-size: 12.5px;
 }
-.sw-sync-ops { display: flex; gap: 6px; }
+.sw-sync-ops { display: flex; gap: 6px; align-items: center; }
+.sw-sync-bar.is-ok {
+  background: var(--ok-soft);
+  color: var(--ok);
+  border-bottom-color: rgba(21, 128, 61, 0.2);
+}
+.file-list-body.drop-active {
+  background: var(--primary-soft);
+  outline: 2px dashed var(--primary);
+  outline-offset: -4px;
+}
+.file-title-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.file-row.editing { background: rgba(245, 158, 11, 0.06); }
+.edit-live-badge { flex: none; font-size: 10.5px; padding: 1px 6px; }
 
 .view {
   flex: 1 1 auto;

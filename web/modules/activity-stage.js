@@ -142,6 +142,7 @@ export function renderStageGuideHtml(check, fieldNotes, workflow, _write, _admin
 const SRC_LABEL = {
   feishu_voice: '飞书语音',
   feishu_text: '飞书文字',
+  feishu_minutes: '飞书妙记',
   web: '工作台',
 };
 
@@ -172,12 +173,40 @@ export function renderFieldNotesCardHtml(fieldNotes, write) {
 
   return `<div class="card field-notes-card" id="fieldNotesCard">
     <div class="card-head">
-      <h3>一线现场速记</h3>
-      <span class="muted">共 ${items.length} 条 · 飞书现场采集自动汇总</span>
+      <h3>一线现场速记 <span class="muted" style="font-weight:400">共 ${items.length} 条</span></h3>
+      ${write ? '<button class="btn sm" type="button" data-act="fn-import-minutes">导入飞书妙记</button>' : '<span class="muted">飞书现场采集自动汇总</span>'}
     </div>
     ${form}
     <div class="fn-timeline">${rows}</div>
   </div>`;
+}
+
+export function openImportMinutesModal() {
+  openModal('导入飞书妙记为现场速记', `
+    <div class="form-grid">
+      <label class="field full"><span>妙记标题（选填）</span>
+        <input id="fmTitle" type="text" placeholder="例如：爱邻议事会第三期会议纪要"></label>
+      <label class="field full"><span>妙记链接（选填）</span>
+        <input id="fmUrl" type="url" placeholder="https://...feishu.cn/minutes/..."></label>
+      <label class="field full"><span>妙记摘要或逐字稿正文 *</span>
+        <textarea id="fmContent" rows="7" placeholder="粘贴飞书妙记生成的智能纪要或发言要点，系统将自动脱敏手机号并拦截高敏证件号…"></textarea></label>
+    </div>
+  `, `<button class="btn" data-close-modal>取消</button>
+     <button class="btn primary" data-act="fn-import-minutes-submit">导入到现场速记</button>`, true);
+}
+
+export async function submitImportMinutes(projectName, dirname, onDone) {
+  const title = (el('#fmTitle') && el('#fmTitle').value || '').trim();
+  const source_url = (el('#fmUrl') && el('#fmUrl').value || '').trim();
+  const content = (el('#fmContent') && el('#fmContent').value || '').trim();
+  if (!content) { toast('请粘贴飞书妙记内容', 'warn'); return; }
+  await api(`/projects/${enc(projectName)}/activities/${enc(dirname)}/field-notes/import-minutes`, {
+    method: 'POST',
+    body: { title, source_url, content },
+  });
+  closeModal();
+  toast('飞书妙记已导入现场速记，写简报/总结时将自动引用', 'ok');
+  if (typeof onDone === 'function') await onDone();
 }
 
 export async function addFieldNote(projectName, dirname, onDone) {

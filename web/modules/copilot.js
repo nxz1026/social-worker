@@ -1,5 +1,5 @@
 // 社工管理界面 · 垂直业务 AI 副驾（支持 #/copilot 全屏页 + 右侧可收起侧边栏 #copilotDock）
-import { setTitle } from './shell.js';
+import { openModal, closeModal, setTitle } from './shell.js';
 
 const DOCK_PREF_KEY = 'sw_cp_dock';
 
@@ -90,6 +90,11 @@ function _renderCard(card) {
       ${warns}
       <div class="cp-card-actions">
         ${openNativeBtn}
+        ${card.project && card.activity && card.rel_path ? `<button type="button" class="btn sm" data-cp-send-feishu="1"
+            data-project="${esc(card.project || '')}"
+            data-activity="${esc(card.activity || '')}"
+            data-rel="${esc(card.rel_path || '')}"
+            data-filename="${esc(card.filename || '')}">发到飞书</button>` : ''}
         ${card.preview_url ? `<a class="btn sm${openNativeBtn ? '' : ' primary'}" href="${esc(card.preview_url)}" target="_blank" rel="noopener">在线预览</a>` : ''}
         ${card.download_url ? `<a class="btn sm" href="${esc(card.download_url)}" target="_blank" rel="noopener">下载</a>` : ''}
         ${card.project && card.activity ? `<a class="btn ghost sm" href="${_activityHref(card.project, card.activity)}">打开活动页</a>` : ''}
@@ -456,6 +461,26 @@ function _bindEvents(root, compact) {
       }
     };
   });
+  root.querySelectorAll('[data-cp-send-feishu]').forEach(btn => {
+    btn.onclick = async () => {
+      const p = btn.dataset.project || '';
+      const a = btn.dataset.activity || '';
+      const rel = btn.dataset.rel || '';
+      const fn = btn.dataset.filename || rel;
+      btn.disabled = true;
+      try {
+        await api(`/projects/${enc(p)}/activities/${enc(a)}/send-feishu`, {
+          method: 'POST',
+          body: { path: rel },
+        });
+        toast(`已将《${fn}》发送到你的飞书`, 'ok');
+      } catch (err) {
+        toast((err && err.message) || '发送到飞书失败', 'err');
+      } finally {
+        btn.disabled = false;
+      }
+    };
+  });
   root.querySelectorAll('[data-cp-undo]').forEach(btn => {
     btn.onclick = async () => {
       try {
@@ -499,6 +524,82 @@ function _bindEvents(root, compact) {
   });
 }
 
+async function _openExternalFilesModal(paths) {
+  const list = Array.isArray(paths) ? paths.filter(Boolean) : [];
+  if (!list.length) return;
+  if (!window.SW_HOST || typeof window.SW_HOST.uploadLocalFile !== 'function') return;
+
+  let projects = [];
+  try {
+    const res = await api('/projects');
+    projects = (res && res.items) || [];
+  } catch {
+    toast('获取项目列表失败，无法归档外部文件', 'err');
+    return;
+  }
+  if (!projects.length) {
+    toast('当前没有可归档的项目', 'warn');
+    return;
+  }
+  const curProj = (actCtx && actCtx.projectName) || projects[0].name;
+  const curAct = (actCtx && actCtx.dirname) || '';
+  const filesHtml = list.map(p => `<li class="mono" style="font-size:12px">${esc(String(p).split(/[\\/]/).pop() || p)}</li>`).join('');
+  const projOpts = projects.map(p =>
+    `<option value="${esc(p.name)}"${p.name === curProj ? ' selected' : ''}>${esc(projectShort(p))}</option>`
+  ).join('');
+
+  openModal('发送到社工工作台 · 快速归档', `
+    <div class="hint" style="margin-bottom:8px">以下 ${list.length} 个文件将直接上传归档（图片自动进 <code>11-活动照片资料</code>）：</div>
+    <ul style="margin:0 0 12px;padding-left:18px">${filesHtml}</ul>
+    <div class="form-grid">
+      <label class="field"><span>目标项目</span><select id="extArchProj">${projOpts}</select></label>
+      <label class="field"><span>目标活动</span><select id="extArchAct"><option value="">加载中…</option></select></label>
+    </div>
+  `, `<button class="btn" data-close-modal>取消</button>
+      <button class="btn primary" id="btnExtArchGo">立即归档 (${list.length})</button>`);
+
+  const loadActs = async (pName) => {
+    const sel = $('extArchAct');
+    if (!sel) return;
+    sel.innerHTML = '<option value="">加载中…</option>';
+    try {
+      const data = await api(`/projects/${enc(pName)}/activities`);
+      const dirs = data.existing || [];
+      sel.innerHTML = dirs.length
+        ? dirs.map(d => `<option value="${esc(d)}"${d === curAct ? ' selected' : ''}>${esc(d)}</option>`).join('')
+        : '<option value="">（该项目暂无活动目录）</option>';
+    } catch {
+      sel.innerHTML = '<option value="">加载失败</option>';
+    }
+  };
+  await loadActs(curProj);
+  const pSel = $('extArchProj');
+  if (pSel) pSel.onchange = () => loadActs(pSel.value);
+
+  const goBtn = $('btnExtArchGo');
+  if (goBtn) {
+    goBtn.onclick = async () => {
+      const pName = $('extArchProj') ? $('extArchProj').value : '';
+      const aName = $('extArchAct') ? $('extArchAct').value : '';
+      if (!pName || !aName) { toast('请选择目标项目与活动', 'warn'); return; }
+      goBtn.disabled = true;
+      goBtn.textContent = '归档中…';
+      let okCnt = 0;
+      let failCnt = 0;
+      for (const localPath of list) {
+        try {
+          const r = await window.SW_HOST.uploadLocalFile({ project: pName, activity: aName, localPath });
+          if (r && r.ok) okCnt += 1;
+          else failCnt += 1;
+        } catch { failCnt += 1; }
+      }
+      closeModal();
+      toast(failCnt ? `已归档 ${okCnt} 个，失败 ${failCnt} 个` : `已归档 ${okCnt} 个文件到「${aName}」`, failCnt ? 'warn' : 'ok');
+      location.hash = _activityHref(pName, aName);
+    };
+  }
+}
+
 function _bindSyncBannerListener() {
   if (_syncListenerBound) return;
   _syncListenerBound = true;
@@ -506,6 +607,7 @@ function _bindSyncBannerListener() {
     const detail = (e && e.detail) || {};
     const banner = $('swSyncBanner');
     if (!banner || !detail.watchId) return;
+    banner.classList.remove('is-ok');
     banner.innerHTML = `<span class="sw-sync-text">检测到本地修改：<strong>${esc(detail.filename || '')}</strong>，是否同步回工作台？（旧版自动备份）</span>
       <span class="sw-sync-ops">
         <button type="button" class="btn primary sm" id="swSyncNow">立即同步</button>
@@ -538,6 +640,104 @@ function _bindSyncBannerListener() {
       };
     }
   });
+
+  // WPS/Word 保存后静默自动同步成功
+  window.addEventListener('sw-host:file-auto-synced', e => {
+    const detail = (e && e.detail) || {};
+    const banner = $('swSyncBanner');
+    if (!banner) return;
+    banner.classList.add('is-ok');
+    const canUndo = Boolean(detail.backupPath && detail.project && detail.activity && detail.relPath);
+    banner.innerHTML = `<span class="sw-sync-text">✓ 已自动同步 <strong>${esc(detail.filename || '')}</strong> 回工作台（旧版已备份）</span>
+      <span class="sw-sync-ops">
+        ${canUndo ? '<button type="button" class="btn sm" id="swUndoAutoSync">撤回旧版</button>' : ''}
+        <button type="button" class="btn ghost sm" id="swSyncDismiss">知道了</button>
+      </span>`;
+    banner.classList.remove('hidden');
+    const dismiss = $('swSyncDismiss');
+    if (dismiss) dismiss.onclick = () => banner.classList.add('hidden');
+    const undoBtn = $('swUndoAutoSync');
+    if (undoBtn) {
+      undoBtn.onclick = async () => {
+        undoBtn.disabled = true;
+        try {
+          await api('/copilot/undo', {
+            method: 'POST',
+            body: {
+              project: detail.project,
+              activity: detail.activity,
+              backup_path: detail.backupPath,
+              target_path: detail.relPath,
+            },
+          });
+          banner.classList.add('hidden');
+          toast(`已恢复《${detail.filename || ''}》的上一版本`, 'ok');
+          if (actCtx && actCtx.projectName === detail.project && actCtx.dirname === detail.activity) {
+            window.dispatchEvent(new HashChangeEvent('hashchange'));
+          }
+        } catch (err) {
+          toast((err && err.message) || '撤回失败', 'err');
+          undoBtn.disabled = false;
+        }
+      };
+    }
+    if (actCtx && actCtx.projectName === detail.project && actCtx.dirname === detail.activity) {
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+    }
+  });
+
+  // WPS 表格双向联动回传成功
+  window.addEventListener('sw-host:excel-synced', e => {
+    const d = (e && e.detail) || {};
+    toast(d.message || `表格《${d.filename || ''}》已自动同步回工作台`, 'ok');
+    if (d.kind === 'people' && actCtx && actCtx.projectName === d.project && actCtx.dirname === d.activity) {
+      import('./people-activity.js').then(m => m.mountActivityPeople(d.project, d.activity)).catch(() => {});
+    } else if (d.kind === 'satisfaction' && actCtx && !$('modal').classList.contains('hidden')) {
+      import('./activity-tools.js').then(m => m.openSatModal()).catch(() => {});
+    }
+  });
+
+  // WPS/Word 文件编辑锁定占用态实时更新
+  window.addEventListener('sw-host:edit-state', e => {
+    const d = (e && e.detail) || {};
+    window.__swActiveEdits = Array.isArray(d.edits) ? d.edits : [];
+    import('./activity.js').then(m => {
+      if (typeof m.refreshActiveEditBadges === 'function') m.refreshActiveEditBadges();
+    }).catch(() => {});
+  });
+
+  // Windows 右键菜单「发送到社工工作台」
+  window.addEventListener('sw-host:external-files', e => {
+    const d = (e && e.detail) || {};
+    _openExternalFilesModal(d.paths || []);
+  });
+
+  // 桌面实时事件（飞书采集 / 督导驳回 / 待审）
+  window.addEventListener('sw-host:desktop-event', e => {
+    const d = (e && e.detail) || {};
+    const banner = $('swSyncBanner');
+    if (!banner || !d.title) return;
+    banner.classList.remove('is-ok');
+    banner.innerHTML = `<span class="sw-sync-text">🔔 <strong>${esc(d.title)}</strong>${d.body ? ` · ${esc(d.body)}` : ''}</span>
+      <span class="sw-sync-ops">
+        ${d.route ? `<a class="btn primary sm" href="${esc(d.route)}" id="swEventGo">立即查看</a>` : ''}
+        <button type="button" class="btn ghost sm" id="swSyncDismiss">忽略</button>
+      </span>`;
+    banner.classList.remove('hidden');
+    const dismiss = $('swSyncDismiss');
+    if (dismiss) dismiss.onclick = () => banner.classList.add('hidden');
+    const go = $('swEventGo');
+    if (go) go.onclick = () => banner.classList.add('hidden');
+  });
+
+  // 启动时主动拉取一次右键菜单挂起的待归档文件
+  if (window.SW_HOST && typeof window.SW_HOST.takePendingFiles === 'function') {
+    window.SW_HOST.takePendingFiles().then(res => {
+      if (res && Array.isArray(res.paths) && res.paths.length) {
+        _openExternalFilesModal(res.paths);
+      }
+    }).catch(() => {});
+  }
 }
 
 export function setCopilotDockOpen(open, { persist = true } = {}) {

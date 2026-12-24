@@ -38,16 +38,21 @@ _MEM_LOGS: list[dict[str, Any]] = []
 _MEM_CMDS: dict[str, dict[str, Any]] = {}
 _MEM_LOG_SEQ = 0
 _MEM_HEARTBEATS: dict[str, dict[str, Any]] = {}
+_MEM_EVENTS: list[dict[str, Any]] = []
+_MEM_EVENT_SEQ = 0
+_EVENTS_TABLE_READY = False
 
 
 def reset_memory_store() -> None:
     """仅用于单元测试隔离。"""
-    global _MEM_LOG_SEQ
+    global _MEM_LOG_SEQ, _MEM_EVENT_SEQ
     with _MEM_LOCK:
         _MEM_LOGS.clear()
         _MEM_CMDS.clear()
         _MEM_HEARTBEATS.clear()
+        _MEM_EVENTS.clear()
         _MEM_LOG_SEQ = 0
+        _MEM_EVENT_SEQ = 0
 
 
 def _use_pg() -> tuple[bool, str]:
@@ -529,3 +534,234 @@ def api_public_desktop_download(filename: str):
     if base not in target.parents or not target.is_file():
         raise HTTPException(404, "安装包不存在")
     return FileResponse(target, filename=raw)
+
+
+# ---------- 桌面实时事件队列（飞书采集回流 / 督导审阅提醒） ----------
+
+def _ensure_events_table(conn) -> None:
+    global _EVENTS_TABLE_READY
+    if _EVENTS_TABLE_READY:
+        return
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            CREATE TABLE IF NOT EXISTS desktop_events (
+                id           bigserial PRIMARY KEY,
+                user_id      int NOT NULL,
+                kind         text NOT NULL,
+                title        text NOT NULL,
+                body         text NOT NULL DEFAULT '',
+                route        text NOT NULL DEFAULT '',
+                payload      jsonb NOT NULL DEFAULT '{}'::jsonb,
+                delivered_at timestamptz,
+                created_at   timestamptz NOT NULL DEFAULT now()
+            )
+            """
+        )
+        cur.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_desktop_events_user_pending
+                ON desktop_events (user_id, delivered_at, created_at ASC)
+            """
+        )
+    conn.commit()
+    _EVENTS_TABLE_READY = True
+
+
+def push_desktop_event(
+    user_id: int,
+    *,
+    kind: str,
+    title: str,
+    body: str = "",
+    route: str = "",
+    payload: dict[str, Any] | None = None,
+) -> dict[str, Any] | None:
+    """向指定用户投递一条桌面实时通知事件（异常静默，不阻断主流程）。"""
+    global _MEM_EVENT_SEQ
+    uid = int(user_id or 0)
+    if uid <= 0:
+        return None
+    clean_title = _sanitize_text(title, limit=160)
+    clean_body = _sanitize_text(body, limit=400)
+    clean_route = str(route or "").strip()[:300]
+    clean_kind = str(kind or "info").strip()[:60]
+    clean_payload = _sanitize_detail(payload or {})
+
+    use_pg, dsn = _use_pg()
+    if use_pg:
+        try:
+            from api.db import get_conn
+
+            with get_conn(dsn) as conn:
+                _ensure_events_table(conn)
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        INSERT INTO desktop_events (user_id, kind, title, body, route, payload)
+                        VALUES (%s, %s, %s, %s, %s, %s::jsonb)
+                        RETURNING id, created_at
+                        """,
+                        (uid, clean_kind, clean_title, clean_body, clean_route, json.dumps(clean_payload, ensure_ascii=False)),
+                    )
+                    eid, created = cur.fetchone()
+                conn.commit()
+            return {
+                "id": int(eid),
+                "user_id": uid,
+                "kind": clean_kind,
+                "title": clean_title,
+                "body": clean_body,
+                "route": clean_route,
+                "payload": clean_payload,
+                "created_at": _iso(created),
+            }
+        except Exception:
+            return None
+
+    with _MEM_LOCK:
+        _MEM_EVENT_SEQ += 1
+        rec = {
+            "id": _MEM_EVENT_SEQ,
+            "user_id": uid,
+            "kind": clean_kind,
+            "title": clean_title,
+            "body": clean_body,
+            "route": clean_route,
+            "payload": clean_payload,
+            "delivered_at": "",
+            "created_at": _now_iso(),
+        }
+        _MEM_EVENTS.append(rec)
+        if len(_MEM_EVENTS) > 500:
+            del _MEM_EVENTS[:100]
+        return copy.deepcopy(rec)
+
+
+def _query_target_user_ids(conn, sql: str, params: tuple[Any, ...] = ()) -> list[int]:
+    if conn is None:
+        return []
+    try:
+        with conn.cursor() as cur:
+            cur.execute(sql, params)
+            rows = cur.fetchall()
+        return [int(r[0]) for r in rows if r and r[0]]
+    except Exception:
+        return []
+
+
+def push_desktop_event_to_admins(
+    conn,
+    *,
+    kind: str,
+    title: str,
+    body: str = "",
+    route: str = "",
+    payload: dict[str, Any] | None = None,
+    exclude_user_id: int | None = None,
+) -> int:
+    uids = _query_target_user_ids(
+        conn, "SELECT id FROM users WHERE role = 'admin' AND enabled = TRUE"
+    )
+    sent = 0
+    for uid in uids:
+        if exclude_user_id and uid == int(exclude_user_id):
+            continue
+        if push_desktop_event(uid, kind=kind, title=title, body=body, route=route, payload=payload):
+            sent += 1
+    return sent
+
+
+def push_desktop_event_to_project_writers(
+    conn,
+    project_name: str,
+    *,
+    kind: str,
+    title: str,
+    body: str = "",
+    route: str = "",
+    payload: dict[str, Any] | None = None,
+    exclude_user_id: int | None = None,
+) -> int:
+    uids = _query_target_user_ids(
+        conn,
+        """
+        SELECT DISTINCT u.id
+        FROM users u
+        LEFT JOIN user_projects up ON up.user_id = u.id
+        WHERE u.enabled = TRUE
+          AND (u.role = 'admin' OR (up.project = %s AND up.access = 'write'))
+        """,
+        (str(project_name or ""),),
+    )
+    sent = 0
+    for uid in uids:
+        if exclude_user_id and uid == int(exclude_user_id):
+            continue
+        if push_desktop_event(uid, kind=kind, title=title, body=body, route=route, payload=payload):
+            sent += 1
+    return sent
+
+
+@router.get("/api/client/events/poll")
+def api_client_events_poll(limit: int = 10, user=Depends(current_user)):
+    """桌面客户端轮询未投递实时事件（取出后原子标记已投递）。"""
+    uid = int(user.get("id") or 0)
+    lim = max(1, min(int(limit or 10), 20))
+    use_pg, dsn = _use_pg()
+    if use_pg:
+        from api.db import get_conn
+
+        with get_conn(dsn) as conn:
+            _ensure_events_table(conn)
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    UPDATE desktop_events
+                    SET delivered_at = now()
+                    WHERE id IN (
+                        SELECT id FROM desktop_events
+                        WHERE user_id = %s AND delivered_at IS NULL
+                        ORDER BY created_at ASC
+                        LIMIT %s
+                        FOR UPDATE SKIP LOCKED
+                    )
+                    RETURNING id, kind, title, body, route, payload, created_at
+                    """,
+                    (uid, lim),
+                )
+                rows = cur.fetchall()
+            conn.commit()
+        rows.sort(key=lambda r: r[0])
+        events = [
+            {
+                "id": int(r[0]),
+                "kind": r[1],
+                "title": r[2],
+                "body": r[3],
+                "route": r[4],
+                "payload": r[5] if isinstance(r[5], dict) else {},
+                "created_at": _iso(r[6]),
+            }
+            for r in rows
+        ]
+        return {"ok": True, "events": events}
+
+    now_s = _now_iso()
+    events = []
+    with _MEM_LOCK:
+        for rec in _MEM_EVENTS:
+            if rec["user_id"] == uid and not rec["delivered_at"]:
+                rec["delivered_at"] = now_s
+                events.append({
+                    "id": rec["id"],
+                    "kind": rec["kind"],
+                    "title": rec["title"],
+                    "body": rec["body"],
+                    "route": rec["route"],
+                    "payload": copy.deepcopy(rec["payload"]),
+                    "created_at": rec["created_at"],
+                })
+                if len(events) >= lim:
+                    break
+    return {"ok": True, "events": events}

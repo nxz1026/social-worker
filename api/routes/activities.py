@@ -383,21 +383,85 @@ def api_transition_activity_workflow(
             detail={"stage": next_stage, "comment": comment[:200]},
             ip=_audit_mod.client_ip(request),
         )
-    if action == "request_changes":
-        import os
-        import threading
-        import urllib.parse
+    import os
+    import threading
+    import urllib.parse
+
+    pub = (os.environ.get("SOCIALWORK_PUBLIC_URL") or "https://shegong.me").rstrip("/")
+    route_hash = (
+        f"#/project/{urllib.parse.quote(meta['name'], safe='')}"
+        f"/activity/{urllib.parse.quote(act_dir.name, safe='')}"
+    )
+    link = f"{pub}/app/{route_hash}"
+
+    if action == "submit":
+        from api.routes.client_ops import push_desktop_event_to_admins
+        if conn is not None:
+            push_desktop_event_to_admins(
+                conn,
+                kind="workflow_submitted",
+                title=f"新活动待督导审阅：{act_dir.name}",
+                body=f"{actor} 提交了「{meta['name']} / {act_dir.name}」",
+                route=route_hash,
+                payload={"project": meta["name"], "activity": act_dir.name},
+                exclude_user_id=int(user["id"]),
+            )
+
+        def _notify_submit_card() -> None:
+            try:
+                from api import db as _db
+                from api.shared import feishu_field as _ff
+                from api.state import PG_DSN
+                from engine import feishu_client as _fc
+
+                if not _db.is_postgres_dsn(str(PG_DSN or "")):
+                    return
+                chk = _checks.merge_review_status(_checks.check(act_dir), _checks.read_reviews(act_dir))
+                summary = (
+                    f"已齐 {chk.get('effective_ok_count', chk.get('ok_count', 0))}"
+                    f"/{chk.get('required_count', 14)} 项"
+                    + (f"（待补 {chk.get('effective_missing_count', 0)} 项）" if not chk.get("complete") else "（齐全）")
+                )
+                card = _fc.build_review_card(
+                    project=meta["name"],
+                    activity=act_dir.name,
+                    submitter=actor,
+                    summary=summary,
+                    link=link,
+                )
+                with _db.get_conn(PG_DSN) as bg_conn:
+                    with bg_conn.cursor() as cur:
+                        cur.execute("SELECT id FROM users WHERE role = 'admin' AND enabled = TRUE")
+                        admin_ids = [int(r[0]) for r in cur.fetchall()]
+                    for aid in admin_ids:
+                        for b in _ff.get_user_bindings(bg_conn, aid):
+                            oid = str(b.get("open_id") or "").strip()
+                            if oid:
+                                _fc.send_card(oid, card)
+            except Exception as exc:
+                log.warning("提交审阅飞书卡片发送失败：%s", exc)
+
+        threading.Thread(target=_notify_submit_card, daemon=True).start()
+
+    elif action == "request_changes":
+        from api.routes.client_ops import push_desktop_event_to_project_writers
+        if conn is not None:
+            push_desktop_event_to_project_writers(
+                conn,
+                meta["name"],
+                kind="workflow_rejected",
+                title=f"督导驳回待修改：{act_dir.name}",
+                body=f"{actor}：{comment[:120]}",
+                route=route_hash,
+                payload={"project": meta["name"], "activity": act_dir.name},
+                exclude_user_id=int(user["id"]),
+            )
 
         def _notify_reject() -> None:
             try:
                 from api.state import ROOT
                 from engine import notify as _notify
 
-                pub = (os.environ.get("SOCIALWORK_PUBLIC_URL") or "https://shegong.me").rstrip("/")
-                link = (
-                    f"{pub}/app/#/project/{urllib.parse.quote(meta['name'], safe='')}"
-                    f"/activity/{urllib.parse.quote(act_dir.name, safe='')}"
-                )
                 msg = (
                     f"📌 督导审阅驳回提醒\n"
                     f"项目：{meta['name']}\n"
@@ -411,6 +475,33 @@ def api_transition_activity_workflow(
                 log.warning("督导驳回飞书通知发送失败：%s", exc)
 
         threading.Thread(target=_notify_reject, daemon=True).start()
+
+    elif action == "approve":
+        from api.routes.client_ops import push_desktop_event_to_project_writers
+        if conn is not None:
+            push_desktop_event_to_project_writers(
+                conn,
+                meta["name"],
+                kind="workflow_approved",
+                title=f"督导审阅已通过：{act_dir.name}",
+                body=f"「{meta['name']} / {act_dir.name}」已通过审阅，可导出验收包",
+                route=route_hash,
+                payload={"project": meta["name"], "activity": act_dir.name},
+                exclude_user_id=int(user["id"]),
+            )
+
+        def _auto_sync_approved() -> None:
+            try:
+                from api import db as _db
+                from api.state import PG_DSN
+                if not _db.is_postgres_dsn(str(PG_DSN or "")):
+                    return
+                from api.routes import misc as _misc
+                _misc._run_feishu_sync(meta["name"], user_id=int(user["id"]))
+            except Exception as exc:
+                log.warning("审阅通过后自动飞书同步失败（不阻断审阅）：%s", exc)
+
+        threading.Thread(target=_auto_sync_approved, daemon=True).start()
 
     out: dict = {"ok": True, "workflow": result_box["workflow"]}
     if action == "submit" and bool(data.get("ai_precheck", False)):

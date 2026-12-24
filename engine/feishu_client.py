@@ -204,3 +204,147 @@ def patch_card(message_id: str, card: dict[str, Any], *, app_id: str = "", app_s
         token=tok,
     )
     return True
+
+
+def _feishu_file_type(filename: str) -> str:
+    ext = (os.path.splitext(filename or "")[1] or "").lower().lstrip(".")
+    if ext in ("doc", "docx", "odt"):
+        return "doc"
+    if ext in ("xls", "xlsx", "csv", "ods"):
+        return "xls"
+    if ext in ("ppt", "pptx"):
+        return "ppt"
+    if ext == "pdf":
+        return "pdf"
+    if ext == "opus":
+        return "opus"
+    if ext == "mp4":
+        return "mp4"
+    return "stream"
+
+
+def _encode_multipart(fields: dict[str, str], file_field: str, filename: str, file_bytes: bytes) -> tuple[bytes, str]:
+    boundary = f"----swfeishu{uuid.uuid4().hex}"
+    chunks: list[bytes] = []
+    for k, v in fields.items():
+        chunks.append(f"--{boundary}\r\n".encode("utf-8"))
+        chunks.append(f'Content-Disposition: form-data; name="{k}"\r\n\r\n'.encode("utf-8"))
+        chunks.append(f"{v}\r\n".encode("utf-8"))
+    safe_name = (filename or "file").replace('"', "_").replace("\r", "").replace("\n", "")
+    chunks.append(f"--{boundary}\r\n".encode("utf-8"))
+    chunks.append(
+        f'Content-Disposition: form-data; name="{file_field}"; filename="{safe_name}"\r\n'.encode("utf-8")
+    )
+    chunks.append(b"Content-Type: application/octet-stream\r\n\r\n")
+    chunks.append(file_bytes)
+    chunks.append(f"\r\n--{boundary}--\r\n".encode("utf-8"))
+    return b"".join(chunks), f"multipart/form-data; boundary={boundary}"
+
+
+def upload_im_file(
+    file_bytes: bytes,
+    filename: str,
+    *,
+    file_type: str = "",
+    app_id: str = "",
+    app_secret: str = "",
+    timeout: float = 45.0,
+) -> str:
+    """上传文件到飞书 IM（im/v1/files），返回 file_key。"""
+    if not file_bytes:
+        raise FeishuAPIError("上传文件内容为空")
+    tok = get_tenant_access_token(app_id, app_secret)
+    ft = file_type.strip() or _feishu_file_type(filename)
+    body, content_type = _encode_multipart(
+        {"file_type": ft, "file_name": filename or "file"},
+        "file",
+        filename or "file",
+        file_bytes,
+    )
+    url = f"{FEISHU_API_BASE}/im/v1/files"
+    req = urllib.request.Request(
+        url,
+        data=body,
+        headers={
+            "Authorization": f"Bearer {tok}",
+            "Content-Type": content_type,
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+    except urllib.error.HTTPError as exc:
+        err_body = exc.read().decode("utf-8", errors="replace")[:400]
+        raise FeishuAPIError(f"上传飞书文件失败 HTTP {exc.code}: {err_body}") from exc
+    except Exception as exc:
+        raise FeishuAPIError(f"上传飞书文件异常: {exc}") from exc
+    parsed = json.loads(raw) if raw else {}
+    if isinstance(parsed, dict) and parsed.get("code", 0) != 0:
+        raise FeishuAPIError(f"飞书文件上传错误 code={parsed.get('code')}: {parsed.get('msg')}")
+    fkey = str(((parsed.get("data") or {}).get("file_key")) or "").strip()
+    if not fkey:
+        raise FeishuAPIError("飞书未返回 file_key")
+    return fkey
+
+
+def send_file(
+    open_id: str,
+    file_bytes: bytes,
+    filename: str,
+    *,
+    app_id: str = "",
+    app_secret: str = "",
+) -> str:
+    """上传并向指定 open_id 发送文件消息，返回 message_id。"""
+    fkey = upload_im_file(file_bytes, filename, app_id=app_id, app_secret=app_secret)
+    return send_message(
+        open_id,
+        "file",
+        {"file_key": fkey},
+        app_id=app_id,
+        app_secret=app_secret,
+    )
+
+
+def build_review_card(
+    *,
+    project: str,
+    activity: str,
+    submitter: str,
+    summary: str,
+    link: str,
+) -> dict[str, Any]:
+    """构造督导审阅交互卡片（附直达工作台按钮）。"""
+    return {
+        "config": {"wide_screen_mode": True},
+        "header": {
+            "template": "turquoise",
+            "title": {"tag": "plain_text", "content": "活动材料待督导审阅"},
+        },
+        "elements": [
+            {
+                "tag": "div",
+                "text": {
+                    "tag": "lark_md",
+                    "content": (
+                        f"**项目**：{project}\n"
+                        f"**活动**：{activity}\n"
+                        f"**提交人**：{submitter or '社工'}\n"
+                        f"**概况**：{summary or '已提交督导审阅，请核对材料与签字扫描件。'}"
+                    ),
+                },
+            },
+            {
+                "tag": "action",
+                "actions": [
+                    {
+                        "tag": "button",
+                        "text": {"tag": "plain_text", "content": "打开工作台审阅"},
+                        "type": "primary",
+                        "url": link,
+                    }
+                ],
+            },
+        ],
+    }

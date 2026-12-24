@@ -227,4 +227,140 @@ def api_add_field_note(
             detail={"source": source, "note_id": note["id"]},
             ip=request.client.host if request.client else "",
         )
+    if source.startswith("feishu"):
+        import urllib.parse
+        from api.routes.client_ops import push_desktop_event, push_desktop_event_to_project_writers
+
+        route_hash = (
+            f"#/project/{urllib.parse.quote(meta['name'], safe='')}"
+            f"/activity/{urllib.parse.quote(act_dir.name, safe='')}"
+        )
+        summary = text[:80] + ("…" if len(text) > 80 else "")
+        push_desktop_event(
+            int(user["id"]),
+            kind="feishu_field_sync",
+            title=f"飞书收到现场速记：{act_dir.name}",
+            body=summary,
+            route=route_hash,
+            payload={"project": meta["name"], "activity": act_dir.name},
+        )
+        if conn is not None:
+            push_desktop_event_to_project_writers(
+                conn,
+                meta["name"],
+                kind="feishu_field_sync",
+                title=f"飞书收到现场速记：{act_dir.name}",
+                body=summary,
+                route=route_hash,
+                payload={"project": meta["name"], "activity": act_dir.name},
+                exclude_user_id=int(user["id"]),
+            )
+    return {"ok": True, "note": note}
+
+
+class SendFeishuBody(BaseModel):
+    path: str = Field(..., min_length=1, description="活动目录内的相对文件路径")
+    open_id: str = Field(default="", description="可选接收人飞书 open_id；留空则发给自己已绑定飞书")
+
+
+class ImportMinutesBody(BaseModel):
+    content: str = Field(..., min_length=1, max_length=20000, description="飞书妙记摘要或逐字稿文本")
+    title: str = Field(default="", max_length=120)
+    source_url: str = Field(default="", max_length=500)
+
+
+@router.post("/api/projects/{name}/activities/{dirname}/send-feishu")
+def api_send_activity_file_feishu(
+    name: str,
+    dirname: str,
+    body: SendFeishuBody,
+    request: Request,
+    user=Depends(current_user),
+    conn=Depends(db),
+):
+    """将活动目录中的文件一键发送到飞书私聊（默认发给当前用户已绑定飞书）。"""
+    from pathlib import Path
+    from engine import feishu_client as _fc
+
+    act_dir, meta = activity_meta_or_404(name, dirname, user, write=False)
+    rel = str(body.path or "").replace("\\", "/").strip().lstrip("/")
+    if not rel or ".." in rel.split("/"):
+        raise HTTPException(400, "非法文件路径")
+    base = Path(act_dir).resolve()
+    target = (base / rel).resolve()
+    if base not in target.parents or not target.is_file():
+        raise HTTPException(404, "文件不存在")
+
+    open_id = str(body.open_id or "").strip()
+    if not open_id:
+        bindings = _ff.get_user_bindings(conn, user["id"]) if conn is not None else []
+        if not bindings:
+            raise HTTPException(400, "你尚未绑定飞书账号，请先前往「个人中心」绑定飞书后再发送")
+        open_id = str(bindings[0].get("open_id") or "").strip()
+
+    try:
+        file_bytes = target.read_bytes()
+        msg_id = _fc.send_file(open_id, file_bytes, target.name)
+    except _fc.FeishuAPIError as exc:
+        raise HTTPException(502, f"发送到飞书失败：{exc}") from None
+    except Exception as exc:
+        raise HTTPException(500, f"发送到飞书异常：{exc}") from None
+
+    if conn is not None:
+        _audit_mod.audit(
+            conn,
+            user["id"],
+            "send_file_feishu",
+            project=meta["name"],
+            target=rel,
+            detail={"activity": act_dir.name, "open_id": open_id[:12] + "…", "message_id": msg_id},
+            ip=_audit_mod.client_ip(request),
+        )
+    return {"ok": True, "filename": target.name, "message_id": msg_id}
+
+
+@router.post("/api/projects/{name}/activities/{dirname}/field-notes/import-minutes")
+def api_import_feishu_minutes(
+    name: str,
+    dirname: str,
+    body: ImportMinutesBody,
+    request: Request,
+    user=Depends(require_write),
+    conn=Depends(db),
+):
+    """导入飞书妙记摘要/逐字稿为活动一线现场速记（含高敏 PII 拦截）。"""
+    from engine import llm_guardrails as _guardrails
+
+    act_dir, meta = activity_meta_or_404(name, dirname, user, write=True)
+    raw = str(body.content or "").strip()
+    if not raw:
+        raise HTTPException(400, "妙记内容不能为空")
+    pii = _guardrails.detect_pii(raw)
+    if pii["has_high_risk"]:
+        raise HTTPException(400, "妙记内容中疑似包含身份证号或银行卡号，请先脱敏后再导入")
+
+    masked, _ = _guardrails.mask_phones(raw)
+    title = str(body.title or "").strip()
+    src_url = str(body.source_url or "").strip()
+    header_parts = [f"【飞书妙记】{title}" if title else "【飞书妙记】"]
+    if src_url:
+        header_parts.append(f"来源：{src_url}")
+    final_text = ("\n".join(header_parts) + "\n" + masked)[:9500]
+    note = _field_notes.append_field_note(
+        act_dir,
+        final_text,
+        author=str(user.get("real_name") or user.get("username") or ""),
+        source="feishu_minutes",
+        tag="飞书妙记",
+    )
+    if conn is not None:
+        _audit_mod.audit(
+            conn,
+            user["id"],
+            "import_feishu_minutes",
+            project=meta["name"],
+            target=act_dir.name,
+            detail={"note_id": note["id"], "title": title[:80]},
+            ip=_audit_mod.client_ip(request),
+        )
     return {"ok": True, "note": note}

@@ -208,7 +208,51 @@ export async function pageActivity(name, dirname, params) {
 
   applyCheckFilter('#checkList', actCtx.ckFilter);
   bindChecklistRowClicks();
+  bindFileDropZone();
   mountActivityPeople(name, dirname);
+}
+
+function bindFileDropZone() {
+  const zone = el('#fileList');
+  if (!zone || zone.dataset.dropBound || !canWrite()) return;
+  zone.dataset.dropBound = '1';
+  zone.addEventListener('dragover', ev => {
+    ev.preventDefault();
+    zone.classList.add('drop-active');
+  });
+  zone.addEventListener('dragleave', ev => {
+    if (!zone.contains(ev.relatedTarget)) zone.classList.remove('drop-active');
+  });
+  zone.addEventListener('drop', async ev => {
+    ev.preventDefault();
+    zone.classList.remove('drop-active');
+    if (!actCtx) return;
+    const files = Array.from((ev.dataTransfer && ev.dataTransfer.files) || []);
+    if (!files.length) return;
+    const { projectName, dirname, sub } = actCtx;
+    let okCnt = 0;
+    let failCnt = 0;
+    toast(`正在上传归档 ${files.length} 个文件…`, 'info');
+    for (const f of files) {
+      const fd = new FormData();
+      fd.append('file', f);
+      const isImg = /\.(jpe?g|png|gif|bmp|webp|heic)$/i.test(f.name);
+      fd.append('sub', sub || (isImg ? '11-活动照片资料' : ''));
+      try {
+        await api(`/projects/${enc(projectName)}/activities/${enc(dirname)}/upload`, {
+          method: 'POST', body: fd,
+        });
+        okCnt += 1;
+      } catch {
+        failCnt += 1;
+      }
+    }
+    toast(
+      failCnt ? `已上传 ${okCnt} 个，失败 ${failCnt} 个（可能重名或格式不支持）` : `已归档 ${okCnt} 个文件`,
+      failCnt ? 'warn' : 'ok',
+    );
+    await refreshActivity();
+  });
 }
 
 export function switchActivityWsTab(tab) {
@@ -406,22 +450,69 @@ function renderFileRows(entries, sub) {
   return visible.map(item => {
     const path = sub ? `${sub}/${item.name}` : item.name;
     const isDir = !!item.is_dir;
+    const ext = fileExt(item.name);
+    const isOffice = !isDir && PREVIEW_OFFICE.includes(ext);
+    const activeEdits = Array.isArray(window.__swActiveEdits) ? window.__swActiveEdits : [];
+    const isEditingNow = !isDir && actCtx && activeEdits.some(ed =>
+      ed.project === actCtx.projectName && ed.activity === actCtx.dirname && ed.relPath === path && ed.locked
+    );
     const nameHtml = isDir
       ? `<a class="file-link" href="#" data-act="enter-dir" data-path="${esc(path)}">${esc(item.name)}</a>`
       : `<a class="file-link" href="#" data-act="preview" data-path="${esc(path)}">${esc(item.name)}</a>`;
-    return `<div class="file-row${isDir ? ' dir' : ''}">
+    return `<div class="file-row${isDir ? ' dir' : ''}${isEditingNow ? ' editing' : ''}">
       ${fileTypeBadge(item.name, isDir)}
       <div class="file-main">
-        ${nameHtml}
+        <div class="file-title-line">${nameHtml}${isEditingNow ? '<span class="badge warn edit-live-badge">WPS 编辑中</span>' : ''}</div>
         <div class="file-meta">${isDir ? '文件夹' : esc(fmtBytes(item.size))} · ${esc(fmtTime(item.mtime))}</div>
       </div>
       <div class="file-op">
         ${!isDir && hasNativeOpenFile() ? `<button class="btn primary sm" data-act="open-native" data-path="${esc(path)}">用 WPS/Word 打开</button>` : ''}
+        ${isOffice ? `<button class="btn ghost sm" data-act="print-pdf" data-path="${esc(path)}" title="转换并预览/打印 PDF">打印 PDF</button>` : ''}
+        ${!isDir ? `<button class="btn ghost sm" data-act="send-feishu" data-path="${esc(path)}" title="发送该文件到我绑定的飞书">发到飞书</button>` : ''}
         ${isDir ? '' : `<button class="btn ghost sm" data-act="download" data-path="${esc(path)}">下载</button>`}
         ${canWrite() ? `<button class="btn ghost sm danger-text" data-act="del-file" data-path="${esc(path)}">删除</button>` : ''}
       </div>
     </div>`;
   }).join('');
+}
+
+export function refreshActiveEditBadges() {
+  renderFilesPanel();
+}
+
+export async function openActivityPrintPdf(path) {
+  if (!actCtx) return;
+  const { projectName, dirname } = actCtx;
+  const url = `${API}/projects/${enc(projectName)}/activities/${enc(dirname)}/preview?path=${enc(path)}`;
+  const filename = (String(path).split('/').pop() || 'document').replace(/\.[^.]+$/, '') + '.pdf';
+  if (window.SW_HOST && typeof window.SW_HOST.openPrintPdf === 'function') {
+    toast('正在转换打印版 PDF…', 'info');
+    try {
+      const res = await window.SW_HOST.openPrintPdf({ url, filename });
+      if (res && res.ok) toast('已打开 PDF，可直接 Ctrl+P 打印', 'ok');
+      else toast((res && res.message) || '打开 PDF 失败', 'err');
+    } catch (err) {
+      toast((err && err.message) || '打开 PDF 失败', 'err');
+    }
+    return;
+  }
+  await openPreview(path);
+}
+
+export async function sendActivityFileToFeishu(path) {
+  if (!actCtx) return;
+  const { projectName, dirname } = actCtx;
+  const fname = String(path).split('/').pop() || path;
+  toast(`正在发送《${fname}》到飞书…`, 'info');
+  try {
+    const r = await api(`/projects/${enc(projectName)}/activities/${enc(dirname)}/send-feishu`, {
+      method: 'POST',
+      body: { path },
+    });
+    toast(`已发送到飞书：${r.filename || fname}`, 'ok');
+  } catch (err) {
+    toast((err && err.message) || '发送到飞书失败', 'err');
+  }
 }
 
 function renderFilesPanel() {
