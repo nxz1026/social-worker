@@ -491,9 +491,8 @@ def api_invoice_report(name: str, dirname: str, body: dict,
     template = template_suite_dir(body.get("suite")) / "发票明细表.xlsx"
     if not template.is_file():
         raise HTTPException(400, f"发票明细表模板不存在：{template}")
-    report.DETAIL_TEMPLATE = template
     try:
-        report.render_detail(items, dst)
+        report.render_detail(items, dst, template)
     except FileNotFoundError as exc:
         raise HTTPException(400, str(exc))
 

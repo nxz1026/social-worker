@@ -780,7 +780,7 @@ curl -X POST -H "Authorization: Bearer sk-sw-xxx" -H "Content-Type: application/
 
 | 字段 | 来源 |
 |---|---|
-| 项目名称、项目社工、项目负责人、帐号、开户行 | 项目 yaml |
+| 项目名称、项目社工、项目负责人、账号、开户行 | 项目 yaml |
 | 项目编号、活动名称 | `activity.yaml` |
 | 归档人 | 当前用户的 `real_name` |
 | 年月日、填表日期 | 当天 |

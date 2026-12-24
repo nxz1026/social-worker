@@ -228,3 +228,16 @@ def test_excluded_templates_never_referenced():
         stem = Path(name).stem
         for path in sources:
             assert stem not in path.read_text(encoding="utf-8"), (name, path)
+
+
+def test_invoice_report_default_template_is_suite_scoped():
+    """默认明细表模板必须落在「模板套」目录下，不能再指向库根（库根没有该文件）。"""
+    from engine import invoice_report
+    assert invoice_report.default_template().parent.name == invoice_report.DEFAULT_SUITE
+
+
+def test_rmb_upper_or_blank_tolerates_bad_input():
+    from engine.activity import _rmb_upper_or_blank
+    assert _rmb_upper_or_blank("1234.5") == "壹仟贰佰叁拾肆元伍角整"
+    assert _rmb_upper_or_blank("abc") == ""
+    assert _rmb_upper_or_blank(None) == ""

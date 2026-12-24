@@ -131,7 +131,7 @@ def test_render_xlsx_keeps_style_and_formula(tmp_path):
     assert "温江柳城" in sheet["A3"].value
     assert "2026年11月18日" in sheet["B3"].value
     assert sheet["C13"].value == "壹仟陆佰陆拾贰元整"
-    assert sheet["C12"].value == "=SUM(C6:J30)"     # 公式保留
+    assert sheet["C12"].value == "=SUM(C6:C11)"     # 公式保留
     assert result["filled"] >= 3
     wb.close()
 

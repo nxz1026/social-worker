@@ -231,7 +231,7 @@ function prefillData(proj, detail, dirname) {
     '年月日': todayCn(),
     '填表日期': todayCn(),
     '收款单位': executer.name || '',
-    '帐号': executer.account || '',
+    '账号': executer.account || '',
     '开户行': executer.bank || '',
   };
 }

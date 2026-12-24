@@ -12,6 +12,7 @@ import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from . import calc as _calc
 from . import projects
 from . import checks as checks_mod
 from .ingest import read_activity_yaml
@@ -35,7 +36,7 @@ ACTIVITY_DATED_FORMS = frozenset({
 REQUIRED_KEYS = (
     "项目名称", "活动名称", "活动时间", "活动地点", "服务对象", "预计人数",
     "实际人数", "人手分配", "项目社工", "项目社工人数", "项目负责人", "执行社工团队", "项目编号", "年月日",
-    "填表日期", "执行社工", "出纳", "经办人", "收款单位", "帐号", "开户行",
+    "填表日期", "执行社工", "出纳", "经办人", "收款单位", "账号", "开户行",
     "费用归属部门", "领取人数", "测评人数", "总得分", "满意率", "平均分",
     "评定等级",
 )
@@ -73,6 +74,16 @@ _UNIT_TAIL = re.compile(r"\s*(?:人次|人|名)\s*$")
 
 
 _ISO_DATE = re.compile(r"^(\d{4})-(\d{1,2})-(\d{1,2})\s*(.*)$")
+
+
+def _rmb_upper_or_blank(amount) -> str:
+    """金额 → 人民币大写；空值或非法金额返回空串（模板里留白手填）。"""
+    if amount in (None, ""):
+        return ""
+    try:
+        return _calc.rmb_upper(amount)
+    except (ValueError, ArithmeticError):
+        return ""
 
 
 def _cn_date(text) -> str | None:
@@ -586,7 +597,7 @@ def build_data(project_name: str, activity_dir: str,
                      or _text(leader.get("name"))),
         "项目负责人": (_text(activity.get("项目负责人"))
                        or _text(leader.get("name"))),
-        "帐号": _text(executer.get("account")),
+        "账号": _text(executer.get("account")),
         "开户行": _text(executer.get("bank")),
         "收款单位": _text(executer.get("name")),
         "承办机构": _text(executer.get("name")),
@@ -618,6 +629,11 @@ def build_data(project_name: str, activity_dir: str,
         "执行社工团队": _text(activity.get("执行社工团队")),
         "出纳": _text(activity.get("出纳")),
         "经办人": _text(activity.get("经办人")),
+        # 对公付款申请单：付款原因默认取「活动名称 + 活动费用」，金额/大写按 activity.yaml 的 付款金额 推导
+        "付款原因": (_text(activity.get("付款原因"))
+                     or (f"{act_name_val}活动费用" if act_name_val else "")),
+        "金额": _text(activity.get("付款金额")) or _text(activity.get("金额")),
+        "人民币大写": _rmb_upper_or_blank(activity.get("付款金额") or activity.get("金额")),
         "费用归属部门": _text(activity.get("费用归属部门")),
         "领取人数": _count_text(activity.get("领取人数")),
         "测评人数": _count_text(activity.get("测评人数")),

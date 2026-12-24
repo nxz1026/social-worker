@@ -28,8 +28,11 @@ if str(REPO) not in sys.path:
 from engine import invoice  # noqa: E402
 from scripts import gen_brief as brief  # noqa: E402
 
-# 发票明细表模板（表头 7 列、20 行数据行、末行合计公式）
-DETAIL_TEMPLATE = Path("/srv/social-work/templates/library/发票明细表.xlsx")
+# 发票明细表模板（表头 7 列、20 行数据行、末行合计公式）。
+# 模板按「模板套」存放（<库根>/<套名>/发票明细表.xlsx）；调用方应显式传 template，
+# 不传时用默认套（益嘉仁）。
+DETAIL_TEMPLATE_NAME = "发票明细表.xlsx"
+DEFAULT_SUITE = "益嘉仁"
 # 明细表默认落在发票目录，和票据原件放在一起
 DETAIL_NAME = "发票明细表.xlsx"
 MAX_ROWS = 20
@@ -40,12 +43,22 @@ def _money(value) -> str:
     return "—" if value is None else f"{value:.2f}"
 
 
-def render_detail(items: list[dict], dst: Path) -> None:
-    """把发票列表填进明细表模板，写到 dst（模板本身不改）。"""
-    if not DETAIL_TEMPLATE.is_file():
-        raise FileNotFoundError(f"发票明细表模板不存在：{DETAIL_TEMPLATE}")
+def default_template() -> Path:
+    """默认套里的明细表模板路径（模板库按 suites.py 的规则定位）。"""
+    from engine import suites
+    lib = suites._default_library_dir()
+    if lib is None:
+        return Path("/srv/social-work/templates/library") / DEFAULT_SUITE / DETAIL_TEMPLATE_NAME
+    return lib / DEFAULT_SUITE / DETAIL_TEMPLATE_NAME
 
-    workbook = openpyxl.load_workbook(str(DETAIL_TEMPLATE))
+
+def render_detail(items: list[dict], dst: Path, template: Path | None = None) -> None:
+    """把发票列表填进明细表模板，写到 dst（模板本身不改）。"""
+    template = Path(template) if template else default_template()
+    if not template.is_file():
+        raise FileNotFoundError(f"发票明细表模板不存在：{template}")
+
+    workbook = openpyxl.load_workbook(str(template))
     sheet = workbook.active
     for index, item in enumerate(items[:MAX_ROWS], start=2):
         sheet.cell(row=index, column=2, value=item.get("date") or "")
