@@ -113,8 +113,8 @@ def _touch_last_used(key_id: int) -> None:
     global _touch_running
     now = time.monotonic()
     with _touch_lock:
-        last = _touch_last.get(key_id, 0.0)
-        if now - last < _TOUCH_MIN_INTERVAL:
+        last = _touch_last.get(key_id)
+        if last is not None and now - last < _TOUCH_MIN_INTERVAL:
             return                      # 节流：窗口内不重复写
         if _touch_running >= _TOUCH_MAX_THREADS:
             return                      # 并发已满：这次统计直接丢弃
