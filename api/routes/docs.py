@@ -342,8 +342,9 @@ def _scan_timeout() -> int:
 def run_archive(cmd: list[str], timeout: float) -> tuple[int | None, str, str, bool]:
     """跑 archive.py，返回 (returncode, stdout, stderr, timed_out)。
 
-    超时要杀**整个进程组**：archive.py → scan-inbox.py → reconcile.py/cognify
-    是一条链，subprocess.run 的 timeout 只杀第一层，孙子进程会变孤儿继续跑。
+    刻意保留的进程组隔离边界（v4.1 Stage D）：
+    超时要杀**整个进程组**——archive.py → scan-inbox.py → docling/pandoc
+    是一条链，进程内直调无法在超时后强制回收孙子进程。
     """
     proc = subprocess.Popen(cmd, cwd=str(ROOT), stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE, text=True, start_new_session=True)
@@ -788,18 +789,22 @@ def update_doc(token: str, body: dict, request: Request,
         _save_manifest(manifest)
 
     # 改内容后触发索引重建；失败不阻断保存，但要把结果告诉调用方（不再静默 pass）
+    from concurrent.futures import ThreadPoolExecutor, TimeoutError as _FutTimeout
+    from engine import reconcile_ops as _reconcile_ops
+
     reconcile_rc, reconcile_note = 0, ""
+    pool = ThreadPoolExecutor(max_workers=1)
     try:
-        proc = subprocess.run(
-            ["python3", str(SCRIPTS / "reconcile.py"), "--pg-dsn", PG_DSN, "--no-notify"],
-            cwd=str(ROOT), capture_output=True, text=True,
-            timeout=int(SETTINGS.tasks["reconcile_timeout_seconds"]))
-        reconcile_rc = proc.returncode
-        if proc.returncode != 0:
-            reconcile_note = (proc.stdout or proc.stderr)[-300:]
-    except subprocess.TimeoutExpired:
+        fut = pool.submit(_reconcile_ops.run_reconcile, PG_DSN, no_notify=True)
+        rc, out = fut.result(timeout=int(SETTINGS.tasks["reconcile_timeout_seconds"]))
+        reconcile_rc = int(rc)
+        if reconcile_rc != 0:
+            reconcile_note = (out or "")[-300:]
+    except _FutTimeout:
         reconcile_rc = 124
         reconcile_note = "索引重建超时，15 分钟定时器会补"
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
     audit(conn, user["id"], "update", e.get("project"), e.get("name"),
           {"md": e.get("md")}, request.client.host)
     return {"ok": True, "reconcile": {"returncode": reconcile_rc,
@@ -818,15 +823,19 @@ def delete_doc(token: str, request: Request, user=Depends(require_admin),
     if e.get("project"):
         check_project(user, _project_name_of(str(e.get("project") or "")))
     mode = "purge" if purge else "trash"
+    from concurrent.futures import ThreadPoolExecutor, TimeoutError as _FutTimeout
+    from engine import delete_ops as _delete_ops
+
+    pool = ThreadPoolExecutor(max_workers=1)
     try:
-        proc = subprocess.run(
-            ["python3", str(SCRIPTS / "delete.py"), token, "--mode", mode, "--yes"],
-            cwd=str(ROOT), capture_output=True, text=True,
-            timeout=int(SETTINGS.tasks["delete_timeout_seconds"]))
-    except subprocess.TimeoutExpired:
+        fut = pool.submit(_delete_ops.run_delete, token, mode=mode, yes=True)
+        rc, out = fut.result(timeout=int(SETTINGS.tasks["delete_timeout_seconds"]))
+    except _FutTimeout:
         raise HTTPException(504, "删除超时（后台可能仍在跑，请稍后查回收站）")
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
     audit(conn, user["id"], "delete", e.get("project"), e.get("name"),
-          {"mode": mode, "returncode": proc.returncode}, request.client.host)
-    if proc.returncode != 0:
-        raise HTTPException(500, f"删除失败：{proc.stdout[-300:]}")
-    return {"ok": True, "mode": mode, "output": proc.stdout[-500:]}
+          {"mode": mode, "returncode": int(rc)}, request.client.host)
+    if rc != 0:
+        raise HTTPException(500, f"删除失败：{(out or '')[-300:]}")
+    return {"ok": True, "mode": mode, "output": (out or "")[-500:]}

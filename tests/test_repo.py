@@ -367,10 +367,12 @@ def test_config_root_env_override():
 
 def test_scripts_use_config():
     """三个脚本不再写死根目录/容器名，统一走 load_config()。"""
+    impl_map = {"cognee.py": ROOT / "engine" / "cognee_client.py"}
     for name in SCRIPTS:
         if name in PURE_MODULES:
             continue
-        text = (ROOT / "scripts" / name).read_text(encoding="utf-8")
+        target = impl_map.get(name, ROOT / "scripts" / name)
+        text = target.read_text(encoding="utf-8")
         assert not HARDCODED.search(text), f"{name} 仍在硬编码服务端路径/容器名"
         assert "load_config(" in text, f"{name} 未使用 load_config()"
 

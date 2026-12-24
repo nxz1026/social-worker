@@ -243,14 +243,14 @@ def _parse_search(stdout: str, limit: int) -> list[dict]:
 @router.get("/api/kb/public/search")
 def kb_search(q: str, limit: int = Query(10, ge=1, le=50),
               user=Depends(current_user)):
-    cmd = ["python3", str(SCRIPTS / "cognee.py"), "search",
-           "--dataset", SHARED, "--type", "CHUNKS", "--", q]
-    try:
-        proc = subprocess.run(cmd, cwd=str(ROOT), capture_output=True,
-                              text=True, timeout=20)
-    except subprocess.TimeoutExpired:
+    from engine import cognee_client as _cg
+
+    _ok, out, timed_out = _cg.search_text(
+        q, dataset=SHARED, qtype="CHUNKS", timeout=20
+    )
+    if timed_out:
         return {"items": []}
-    return {"items": _parse_search(proc.stdout or "", limit)}
+    return {"items": _parse_search(out or "", limit)}
 
 
 def kb_ingest(payload: dict | None = Body(default=None),

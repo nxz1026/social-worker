@@ -110,24 +110,22 @@ def search_datasets(query: str, datasets: list[str],
     生成文书要的是可引用的原文片段，因此固定传 CHUNKS。
     返回 (ok, 合并文本, 是否全部超时)。
     """
+    from engine import cognee_client as _cg
+
     oks, outs, timeouts = [], [], 0
+    search_timeout = int(SETTINGS.search["timeout_seconds"])
+    snippet_chars = int(SETTINGS.search["snippet_chars"])
     for ds in datasets:
-        # 选项在前、`--` 后再放 query：避免以 `-` 开头的检索词被 argparse 当成参数
-        cmd = ["python3", str(SCRIPTS / "cognee.py"), "search", "--dataset", ds]
-        if qtype:
-            cmd += ["--type", qtype]
-        cmd += ["--", query]
-        try:
-            proc = subprocess.run(cmd, cwd=str(ROOT), capture_output=True,
-                                  text=True,
-                                  timeout=int(SETTINGS.search["timeout_seconds"]))
-        except subprocess.TimeoutExpired:
+        ok, stdout, timed_out = _cg.search_text(
+            query, dataset=ds, qtype=qtype, timeout=search_timeout
+        )
+        if timed_out:
             timeouts += 1
             continue
-        oks.append(proc.returncode == 0)
+        oks.append(bool(ok))
         # 取开头：cognee 输出里得分最高的片段在前，原来取尾部等于只把
         # 得分最低的几条喂给 LLM。
-        text = re.sub(r"<[^>]+>", "", proc.stdout[:int(SETTINGS.search["snippet_chars"])]).strip()
+        text = re.sub(r"<[^>]+>", "", (stdout or "")[:snippet_chars]).strip()
         if text:
             outs.append(text)
     all_timeout = bool(datasets) and timeouts == len(datasets)
