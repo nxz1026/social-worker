@@ -98,7 +98,9 @@ nginx `client_max_body_size` 是 100 MB，API 层更严，超限由 API 回 413�
 |---|---|
 | Base URL | `https://<host>/sw-api` |
 | 认证 | `Authorization: Bearer sk-sw-xxx` 或 `x-api-key: sk-sw-xxx` |
-| 自描述 | `GET /api/sw/capabilities`（**免认证**，Agent 先探能力；`llm.styles` 给出当前可用的文风清单） |
+| 自描述 | `GET /api/sw/capabilities`（**免认证**，Agent 先探能力；`llm.styles` 给出当前可用的文风清单，`docs` 给出以下两份文档地址） |
+| 完整 API 文档 | `GET /api/public/api-doc.md`（**免认证**，即本文档 Markdown 原文） |
+| 官方 Skill | `GET /api/public/skill.md`（别名 `GET /api/sw/skill`，**免认证**，仓库 [`docs/SKILL.md`](SKILL.md)，精简速查版，供 AI Agent 直接加载） |
 | 内容类型 | `application/json`，文件上传用 `multipart/form-data` |
 
 ## 2. 认证与权限
