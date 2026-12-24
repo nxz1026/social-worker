@@ -299,7 +299,7 @@ footer{border-top:1px solid var(--line);padding:28px 0 42px;color:var(--muted);f
         </div>
         <div class="sim-screen" id="sim-screen">
           <div class="sim-chat" id="sim-chat">“帮我生成一份重阳茶话会活动计划书，预算 1,200 元，30 位社区老人参加。”</div>
-          <div class="sim-ai" id="sim-ai">已套用「益嘉仁」标准模板与你的个人写作习惯：自动展开 6 行日程表、对齐预算总额 ¥1,200.00，并完成轻度去 AI 味校验（数字零篡改）。</div>
+          <div class="sim-ai" id="sim-ai">已套用「机构标准模板」与你的个人写作习惯：自动展开 6 行日程表、对齐预算总额 ¥1,200.00，并完成轻度去 AI 味校验（数字零篡改）。</div>
           <div class="sim-files" id="sim-files">
             <div class="sim-file"><span>01-活动计划书.docx</span><small>已生成 · 可直接 WPS 打开</small></div>
             <div class="sim-file"><span>02-活动通知与签到表.docx</span><small>联动生成</small></div>
@@ -395,7 +395,7 @@ footer{border-top:1px solid var(--line);padding:28px 0 42px;color:var(--muted);f
             <a class="btn btn-primary btn-sm" href="/app/">进入在线工作台 →</a>
           </div>
           <div class="tp-mock">
-            <div class="mock-card"><b>📊 机构驾驶舱</b><span>花都社区保障资金 · 24 场活动 · 实时缺件定位</span></div>
+            <div class="mock-card"><b>📊 机构驾驶舱</b><span>示范社区服务项目 · 24 场活动 · 实时缺件定位</span></div>
             <div class="mock-card"><b>✨ 个人隔离 AI Skill</b><span>记住每个社工的称呼、文风与常用模板，自动进化</span></div>
             <div class="mock-card"><b>🔒 细粒度项目权限</b><span>readonly / write / admin 分级授权，敏感号码按需解锁</span></div>
           </div>
@@ -455,7 +455,7 @@ footer{border-top:1px solid var(--line);padding:28px 0 42px;color:var(--muted);f
             <a class="btn btn-alt btn-sm" href="#apply">了解飞书机器人接入</a>
           </div>
           <div class="tp-mock">
-            <div class="mock-card"><b>📸 素材已批量入库</b><span>已归档 6 张活动照至「惠民 / 11-重阳茶话会」</span></div>
+            <div class="mock-card"><b>📸 素材已批量入库</b><span>已归档 6 张活动照至「示范项目 / 11-重阳茶话会」</span></div>
             <div class="mock-card"><b>🧠 与主服务端彻底共脑</b><span>不再维护第二套规则，Web 上新能力飞书同步拥有</span></div>
             <div class="mock-card"><b>🔗 预留多 IM 扩展</b><span>清晰适配器契约，未来可扩展更多协同办公工具</span></div>
           </div>
@@ -520,7 +520,7 @@ curl -X POST https://shegong.me/sw-api/api/projects/from-docx \
   -F "file=@项目申报书.docx"
 
 # 2. 按模板一键生成并自愈填充活动文书（默认开启轻度去 AI 味 + 事实护栏）
-curl -X POST https://shegong.me/sw-api/api/projects/%E6%83%A0%E6%B0%91/activities/11-%E9%87%8D%E9%98%B3/llm-fill \
+curl -X POST https://shegong.me/sw-api/api/projects/demo-project/activities/11-%E9%87%8D%E9%98%B3/llm-fill \
   -H "Authorization: Bearer &lt;YOUR_TOKEN&gt;" \
   -H "Content-Type: application/json" \
   -d '{"task":"brief","template":"简报","style":"务实"}'</pre>
@@ -678,7 +678,7 @@ curl -X POST https://shegong.me/sw-api/api/projects/%E6%83%A0%E6%B0%91/activitie
 const SIM_DATA={
   plan:{
     chat:'“帮我生成一份重阳茶话会活动计划书，预算 1,200 元，30 位社区老人参加。”',
-    ai:'已套用「益嘉仁」标准模板与你的个人写作习惯：自动展开 6 行日程表、对齐预算总额 ¥1,200.00，并完成轻度去 AI 味校验（数字零篡改）。',
+    ai:'已套用「机构标准模板」与你的个人写作习惯：自动展开 6 行日程表、对齐预算总额 ¥1,200.00，并完成轻度去 AI 味校验（数字零篡改）。',
     files:[
       ['01-活动计划书.docx','已生成 · 可直接 WPS 打开',''],
       ['02-活动通知与签到表.docx','联动生成',''],

@@ -52,3 +52,20 @@ def test_llm_endpoint_is_configurable():
     """隐私说明必须明确指出可切换为自建或本地模型（无需暴露内部配置文件名）。"""
     text = _text()
     assert "自建或本地模型" in text or "config/api.yaml" in text
+
+
+def test_landing_has_no_real_names():
+    """公开宣传主页严禁出现真实机构名、社区/地名、项目编号或人名。"""
+    forbidden = (
+        "益嘉仁", "花都", "惠民", "分水", "惠和", "昱辰",
+        "七彩花都", "朝阳时代", "尚西花郡", "温江", "成都", "民乐北巷",
+        "亲邻惠里", "陈妍洁", "赖敏", "刘佳", "聂聃", "张阿姨",
+        "huimin", "huadu", "yijiaren", "fenshui", "yuchen",
+        "%E6%83%A0%E6%B0%91", "%E8%8A%B1%E9%83%BD", "%E7%9B%8A%E5%98%89%E4%BB%81",
+        "CDYJR", "CDYC",
+    )
+    for rel in ("landing/index.html", "landing/en/index.html"):
+        text = (ROOT / rel).read_text(encoding="utf-8")
+        low = text.lower()
+        for token in forbidden:
+            assert token.lower() not in low, f"{rel} 包含真实名称/敏感标识：{token}"

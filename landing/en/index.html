@@ -497,7 +497,7 @@ curl -X POST https://shegong.me/sw-api/api/projects/from-docx \
   -F "file=@proposal.docx"
 
 # 2. Generate &amp; self-heal a deliverable (light de-AI + fact guardrail on by default)
-curl -X POST https://shegong.me/sw-api/api/projects/huimin/activities/11-tea-party/llm-fill \
+curl -X POST https://shegong.me/sw-api/api/projects/demo-project/activities/11-tea-party/llm-fill \
   -H "Authorization: Bearer &lt;YOUR_TOKEN&gt;" \
   -H "Content-Type: application/json" \
   -d '{"task":"brief","template":"briefing","style":"practical"}'</pre>
