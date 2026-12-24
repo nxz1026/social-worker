@@ -59,7 +59,6 @@ from engine import name_parse as _np  # noqa: E402
 from engine import activity as _activity  # noqa: E402
 from engine import caption as _caption  # noqa: E402
 from engine import projects as _projects  # noqa: E402
-from engine import cognee_index as _cognee_index  # noqa: E402
 from engine import fill as _fill  # noqa: E402
 from engine import llm as _llm  # noqa: E402
 
@@ -98,7 +97,6 @@ app.add_middleware(
 # 顺序无关；路径与方法是路由装饰器里写的，与拆分前完全一致。
 from api import admin as _admin_module  # noqa: E402
 from api import auth as _auth_module  # noqa: E402
-from api.routes import docs as _r_docs  # noqa: E402
 from api.routes import activities as _r_activities  # noqa: E402
 from api.routes import projects as _r_projects  # noqa: E402
 from api.routes import materials as _r_materials  # noqa: E402
@@ -128,7 +126,6 @@ def api_skill_markdown():
 
 app.include_router(_auth_module.router)
 app.include_router(_admin_module.router)
-app.include_router(_r_docs.router)
 app.include_router(_r_projects.router)
 app.include_router(_r_activities.router)
 app.include_router(_r_materials.router)
@@ -136,8 +133,6 @@ from api.routes import assets as _r_assets  # noqa: E402
 from api.routes import agent as _r_agent
 from api.routes import misc as _r_misc  # noqa: E402
 from api.routes import kb as _r_kb  # noqa: E402
-from api.routes import queue as _r_queue  # noqa: E402
-from api.routes import wx as _r_wx  # noqa: E402
 from api.routes import backup as _r_backup  # noqa: E402
 from api.routes import ai_tone as _r_ai_tone  # noqa: E402
 from api.routes import feishu_field as _r_feishu_field  # noqa: E402
@@ -157,8 +152,6 @@ app.include_router(_r_assets.router)
 app.include_router(_r_agent.router)
 app.include_router(_r_misc.router)
 app.include_router(_r_kb.router)
-app.include_router(_r_queue.router)
-app.include_router(_r_wx.router)
 app.include_router(_r_backup.router)
 app.include_router(_r_ai_tone.router)
 app.include_router(_r_feishu_field.router)

@@ -4,12 +4,11 @@ import { applyCaptions, exportSatXlsx, fillSatSummary, generateCaptions, openCap
 import { applyCheckFilter, applyLlm, applyTidy, clearChecklistFilter, clearReview, deleteActivityFile, doProjectFileUpload, downloadActivityFile, gotoSub, openActivityFileNative, openActivityPrintPdf, openActivityUploadModal, openFillModal, openPhotoUploadModal, openPreview, openProjectFileModal, openReviewModal, openTidyModal, openTrash, recheckActivity, refreshActivity, restoreFromTrash, runLlm, runPhotoPrecheck, sendActivityFileToFeishu, submitFill, submitReview, switchActivityWsTab, uploadActivityFile, uploadPhotos } from './activity.js';
 import { toggleCopilotDock } from './copilot.js';
 import { copyText, createUser, issueUserKey, keyLegacy, openUserEdit, openUserPerms, pageUsers, revealKey, saveUser, saveUserPerms } from './admin.js';
-import { deleteDoc, loadDocsPane, pageDoc, runSearch, uploadDoc } from './docs.js';
-import { kbSettingsRun, kbSettingsSave, kbSrcAdd, kbSrcDel, kbSrcRun, kbState, pageKb, runKbSearch } from './kb.js';
+import { kbState, pageKb, runKbSearch, runSearch } from './kb.js';
 import { createProjectFromNewProj, newProjState, openNewProjectModal, parseHash, renderNewProjectModal, route, setNewProjState, uploadNewProjectDoc } from './project-wizard.js';
 import { openSplitModal } from './projects.js';
 import { closeModal, consumeFeishuBindFromSearch, currentSuite, logoutLocal, navFoldToggle, renderSidebar, setCurrentSuite, setTplSuiteCache, showApp, tplSuiteCache } from './shell.js';
-import { pageSync, pageTemplates, runGenerate, startCogneeIndex, startFeishuSync, tplExpanded } from './templates-sync.js';
+import { pageSync, pageTemplates, runGenerate, startFeishuSync, tplExpanded } from './templates-sync.js';
 import { bindTopSpotlight, exportActivityZip, openAiToneModal, openCreateActivityModal, openKbUploadModal, openPermAuditModal, openPhotoZipModal, runActivityReadme, runBackfillCodes, runImagesFill, toggleCheckOverride } from './workbench-ext.js';
 /* ============================================================
  * 9. 全局事件
@@ -295,26 +294,14 @@ document.addEventListener('click', async e => {
     }
     if (act === 'gen-run') { await runGenerate(); return; }
     if (act === 'sync-run') { await startFeishuSync(); return; }
-    if (act === 'index-run') { await startCogneeIndex(); return; }
     if (act === 'ds-refresh') { await pageSync(); return; }
-    if (act === 'search-tab') {
-      location.hash = node.dataset.tab === 'docs' ? '#/search?tab=docs' : '#/search';
-      return;
-    }
     if (act === 'search-run') { await runSearch(); return; }
     if (act === 'kb-tab') {
       const t = node.dataset.tab;
       location.hash = t === 'docs' ? '#/kb/docs'
-        : t === 'search' ? '#/kb/search'
-        : t === 'src' ? '#/kb/src'
-        : t === 'settings' ? '#/kb/settings' : '#/kb';
+        : t === 'search' ? '#/kb/search' : '#/kb';
       return;
     }
-    if (act === 'kb-src-add') { await kbSrcAdd(); return; }
-    if (act === 'kb-src-del') { await kbSrcDel(node.dataset.url); return; }
-    if (act === 'kb-src-run') { await kbSrcRun(node); return; }
-    if (act === 'kb-settings-save') { await kbSettingsSave(); return; }
-    if (act === 'kb-settings-run') { await kbSettingsRun(); return; }
     if (act === 'kb-search') {
       const q = el('#kbQ');
       kbState.q = q ? q.value.trim() : '';
@@ -331,38 +318,7 @@ document.addEventListener('click', async e => {
       await pageKb('docs');
       return;
     }
-    if (act === 'docs-filter') { await loadDocsPane(); return; }
-    if (act === 'upload-run') { await uploadDoc(); return; }
-    if (act === 'doc-del') { await deleteDoc(node.dataset.token, node.dataset.name); return; }
     if (act === 'doc-source') { await downloadDocSource(); return; }
-    if (act === 'doc-edit') {
-      el('#docEditor').value = actCtx.docContent;
-      el('#docView').classList.add('hidden');
-      el('#docEditor').classList.remove('hidden');
-      el('#docEditBar').classList.remove('hidden');
-      return;
-    }
-    if (act === 'doc-cancel') {
-      el('#docEditor').classList.add('hidden');
-      el('#docView').classList.remove('hidden');
-      el('#docEditBar').classList.add('hidden');
-      return;
-    }
-    if (act === 'doc-save') {
-      const r = await api('/docs/' + enc(actCtx.docToken), {
-        method: 'PATCH', body: { content: el('#docEditor').value },
-      });
-      toast(r.reconcile && r.reconcile.warning ? '已保存；索引重建：' + r.reconcile.warning : '已保存', 'ok');
-      await pageDoc(actCtx.docToken);
-      return;
-    }
-    if (act === 'doc-delete') {
-      if (!confirm('确认删除（移入回收站）？')) return;
-      await api('/docs/' + enc(actCtx.docToken), { method: 'DELETE' });
-      toast('已删除', 'ok');
-      location.hash = '#/search?tab=docs';
-      return;
-    }
     if (act === 'key-show') {
       const id = node.dataset.keyid, uid = node.dataset.uid;
       try {

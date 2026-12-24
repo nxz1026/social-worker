@@ -46,24 +46,3 @@ def test_templates_endpoint_marks_fillable():
     for name, t in by_name.items():
         if name not in ("决算表", "报销单"):
             assert t["fillable"] is True, f"{name} 应可生成"
-
-
-def test_expense_certificate_excluded_from_index():
-    """支出证明只存档，不入知识库。"""
-    sys.path.insert(0, str(REPO / "scripts"))
-    import importlib.util
-    spec = importlib.util.spec_from_file_location(
-        "index_cognee_mod", REPO / "engine" / "cognee_sync.py")
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules["index_cognee_mod"] = mod
-    spec.loader.exec_module(mod)
-
-    assert "支出证明" in mod.INDEX_EXCLUDE_KEYWORDS
-    base = Path("/tmp/x")
-    assert mod._excluded(Path("/tmp/x/21-支出证明单.xlsx")) is True
-    assert mod._excluded(Path("/tmp/x/21-报销单.xlsx")) is False
-    # 整条可见性判断要串起来
-    assert mod._visible(Path("/tmp/x/其他/21-支出证明单.xlsx"), base) is False
-    assert mod._visible(Path("/tmp/x/其他/通讯录.docx"), base) is True
-    # 隐藏目录仍然排除
-    assert mod._visible(Path("/tmp/x/.trash/a.docx"), base) is False

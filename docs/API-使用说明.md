@@ -6,8 +6,8 @@
 > 租户镜像（`Dockerfile.tenant` 的 `COPY docs ./docs`）也打包这一份；不另维护副本，改文档只改这里，跑 `./deploy.sh` 即对外生效。
 > **2026-12-11 同步**：重构后按 `openapi.json` 重新对账（**101 个路径 / 122 个方法**）；§14 就是完整清单，
 > 原先重复的「补充端点全量对齐」已并入 §14 删除。同日新增「动态项目归档」（§11.1.3）：
-> `projects/` 下新建的项目也能通过 `POST /api/docs` 归档，不再 500「未知项目」。
-> **2026-12-11 实测同步**：当前服务共 102 条路由 / 123 个 OpenAPI 操作（全量实测无 500）；`require_admin` 接口（`/api/admin/*`、`/api/projects/{name}/permissions-audit`、`DELETE /api/docs/{token}`）显式拒绝 `api_key` 通道（返回 403），仅允许 Web 登录会话（`x-token`）。
+> **2026-12-24 v6 实测同步**：当前服务共 **143 个 OpenAPI 路径**。已下线历史遗留与重复入口：`/api/docs*`、`/api/wx*`、`/api/queue*`、`/api/cognee/*`、`/api/kb/public/ingest`、`/api/kb/public/text-ingest` 及重复的 `/api/ai-tone/{detect,rewrite}`（统一使用 `/api/materials/ai-tone/*`）；新增 `POST /api/materials/ai-tone/rewrite-docx` 与 `POST /api/templates/inspect`。详见 `docs/v6-三仓瘦身与文书引擎增强实施方案.md`。
+> `require_admin` 接口显式拒绝 `api_key` 通道（返回 403），仅允许 Web 登录会话（`x-token`）。
 > **2026-12-24（v4 / v4.1）同步**：当前服务共 **129 个路径 / 158 个 OpenAPI 操作**（含人员通讯录 `/api/people*` 17 个操作、飞书一键免登 SSO 2 个端点）；Web 登录会话（`x-token`）有效期调整为 **7 天（168 小时）滑动续期**（剩余不足一半自动顺延）；`GET /api/dashboard` 新增优先级 **`todos`** 待办列表与 15s 内存缓存（写操作即时失效）；`GET /api/admin/users` 新增 `feishu_bound` 字段标识用户是否已绑定飞书。
 
 ## 1. 网络接入

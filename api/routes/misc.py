@@ -1,4 +1,4 @@
-"""杂项与运维端点：检索、生成、索引刷新、模板、飞书同步、Cognee、仪表盘。"""
+"""杂项与运维端点：检索、生成、索引刷新、模板、飞书同步、仪表盘。"""
 from __future__ import annotations
 
 import json
@@ -23,7 +23,6 @@ from api.shared.domain import (DEFAULT_TEMPLATE_SUITE,
 from api.state import (ROOT, SCRIPTS, SETTINGS, TEMPLATES_DIR, TYPE_MAP, TZ,
                        _ARCHIVE_MAX_BYTES)
 from engine import checks as _checks
-from engine import cognee_index as _cognee_index
 from engine import fill as _fill
 from engine import projects as _projects
 from engine import readme as _readme
@@ -104,32 +103,23 @@ def llm_chat(prompt: str, max_tokens: int | None = None,
 
 def search_datasets(query: str, datasets: list[str],
                     qtype: str | None = None) -> tuple[bool, str, bool]:
-    """按数据集逐个检索并合并。cognee 一次只认一个数据集名。
+    """按项目集合走统一知识库检索（pgvector → 关键词兜底），返回 (ok, 合并文本, 是否超时)。"""
+    from engine import kb_backend as _kb
 
-    qtype 为空时沿用 cognee 的 auto（含日期会走 TEMPORAL，返回合成答案而非素材）；
-    生成文书要的是可引用的原文片段，因此固定传 CHUNKS。
-    返回 (ok, 合并文本, 是否全部超时)。
-    """
-    from engine import cognee_client as _cg
-
-    oks, outs, timeouts = [], [], 0
-    search_timeout = int(SETTINGS.search["timeout_seconds"])
-    snippet_chars = int(SETTINGS.search["snippet_chars"])
-    for ds in datasets:
-        ok, stdout, timed_out = _cg.search_text(
-            query, dataset=ds, qtype=qtype, timeout=search_timeout
-        )
-        if timed_out:
-            timeouts += 1
-            continue
-        oks.append(bool(ok))
-        # 取开头：cognee 输出里得分最高的片段在前，原来取尾部等于只把
-        # 得分最低的几条喂给 LLM。
-        text = re.sub(r"<[^>]+>", "", (stdout or "")[:snippet_chars]).strip()
-        if text:
-            outs.append(text)
-    all_timeout = bool(datasets) and timeouts == len(datasets)
-    return (any(oks) if oks else True), "\n\n".join(outs), all_timeout
+    outs: list[str] = []
+    snippet_chars = int(SETTINGS.search.get("snippet_chars", 1200))
+    targets = datasets or [""]
+    for ds in targets:
+        res = _kb.search_kb(query, project=ds, root=ROOT, top_k=5)
+        for hit in (res.get("hits") or []):
+            title = str(hit.get("title") or hit.get("path") or "").strip()
+            snippet = str(hit.get("snippet") or hit.get("content") or "").strip()
+            score = hit.get("score")
+            if snippet:
+                head = f"### {title}" + (f" (score {score:.3f})" if isinstance(score, (int, float)) else "")
+                outs.append(f"{head}\n{snippet}" if title else snippet)
+    text = "\n\n".join(outs)[:snippet_chars * max(1, len(targets))].strip()
+    return True, text, False
 
 
 @router.get("/api/search")
@@ -307,12 +297,6 @@ def _run_feishu_sync(projects: list[str] | str, user_id: int | None = None) -> l
             os.environ["FEISHU_APP_SECRET"] = old_sec
 
 
-def _run_cognee_index(project: str) -> dict:
-    """后台任务：Cognee 入库。单独成函数，测试可 monkeypatch。"""
-    from engine import cognee_sync
-    return cognee_sync.run(ROOT, project)
-
-
 def _activity_mtime(act_dir: Path) -> float:
     """活动目录的最近改动时间：取目录本身与所有文件 mtime 的最大值。"""
     latest = act_dir.stat().st_mtime
@@ -454,59 +438,6 @@ def api_sync_feishu(body: dict, background: BackgroundTasks, request: Request,
     }
 
 
-@router.post("/api/cognee/index")
-def api_cognee_index(body: dict, background: BackgroundTasks, request: Request,
-                     user=Depends(require_admin), conn=Depends(db)):
-    """Cognee 入库。建图很慢，放后台跑，请求立即返回。"""
-    require_admin(user)
-    project = str(body.get("project") or "").strip()
-    targets = _sync_targets(project)
-    background.add_task(_run_cognee_index, project)
-    _audit_mod.audit(conn, user["id"], "cognee_index", target=project or "*",
-          detail={"projects": targets}, ip=request.client.host)
-    return {"started": True, "task": "Cognee 入库已在后台开始",
-            "projects": targets}
-
-
-@router.get("/api/cognee/datasets")
-def api_cognee_datasets(user=Depends(current_user)):
-    """Cognee 数据集列表 + 每个数据集的文档条数与图节点数。"""
-    try:
-        datasets = _cognee_index.list_datasets(ROOT)
-    except Exception as exc:
-        raise HTTPException(502, f"Cognee 不可用：{exc}")
-
-    try:
-        summary = _cognee_index.graph_summary(ROOT)
-    except Exception:
-        summary = {}          # 图还没建 / 接口暂不可用时节点数留 None
-
-    # 审计 P2：此前零项目账号也能看到全部数据集（会泄露项目名与规模），
-    # 这里只保留当前用户有读权限的项目。
-    visible = [p for p in _projects.list_projects() if project_allowed(user, p)]
-    allowed_names = {str(p.get("name") or "") for p in visible}
-    items: list[dict] = []
-    for ds in datasets:
-        if not isinstance(ds, dict):
-            continue
-        if str(ds.get("name") or "") not in allowed_names:
-            continue
-        did = str(ds.get("id") or "")
-        try:
-            count = _cognee_index.data_count(ROOT, did) if did else None
-        except Exception:
-            count = None
-        nodes = (summary.get(did) or {}).get("numNodes")
-        items.append({
-            "id": did,
-            "name": ds.get("name"),
-            "count": count,
-            "nodes": nodes,
-            "created_at": ds.get("createdAt"),
-        })
-    return {"total": len(items), "items": items}
-
-
 @router.get("/api/dashboard")
 def api_dashboard(user=Depends(current_user)):
     """仪表盘：项目活动进度、履约风险预警、统一待办 todos 与最近 10 个有改动的活动。"""
@@ -521,6 +452,28 @@ def api_admin_llm_metrics(days: int = 30, _admin=Depends(require_admin)):
     from engine import llm_metrics as _llm_metrics
 
     return _llm_metrics.summarize_llm_metrics(days=days)
+
+
+@router.post("/api/templates/inspect")
+def api_templates_inspect(file: UploadFile = File(...), _user=Depends(current_user)):
+    """新模板一键预检：识别占位符、空白表标签格与社工同义词自动映射建议。"""
+    import shutil
+    import tempfile
+
+    raw_name = Path(file.filename or "template.docx").name or "template.docx"
+    suffix = Path(raw_name).suffix.lower()
+    if suffix not in (".docx", ".xlsx", ".doc", ".xls"):
+        raise HTTPException(400, f"仅支持 .docx / .xlsx / .doc / .xls 模板：{raw_name}")
+    tmpdir = Path(tempfile.mkdtemp(prefix="tpl-inspect-"))
+    tmp_path = tmpdir / raw_name
+    try:
+        with tmp_path.open("wb") as out:
+            shutil.copyfileobj(file.file, out)
+        return _fill.inspect_template(tmp_path)
+    except (ValueError, RuntimeError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
 
 
 @router.get("/api/template-suites/{suite}/schema")

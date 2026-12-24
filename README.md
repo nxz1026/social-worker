@@ -13,8 +13,8 @@
   <img alt="Python" src="https://img.shields.io/badge/Python-3.14-3776AB?logo=python&logoColor=white">
   <img alt="FastAPI" src="https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white">
   <img alt="PostgreSQL" src="https://img.shields.io/badge/PostgreSQL-18%20%2F%20pgvector-4169E1?logo=postgresql&logoColor=white">
-  <img alt="endpoints" src="https://img.shields.io/badge/API-157%20%E4%B8%AA%E8%B7%AF%E5%BE%84%20%2F%20188%20%E4%B8%AA%E6%93%8D%E4%BD%9C-blue">
-  <img alt="architecture" src="https://img.shields.io/badge/version-v5%20%E5%B7%A5%E4%BD%9C%E5%8F%B0%E4%B8%8E%20AI%20%E5%89%AF%E9%A9%BE-1d6f5e">
+  <img alt="endpoints" src="https://img.shields.io/badge/API-143%20%E4%B8%AA%E8%B7%AF%E5%BE%84-blue">
+  <img alt="architecture" src="https://img.shields.io/badge/version-v6%20%E7%98%A6%E8%BA%AB%E4%B8%8E%E6%96%87%E4%B9%A6%E5%BC%95%E6%93%8E%E5%A2%9E%E5%BC%BA-1d6f5e">
 </p>
 
 ---

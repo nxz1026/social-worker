@@ -14,7 +14,7 @@ REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 
 from engine import activity, llm  # noqa: E402
-from scripts import gen_summary  # noqa: E402
+from engine import activity_facts  # noqa: E402
 
 SUMMARY_FIELDS = (
     "策划目标", "策划问题", "策划行动",
@@ -102,8 +102,8 @@ def test_build_data_keeps_explicit_staffing(tmp_path):
 def test_parse_person_skips_headcount_line():
     md = ("项目社工人数及分工：3人：①聂聃（现场总协调）；②刘佳（讲者）\n"
           "项目社工：聂聃                               项目负责人：刘佳\n")
-    assert gen_summary._parse_person(md, "项目社工") == "聂聃"
-    assert gen_summary._parse_person(md, "项目负责人") == "刘佳"
+    assert activity_facts._parse_person(md, "项目社工") == "聂聃"
+    assert activity_facts._parse_person(md, "项目负责人") == "刘佳"
 
 
 def test_parse_difficulties_from_table():
@@ -112,16 +112,13 @@ def test_parse_difficulties_from_table():
           "| 1.车主不配合挪车 | 1.提前张贴告知 |\n"
           "| 2.挪车安全风险 | 2.两人一组 |\n"
           "\n正文结束\n")
-    assert gen_summary._parse_difficulties(md) == ["车主不配合挪车", "挪车安全风险"]
+    assert activity_facts._parse_difficulties(md) == ["车主不配合挪车", "挪车安全风险"]
 
 
 def test_parse_survey_score_and_count():
     md = ("| 回收问卷份数 | 10 份 |\n"
           "| 平均得分 | 91.40 分 |\n")
-    assert gen_summary._parse_score(md) == 91.4
-    assert gen_summary._parse_questionnaires(md) == 10
+    assert activity_facts._parse_score(md) == 91.4
+    assert activity_facts._parse_questionnaires(md) == 10
 
 
-def test_parse_staff_count():
-    assert gen_summary._parse_staff_count("项目社工人数及分工：3人：①聂聃") == 3
-    assert gen_summary._parse_staff_count("没有这一行") is None

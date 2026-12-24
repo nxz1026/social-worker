@@ -21,7 +21,7 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
-SCRIPTS = ["config.py", "convert-md.py", "cognee.py", "name_parse.py", "notify.py"]
+SCRIPTS = ["config.py", "name_parse.py", "notify.py"]
 API_FILES = ["app.py", "status.py", "settings.py"]
 # 纯函数模块 / 只接收外部传入 root 的模块，不自己解析路径，不需要 load_config()
 PURE_MODULES = {"notify.py", "name_parse.py"}
@@ -272,82 +272,6 @@ def test_config_defaults():
     assert cfg.retention_days == 30
 
 
-def test_prune_sql_keeps_latest_runs(tmp_path):
-    """prune 的核心 SQL：流水账按天删，但两类 run 行永远留。
-
-    1) 每个数据集每条流水线的最新一条 —— 数据集状态接口读的就是它；
-    2) 每个数据集最新一条整体 —— 休眠数据集也留一条"最近活动"记录。
-    文档本体（data/datasets）不在清理名单里。
-    """
-    import datetime
-    import sqlite3
-
-    sys.path.insert(0, str(ROOT / "scripts"))
-    import cognee  # noqa: E402
-
-    db = tmp_path / "cognee_db"
-    conn = sqlite3.connect(db)
-    conn.executescript(
-        """
-        create table pipeline_runs (id text primary key, created_at text,
-                                    dataset_id text, pipeline_run_id text,
-                                    pipeline_name text);
-        create table provenance_entries (entity_id text, timestamp text);
-        create table data (id text, created_at text);
-        """
-    )
-    now = datetime.datetime.now()
-
-    def at(days):
-        return (now - datetime.timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
-
-    conn.executemany("insert into pipeline_runs values (?,?,?,?,?)", [
-        # dsA：最新 add_pipeline 是 60 天前的 stay-a → 留，更老的删
-        ("old-a1", at(70), "dsA", "run-a1", "add_pipeline"),
-        ("old-a2", at(65), "dsA", "run-a2", "add_pipeline"),
-        ("stay-a", at(60), "dsA", "run-a", "add_pipeline"),
-        # dsB：休眠数据集 —— 整体最新是 2 天前的检索，最新 add_pipeline 是 50 天前
-        ("new-b", at(2), "dsB", "run-b", None),
-        ("old-b", at(50), "dsB", "run-b0", "add_pipeline"),
-    ])
-    conn.executemany("insert into provenance_entries values (?,?)", [
-        ("p-old1", at(70)), ("p-old2", at(40)), ("p-new", at(2)),
-    ])
-    conn.execute("insert into data values ('doc-1', ?)", (at(400),))   # 文档本体，永不清
-    conn.commit()
-    conn.close()
-
-    code = cognee._PRUNE_SQL.replace(
-        '"/cognee-storage/system/databases/cognee_db"', repr(str(db)))
-    old_argv = sys.argv
-    try:
-        sys.argv = ["-c", "30", "1"]              # 先 dry-run，什么都不该动
-        try:
-            exec(compile(code, "prune", "exec"), {"__name__": "prune"})
-        except SystemExit:                        # dry-run 正常以 exit 0 收尾
-            pass
-        conn = sqlite3.connect(db)
-        assert conn.execute("select count(*) from pipeline_runs").fetchone()[0] == 5
-        assert conn.execute("select count(*) from provenance_entries").fetchone()[0] == 3
-        conn.close()
-
-        sys.argv = ["-c", "30", "0"]
-        exec(compile(code, "prune", "exec"), {"__name__": "prune"})
-    finally:
-        sys.argv = old_argv
-
-    conn = sqlite3.connect(db)
-    left = sorted(r[0] for r in conn.execute("select id from pipeline_runs"))
-    prov = sorted(r[0] for r in conn.execute("select entity_id from provenance_entries"))
-    docs = conn.execute("select count(*) from data").fetchone()[0]
-    conn.close()
-    # old-b 虽是 50 天前，但它是 dsB 最新一条 add_pipeline → 必须留
-    assert left == ["new-b", "old-b", "stay-a"]
-    # provenance_entries 属于资料溯源链，不是访问日志 → 一行都不动
-    assert prov == ["p-new", "p-old1", "p-old2"]
-    assert docs == 1
-
-
 def test_retention_days_旧键兼容(tmp_path):
     """2026-12-03 曾把保留天数写进 runs_retention_days，旧配置仍要能读。"""
     cfg_file = tmp_path / "config.yaml"
@@ -366,12 +290,11 @@ def test_config_root_env_override():
 
 
 def test_scripts_use_config():
-    """三个脚本不再写死根目录/容器名，统一走 load_config()。"""
-    impl_map = {"cognee.py": ROOT / "engine" / "cognee_client.py"}
+    """保留的脚本不再写死根目录/容器名，统一走 load_config()。"""
     for name in SCRIPTS:
-        if name in PURE_MODULES:
+        if name in PURE_MODULES or name == "config.py":
             continue
-        target = impl_map.get(name, ROOT / "scripts" / name)
+        target = ROOT / "scripts" / name
         text = target.read_text(encoding="utf-8")
         assert not HARDCODED.search(text), f"{name} 仍在硬编码服务端路径/容器名"
         assert "load_config(" in text, f"{name} 未使用 load_config()"

@@ -33,7 +33,7 @@ from api.routes.assets import (api_activity_delete_file, api_activity_download, 
                                api_activity_files)
 from api.routes import misc as _misc  # noqa: E402
 from api.routes.misc import (  # noqa: E402
-    api_cognee_datasets, api_cognee_index, api_dashboard, api_sync_feishu, api_templates)
+    api_dashboard, api_sync_feishu, api_templates)
 
 ADMIN = {"id": 1, "username": "admin", "role": "admin",
          "projects": {"huimin": "write", "huadu": "write", "jili": "write"},
@@ -450,70 +450,7 @@ def test_sync_feishu_unknown_project_404(projects_root):
     assert exc.value.status_code == 404
 
 
-def test_cognee_index_schedules_background(projects_root, monkeypatch):
-    called = []
-    monkeypatch.setattr(_misc, "_run_cognee_index", lambda project: called.append(project))
-    bg = BackgroundTasks()
 
-    out = api_cognee_index({"project": ""}, bg, _Req(), ADMIN, None)
-    assert out["started"] is True
-    asyncio.run(bg())
-    assert called == [""]
-
-
-def test_cognee_datasets_with_stats(monkeypatch, tmp_path):
-    # 2026-12-04 审计 P2：数据集列表按项目权限过滤，测试名要能在
-    # projects/<name>/ 下存在（隔离到 tmp_path，不依赖生产目录）。
-    from engine import projects as _proj
-
-    (tmp_path / "惠民社区保障资金项目").mkdir()
-    monkeypatch.setattr(_proj, "PROJECTS_ROOT", tmp_path)
-    monkeypatch.setattr(app._cognee_index, "list_datasets",
-                        lambda root: [{"id": "d1", "name": "惠民社区保障资金项目",
-                                       "createdAt": "2026-11-18"}])
-    monkeypatch.setattr(app._cognee_index, "graph_summary",
-                        lambda root: {"d1": {"numNodes": 278}})
-    monkeypatch.setattr(app._cognee_index, "data_count", lambda root, did: 69)
-
-    out = api_cognee_datasets(ADMIN)
-    assert out["total"] == 1
-    assert out["items"][0] == {"id": "d1", "name": "惠民社区保障资金项目", "count": 69,
-                               "nodes": 278, "created_at": "2026-11-18"}
-
-
-def test_cognee_datasets_filtered_by_project_scope(monkeypatch, tmp_path):
-    """审计 P2：零项目账号看不到任何数据集；只有 huimin 的只看得到 huimin。"""
-    from engine import projects as _proj
-
-    (tmp_path / "惠民社区保障资金项目").mkdir()
-    (tmp_path / "花都社区保障资金项目").mkdir()
-    monkeypatch.setattr(_proj, "PROJECTS_ROOT", tmp_path)
-    monkeypatch.setattr(app._cognee_index, "list_datasets",
-                        lambda root: [{"id": "d1", "name": "惠民社区保障资金项目"},
-                                      {"id": "d2", "name": "花都社区保障资金项目"}])
-    monkeypatch.setattr(app._cognee_index, "graph_summary", lambda root: {})
-    monkeypatch.setattr(app._cognee_index, "data_count", lambda root, did: 1)
-
-    zero = {"id": 9, "username": "z", "role": "editor", "projects": {}}
-    assert api_cognee_datasets(zero)["total"] == 0
-
-    only = {"id": 9, "username": "z", "role": "editor",
-            "projects": {"惠民社区保障资金项目": "readonly"}}
-    names = [i["name"] for i in api_cognee_datasets(only)["items"]]
-    assert names == ["惠民社区保障资金项目"]
-
-
-def test_cognee_datasets_upstream_error_502(monkeypatch):
-    def boom(root):
-        raise RuntimeError("连接失败")
-
-    monkeypatch.setattr(app._cognee_index, "list_datasets", boom)
-    with pytest.raises(app.HTTPException) as exc:
-        api_cognee_datasets(ADMIN)
-    assert exc.value.status_code == 502
-
-
-# ---------------- E. 仪表盘 ----------------
 
 def test_dashboard_three_projects(projects_root):
     _activity(projects_root, "惠民项目", "01-走访调研-第一期", complete=True)

@@ -55,20 +55,7 @@ def test_ai_tone_api_endpoints(monkeypatch):
     monkeypatch.setattr(ai_tone, "_chat", lambda prompt: "活动共有25名老人参加。")
     user = {"username": "tester", "role": "admin"}
 
-    # 1. 单点 API: detect & rewrite
-    r1 = ai_tone_routes.api_ai_tone_detect(
-        ai_tone_routes.DetectRequest(text="说白了，这很重要。", doc_type="summary"),
-        _user=user,
-    )
-    assert r1["issue_count"] >= 1
-
-    r2 = ai_tone_routes.api_ai_tone_rewrite(
-        ai_tone_routes.RewriteRequest(text="说白了，这很重要。", doc_type="summary"),
-        _user=user,
-    )
-    assert r2["rewritten"] == "活动共有25名老人参加。"
-
-    # 2. 工作台封装 API: detect, rewrite, adopt
+    # 工作台封装 API（已收敛移除重复的 /api/ai-tone/*）
     r3 = ai_tone_routes.api_materials_ai_tone_detect(
         ai_tone_routes.MaterialDetectRequest(
             text="说白了，这很重要。", doc_type="plan", project="p1", activity="a1"
@@ -76,6 +63,14 @@ def test_ai_tone_api_endpoints(monkeypatch):
         _user=user,
     )
     assert r3["project"] == "p1"
+
+    r2 = ai_tone_routes.api_materials_ai_tone_rewrite(
+        ai_tone_routes.MaterialRewriteRequest(
+            text="说白了，这很重要。", doc_type="summary", project="p1", activity="a1"
+        ),
+        _user=user,
+    )
+    assert r2["rewritten"] == "活动共有25名老人参加。"
 
     r4 = ai_tone_routes.api_materials_ai_tone_adopt(
         ai_tone_routes.MaterialAdoptRequest(

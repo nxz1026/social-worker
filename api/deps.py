@@ -206,10 +206,8 @@ def check_project(user, project: str, *, write: bool = False):
                        "向管理员申请该项目的 write 权限")
 
 
-# 照片台账：脚本把每张照片的文件名/日期/活动写成一条纯文本，单独放一个小数据集
-# （项目数据集混着大 PDF，无法整体建图，见 scripts/index_cognee.py 的说明）。
-# 台账存在与否看索引脚本写的 state 文件，免得每次检索都去问一次 cognee。
-from engine.cognee_consts import PHOTO_LEDGER_DATASET as LEDGER_DATASET
+# 照片台账数据集名（内联常量，已移除 Cognee 依赖）
+LEDGER_DATASET = "photo_ledger"
 _LEDGER_STATE = Path(__file__).resolve().parents[1] / "state" / "photo_ledger.json"
 
 

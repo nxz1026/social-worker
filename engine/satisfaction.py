@@ -37,9 +37,8 @@ if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
 from engine import activity as activity_engine  # noqa: E402
+from engine import activity_facts  # noqa: E402
 from engine import fill  # noqa: E402
-from scripts import gen_brief as brief  # noqa: E402
-from scripts import gen_summary as summary  # noqa: E402
 
 # 问卷照片目录 / 分数文件 / 汇总表模板
 SURVEY_SUBDIR = "04-满意度调查表资料"
@@ -435,8 +434,8 @@ def _satisfied_basis(valid: list[tuple[dict, float]]) -> str:
 
 def _facts(act_dir: Path) -> dict:
     """汇总表抬头：优先活动目录里的计划书，缺的用 activity.build_data 兜底。"""
-    facts = summary.build_facts(act_dir)
-    project_name = brief._project_name(act_dir)
+    facts = activity_facts.build_summary_facts(act_dir)
+    project_name = activity_facts.project_name(act_dir)
     if project_name:
         try:
             # 传模板名：汇总表的「年月日」是测评（活动）日期，不是打印日期
@@ -1151,7 +1150,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", help=f"汇总表输出路径，默认 <活动>/{SUMMARY_NAME}")
     args = parser.parse_args(argv)
 
-    act_dir = brief._resolve_activity(args.activity)
+    act_dir = activity_facts.resolve_activity(args.activity)
     if act_dir is None:
         print(f"活动目录不存在：{args.activity}", file=sys.stderr)
         return 1

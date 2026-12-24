@@ -1,7 +1,6 @@
 """公共知识库（共享参考资料）API。
 
-读接口的数据源是 state/manifest.yaml；md 正文从 vault 读取。POST /ingest 会
-写 inbox、触发归档与 Cognee，其余端点只读。
+提供共享知识库的统计、列表、详情、统一语义/关键词检索与直接上传。
 """
 from __future__ import annotations
 
@@ -25,8 +24,6 @@ from api.errors import ApiError
 from api.shared.audit import audit
 from api.shared.domain import _manifest_file
 from api.state import REPO_ROOT, ROOT, SCRIPTS
-
-from engine import wx_ingest as _wx_ingest
 
 router = APIRouter()
 
@@ -243,97 +240,18 @@ def _parse_search(stdout: str, limit: int) -> list[dict]:
 @router.get("/api/kb/public/search")
 def kb_search(q: str, limit: int = Query(10, ge=1, le=50),
               user=Depends(current_user)):
-    from engine import cognee_client as _cg
+    from engine import kb_backend as _kb
 
-    _ok, out, timed_out = _cg.search_text(
-        q, dataset=SHARED, qtype="CHUNKS", timeout=20
-    )
-    if timed_out:
-        return {"items": []}
-    return {"items": _parse_search(out or "", limit)}
-
-
-def kb_ingest(payload: dict | None = Body(default=None),
-              user=Depends(current_user), conn=Depends(db)):
-    """按公众号 URL 同步入库：抓正文/OCR/摘要 → inbox → 归档 → Cognee。"""
-    if is_readonly_key(user):
-        raise ApiError(403, "FORBIDDEN", "该 API Key 为只读权限，不能执行写操作")
-
-    data = payload if isinstance(payload, dict) else {}
-    url = str(data.get("url") or "").strip()
-    category = str(data.get("category") or "时事资讯").strip()
-    if not _wx_ingest.valid_url(url):
-        raise ApiError(400, "INVALID_URL", "仅支持 http(s)://mp.weixin.qq.com/ 链接")
-    if category not in ("时事资讯", "政策文件", "其他"):
-        raise ApiError(400, "INVALID_CATEGORY",
-                       "category 只接受：时事资讯|政策文件|其他")
-
-    try:
-        result = _wx_ingest.ingest(url, category, root=ROOT, scripts=SCRIPTS)
-    except _wx_ingest.DuplicateError as exc:
-        raise ApiError(409, "DUPLICATE", "该链接已入库") from exc
-    except _wx_ingest.BusyError as exc:
-        raise ApiError(409, "BUSY", str(exc) or "已有入库任务在处理") from exc
-    except _wx_ingest.InvalidError as exc:
-        raise ApiError(400, "INVALID", str(exc)) from exc
-    except _wx_ingest.FetchError as exc:
-        raise ApiError(502, "FETCH_FAILED", str(exc)) from exc
-    except _wx_ingest.ArchiveError as exc:
-        raise ApiError(503, "ARCHIVE_FAILED", str(exc)) from exc
-    except Exception as exc:  # noqa: BLE001 - 端点不留裸异常
-        logging.getLogger(__name__).exception("kb_ingest failed")
-        raise ApiError(500, "INGEST_FAILED", "入库失败，请稍后重试") from exc
-
-    try:
-        if conn is not None:
-            audit(conn, user.get("id"), "kb_ingest", project=SHARED, target=url,
-                  detail={"title": result.get("title") or ""})
-    except Exception as exc:  # noqa: BLE001 - 审计失败不影响主流程
-        logging.getLogger(__name__).warning("kb_ingest audit failed: %s", exc)
-    return result
-
-
-router.add_api_route("/api/kb/public/ingest", kb_ingest, methods=["POST"],
-                     route_class_override=_IngestRoute)
-
-
-def kb_text_ingest(payload: dict | None = Body(default=None),
-                   user=Depends(current_user), conn=Depends(db)):
-    """外部工具直接推送标题+正文入库：写 inbox → 归档 → Cognee。
-
-    端点必须是普通 def：Starlette 会把它丢线程池，subprocess.run 不会堵住事件循环。
-    """
-    if is_readonly_key(user):
-        raise ApiError(403, "FORBIDDEN", "该 API Key 为只读权限，不能执行写操作")
-
-    data = payload if isinstance(payload, dict) else {}
-    from text_ingest import ArchiveError, DuplicateError, InvalidError, ingest
-
-    try:
-        result = ingest(data, root=ROOT, scripts=SCRIPTS)
-    except DuplicateError as exc:
-        raise ApiError(409, "DUPLICATE", str(exc) or "该文章已入库") from exc
-    except InvalidError as exc:
-        raise ApiError(400, "INVALID", str(exc)) from exc
-    except ArchiveError as exc:
-        raise ApiError(503, "ARCHIVE_FAILED", str(exc)) from exc
-    except Exception as exc:  # noqa: BLE001 - 端点不留裸异常
-        logging.getLogger(__name__).exception("kb_text_ingest failed")
-        raise ApiError(500, "INGEST_FAILED", "入库失败，请稍后重试") from exc
-
-    try:
-        if conn is not None:
-            audit(conn, user.get("id"), "kb_text_ingest", project=SHARED,
-                  target=result.get("title"),
-                  detail={"title": result.get("title") or "",
-                          "chars": len(str(data.get("content") or "").strip())})
-    except Exception as exc:  # noqa: BLE001 - 审计失败不影响主流程
-        logging.getLogger(__name__).warning("kb_text_ingest audit failed: %s", exc)
-    return result
-
-
-router.add_api_route("/api/kb/public/text-ingest", kb_text_ingest, methods=["POST"],
-                     route_class_override=_IngestRoute)
+    res = _kb.search_kb(q, project=SHARED, root=ROOT, top_k=limit)
+    items = []
+    for hit in (res.get("hits") or [])[:limit]:
+        items.append({
+            "dataset": SHARED,
+            "title": str(hit.get("title") or hit.get("path") or ""),
+            "text": str(hit.get("snippet") or hit.get("content") or ""),
+            "score": hit.get("score"),
+        })
+    return {"items": items, "backend": res.get("backend"), "degraded": res.get("degraded", False)}
 
 
 @router.post("/api/kb/public/upload")
@@ -344,51 +262,58 @@ def kb_upload(
     user=Depends(current_user),
     conn=Depends(db),
 ):
-    """直接上传文档归档入公共知识库（共享参考资料），全员可写。"""
+    """直接上传文档归档入公共知识库（共享参考资料），全员可写，不再依赖旧 archive.py 子进程。"""
     if is_readonly_key(user):
         raise HTTPException(403, "该 API Key 为只读权限，不能执行写操作")
 
-    from api.routes.docs import (
-        _archive_timeout,
-        _parse_archive_receipt,
-        _upload_archive_cmd,
-        _upload_audit_create,
-        _upload_duplicate,
-        _upload_timeout_response,
-        _upload_write_tmp,
-        run_archive,
-    )
+    import hashlib
+    from datetime import datetime
     from api.settings import SETTINGS
 
-    cat = str(category or "其他").strip() or "其他"
+    cat = re.sub(r'[\\/:*?"<>|]+', "_", str(category or "其他").strip()) or "其他"
     filename = Path(file.filename or "upload.bin").name or "upload.bin"
     max_mb = int(SETTINGS.upload.get("max_mb", 50))
-    tmpdir = tempfile.mkdtemp()
-    tmp_path = os.path.join(tmpdir, filename)
+    max_bytes = max_mb * 1024 * 1024
+
+    target_dir = ROOT / "projects" / SHARED / cat
+    target_dir.mkdir(parents=True, exist_ok=True)
+    target_path = target_dir / filename
+    if target_path.exists():
+        stem, suffix = target_path.stem, target_path.suffix
+        target_path = target_dir / f"{stem}_{datetime.now().strftime('%Y%m%d%H%M%S')}{suffix}"
+
+    h = hashlib.sha256()
+    size = 0
+    tmp_path = target_path.with_suffix(target_path.suffix + ".tmp")
     try:
-        size, sha = _upload_write_tmp(file, tmp_path, max_mb)
-        token_hint = f"local-{sha[:16]}"
-        dup = _upload_duplicate(user, conn, request, sha, size)
-        if dup is not None:
-            return dup
+        with tmp_path.open("wb") as out:
+            while True:
+                chunk = file.file.read(1024 * 1024)
+                if not chunk:
+                    break
+                size += len(chunk)
+                if size > max_bytes:
+                    raise HTTPException(413, f"文件超过上限 {max_mb} MB")
+                h.update(chunk)
+                out.write(chunk)
+        os.replace(tmp_path, target_path)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
 
-        if conn is not None:
-            audit(conn, user.get("id"), "kb_upload_accepted", SHARED, filename,
-                  {"sha256": sha, "size": size, "token": token_hint, "category": cat},
-                  request.client.host if request.client else "")
-
-        rc, out, err, timed_out = run_archive(
-            _upload_archive_cmd(tmp_path, SHARED, cat), _archive_timeout())
-        receipt = _parse_archive_receipt(out)
-        if timed_out or rc == 6:
-            return _upload_timeout_response(
-                conn, user, request, SHARED, receipt, token_hint, sha, size, cat)
-        _upload_audit_create(conn, user, request, SHARED, receipt, filename, rc, size, sha)
-        if rc != 0:
-            raise HTTPException(500, f"归档失败：{(out or err)[-300:]}")
-        if not receipt.get("ok"):
-            raise HTTPException(500, f"归档结果未通过校验：{(out or err)[-300:]}")
-        receipt["project"] = SHARED
-        return receipt
-    finally:
-        shutil.rmtree(tmpdir, ignore_errors=True)
+    sha = h.hexdigest()
+    token = f"local-{sha[:16]}"
+    if conn is not None:
+        audit(conn, user.get("id"), "kb_upload", SHARED, target_path.name,
+              {"sha256": sha, "size": size, "token": token, "category": cat},
+              request.client.host if request.client else "")
+    return {
+        "ok": True,
+        "project": SHARED,
+        "category": cat,
+        "name": target_path.name,
+        "token": token,
+        "sha256": sha,
+        "size": size,
+        "path": str(target_path.relative_to(ROOT)),
+    }

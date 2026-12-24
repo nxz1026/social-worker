@@ -1,9 +1,8 @@
 // 社工管理界面 · 拆分模块 kb.js（原生 ES Module）
 import { renderSimpleMd } from './activity.js';
-import { pageDoc, pageSearch } from './docs.js';
 import { downloadDocSource } from './events.js';
 import { route } from './project-wizard.js';
-import { canWrite, consumeFeishuBindFromSearch, errorState, logoutLocal, pageHead, renderSidebar, setTitle, showApp, showLogin } from './shell.js';
+import { canWrite, consumeFeishuBindFromSearch, ensureProjects, errorState, logoutLocal, pageHead, renderSidebar, setTitle, showApp, showLogin } from './shell.js';
 /* ============================================================
  * 9. 公共知识库（#/kb）
  * 只读视图：概览 / 文档 / 详情，数据来自 /api/kb/public/*。
@@ -33,8 +32,6 @@ function kbTabs(active) {
 export async function pageKb(tab, sub) {
   if (tab === 'doc' && sub) return pageKbDoc(sub);
   if (tab === 'search') return pageKbSearch();
-  if (tab === 'src') return pageKbSrc();
-  if (tab === 'settings') return pageKbSettings();
   const admin = isAdmin();
   const which = tab === 'docs' ? 'docs' : (admin ? 'overview' : 'docs');
   setTitle('公共知识库');
@@ -242,293 +239,54 @@ document.addEventListener('change', e => {
 });
 
 /* ============================================================
- * 9.1 抓取源 / 参数与运行（#/kb/src、#/kb/settings）
- * 后端契约：/wx/status、/wx/queue、/wx/settings、/wx/run(s)
+ * 9.1 项目知识检索（原 docs.js 迁入，走统一 pgvector/关键词检索）
  * ============================================================ */
-const kbSrcState = { status: null, queue: [], busy: false };
-const kbSetState = { data: null, dirty: false };
-const KB_CATS = ['政策文件', '时事资讯'];
-function kbSrcStatusHtml() {
-  const s = kbSrcState.status || {};
-  const timer = s.timer_enabled
-    ? '<span class="badge ok">已启用</span>'
-    : '<span class="badge muted">未启用</span>';
-  const running = s.running
-    ? '<span class="badge ok">运行中</span>'
-    : '<span class="badge muted">空闲</span>';
-  const last = s.last_run_at
-    ? `${esc(fmtTime(s.last_run_at))} ${s.last_run_ok === true
-        ? '<span class="badge ok">成功</span>'
-        : s.last_run_ok === false
-          ? '<span class="badge err">失败</span>' : ''}`
-    : '<span class="muted">—</span>';
-  const times = (Array.isArray(s.timer_times) ? s.timer_times : []).join('、') || '—';
-  const next = s.timer_next ? fmtTime(s.timer_next) : '—';
-  const pending = Number(s.queue_pending || 0);
-  const total = Number(s.queue_urls || 0);
-  return `
-    <div class="stats">
-      <div class="stat"><div class="k">定时</div><div class="v" style="font-size:16px">${timer}</div><div class="muted">${esc(times)}</div></div>
-      <div class="stat"><div class="k">下次运行</div><div class="v" style="font-size:14px">${esc(next)}</div></div>
-      <div class="stat"><div class="k">上次运行</div><div class="v" style="font-size:14px">${last}</div></div>
-      <div class="stat"><div class="k">队列待处理</div><div class="v">${pending}</div><div class="muted">共 ${total} 条</div></div>
-      <div class="stat"><div class="k">状态</div><div class="v" style="font-size:16px">${running}</div></div>
-    </div>`;
+function renderSearchResults(output) {
+  const { head, blocks, raw } = parseSearchOutput(output);
+  if (!blocks.length) {
+    return head || raw ? `<pre class="rawbox">${esc(head || raw)}</pre>` : empty('无结果');
+  }
+  const cards = blocks.map(b => `<div class="result">
+    <h4>${esc(b.title)}${b.score != null ? `<span class="score">score ${esc(b.score)}</span>` : ''}</h4>
+    <p class="snippet">${esc(b.content.slice(0, 240))}${b.content.length > 240 ? '…' : ''}</p>
+    ${b.content.length > 240 ? `<details><summary>展开全文</summary><pre class="rawbox">${esc(b.content)}</pre></details>` : ''}
+  </div>`).join('');
+  const meta = `<div class="muted" style="margin-bottom:8px">共 ${blocks.length} 条结果${head ? ' · ' + esc(head.split('\n')[0]) : ''}</div>`;
+  return meta + cards;
 }
-function kbSrcShell() {
-  return `
-    ${pageHead('知识中心', '公众号抓取源队列与运行状态')}
-    ${kbCenterTabs('src')}
+
+export async function pageSearch(params) {
+  setTitle('项目知识检索');
+  const projects = await ensureProjects().catch(() => []);
+  const wantProject = params.get('project') || '';
+  const wantQ = params.get('q') || '';
+  const projOptions = projects.map(p => `<option value="${esc(p.name)}"${p.name === wantProject ? ' selected' : ''}>${esc(projectShort(p))}</option>`).join('');
+  $('view').innerHTML = `
+    ${pageHead('知识中心 · 项目知识检索', '基于统一向量与关键词兜底的项目知识库检索')}
+    ${kbCenterTabs('proj-search')}
     <div class="card">
-      <div id="kbSrcStatus"></div>
-    </div>
-    <div class="card">
-      <div class="card-head"><h3>添加链接</h3><span class="muted">一行一个公众号文章 URL，单次最多 50 条</span></div>
-      <textarea id="kbQueueUrls" class="grow" rows="4" placeholder="https://mp.weixin.qq.com/s/..."></textarea>
-      <div class="row" style="margin-top:10px"><button class="btn primary" data-act="kb-src-add">添加</button></div>
-    </div>
-    <div class="card">
-      <div class="card-head"><h3>URL 队列</h3><span class="muted">最近 100 条</span>
-        <div class="actions"><button class="btn primary sm" data-act="kb-src-run">立即抓取待处理</button></div>
+      <div class="row">
+        <input id="searchQ" class="grow" value="${esc(wantQ)}" placeholder="检索词，例：民乐北巷 治理公约 协商议事">
+        <select id="searchProject"><option value="">全部授权项目</option>${projOptions}</select>
+        <button class="btn primary" data-act="search-run">检索</button>
       </div>
-      <div class="table-wrap"><table class="tbl">
-        <thead><tr><th>URL</th><th>类别</th><th>状态</th><th>时间</th><th>操作</th></tr></thead>
-        <tbody id="kbQueueRows"></tbody>
-      </table></div>
+      <div id="searchOut" style="margin-top:14px"></div>
     </div>`;
+  if (wantQ) await runSearch();
 }
-function kbSrcRenderStatus() {
-  const box = el('#kbSrcStatus');
-  if (box) box.innerHTML = kbSrcStatusHtml();
-}
-function kbSrcRenderQueue() {
-  const box = el('#kbQueueRows');
-  if (!box) return;
-  box.innerHTML = kbSrcState.queue.map(it => {
-    const url = String(it.url || '');
-    const short = url.length > 72 ? url.slice(0, 72) + '…' : url;
-    const st = String(it.status || 'pending');
-    const badge = st === 'done' ? 'ok' : st === 'failed' ? 'err' : 'muted';
-    const msg = it.message ? `<div class="muted">${esc(it.message)}</div>` : '';
-    return `<tr>
-      <td title="${esc(url)}">${esc(short)}</td>
-      <td>${esc(it.category || '—')}</td>
-      <td><span class="badge ${badge}">${esc(st)}</span>${msg}</td>
-      <td class="nowrap">${esc(fmtTime(it.added_at))}</td>
-      <td class="nowrap"><button class="btn sm danger" data-act="kb-src-del" data-url="${esc(url)}">删除</button></td>
-    </tr>`;
-  }).join('') || `<tr><td colspan="5">${empty('队列为空')}</td></tr>`;
-}
-async function pageKbSrc() {
-  if (!isAdmin()) { $('view').innerHTML = empty('需要 admin 权限'); return; }
-  setTitle('公共知识库 · 抓取源');
-  $('view').innerHTML = loading();
+
+export async function runSearch() {
+  const q = el('#searchQ').value.trim();
+  if (!q) { toast('请输入检索词', 'warn'); return; }
+  const project = el('#searchProject').value;
+  el('#searchOut').innerHTML = '<div class="loading">检索中…</div>';
   try {
-    const [st, q] = await Promise.all([api('/wx/status'), api('/wx/queue')]);
-    kbSrcState.status = st;
-    kbSrcState.queue = (q && q.items) || [];
+    const d = await api(`/search?q=${enc(q)}&project=${enc(project)}`);
+    el('#searchOut').innerHTML = d.note
+      ? `<div class="notice">${esc(d.note)}</div>` + renderSearchResults(d.output)
+      : renderSearchResults(d.output);
   } catch (e) {
-    $('view').innerHTML = errorState(e);
-    return;
-  }
-  $('view').innerHTML = kbSrcShell();
-  kbSrcRenderStatus();
-  kbSrcRenderQueue();
-}
-async function kbSrcRefresh() {
-  try {
-    const [st, q] = await Promise.all([api('/wx/status'), api('/wx/queue')]);
-    kbSrcState.status = st;
-    kbSrcState.queue = (q && q.items) || [];
-    kbSrcRenderStatus();
-    kbSrcRenderQueue();
-  } catch (e) {
-    toast('刷新失败：' + e.message, 'err');
+    el('#searchOut').innerHTML = `<div class="error-box">检索失败：${esc(e.message)}</div>`;
+    toast('检索失败：' + e.message, 'err');
   }
 }
-export async function kbSrcAdd() {
-  const box = el('#kbQueueUrls');
-  const urls = String(box ? box.value : '').split(/\s+/).map(s => s.trim()).filter(Boolean);
-  if (!urls.length) { toast('请先填写链接', 'warn'); return; }
-  if (urls.length > 50) { toast('单次最多 50 条链接', 'warn'); return; }
-  try {
-    const r = await api('/wx/queue', { method: 'POST', body: { urls } });
-    const skipped = Array.isArray(r.skipped) ? r.skipped.length : 0;
-    toast(`已添加 ${r.added || 0} 条，跳过 ${skipped} 条`, r.added ? 'ok' : 'warn');
-    if (box) box.value = '';
-    await kbSrcRefresh();
-  } catch (e) {
-    toast('添加失败：' + e.message, 'err');
-  }
-}
-export async function kbSrcDel(url) {
-  if (!confirm('确认从队列删除该链接？')) return;
-  try {
-    await api('/wx/queue', { method: 'DELETE', body: { urls: [url] } });
-    toast('已删除', 'ok');
-    await kbSrcRefresh();
-  } catch (e) {
-    toast('删除失败：' + e.message, 'err');
-  }
-}
-export async function kbSrcRun(node) {
-  if (kbSrcState.busy) return;
-  kbSrcState.busy = true;
-  if (node) node.disabled = true;
-  try {
-    const r = await api('/wx/queue/run', { method: 'POST' });
-    toast(`抓取完成：成功 ${r.done || 0}，失败 ${r.failed || 0}`, 'ok');
-  } catch (e) {
-    toast('抓取失败：' + e.message, 'err');
-  } finally {
-    kbSrcState.busy = false;
-    await kbSrcRefresh();
-  }
-}
-/* ---------------- 参数与运行 ---------------- */
-function kbSettingsShell(d, runs) {
-  const cats = Array.isArray(d.categories) ? d.categories : [];
-  const sched = d.schedule || {};
-  const times = Array.isArray(sched.times) ? sched.times : [];
-  const catBox = KB_CATS.map(c => `<label class="row" style="gap:4px"><input type="checkbox" name="kbSetCat" value="${esc(c)}"${cats.includes(c) ? ' checked' : ''}>${esc(c)}</label>`).join('');
-  const slots = Math.max(2, Math.min(4, times.length || 0));
-  const timeInputs = Array.from({ length: slots }, (_, i) => {
-    const fallback = i === 0 ? '09:10' : i === 1 ? '21:10' : '';
-    return `<label class="field"><span>时间${['一', '二', '三', '四'][i]}</span><input class="kb-set-time" type="time" value="${esc(times[i] || fallback)}"></label>`;
-  }).join('');
-  return `
-    ${pageHead('知识中心', '公众号定时抓取与推送参数')}
-    ${kbCenterTabs('settings')}
-    <div class="card">
-      <form id="kbSetForm">
-        <div class="form-grid">
-          <div class="field"><span>类别</span><div class="row">${catBox}</div></div>
-          <label class="field"><span>推送飞书</span><input id="kbSetPush" type="checkbox"${d.push_feishu ? ' checked' : ''}></label>
-          <label class="field"><span>即时建 Cognee</span><input id="kbSetCognee" type="checkbox"${d.cognee_now ? ' checked' : ''}></label>
-          <label class="field"><span>定时运行</span><input id="kbSetSched" type="checkbox"${sched.enabled ? ' checked' : ''}></label>
-          ${timeInputs}
-        </div>
-        <div class="row" style="margin-top:12px">
-          <button type="button" class="btn primary" data-act="kb-settings-save">保存</button>
-          <button type="button" class="btn" data-act="kb-settings-run">立即运行</button>
-          <span id="kbSetDirty" class="muted"></span>
-        </div>
-      </form>
-    </div>
-    <div class="card">
-      <div class="card-head"><h3>运行记录</h3><span class="muted">最近 20 条</span></div>
-      <div class="table-wrap"><table class="tbl">
-        <thead><tr><th>开始时间</th><th>状态</th><th>新增数</th></tr></thead>
-        <tbody id="kbRunRows"></tbody>
-      </table></div>
-    </div>`;
-}
-function kbSettingsRenderRuns(runs) {
-  const box = el('#kbRunRows');
-  if (!box) return;
-  const items = Array.isArray(runs) ? runs : [];
-  // 状态沿用后端约定：ok 全成 / partial 有条目失败 / failed / error 启动错 / running 未结束
-  const RUN_LABEL = { ok: '成功', partial: '部分失败', failed: '失败', error: '启动失败', running: '运行中' };
-  box.innerHTML = items.map(r => {
-    const t = r.totals || {};
-    const failed = Number(t.failed || 0);
-    return `<tr>
-    <td class="nowrap">${esc(fmtTime(r.started_at))}</td>
-    <td>${esc(RUN_LABEL[r.status] || r.status || '—')}${failed ? `（失败 ${failed}）` : ''}</td>
-    <td>${esc(t.new ?? '—')}</td>
-  </tr>`;
-  }).join('') || `<tr><td colspan="3">${empty('暂无运行记录')}</td></tr>`;
-}
-function kbSettingsMarkDirty() {
-  kbSetState.dirty = true;
-  const n = el('#kbSetDirty');
-  if (n) n.textContent = '有未保存修改';
-}
-function kbSettingsCollect() {
-  const cats = els('input[name="kbSetCat"]:checked').map(x => x.value);
-  const times = els('.kb-set-time').map(x => x.value).filter(Boolean);
-  return {
-    categories: cats,
-    push_feishu: el('#kbSetPush').checked,
-    cognee_now: el('#kbSetCognee').checked,
-    schedule: { enabled: el('#kbSetSched').checked, times },
-  };
-}
-async function pageKbSettings() {
-  if (!isAdmin()) { $('view').innerHTML = empty('需要 admin 权限'); return; }
-  setTitle('公共知识库 · 参数与运行');
-  $('view').innerHTML = loading();
-  let d, runs;
-  try {
-    [d, runs] = await Promise.all([api('/wx/settings'), api('/wx/runs?limit=20')]);
-  } catch (e) {
-    $('view').innerHTML = errorState(e);
-    return;
-  }
-  kbSetState.data = d;
-  kbSetState.dirty = false;
-  $('view').innerHTML = kbSettingsShell(d, runs && runs.items);
-  kbSettingsRenderRuns(runs && runs.items);
-  const form = el('#kbSetForm');
-  if (form) {
-    form.addEventListener('input', kbSettingsMarkDirty);
-    form.addEventListener('change', kbSettingsMarkDirty);
-  }
-}
-export async function kbSettingsSave() {
-  try {
-    const d = await api('/wx/settings', { method: 'PUT', body: kbSettingsCollect() });
-    kbSetState.data = d;
-    kbSetState.dirty = false;
-    const n = el('#kbSetDirty');
-    if (n) n.textContent = '';
-    toast('已保存', 'ok');
-  } catch (e) {
-    toast('保存失败：' + e.message, 'err');
-  }
-}
-async function kbSettingsRefreshRuns() {
-  try {
-    const d = await api('/wx/runs?limit=20');
-    kbSettingsRenderRuns(d && d.items);
-  } catch (e) {
-    toast('刷新运行记录失败：' + e.message, 'err');
-  }
-}
-export async function kbSettingsRun() {
-  try {
-    await api('/wx/run', { method: 'POST' });
-    toast('已启动，稍后看下方运行记录', 'ok');
-    await kbSettingsRefreshRuns();
-  } catch (e) {
-    if (e.status === 409) toast('已有任务在跑', 'warn');
-    else toast('启动失败：' + e.message, 'err');
-  }
-}/* 启动 */
-(async function boot() {
-  if (window.__feishuLoginPromise) {
-    try {
-      const ssoTok = await window.__feishuLoginPromise;
-      if (ssoTok) token = ssoTok;
-      else token = localStorage.getItem('sw_token') || token;
-    } catch { /* ignore */ }
-  }
-  if (!token) {
-    showLogin();
-    if (window.__feishuLoginNotice) {
-      toast(window.__feishuLoginNotice, 'warn');
-      window.__feishuLoginNotice = '';
-    }
-    return;
-  }
-  try {
-    me = await api('/me');
-    showApp();
-    await renderSidebar();
-    await consumeFeishuBindFromSearch();
-    if (!location.hash) history.replaceState(null, '', '#/dashboard');
-    await route();
-  } catch {
-    logoutLocal();
-  }
-})();

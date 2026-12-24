@@ -222,7 +222,6 @@ def test_excluded_templates_never_referenced():
     sources = [
         REPO / "engine" / "invoice.py",
         REPO / "scripts" / "invoice_report.py",
-        REPO / "scripts" / "mark_placeholders.py",
     ]
     for name in excluded:
         stem = Path(name).stem

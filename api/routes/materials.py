@@ -579,6 +579,18 @@ def api_activity_llm_fill(name: str, dirname: str, body: dict, request: Request,
     except _llm.LLMError as exc:
         raise HTTPException(502, f"LLM 生成失败：{exc}")
 
+    # 默认启用轻量去 AI 味后处理（事实零篡改护栏 + 异常静默降级不阻断出件）
+    de_ai_stats = None
+    if body.get("de_ai", True) and isinstance(generated, dict):
+        try:
+            from engine import ai_tone as _ai_tone
+            dt_map = {"plan": "plan", "brief": "brief", "summary": "summary",
+                      "supervision": "supervision", "notice": "notice", "report": "report"}
+            dt_key = dt_map.get(task, "summary")
+            generated, de_ai_stats = _ai_tone.polish_generated_fields(generated, dt_key)
+        except Exception:  # noqa: BLE001
+            de_ai_stats = {"skipped": True}
+
     merged = _activity.build_data(name, dirname, extra=generated, user=user,
                                   template=tpl.stem)
     # 带图模板（简报 / 监督记录 / 昱辰 08新闻稿模板等）顺手插图：图注来自 generated["图注"]，
@@ -621,6 +633,8 @@ def api_activity_llm_fill(name: str, dirname: str, body: dict, request: Request,
     out = {"path": rel, "filled": result["filled"],
            "missing": result["missing"], "generated": generated,
            "images": len(images)}
+    if de_ai_stats is not None:
+        out["de_ai"] = de_ai_stats
     from api.shared import calendar_sync as _calendar_sync
     if _calendar_sync.is_plan_template(tpl.stem):
         raw_time = ((generated.get("活动时间") if isinstance(generated, dict) else None)

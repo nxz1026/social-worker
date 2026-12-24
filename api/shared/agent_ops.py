@@ -13,7 +13,8 @@ from pathlib import Path
 
 from fastapi import HTTPException, Request, UploadFile
 
-from engine.cognee_consts import PHOTO_LEDGER_BASE_SCORE, PHOTO_LEDGER_EXACT_SCORE
+PHOTO_LEDGER_BASE_SCORE = 0.75
+PHOTO_LEDGER_EXACT_SCORE = 0.95
 from api.deps import check_project, ensure_write, ledger_scopes, project_access, scopes_of
 from api.errors import ApiError
 from api.shared import audit as _audit_mod
@@ -695,18 +696,18 @@ def unified_search(query: str, project: str, limit: int, user: dict) -> dict:
             "score": 1.0 if needle in str(entry.get("name") or "").lower() else 0.6,
         })
 
-    # 2) Cognee 图谱：检索失败不阻断文档结果
+    # 2) 统一知识库语义/关键词检索：检索失败不阻断文档结果
     try:
         ok, output, _timeout = search_datasets(query, scopes, qtype="CHUNKS")
         if ok and output:
             results.append({
-                "source": "cognee",
+                "source": "kb",
                 "path": ",".join(scopes),
                 "snippet": output[:500],
                 "score": 0.8,
             })
     except Exception as exc:
-        log.warning("Cognee 检索失败 (%s): %s", query, exc)
+        log.warning("知识库检索失败 (%s): %s", query, exc)
 
     # 3) 照片台账：项目数据集里一张照片只是清单里的一行，按文件名查命中很弱；
     # 台账里每张照片一条，单独检索才查得准。失败同样不阻断。

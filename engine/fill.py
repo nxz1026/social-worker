@@ -118,29 +118,59 @@ def _to_text(value) -> str:
     return str(value)
 
 
-def _lookup(key: str, data: dict) -> tuple[bool, object]:
-    """按序号取值：先精确 key，再退回无序号 key，都没有则视为缺失。
+# 社工领域同义词组：精确 key 未命中时按同义词归一化兜底匹配
+FIELD_SYNONYMS: tuple[tuple[str, ...], ...] = (
+    ("活动名称", "活动主题", "主题", "活动标题"),
+    ("活动时间", "开展时间", "举办时间", "活动日期", "开展日期"),
+    ("活动地点", "开展地点", "举办地点", "地点"),
+    ("参与人数", "服务人次", "参加人数", "实际人数", "人数", "预计人数", "预计参与人数"),
+    ("预算总额", "经费预算", "预算金额", "活动预算", "预算"),
+    ("决算金额", "实际支出", "合计金额", "决算合计"),
+    ("执行机构", "承接机构", "承办单位", "执行单位"),
+    ("项目名称", "项目标题", "项目全称"),
+    ("项目负责人", "负责人"),
+    ("项目社工", "执行社工", "负责社工", "社工"),
+    ("服务对象", "参与对象", "活动对象"),
+    ("立项社区", "所属社区", "社区"),
+)
 
-    1. data["字段_2"] 存在 → 直接用（调用方显式给出的带序号值优先）
-    2. data["字段"] 是列表 → 取第 2 项；超出长度返回空串
-    3. data["字段"] 是标量 → 所有序号都填同一个值（兼容旧用法）
-    """
+_SYNONYM_MAP: dict[str, tuple[str, ...]] = {}
+for _grp in FIELD_SYNONYMS:
+    for _term in _grp:
+        _SYNONYM_MAP[_term] = _grp
+
+# 安全兼容多语法占位符：仅在内部 key 命中 data（含同义词）时替换，不误伤普通正文括号
+ALT_PLACEHOLDER_RE = re.compile(r"【([^【】\n]{1,24})】|\[([^\[\]\n]{1,24})\]|__([^_\s\n]{1,24})__")
+
+
+def _lookup_with_synonyms(key: str, data: dict) -> tuple[bool, object]:
     if key in data:
         return True, data[key]
+    for alt in _SYNONYM_MAP.get(key, ()):
+        if alt in data:
+            return True, data[alt]
+    return False, None
+
+
+def _lookup(key: str, data: dict) -> tuple[bool, object]:
+    """按序号取值：先精确 key，再同义词，再退回无序号 key（含同义词）。"""
+    found, val = _lookup_with_synonyms(key, data)
+    if found:
+        return True, val
 
     match = INDEXED_KEY_RE.match(key)
     if not match:
         return False, None
 
     base, seq = match.group(1), int(match.group(2))
-    if base not in data:
+    found_base, value = _lookup_with_synonyms(base, data)
+    if not found_base:
         return False, None
 
-    value = data[base]
     if isinstance(value, (list, tuple)):
         if 1 <= seq <= len(value):
             return True, value[seq - 1]
-        return True, ""                # 超出列表长度：填空，不抛错
+        return True, ""
     return True, value
 
 
@@ -160,7 +190,20 @@ def _substitute(text: str, data: dict, acc: dict) -> str:
         return ""
 
     out = PLACEHOLDER_RE.sub(repl, text)
-    # 清理多层嵌套或残留的 {{ / }}，确保成品不留任何花括号残骸
+
+    def alt_repl(match: re.Match) -> str:
+        raw_key = (match.group(1) or match.group(2) or match.group(3) or "").strip()
+        if not raw_key:
+            return match.group(0)
+        found, value = _lookup(raw_key, data)
+        if not found:
+            return match.group(0)  # 非已知字段的普通括号原样保留
+        acc["filled"] += 1
+        return _to_text(value)
+
+    if any(ch in out for ch in ("【", "[", "__")):
+        out = ALT_PLACEHOLDER_RE.sub(alt_repl, out)
+
     if "{{" in out or "}}" in out:
         out = out.replace("{{", "").replace("}}", "")
     return out
@@ -250,7 +293,13 @@ def _insert_image(para, image: Path, caption: str = "",
         pic_run = para.add_run()
         if run_rpr is not None:
             pic_run._element.insert(0, copy.deepcopy(run_rpr))
-        pic_run.add_picture(str(image), width=Cm(width_cm))
+        img_to_embed = _maybe_exif_transpose(image)
+        pic_run.add_picture(str(img_to_embed), width=Cm(width_cm))
+        if img_to_embed != image:
+            try:
+                img_to_embed.unlink(missing_ok=True)
+            except OSError:
+                pass
     except Exception:      # noqa: BLE001 —— 图片损坏/格式不支持时不能拖垮整篇
         return False
     para.alignment = WD_ALIGN_PARAGRAPH.CENTER
@@ -275,7 +324,7 @@ def _fill_para(para, data: dict, acc: dict,
     模板自带的空行不动。
     """
     text = para.text
-    if "{{" not in text:
+    if "{{" not in text and "【" not in text and "[" not in text and "__" not in text:
         return False
     if images:
         key = _placeholder_key(text)
@@ -337,6 +386,7 @@ def _fill_table(table, data: dict, acc: dict,
     prune_empty_rows=True 时，若某行「原本含 {{...}} 占位符、填充后全空且无图片/纵向合并」，
     自动移除该空数据行，避免计划书安排表/物资表留下多余空白行。
     """
+    _expand_docx_table_rows(table, data)
     to_remove = []
     for row in list(table.rows):
         had_ph = _row_has_placeholder(row)
@@ -436,6 +486,8 @@ def render_docx(src: Path, dst: Path, data: dict, *,
         _fill_story(part, data, acc, images)
     _prune_emptied(emptied)
 
+    if acc["filled"] == 0 and not acc["missing"]:
+        _autofill_docx_blank_tables(doc, data, acc)
     dst.parent.mkdir(parents=True, exist_ok=True)
     doc.save(str(dst))
     sanitize_docx_ooxml(dst)
@@ -680,26 +732,154 @@ def sanitize_docx_ooxml(path: Path) -> list[str]:
     return sorted(patched.keys())
 
 
-def render_xlsx(src: Path, dst: Path, data: dict) -> dict:
-    """读 xlsx 模板，替换单元格里的 {{字段}} 后写到 dst。
+def _xlsx_anchor_cell(sheet, row_idx: int, col_idx: int):
+    """若目标格属于合并单元格从属格，自动重定向到左上角主格，避免 MergedCell read-only 错误。"""
+    for mr in sheet.merged_cells.ranges:
+        if mr.min_row <= row_idx <= mr.max_row and mr.min_col <= col_idx <= mr.max_col:
+            return sheet.cell(row=mr.min_row, column=mr.min_col)
+    return sheet.cell(row=row_idx, column=col_idx)
 
-    openpyxl 只改 value，样式、合并单元格与公式原样保留。
-    返回 {"filled": int, "missing": list[str]}。
-    """
+
+def _rewrite_sum_formulas_after_insert(sheet, template_row: int, extra_rows: int) -> None:
+    """动态插入行后，自动顺延下方 SUM(X5:X10) 等区间公式的结束行号。"""
+    if extra_rows <= 0:
+        return
+    range_re = re.compile(r"([A-Z]{1,3})(\d+):([A-Z]{1,3})(\d+)")
+    new_end_base = template_row + extra_rows
+
+    def _shift(m: re.Match) -> str:
+        c1, r1, c2, r2 = m.group(1), int(m.group(2)), m.group(3), int(m.group(4))
+        if r1 <= template_row <= r2:
+            return f"{c1}{r1}:{c2}{r2 + extra_rows}"
+        if r1 > template_row:
+            return f"{c1}{r1 + extra_rows}:{c2}{r2 + extra_rows}"
+        return m.group(0)
+
+    for row in sheet.iter_rows(min_row=new_end_base + 1):
+        for cell in row:
+            if isinstance(cell.value, str) and cell.value.startswith("="):
+                updated = range_re.sub(_shift, cell.value)
+                if updated != cell.value:
+                    cell.value = updated
+
+
+def _expand_xlsx_rows(sheet, data: dict) -> None:
+    """检测 xlsx 里的带序号占位符行（如 {{明细_1}}），当列表长度超出模板行时自动插行并保样式。"""
+    indexed_rows: dict[int, list[str]] = {}
+    for r_idx in range(1, sheet.max_row + 1):
+        keys: list[str] = []
+        for c_idx in range(1, sheet.max_column + 1):
+            val = sheet.cell(row=r_idx, column=c_idx).value
+            if isinstance(val, str) and "{{" in val:
+                for m in PLACEHOLDER_RE.finditer(val):
+                    mk = INDEXED_KEY_RE.match(m.group(1).strip())
+                    if mk:
+                        keys.append(mk.group(1))
+        if keys:
+            indexed_rows[r_idx] = keys
+    if not indexed_rows:
+        return
+
+    # 按 base 分组找最大模板序号与最后模板行
+    base_max_seq: dict[str, tuple[int, int]] = {}
+    for r_idx in sorted(indexed_rows):
+        for c_idx in range(1, sheet.max_column + 1):
+            val = sheet.cell(row=r_idx, column=c_idx).value
+            if not isinstance(val, str):
+                continue
+            for m in PLACEHOLDER_RE.finditer(val):
+                mk = INDEXED_KEY_RE.match(m.group(1).strip())
+                if mk:
+                    base, seq = mk.group(1), int(mk.group(2))
+                    prev_seq, _prev_r = base_max_seq.get(base, (0, 0))
+                    if seq >= prev_seq:
+                        base_max_seq[base] = (seq, r_idx)
+
+    needed_by_row: dict[int, tuple[int, int]] = {}  # tpl_row -> (max_seq, extra)
+    for base, (max_seq, tpl_r) in base_max_seq.items():
+        found, v = _lookup_with_synonyms(base, data)
+        if found and isinstance(v, (list, tuple)) and len(v) > max_seq:
+            extra = len(v) - max_seq
+            prev_s, prev_e = needed_by_row.get(tpl_r, (max_seq, 0))
+            needed_by_row[tpl_r] = (max(prev_s, max_seq), max(prev_e, extra))
+
+    # 从下往上插行，避免行号偏移相互干扰
+    for tpl_r in sorted(needed_by_row, reverse=True):
+        max_seq, extra = needed_by_row[tpl_r]
+        sheet.insert_rows(tpl_r + 1, amount=extra)
+        src_height = sheet.row_dimensions[tpl_r].height
+        for offset in range(1, extra + 1):
+            new_r = tpl_r + offset
+            if src_height is not None:
+                sheet.row_dimensions[new_r].height = src_height
+            for c_idx in range(1, sheet.max_column + 1):
+                src_cell = sheet.cell(row=tpl_r, column=c_idx)
+                dst_cell = sheet.cell(row=new_r, column=c_idx)
+                if src_cell.has_style:
+                    dst_cell.font = copy.copy(src_cell.font)
+                    dst_cell.fill = copy.copy(src_cell.fill)
+                    dst_cell.border = copy.copy(src_cell.border)
+                    dst_cell.alignment = copy.copy(src_cell.alignment)
+                    dst_cell.number_format = src_cell.number_format
+                val = src_cell.value
+                if isinstance(val, str) and "{{" in val:
+                    def _bump(m: re.Match, off: int = offset) -> str:
+                        inner = m.group(1).strip()
+                        mk = INDEXED_KEY_RE.match(inner)
+                        if mk:
+                            return "{{" + f"{mk.group(1)}_{int(mk.group(2)) + off}" + "}}"
+                        return m.group(0)
+                    dst_cell.value = PLACEHOLDER_RE.sub(_bump, val)
+        _rewrite_sum_formulas_after_insert(sheet, tpl_r, extra)
+
+
+def _autofill_xlsx_blank_labels(sheet, data: dict, acc: dict) -> None:
+    """无占位符空白表自愈填格：扫描标签格右侧空单元格并按同义词写入。"""
+    for r_idx in range(1, sheet.max_row + 1):
+        for c_idx in range(1, sheet.max_column):
+            raw = sheet.cell(row=r_idx, column=c_idx).value
+            if not isinstance(raw, str):
+                continue
+            label = raw.strip().rstrip("：:").strip()
+            if not label or len(label) > 16:
+                continue
+            found, val = _lookup_with_synonyms(label, data)
+            if not found:
+                continue
+            target = _xlsx_anchor_cell(sheet, r_idx, c_idx + 1)
+            if target.value in (None, ""):
+                target.value = _to_text(val)
+                acc["filled"] += 1
+
+
+def render_xlsx(src: Path, dst: Path, data: dict) -> dict:
+    """读 xlsx 模板，自愈处理合并单元格/多语法占位符/动态扩行公式保护/空白表填格后写到 dst。"""
     src, dst = Path(src), Path(dst)
     data = _usable(data)
     workbook = openpyxl.load_workbook(str(src))
     acc: dict = {"filled": 0, "missing": set()}
+    saw_placeholder = False
 
     for sheet in workbook.worksheets:
-        for row in sheet.iter_rows():
-            for cell in row:
-                value = cell.value
-                if not isinstance(value, str) or "{{" not in value:
+        _expand_xlsx_rows(sheet, data)
+        for r_idx in range(1, sheet.max_row + 1):
+            for c_idx in range(1, sheet.max_column + 1):
+                raw_cell = sheet.cell(row=r_idx, column=c_idx)
+                value = raw_cell.value
+                if not isinstance(value, str):
                     continue
+                if not any(tok in value for tok in ("{{", "【", "[", "__")):
+                    continue
+                if "{{" in value:
+                    saw_placeholder = True
                 new = _substitute(value, data, acc)
                 if new != value:
-                    cell.value = new
+                    target = _xlsx_anchor_cell(sheet, r_idx, c_idx)
+                    target.value = new
+
+    if not saw_placeholder and acc["filled"] == 0:
+        for sheet in workbook.worksheets:
+            _autofill_xlsx_blank_labels(sheet, data, acc)
 
     dst.parent.mkdir(parents=True, exist_ok=True)
     workbook.save(str(dst))
@@ -709,12 +889,13 @@ def render_xlsx(src: Path, dst: Path, data: dict) -> dict:
 
 def render(src: Path, dst: Path, data: dict, *,
            images: dict | None = None) -> dict:
-    """按后缀分发到 render_docx / render_xlsx。images 仅 docx 支持。"""
-    suffix = Path(src).suffix.lower()
+    """按后缀分发到 render_docx / render_xlsx（自动静默转换 .doc/.xls 老格式）。"""
+    path = ensure_ooxml_template(Path(src))
+    suffix = path.suffix.lower()
     if suffix == ".docx":
-        return render_docx(src, dst, data, images=images)
+        return render_docx(path, dst, data, images=images)
     if suffix == ".xlsx":
-        return render_xlsx(src, dst, data)
+        return render_xlsx(path, dst, data)
     raise ValueError(f"不支持的模板格式：{Path(src).name}")
 
 
@@ -805,3 +986,238 @@ def unused_data_keys(src: Path, data: dict | None) -> list[str]:
             continue
         unused.append(ks)
     return sorted(unused)
+
+
+# --------------------------------------------------------------------------
+# v6 自愈增强辅助：EXIF 扶正、docx 动态扩行、空白表填格、老格式转换、预检与成品自检
+# --------------------------------------------------------------------------
+
+def _maybe_exif_transpose(image: Path) -> Path:
+    """按 EXIF Orientation 自动扶正照片；无旋转信息则直接返回原路径避免重压。"""
+    try:
+        from PIL import Image, ImageOps
+        with Image.open(str(image)) as im:
+            exif = im.getexif()
+            orient = exif.get(274, 1) if exif else 1
+            if not orient or orient == 1:
+                return image
+            fixed = ImageOps.exif_transpose(im)
+            fd, tmp_name = tempfile.mkstemp(prefix=".exif-", suffix=image.suffix or ".jpg")
+            os.close(fd)
+            tmp_path = Path(tmp_name)
+            fixed.save(str(tmp_path))
+            return tmp_path
+    except Exception:  # noqa: BLE001
+        return image
+
+
+def _expand_docx_table_rows(table, data: dict) -> None:
+    """当列表数据条数 > docx 模板带序号行数时，深拷贝模板行 XML 自动扩行保留样式。"""
+    base_max: dict[str, tuple[int, object]] = {}
+    for row in list(table.rows):
+        row_text = "".join(t.text or "" for t in row._tr.iter(qn("w:t")))
+        if "{{" not in row_text:
+            continue
+        for m in PLACEHOLDER_RE.finditer(row_text):
+            mk = INDEXED_KEY_RE.match(m.group(1).strip())
+            if mk:
+                base, seq = mk.group(1), int(mk.group(2))
+                prev_s, _ = base_max.get(base, (0, None))
+                if seq >= prev_s:
+                    base_max[base] = (seq, row._tr)
+
+    if not base_max:
+        return
+
+    # 按模板行分组计算需要新增的最大行数
+    row_plan: dict[int, tuple[object, int]] = {}
+    for base, (max_seq, tr_el) in base_max.items():
+        found, v = _lookup_with_synonyms(base, data)
+        if found and isinstance(v, (list, tuple)) and len(v) > max_seq:
+            extra = len(v) - max_seq
+            _, prev_e = row_plan.get(id(tr_el), (tr_el, 0))
+            if extra > prev_e:
+                row_plan[id(tr_el)] = (tr_el, extra)
+
+    for tr_el, extra in row_plan.values():
+        parent = tr_el.getparent()
+        if parent is None:
+            continue
+        idx = list(parent).index(tr_el)
+        for offset in range(1, extra + 1):
+            cloned = copy.deepcopy(tr_el)
+            # 先把整单元格可能拆成多 run 的占位符序号递增
+            for tc in cloned.tc_lst:
+                for p_el in tc.findall(qn("w:p")):
+                    p_text = "".join(t.text or "" for t in p_el.iter(qn("w:t")))
+                    if "{{" not in p_text:
+                        continue
+                    def _bump(m: re.Match, off: int = offset) -> str:
+                        mk = INDEXED_KEY_RE.match(m.group(1).strip())
+                        if mk:
+                            return "{{" + f"{mk.group(1)}_{int(mk.group(2)) + off}" + "}}"
+                        return m.group(0)
+                    new_text = PLACEHOLDER_RE.sub(_bump, p_text)
+                    t_nodes = list(p_el.iter(qn("w:t")))
+                    if t_nodes:
+                        t_nodes[0].text = new_text
+                        for tn in t_nodes[1:]:
+                            tn.text = ""
+            parent.insert(idx + offset, cloned)
+
+
+def _autofill_docx_blank_tables(doc, data: dict, acc: dict) -> None:
+    """无占位符原生 Word 空白表自愈填格：扫描标签格 → 填充右侧空单元格。"""
+    for table in doc.tables:
+        for row in table.rows:
+            tcs = row._tr.tc_lst
+            for i in range(len(tcs) - 1):
+                lbl_cell = _Cell(tcs[i], table)
+                label = lbl_cell.text.strip().rstrip("：:").strip()
+                if not label or len(label) > 16:
+                    continue
+                found, val = _lookup_with_synonyms(label, data)
+                if not found:
+                    continue
+                val_cell = _Cell(tcs[i + 1], table)
+                if not val_cell.text.strip():
+                    if val_cell.paragraphs:
+                        _rewrite_para(val_cell.paragraphs[0], _to_text(val))
+                    else:
+                        val_cell.text = _to_text(val)
+                    acc["filled"] += 1
+
+
+def ensure_ooxml_template(src: Path, work_dir: Path | None = None) -> Path:
+    """若传入老格式 .doc / .xls，则调用 LibreOffice 静默转换为 .docx / .xlsx。"""
+    import shutil
+    import subprocess
+
+    src = Path(src)
+    suffix = src.suffix.lower()
+    if suffix in (".docx", ".xlsx"):
+        return src
+    target_fmt = {".doc": "docx", ".xls": "xlsx"}.get(suffix)
+    if not target_fmt:
+        raise ValueError(f"不支持的模板格式：{src.name}")
+    soffice = shutil.which("soffice") or shutil.which("libreoffice")
+    if not soffice:
+        raise RuntimeError(f"检测到老格式模板 {src.name}，但宿主机未安装 LibreOffice，请先另存为 .{target_fmt}")
+    out_dir = Path(work_dir) if work_dir else Path(tempfile.mkdtemp(prefix=".ooxml-conv-"))
+    out_dir.mkdir(parents=True, exist_ok=True)
+    proc = subprocess.run(
+        [soffice, "--headless", "--convert-to", target_fmt, "--outdir", str(out_dir), str(src)],
+        capture_output=True, text=True, timeout=60,
+    )
+    converted = out_dir / f"{src.stem}.{target_fmt}"
+    if proc.returncode != 0 or not converted.is_file():
+        raise RuntimeError(f"老格式转换失败（{src.name}）：{(proc.stderr or proc.stdout)[-200:]}")
+    return converted
+
+
+_XLSX_ERR_TOKENS = ("#REF!", "#NAME?", "#VALUE!", "#DIV/0!", "#N/A", "#NUM!")
+
+
+def validate_filled_file(path: str | Path, *, required_keys: list[str] | None = None) -> dict:
+    """成品自检：验证 zip/XML 可打开性、残留占位符、Excel 公式错误。"""
+    target = Path(path)
+    result: dict = {
+        "ok": True,
+        "format": target.suffix.lower(),
+        "zip_ok": False,
+        "leftover_placeholders": [],
+        "formula_errors": [],
+        "missing_required": list(required_keys or []),
+    }
+    if not target.is_file():
+        result["ok"] = False
+        return result
+    try:
+        with zipfile.ZipFile(str(target), "r") as zf:
+            result["zip_ok"] = zf.testzip() is None
+    except Exception:
+        result["ok"] = False
+        return result
+
+    if target.suffix.lower() == ".docx":
+        try:
+            leftover = scan_placeholders(target)
+            result["leftover_placeholders"] = leftover
+        except Exception:
+            result["ok"] = False
+    elif target.suffix.lower() == ".xlsx":
+        try:
+            wb = openpyxl.load_workbook(str(target), data_only=False)
+            errs: list[str] = []
+            leftover: list[str] = []
+            for ws in wb.worksheets:
+                for row in ws.iter_rows():
+                    for cell in row:
+                        v = cell.value
+                        if isinstance(v, str):
+                            for m in PLACEHOLDER_RE.finditer(v):
+                                leftover.append(m.group(0))
+                            if any(tok in v for tok in _XLSX_ERR_TOKENS):
+                                errs.append(f"{ws.title}!{cell.coordinate}:{v}")
+            wb.close()
+            result["leftover_placeholders"] = sorted(set(leftover))
+            result["formula_errors"] = errs
+        except Exception:
+            result["ok"] = False
+
+    if not result["zip_ok"] or result["leftover_placeholders"] or result["formula_errors"] or result["missing_required"]:
+        result["ok"] = False
+    return result
+
+
+def inspect_template(src: str | Path, *, known_keys: list[str] | None = None) -> dict:
+    """模板一键预检：识别占位符、空白表标签格与同义词自动映射建议。"""
+    raw_path = Path(src)
+    conv_path = ensure_ooxml_template(raw_path)
+    suffix = conv_path.suffix.lower()
+    placeholders = scan_placeholders(conv_path)
+    blank_labels: list[str] = []
+    known = set(known_keys or []) | set(_SYNONYM_MAP.keys())
+
+    if suffix == ".docx":
+        doc = Document(str(conv_path))
+        for table in doc.tables:
+            for row in table.rows:
+                tcs = row._tr.tc_lst
+                for i in range(len(tcs) - 1):
+                    lbl = _Cell(tcs[i], table).text.strip().rstrip("：:").strip()
+                    val = _Cell(tcs[i + 1], table).text.strip()
+                    if lbl and len(lbl) <= 16 and not val and "{{" not in lbl:
+                        blank_labels.append(lbl)
+    elif suffix == ".xlsx":
+        wb = openpyxl.load_workbook(str(conv_path))
+        for ws in wb.worksheets:
+            for r_idx in range(1, ws.max_row + 1):
+                for c_idx in range(1, ws.max_column):
+                    raw = ws.cell(row=r_idx, column=c_idx).value
+                    nxt = ws.cell(row=r_idx, column=c_idx + 1).value
+                    if isinstance(raw, str):
+                        lbl = raw.strip().rstrip("：:").strip()
+                        if lbl and len(lbl) <= 16 and nxt in (None, "") and "{{" not in lbl:
+                            blank_labels.append(lbl)
+        wb.close()
+
+    dedup_labels = sorted(set(blank_labels))
+    auto_mappings: dict[str, str] = {}
+    for lbl in dedup_labels:
+        grp = _SYNONYM_MAP.get(lbl)
+        if grp:
+            auto_mappings[lbl] = grp[0]
+        elif lbl in known:
+            auto_mappings[lbl] = lbl
+
+    return {
+        "name": raw_path.name,
+        "format": raw_path.suffix.lower(),
+        "converted_from_legacy": conv_path != raw_path,
+        "has_placeholders": bool(placeholders),
+        "placeholders": placeholders,
+        "blank_labels": dedup_labels,
+        "auto_mappings": auto_mappings,
+        "suggested_keys": sorted({ph[2:-2].strip() for ph in placeholders} | set(auto_mappings.values())),
+    }

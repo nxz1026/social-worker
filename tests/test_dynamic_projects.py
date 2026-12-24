@@ -77,27 +77,3 @@ def test_broken_yaml_does_not_drop_project(tmp_path):
     d.mkdir(parents=True)
     (d / "坏yaml.yaml").write_text("project: [unclosed\n", encoding="utf-8")
     assert "坏yaml" in dp.dynamic_projects(tmp_path)
-
-
-def test_api_resolves_dynamic_project_label(tmp_path, monkeypatch):
-    """API 层：全名 → 动态 key；key → 全名；项目过滤能命中。"""
-    from api.routes import docs as dr
-
-    _mk_project(tmp_path, "E2E-A主链路", "e2ea")
-    monkeypatch.setattr(dr, "ROOT", tmp_path)
-    monkeypatch.setattr(dr, "_DYN_CACHE", {"mtime": None, "projects": {}})
-    monkeypatch.setattr(dr, "_LABELS_CACHE", {"mtime": None, "labels": {}})
-
-    assert dr._legacy_project_key("E2E-A主链路") == "e2ea"
-    assert dr._project_name_of("e2ea") == "E2E-A主链路"
-    assert dr._scope_project({"project": "e2ea"}, ["E2E-A主链路"]) == "E2E-A主链路"
-    assert dr._scope_project({"project": "e2ea"}, ["惠民社区保障资金项目"]) is None
-
-
-def test_unknown_project_still_returned_raw(tmp_path, monkeypatch):
-    from api.routes import docs as dr
-
-    monkeypatch.setattr(dr, "ROOT", tmp_path)
-    monkeypatch.setattr(dr, "_DYN_CACHE", {"mtime": None, "projects": {}})
-    monkeypatch.setattr(dr, "_LABELS_CACHE", {"mtime": None, "labels": {}})
-    assert dr._legacy_project_key("不存在的项目") == "不存在的项目"

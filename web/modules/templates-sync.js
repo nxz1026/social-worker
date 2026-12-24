@@ -135,25 +135,11 @@ export async function pageSync() {
   setTitle('同步');
   $('view').innerHTML = loading();
   const projects = await ensureProjects().catch(() => []);
-  let datasets = null;
-  let dsError = '';
-  try { datasets = await api('/cognee/datasets'); }
-  catch (e) { dsError = e.message; }
-
   const projOptions = projects.map(p => `<option value="${esc(p.name)}">${esc(projectShort(p))}</option>`).join('');
-  const dsRows = datasets && datasets.items && datasets.items.length
-    ? datasets.items.map(d => `<tr>
-        <td>${esc(d.name || d.id)}</td>
-        <td class="num">${d.count == null ? '—' : esc(d.count)}</td>
-        <td class="num">${d.nodes == null ? '—' : esc(d.nodes)}</td>
-        <td class="nowrap">${esc(fmtTime(d.created_at))}</td>
-      </tr>`).join('')
-    : `<tr><td colspan="4">${empty(dsError ? '读取失败：' + dsError : '暂无数据集')}</td></tr>`;
-
   const backupAndBatch = await renderBackupAndBatchHtml(projects);
 
   $('view').innerHTML = `
-    ${pageHead('同步 · 备份 · 批处理', '飞书镜像、Cognee 向量入库、Google Drive 异地备份与项目级批处理中心')}
+    ${pageHead('同步 · 备份 · 批处理', '飞书镜像、Google Drive 异地备份与项目级批处理中心')}
     <div class="bento-2">
       <div class="card">
         <div class="card-head"><h3>飞书同步</h3>${isAdmin() ? '' : '<span class="badge muted">需 admin</span>'}</div>
@@ -166,26 +152,7 @@ export async function pageSync() {
         <div class="notice blue" style="margin:12px 0 0">同步在后台跑，页面不会实时更新；进度与结果请看服务日志和飞书目录。</div>
         <div id="syncMsg"></div>
       </div>
-      <div class="card">
-        <div class="card-head"><h3>Cognee 入库</h3>${isAdmin() ? '' : '<span class="badge muted">需 admin</span>'}</div>
-        <div class="row">
-          <select id="indexProject" class="grow">
-            <option value="">全部项目</option>${projOptions}
-          </select>
-          <button class="btn primary" data-act="index-run" ${isAdmin() ? '' : 'disabled'}>开始入库</button>
-        </div>
-        <div id="indexMsg"></div>
-      </div>
       ${backupAndBatch}
-    </div>
-    <div class="card" style="margin-top:16px">
-      <div class="card-head"><h3>已有数据集</h3><span class="muted">条数 / 图节点数</span>
-        <div class="actions"><button class="btn sm" data-act="ds-refresh">刷新</button></div>
-      </div>
-      <div class="table-wrap"><table>
-        <thead><tr><th>数据集</th><th class="num">条数</th><th class="num">节点数</th><th>创建时间</th></tr></thead>
-        <tbody>${dsRows}</tbody>
-      </table></div>
     </div>`;
   bindBackupAndBatchEvents();
 }
@@ -202,19 +169,5 @@ export async function startFeishuSync() {
   } catch (e) {
     el('#syncMsg').innerHTML = `<div class="notice" style="margin:12px 0 0">提交失败：${esc(e.message)}</div>`;
     toast('同步失败：' + e.message, 'err');
-  }
-}
-
-export async function startCogneeIndex() {
-  const project = el('#indexProject').value;
-  el('#indexMsg').innerHTML = '<div class="muted" style="margin-top:10px">提交中…</div>';
-  try {
-    const r = await api('/cognee/index', { method: 'POST', body: { project } });
-    el('#indexMsg').innerHTML = `<div class="notice green" style="margin:12px 0 0">
-      已开始：${esc(r.task || 'Cognee 入库')}；范围：${esc((r.projects || []).join('、') || '全部项目')}。</div>`;
-    toast('Cognee 入库已在后台开始', 'ok');
-  } catch (e) {
-    el('#indexMsg').innerHTML = `<div class="notice" style="margin:12px 0 0">提交失败：${esc(e.message)}</div>`;
-    toast('入库失败：' + e.message, 'err');
   }
 }

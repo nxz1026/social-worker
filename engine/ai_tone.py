@@ -1,5 +1,13 @@
 #!/usr/bin/env python3
-"""社工公文去 AI 味检测、最小改写与受控进化反馈引擎（100% 自主可控，无外部仓库依赖）。"""
+"""社工公文去 AI 味检测、最小改写、事实零篡改护栏与 .docx 原位改写引擎 v2。
+
+能力：
+1. 7 类社工文书差异化规则与权重：plan / brief / summary / supervision / case_record / notice / report；
+2. 反馈驱动自动降权：根据 ai_tone_feedback 统计的高误报规则自动跳过或降级；
+3. 事实零篡改护栏：校验改写前后数字、金额、日期、项目编号一致性，被篡改/丢失自动回退原文；
+4. .docx 原位去 AI 味：复用 engine/fill.py 保护图片、页眉页脚与首 run 格式，写入前防膨胀备份；
+5. 受控进化：反馈复用 PostgreSQL ai_tone_feedback（无 DB 回退内存），并联动 user_copilot_skills。
+"""
 from __future__ import annotations
 
 import json
@@ -20,16 +28,34 @@ log = logging.getLogger("socialwork.ai_tone")
 REPO_ROOT = Path(__file__).resolve().parent.parent
 RULES_PATH = REPO_ROOT / "config" / "ai_tone_rules.yaml"
 
-VALID_DOC_TYPES = {"plan", "brief", "summary"}
+VALID_DOC_TYPES = {
+    "plan",
+    "brief",
+    "summary",
+    "supervision",
+    "case_record",
+    "notice",
+    "report",
+}
 DOC_TYPE_LABELS = {
     "plan": "活动计划书",
     "brief": "活动简报",
     "summary": "活动总结",
+    "supervision": "督导记录",
+    "case_record": "个案/访谈记录",
+    "notice": "活动通知/推文",
+    "report": "中期/结项报告",
 }
 
 _HANZI_RE = re.compile(r"[\u4e00-\u9fff]")
 _SENT_SPLIT_RE = re.compile(r"[。！？!?；;\n]+")
 _HEADING_RE = re.compile(r"^\s*(?:#{1,6}\s+|[一二三四五六七八九十]+、)")
+
+# 事实提取正则：项目编号、日期、金额、百分比/带单位关键数字
+_PROJ_CODE_RE = re.compile(r"\b[A-Z]{2,}[A-Z0-9]*-\d{4}-\d+|\b[A-Z]{2,}\d{4}[A-Z0-9-]*\b")
+_DATE_RE = re.compile(r"\d{4}[-年/.]\d{1,2}[-月/.]\d{1,2}日?")
+_MONEY_RE = re.compile(r"(?:[¥￥]\s*\d+(?:\.\d+)?|\d+(?:\.\d+)?\s*(?:元|万元|块))")
+_NUM_UNIT_RE = re.compile(r"\d+(?:\.\d+)?\s*(?:%|人次|位|名|人|户|份|辆|场|次|箱|个|张|天|小时|分钟|分)")
 
 _FB_LOCK = threading.Lock()
 _MEM_FEEDBACK: list[dict[str, Any]] = []
@@ -39,13 +65,13 @@ _MAX_MEM_FEEDBACK = 500
 def _load_rules_config(path: Path | None = None) -> dict[str, Any]:
     p = path or RULES_PATH
     if not p.is_file():
-        return {"colon_whitelist": [], "rules": [], "few_shot_examples": []}
+        return {"colon_whitelist": [], "doc_type_weights": {}, "rules": [], "few_shot_examples": []}
     try:
         raw = yaml.safe_load(p.read_text(encoding="utf-8"))
-        return raw if isinstance(raw, dict) else {"colon_whitelist": [], "rules": [], "few_shot_examples": []}
+        return raw if isinstance(raw, dict) else {"colon_whitelist": [], "doc_type_weights": {}, "rules": [], "few_shot_examples": []}
     except Exception as exc:
         log.warning("读取去 AI 味规则库失败 %s: %s", p, exc)
-        return {"colon_whitelist": [], "rules": [], "few_shot_examples": []}
+        return {"colon_whitelist": [], "doc_type_weights": {}, "rules": [], "few_shot_examples": []}
 
 
 def _validate_doc_type(doc_type: str) -> str:
@@ -65,10 +91,54 @@ def _cv(values: list[int]) -> float | None:
     return round(math.sqrt(var) / mean, 3)
 
 
+def _high_reject_rules(days: int = 30) -> set[str]:
+    """返回近 N 天误报拒绝率 >= 70%（且命中 >= 3 次）的规则名集合。"""
+    try:
+        summary = summarize_feedback(days=days)
+        return {
+            str(it.get("rule") or "")
+            for it in (summary.get("false_positive_candidates") or [])
+            if it.get("rule")
+        }
+    except Exception:
+        return set()
+
+
+def _normalize_token(s: str) -> str:
+    return re.sub(r"\s+", "", s.replace("￥", "¥").replace("块", "元"))
+
+
+def _extract_facts(text: str) -> dict[str, set[str]]:
+    src = text or ""
+    return {
+        "codes": {_normalize_token(m) for m in _PROJ_CODE_RE.findall(src)},
+        "dates": {_normalize_token(m) for m in _DATE_RE.findall(src)},
+        "money": {_normalize_token(m) for m in _MONEY_RE.findall(src)},
+        "numbers": {_normalize_token(m) for m in _NUM_UNIT_RE.findall(src)},
+    }
+
+
+def _verify_fact_preservation(original: str, rewritten: str) -> tuple[bool, list[str]]:
+    """事实零篡改护栏：原文出现的关键编号/日期/金额/带单位数字不得丢失或被修改。"""
+    orig = _extract_facts(original)
+    rew = _extract_facts(rewritten)
+    reasons: list[str] = []
+    labels = {
+        "codes": "项目编号",
+        "dates": "日期",
+        "money": "金额",
+        "numbers": "关键数字",
+    }
+    for key, label in labels.items():
+        missing = sorted(orig[key] - rew[key])
+        if missing:
+            reasons.append(f"{label}缺失或变更: {', '.join(missing[:5])}")
+    return (len(reasons) == 0), reasons
+
+
 def _filter_findings_with_decision(
     findings: list[dict[str, Any]], doc_type: str, *, min_confidence: float = 0.8
 ) -> tuple[list[dict[str, Any]], int]:
-    """用决策模型过滤正则误报（区分真 AI 腔 vs 规范社工政务措辞），失效时原样保留。"""
     if not findings:
         return findings, 0
     try:
@@ -112,9 +182,13 @@ def _filter_findings_with_decision(
 
 
 def detect_ai_tone(
-    text: str, doc_type: str = "summary", *, use_decision: bool = False
+    text: str,
+    doc_type: str = "summary",
+    *,
+    use_decision: bool = False,
+    apply_feedback_demotion: bool = True,
 ) -> dict[str, Any]:
-    """基于仓库自主维护的社工公文规则库做纯本地检测（支持宿主机与容器环境）。"""
+    """基于规则库做纯本地检测，支持 7 类文书权重与高误报规则自动降权。"""
     dt = _validate_doc_type(doc_type)
     content = (text or "").strip()
     if not content:
@@ -122,6 +196,8 @@ def detect_ai_tone(
             "doc_type": dt,
             "hanzi_count": 0,
             "issue_count": 0,
+            "weighted_score": 0.0,
+            "demoted_rules": [],
             "findings": [],
             "fingerprints": {"dash_per_1k": 0.0, "semicolon_per_1k": 0.0},
             "metrics": {},
@@ -129,10 +205,15 @@ def detect_ai_tone(
 
     cfg = _load_rules_config()
     whitelist = tuple(str(w) for w in (cfg.get("colon_whitelist") or []))
+    dt_weight = float((cfg.get("doc_type_weights") or {}).get(dt, 1.0))
     rules = cfg.get("rules") or []
+    demoted_set = _high_reject_rules() if apply_feedback_demotion else set()
+    demoted_hit: set[str] = set()
 
     lines = content.splitlines()
     findings: list[dict[str, Any]] = []
+    weighted_score = 0.0
+
     for line_no, line in enumerate(lines, start=1):
         stripped = line.strip()
         if not stripped:
@@ -144,8 +225,19 @@ def detect_ai_tone(
             level = str(rule.get("level") or "B").strip()
             pattern = str(rule.get("pattern") or "")
             advice = str(rule.get("advice") or "")
+            allowed_types = rule.get("doc_types")
+            if allowed_types and dt not in allowed_types:
+                continue
             if not rname or not pattern or level == "X":
                 continue
+            if rname in demoted_set:
+                try:
+                    if re.search(pattern, stripped):
+                        demoted_hit.add(rname)
+                except re.error:
+                    pass
+                continue
+            r_weight = float(rule.get("weight", 1.0)) * dt_weight
             try:
                 for m in re.finditer(pattern, stripped):
                     start = max(0, m.start() - 6)
@@ -156,10 +248,12 @@ def detect_ai_tone(
                     findings.append({
                         "rule": rname,
                         "level": level,
+                        "weight": round(r_weight, 2),
                         "line": line_no,
                         "excerpt": excerpt,
                         "advice": advice,
                     })
+                    weighted_score += r_weight
             except re.error as exc:
                 log.warning("去 AI 味规则正则非法 (%s): %s", rname, exc)
 
@@ -182,6 +276,8 @@ def detect_ai_tone(
         "doc_type": dt,
         "hanzi_count": hanzi_count,
         "issue_count": len(findings),
+        "weighted_score": round(weighted_score, 2),
+        "demoted_rules": sorted(demoted_hit),
         "filtered_false_positives": filtered_out,
         "findings": findings,
         "fingerprints": {
@@ -201,8 +297,10 @@ def rewrite_ai_tone(
     text: str,
     doc_type: str = "summary",
     findings: list[dict[str, Any]] | None = None,
+    *,
+    enforce_facts: bool = True,
 ) -> dict[str, Any]:
-    """基于检测命中项与社工优质对照样例做最小改写，并自动复测前后指标。"""
+    """最小去 AI 味改写 + 事实零篡改护栏（破坏事实时自动回退原文）。"""
     dt = _validate_doc_type(doc_type)
     original = (text or "").strip()
     if not original:
@@ -234,7 +332,7 @@ def rewrite_ai_tone(
     prompt = f"""你是一位资深社工督导兼文字编辑。请对下面这篇【{doc_label}】做「最小去 AI 味改写」。
 
 硬性约束：
-1. 必须保留原文的所有事实、数字、日期、人名、地点、服务对象信息及社工专业术语，严禁编造任何原文没有的内容。
+1. 必须保留原文的所有事实、数字、金额、日期、项目编号、人名、地点、服务对象信息及社工专业术语，严禁编造或修改。
 2. 必须保留原文的公文结构与「一、二、三」等小标题，不得擅自删减段落或打乱结构。
 3. 只针对下方列出的问题片段做最小幅度改写，其余本来通顺的句子尽量保持原样。
 4. 直接输出改写后的完整正文，不要加任何开场白、解释或总结。
@@ -245,20 +343,146 @@ def rewrite_ai_tone(
 原文：
 {original}
 """
-    rewritten = _chat(prompt).strip()
-    after_report = detect_ai_tone(rewritten, dt)
+    candidate = _chat(prompt).strip()
+    guardrail_reverted = False
+    reverted_reasons: list[str] = []
+    if not candidate:
+        rewritten = original
+        guardrail_reverted = True
+        reverted_reasons = ["上游模型返回空内容"]
+    elif enforce_facts:
+        ok, reasons = _verify_fact_preservation(original, candidate)
+        if not ok:
+            rewritten = original
+            guardrail_reverted = True
+            reverted_reasons = reasons
+        else:
+            rewritten = candidate
+    else:
+        rewritten = candidate
 
+    after_report = detect_ai_tone(rewritten, dt)
     return {
         "doc_type": dt,
         "original": original,
         "rewritten": rewritten,
+        "guardrail_reverted": guardrail_reverted,
+        "reverted_reasons": reverted_reasons,
         "before_report": before_report,
         "after_report": after_report,
     }
 
 
+def polish_generated_fields(
+    generated: dict[str, Any],
+    doc_type: str = "summary",
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """生成落盘前轻度去 AI 味后处理：仅处理命中规则的长文本字段，异常静默回退原文。"""
+    stats = {"checked": 0, "rewritten": 0, "reverted": 0, "errors": 0}
+    if not isinstance(generated, dict):
+        return generated, stats
+    out = dict(generated)
+    for key, val in generated.items():
+        if not isinstance(val, str) or len(val.strip()) < 20:
+            continue
+        stats["checked"] += 1
+        try:
+            rep = detect_ai_tone(val, doc_type)
+            if rep["issue_count"] <= 0:
+                continue
+            res = rewrite_ai_tone(val, doc_type, rep["findings"], enforce_facts=True)
+            if res["guardrail_reverted"]:
+                stats["reverted"] += 1
+            elif res["rewritten"] and res["rewritten"] != val.strip():
+                out[key] = res["rewritten"]
+                stats["rewritten"] += 1
+        except Exception as exc:  # noqa: BLE001 - 后处理绝不阻断出件
+            log.warning("生成字段去 AI 味降级跳过 (%s): %s", key, exc)
+            stats["errors"] += 1
+    return out, stats
+
+
+def rewrite_docx_in_place(
+    src_path: str | Path,
+    doc_type: str = "summary",
+    *,
+    backup: bool = True,
+    enforce_facts: bool = True,
+    only_hit_paragraphs: bool = True,
+) -> dict[str, Any]:
+    """对 .docx 文件原位去 AI 味改写，完整保留图片、页眉页脚、表格边框与首 run 字体格式。"""
+    from docx import Document
+    from .fill import _rewrite_para, _run_has_object
+
+    path = Path(src_path)
+    if not path.is_file() or path.suffix.lower() != ".docx":
+        raise ValueError(f"仅支持存在的 .docx 文件：{path}")
+    dt = _validate_doc_type(doc_type)
+
+    if backup:
+        try:
+            from api.services.activity_files import backup_file_before_overwrite
+            backup_file_before_overwrite(path, reason="ai_tone")
+        except Exception as exc:  # noqa: BLE001
+            log.warning("ai_tone 备份跳过 (%s): %s", path.name, exc)
+
+    doc = Document(str(path))
+    paras_scanned = 0
+    paras_rewritten = 0
+    paras_reverted = 0
+
+    def _process_para(para) -> None:
+        nonlocal paras_scanned, paras_rewritten, paras_reverted
+        text = (para.text or "").strip()
+        if len(text) < 12:
+            return
+        # 若整段全是图片/对象且无文本，跳过
+        if para.runs and all(_run_has_object(r) for r in para.runs):
+            return
+        paras_scanned += 1
+        rep = detect_ai_tone(text, dt)
+        if only_hit_paragraphs and rep["issue_count"] <= 0:
+            return
+        res = rewrite_ai_tone(text, dt, rep["findings"], enforce_facts=enforce_facts)
+        if res["guardrail_reverted"]:
+            paras_reverted += 1
+            return
+        new_text = res["rewritten"]
+        if new_text and new_text != text:
+            _rewrite_para(para, new_text)
+            paras_rewritten += 1
+
+    for para in doc.paragraphs:
+        _process_para(para)
+
+    # 按物理 w:tc 遍历表格，避免合并单元格重复改写
+    seen_tc: set[int] = set()
+    for table in doc.tables:
+        for row in table.rows:
+            for tc in row._tr.findall("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}tc"):
+                if id(tc) in seen_tc:
+                    continue
+                seen_tc.add(id(tc))
+                from docx.table import _Cell
+                cell = _Cell(tc, table)
+                for para in cell.paragraphs:
+                    _process_para(para)
+
+    tmp_path = path.with_suffix(".docx.aitone.tmp")
+    doc.save(str(tmp_path))
+    tmp_path.replace(path)
+
+    return {
+        "path": str(path),
+        "doc_type": dt,
+        "paragraphs_scanned": paras_scanned,
+        "paragraphs_rewritten": paras_rewritten,
+        "paragraphs_reverted": paras_reverted,
+    }
+
+
 # --------------------------------------------------------------------------
-# 受控进化反馈采集与统计（Human-in-the-loop）
+# 受控进化反馈采集与统计（复用 PostgreSQL ai_tone_feedback + 联动 user_copilot_skills）
 # --------------------------------------------------------------------------
 
 def _pg_dsn() -> str | None:
@@ -280,8 +504,9 @@ def record_feedback(
     project: str = "",
     activity: str = "",
     excerpt: str = "",
+    user_id: int | None = None,
 ) -> None:
-    """记录社工采纳/保留选择，用于统计采纳率与识别高误报规则。"""
+    """记录社工采纳/保留选择，写入 ai_tone_feedback 并联动个人 Copilot Skill 自进化。"""
     rec = {
         "doc_type": str(doc_type or "summary"),
         "project": str(project or ""),
@@ -298,31 +523,50 @@ def record_feedback(
             _MEM_FEEDBACK.append(rec)
             if len(_MEM_FEEDBACK) > _MAX_MEM_FEEDBACK:
                 del _MEM_FEEDBACK[: len(_MEM_FEEDBACK) - _MAX_MEM_FEEDBACK]
-        return
-    try:
-        from api.db import get_conn
+    else:
+        try:
+            from api.db import get_conn
 
-        with get_conn(dsn) as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    """
-                    INSERT INTO ai_tone_feedback
-                        (doc_type, project, activity, choice, rules_json, issue_count, excerpt)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s)
-                    """,
-                    (
-                        rec["doc_type"], rec["project"], rec["activity"], rec["choice"],
-                        json.dumps(rec["rules"], ensure_ascii=False),
-                        rec["issue_count"], rec["excerpt"],
-                    ),
-                )
-            conn.commit()
-    except Exception as exc:
-        log.warning("写入 ai_tone_feedback 失败：%s", exc)
+            with get_conn(dsn) as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        INSERT INTO ai_tone_feedback
+                            (doc_type, project, activity, choice, rules_json, issue_count, excerpt)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s)
+                        """,
+                        (
+                            rec["doc_type"], rec["project"], rec["activity"], rec["choice"],
+                            json.dumps(rec["rules"], ensure_ascii=False),
+                            rec["issue_count"], rec["excerpt"],
+                        ),
+                    )
+                conn.commit()
+        except Exception as exc:
+            log.warning("写入 ai_tone_feedback 失败：%s", exc)
+
+    # 联动用户隔离 Skill 自进化（失败静默不阻断反馈主链路）
+    if user_id:
+        try:
+            from .copilot import user_skills as _usk
+            hint = (
+                f"文书({rec['doc_type']})偏好保留原文风格（规则:{','.join(rec['rules'][:3])}）"
+                if rec["choice"] == "original"
+                else f"文书({rec['doc_type']})认可去 AI 味精简改写"
+            )
+            _usk.evolve_user_skill_after_turn(
+                int(user_id),
+                user_message=hint,
+                assistant_reply=f"ai_tone_feedback:{rec['choice']}",
+                tool_calls=[],
+                use_llm=False,
+            )
+        except Exception as exc:  # noqa: BLE001
+            log.debug("ai_tone 联动 user_skills 跳过：%s", exc)
 
 
 def summarize_feedback(days: int = 30) -> dict[str, Any]:
-    """汇总去 AI 味采纳率与高误报候选规则（供管理员审批微调规则库）。"""
+    """汇总去 AI 味采纳率与高误报候选规则。"""
     days = max(1, min(365, int(days or 30)))
     dsn = _pg_dsn()
     rows: list[dict[str, Any]] = []
@@ -365,7 +609,6 @@ def summarize_feedback(days: int = 30) -> dict[str, Any]:
             else:
                 st["kept_original"] += 1
 
-    # 命中 >= 3 次且保留原文占比 >= 70% 标为高误报候选
     false_positive_candidates = [
         {"rule": k, **v, "reject_rate": round(v["kept_original"] / v["hits"], 3)}
         for k, v in sorted(rule_stats.items())

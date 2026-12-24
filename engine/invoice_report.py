@@ -25,8 +25,8 @@ REPO = Path(__file__).resolve().parent.parent
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
+from engine import activity_facts  # noqa: E402
 from engine import invoice  # noqa: E402
-from scripts import gen_brief as brief  # noqa: E402
 
 # 发票明细表模板（表头 7 列、20 行数据行、末行合计公式）。
 # 模板按「模板套」存放（<库根>/<套名>/发票明细表.xlsx）；调用方应显式传 template，
@@ -120,7 +120,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", help="明细表输出路径，默认 <活动>/12-发票/发票明细表.xlsx")
     args = parser.parse_args(argv)
 
-    act_dir = brief._resolve_activity(args.activity)
+    act_dir = activity_facts.resolve_activity(args.activity)
     if act_dir is None:
         print(f"活动目录不存在：{args.activity}", file=sys.stderr)
         return 1

@@ -530,7 +530,7 @@ def test_esm_shared_helpers_are_exported_and_imported():
         "projects.js": "canWrite",
         "activity.js": "canWrite",
         "activity-tools.js": "canWrite",
-        "docs.js": "canWrite",
+        "kb.js": "canWrite",
         "project-wizard.js": "canWrite",
     }
     for fname, sym in users.items():

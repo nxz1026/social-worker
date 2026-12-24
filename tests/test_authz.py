@@ -14,7 +14,6 @@ os.environ.setdefault(
     "SOCIALWORK_DB_DSN", "host=127.0.0.1 port=5432 dbname=test user=test password=x")
 
 import app  # noqa: E402
-from api.routes import docs as docs_routes  # noqa: E402
 from api.admin import valid_role
 from api.deps import scopes_of
 from api.shared.audit import safe_detail  # noqa: E402
@@ -37,26 +36,6 @@ def test_scopes_of_rejects_foreign_project():
     with pytest.raises(app.HTTPException) as exc:
         scopes_of(_user({"huimin": "write"}), "huadu")
     assert exc.value.status_code == 403
-
-
-def test_list_docs_zero_projects_returns_nothing(monkeypatch):
-    monkeypatch.setattr(docs_routes, "_load_manifest", lambda: {
-        "files": {"t1": {"name": "居民名单.docx", "project": "huadu",
-                         "status": "done"}}})
-    out = docs_routes.list_docs("", "", "", _user({}))
-    assert out == {"total": 0, "items": []}
-
-
-def test_list_docs_filters_foreign_project(monkeypatch):
-    monkeypatch.setattr(docs_routes, "_load_manifest", lambda: {
-        "files": {
-            "t1": {"name": "花都.docx", "project": "花都社区保障资金项目",
-                   "status": "done"},
-            "t2": {"name": "惠民.docx", "project": "惠民社区保障资金项目",
-                   "status": "done"},
-        }})
-    out = docs_routes.list_docs("", "", "", _user({"惠民社区保障资金项目": "write"}))
-    assert [x["token"] for x in out["items"]] == ["t2"]
 
 
 def test_search_zero_projects_403(monkeypatch):
@@ -89,10 +68,6 @@ def test_generate_zero_projects_403_without_template(monkeypatch):
     assert exc.value.status_code == 403
 
 
-def test_docs_health_zero_projects_empty():
-    assert docs_routes.docs_health("", _user({})) == {"total": 0, "items": {}}
-
-
 def test_safe_detail_redacts_secrets_and_case_text():
     out = safe_detail({
         "password": "<占位口令>", "token": "abc", "context": "个案正文",
@@ -116,7 +91,3 @@ def test_role_and_bool_parsing():
         as_bool("maybe")
 
 
-def test_parse_archive_receipt_reads_last_marker():
-    stdout = "human line\n__RESULT__ {\"ok\": true, \"token\": \"t1\"}\n"
-    assert docs_routes._parse_archive_receipt(stdout)["token"] == "t1"
-    assert docs_routes._parse_archive_receipt("no marker") == {}
