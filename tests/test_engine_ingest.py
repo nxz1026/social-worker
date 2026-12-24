@@ -13,14 +13,14 @@ sys.path.insert(0, str(REPO))
 
 from engine import activities, ingest, projects  # noqa: E402
 
-HUIMIN = "A社区保障资金项目"
+HUIMIN = os.environ.get("SOCIALWORK_REAL_HUIMIN", "A社区保障资金项目")
 # 工单指定的真实样本；机器上没有就跳过，不伪造
 # 真实活动目录（编码为 CDYJR2026008-C-1110002 的那份）。
 # 原先硬编码 /tmp/act4/…，那是解压临时目录、早被清理，导致这条测试长期跳过；
 # 改成走 SOCIAL_WORK_PROJECTS，与其他资产类测试口径一致。
 _PROJECTS = Path(os.environ.get("SOCIAL_WORK_PROJECTS",
                                 "/srv/social-work/projects"))
-REAL_DOCX_DIR = _PROJECTS / "A社区保障资金项目" / "活动" / "11-共治行动-第一期"
+REAL_DOCX_DIR = _PROJECTS / os.environ.get("SOCIALWORK_REAL_HUIMIN", "A社区保障资金项目") / "活动" / "11-共治行动-第一期"
 
 
 def _make_docx(path: Path, text: str) -> None:

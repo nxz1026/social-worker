@@ -20,7 +20,7 @@ from engine import plan_parse  # noqa: E402
 # 真实计划书：只在部署环境存在，CI 上跳过；测试机可用 SOCIAL_WORK_PROJECTS 覆盖。
 PROJECTS = Path(os.environ.get("SOCIAL_WORK_PROJECTS",
                                "/srv/social-work/projects"))
-REAL_ACT = PROJECTS / "A社区保障资金项目" / "活动" / "11-共治行动-第一期"
+REAL_ACT = PROJECTS / os.environ.get("SOCIALWORK_REAL_HUIMIN", "A社区保障资金项目") / "活动" / "11-共治行动-第一期"
 
 
 def _write_docx(path: Path, tables) -> None:

@@ -84,11 +84,48 @@ def check_assets() -> list[str]:
     return missing
 
 
+
+def export_real_project_names(env: dict[str, str]) -> None:
+    """把生产 /srv 配置里的真实项目名映射到测试用的环境变量。
+
+    仓库里的测试常量默认是脱敏占位名（A社区/B社区/…），部署机上真实目录名
+    来自 /srv/social-work/config/api.yaml 的 projects 列表。这里按目录名与
+    占位名的相对顺序做映射：生产 projects 前四项依次对应
+    SOCIALWORK_REAL_HUIMIN / SOCIALWORK_REAL_HUADU_BAOZHANG /
+    SOCIALWORK_REAL_HUADU_JILI / SOCIALWORK_REAL_C_SHEQU。
+    找不到 api.yaml 就保持测试默认占位名（那些用例会 skip，验收如实报）。
+    """
+    api_yaml = ROOT / "config" / "api.yaml"
+    if not api_yaml.is_file():
+        return
+    try:
+        import yaml
+        data = yaml.safe_load(api_yaml.read_text(encoding="utf-8")) or {}
+    except Exception:
+        return
+    projs = [str(x) for x in (data.get("projects") or []) if str(x).strip()]
+    # 只保留部署机上真实存在的项目目录，避免映射到不存在的目录
+    projs = [p for p in projs if (PROJECTS / p).is_dir()]
+    if len(projs) < 3:
+        return
+    mapping = {
+        "SOCIALWORK_REAL_PROJECT": projs[0],
+        "SOCIALWORK_REAL_HUIMIN": projs[0],
+        "SOCIALWORK_REAL_HUADU_BAOZHANG": projs[1],
+        "SOCIALWORK_REAL_HUADU_JILI": projs[2],
+    }
+    for k, v in mapping.items():
+        env.setdefault(k, v)
+
+
 def run_tests() -> tuple[int, int, int, list[str]]:
     """跑测试，返回 (passed, failed, skipped, 资产类被跳过的用例名)。"""
     env = dict(os.environ)
     env["SOCIAL_WORK_TEMPLATES"] = str(TEMPLATES)
     env["SOCIAL_WORK_PROJECTS"] = str(PROJECTS)
+    # 生产配置里的真实项目名要喂给测试常量（占位名在开发仓里默认），
+    # 否则指向真实资产的用例会按占位名找目录而 skip，验收假绿。
+    export_real_project_names(env)
     if not (REPO / "tests").is_dir():
         return 0, 0, 0, [f"找不到测试目录：{REPO}/tests（设 SOCIAL_WORK_TEST_REPO 指向开发仓）"]
     r = subprocess.run(

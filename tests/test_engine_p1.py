@@ -1,6 +1,7 @@
 """engine P1：项目主数据读取 + 活动拆分。"""
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -11,9 +12,9 @@ sys.path.insert(0, str(REPO))
 
 from engine import activities, projects  # noqa: E402
 
-HUADU_JILI = "B社区激励资金项目"
-HUIMIN = "A社区保障资金项目"
-HUADU_BAOZHANG = "B社区保障资金项目"
+HUADU_JILI = os.environ.get("SOCIALWORK_REAL_HUADU_JILI", "B社区激励资金项目")
+HUIMIN = os.environ.get("SOCIALWORK_REAL_HUIMIN", "A社区保障资金项目")
+HUADU_BAOZHANG = os.environ.get("SOCIALWORK_REAL_HUADU_BAOZHANG", "B社区保障资金项目")
 
 # 这两个用例读真实项目 yaml；测试机没有项目资料时跳过，不能 fail。
 requires_community_b_jili = pytest.mark.skipif(
