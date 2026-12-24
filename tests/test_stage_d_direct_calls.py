@@ -132,3 +132,39 @@ def test_reconcile_releases_lock_fd_when_key_missing(monkeypatch, tmp_path):
     rc2, out2 = reconcile_ops.run_reconcile(None, no_notify=True)
     assert rc1 == 1 and "缺少 Cognee API key" in out1
     assert rc2 == 1 and "缺少 Cognee API key" in out2
+
+
+def test_run_reconcile_and_delete_concurrent_stdout_isolated(monkeypatch):
+    """回归：并发调用 run_reconcile/run_delete 时输出互不串流。"""
+    import threading
+    import time
+
+    def _rec_main(argv=None):
+        print("REC_START")
+        time.sleep(0.05)
+        print("REC_END")
+        return 0
+
+    def _del_main(argv=None):
+        print("DEL_START")
+        time.sleep(0.05)
+        print("DEL_END")
+        return 0
+
+    monkeypatch.setattr(reconcile_ops, "main", _rec_main)
+    monkeypatch.setattr(delete_ops, "main", _del_main)
+
+    res = {}
+    t1 = threading.Thread(target=lambda: res.__setitem__("rec", reconcile_ops.run_reconcile("dsn")))
+    t2 = threading.Thread(target=lambda: res.__setitem__("del", delete_ops.run_delete("tok1")))
+    t1.start()
+    t2.start()
+    t1.join()
+    t2.join()
+
+    assert res["rec"][0] == 0
+    assert "REC_START" in res["rec"][1] and "REC_END" in res["rec"][1]
+    assert "DEL_" not in res["rec"][1]
+    assert res["del"][0] == 0
+    assert "DEL_START" in res["del"][1] and "DEL_END" in res["del"][1]
+    assert "REC_" not in res["del"][1]

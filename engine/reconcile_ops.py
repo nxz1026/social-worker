@@ -22,6 +22,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -39,6 +40,9 @@ import manifest as _mf
 TZ = timezone(timedelta(hours=8))
 MANIFEST_REL = "state/manifest.yaml"
 TRASH_DIRNAME = ".trash"
+# redirect_stdout 会修改进程全局 sys.stdout，FastAPI 同步端点跑在线程池中，
+# 必须串行化以免并发 update_doc / delete_doc 互相劫持输出或抛 closed file 错误。
+_STDOUT_CAPTURE_LOCK = threading.Lock()
 
 
 def try_lock(root: Path):
@@ -341,7 +345,7 @@ def run_reconcile(
         argv.append("--purge")
     buf = io.StringIO()
     try:
-        with contextlib.redirect_stdout(buf):
+        with _STDOUT_CAPTURE_LOCK, contextlib.redirect_stdout(buf):
             rc = main(argv)
         return int(rc or 0), buf.getvalue()
     except SystemExit as exc:

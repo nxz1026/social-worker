@@ -31,8 +31,8 @@ if _SCRIPTS_DIR not in sys.path:
 from config import load_config
 from engine import cognee_client as _cg
 from engine.notify import send as notify_send
-from engine.reconcile_ops import (TRASH_DIRNAME, TZ, delete_feishu, load_manifest, log,
-                                  now_iso)
+from engine.reconcile_ops import (_STDOUT_CAPTURE_LOCK, TRASH_DIRNAME, TZ,
+                                  delete_feishu, load_manifest, log, now_iso)
 
 import manifest as _mf
 
@@ -311,7 +311,7 @@ def run_delete(
         argv += ["--config", str(config_path)]
     buf = io.StringIO()
     try:
-        with contextlib.redirect_stdout(buf):
+        with _STDOUT_CAPTURE_LOCK, contextlib.redirect_stdout(buf):
             rc = main(argv)
         return int(rc or 0), buf.getvalue()
     except SystemExit as exc:

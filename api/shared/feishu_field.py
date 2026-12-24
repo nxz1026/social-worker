@@ -17,6 +17,7 @@ _MEM_BINDINGS: dict[str, dict[str, Any]] = {}
 
 BIND_TOKEN_TTL_SECONDS = 15 * 60
 LOGIN_TOKEN_TTL_SECONDS = 60
+_MAX_TOKENS = 2000
 
 
 # --------------------------------------------------------------------------
@@ -24,11 +25,13 @@ LOGIN_TOKEN_TTL_SECONDS = 60
 # --------------------------------------------------------------------------
 
 def _prune_bind_tokens(now: float) -> None:
-    """清理已过期的绑定 token（调用方需持有 _MEM_LOCK）。"""
+    """清理已过期的绑定 token，并按上限淘汰最旧条目（调用方需持有 _MEM_LOCK）。"""
     expired = [k for k, v in _BIND_TOKENS.items()
                if float(v.get("expires_at") or 0) <= now]
     for k in expired:
         _BIND_TOKENS.pop(k, None)
+    while len(_BIND_TOKENS) >= _MAX_TOKENS:
+        _BIND_TOKENS.pop(next(iter(_BIND_TOKENS)), None)
 
 
 def create_bind_token(open_id: str, tenant_key: str = "") -> str:
@@ -58,11 +61,13 @@ def consume_bind_token(token: str) -> dict[str, Any] | None:
 
 
 def _prune_login_tokens(now: float) -> None:
-    """清理已过期的免登票据（调用方需持有 _MEM_LOCK）。"""
+    """清理已过期的免登票据，并按上限淘汰最旧条目（调用方需持有 _MEM_LOCK）。"""
     expired = [k for k, v in _LOGIN_TOKENS.items()
                if float(v.get("expires_at") or 0) <= now]
     for k in expired:
         _LOGIN_TOKENS.pop(k, None)
+    while len(_LOGIN_TOKENS) >= _MAX_TOKENS:
+        _LOGIN_TOKENS.pop(next(iter(_LOGIN_TOKENS)), None)
 
 
 def create_login_token(open_id: str) -> str:

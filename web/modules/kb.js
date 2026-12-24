@@ -516,7 +516,14 @@ export async function kbSettingsRun() {
       else token = localStorage.getItem('sw_token') || token;
     } catch { /* ignore */ }
   }
-  if (!token) { showLogin(); return; }
+  if (!token) {
+    showLogin();
+    if (window.__feishuLoginNotice) {
+      toast(window.__feishuLoginNotice, 'warn');
+      window.__feishuLoginNotice = '';
+    }
+    return;
+  }
   try {
     me = await api('/me');
     showApp();

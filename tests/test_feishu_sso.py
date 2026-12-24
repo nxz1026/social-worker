@@ -35,6 +35,26 @@ def test_login_token_expired_rejected(monkeypatch):
     assert ff.consume_login_token(tok) is None
 
 
+def test_tokens_evict_oldest_when_cap_reached(monkeypatch):
+    ff._LOGIN_TOKENS.clear()
+    ff._BIND_TOKENS.clear()
+    monkeypatch.setattr(ff, "_MAX_TOKENS", 3)
+    t1 = ff.create_login_token("ou_1")
+    t2 = ff.create_login_token("ou_2")
+    t3 = ff.create_login_token("ou_3")
+    t4 = ff.create_login_token("ou_4")
+    assert len(ff._LOGIN_TOKENS) == 3
+    assert ff.consume_login_token(t1) is None
+    assert ff.consume_login_token(t4) is not None
+    b1 = ff.create_bind_token("ou_1")
+    ff.create_bind_token("ou_2")
+    ff.create_bind_token("ou_3")
+    b4 = ff.create_bind_token("ou_4")
+    assert len(ff._BIND_TOKENS) == 3
+    assert ff.consume_bind_token(b1) is None
+    assert ff.consume_bind_token(b4) is not None
+
+
 def test_issue_login_token_requires_admin_and_bound_user(monkeypatch):
     ff._LOGIN_TOKENS.clear()
     with pytest.raises(HTTPException) as ei:

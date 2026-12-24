@@ -22,8 +22,12 @@
         try { localStorage.setItem('sw_token', res.d.token); } catch (e) {}
         return res.d.token;
       }
+      window.__feishuLoginNotice = (res.d && (res.d.detail || res.d.message)) || '免登链接已过期，请使用账号密码登录';
       return '';
-    }).catch(function () { return ''; });
+    }).catch(function () {
+      window.__feishuLoginNotice = '免登链接校验失败，请使用账号密码登录';
+      return '';
+    });
   }
   var bindTok = (qs.get('feishu_bind') || '').trim();
   if (!bindTok) return;
