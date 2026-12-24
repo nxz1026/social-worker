@@ -189,30 +189,53 @@ def api_activity_upload(
     sub: str = Form(""),            # 目标子目录（空 = 活动根）
     create_sub: bool = Form(False), # true 时若 sub 不存在则自动创建
     overwrite: bool = Form(False),  # true 时覆盖同名文件，并自动备份旧版至 .trash/
+    auto_classify: bool = Form(False),  # true 且 sub 为空时，图片按语义自动归入对应编号目录
+    expected_sha256: str = Form(""),    # 传入时若服务端现有文件 sha256 不一致，返回 409 防静默覆盖新版
     user=Depends(require_write),
     conn=Depends(db),
 ):
-    """往活动目录上传文件。返回 {path, size, sha256, backup_path?}。
+    """往活动目录上传文件。返回 {path, size, sha256, backup_path?, backup_reused?}。
 
-    校验链：写权限 → 项目/活动目录存在 → sub 逐级存在（create_sub=true 时自动创建）→
-    文件名规范 → 编号归属 → 同名冲突（overwrite=true 时自动备份旧版至 .trash/）→ 流式落盘并限大小。
+    校验链：写权限 → 项目/活动目录存在 → 可选 auto_classify → sub 逐级存在 →
+    文件名规范 → 编号归属 → 同名冲突/expected_sha256 校验（overwrite=true 自动防膨胀备份）→ 流式落盘并限大小。
     文件名以 NN- 开头且该核对项已齐时，仍返回 200，但附带 warning 提醒会重复。
     """
     from api.settings import SETTINGS
 
     require_write(user)
     act_dir, _meta = activity_meta_or_404(name, dirname, user, write=True)
-    target_dir = activity_sub_dir(act_dir, sub, create=create_sub)
     filename = activity_upload_filename(file.filename or "")
+
+    # 直接调用端点函数时 FastAPI 默认值可能是 FormInfo 对象（truthy），须显式收敛为 bool/str
+    do_create_sub = create_sub if isinstance(create_sub, bool) else False
+    do_overwrite = overwrite if isinstance(overwrite, bool) else False
+    do_auto_classify = auto_classify if isinstance(auto_classify, bool) else False
+    sub_str = sub if isinstance(sub, str) else ""
+    expected_sha = expected_sha256.strip().lower() if isinstance(expected_sha256, str) else ""
+
+    if do_auto_classify and not sub_str.strip():
+        classified = _tidy.classify_upload_subdir(act_dir, filename)
+        if classified:
+            sub_str = classified
+            do_create_sub = True
+
+    target_dir = activity_sub_dir(act_dir, sub_str, create=do_create_sub)
     _check_activity_code_owner(name, act_dir)
     # 先按上传前的磁盘状态判断是否重复，落盘后该前缀必然已齐
     warning = _activity_numbering_warning(act_dir, filename)
 
     dest = target_dir / filename
-    # 直接调用端点函数时 FastAPI 默认值可能是 FormInfo 对象（truthy），须显式收敛为 bool
-    do_overwrite = overwrite if isinstance(overwrite, bool) else False
     if dest.exists() and not do_overwrite:
         raise HTTPException(409, f"同名文件已存在：{filename}（请改名、先删除或传 overwrite=true）")
+
+    if dest.exists() and do_overwrite and expected_sha:
+        cur_sha = hashlib.sha256(dest.read_bytes()).hexdigest().lower()
+        if cur_sha != expected_sha:
+            raise HTTPException(
+                409,
+                "文件在服务端已被更新（可能由 AI 重新生成或他人修改），"
+                "已暂停静默覆盖以防丢失新版，请刷新核对后再决定是否手动同步。",
+            )
 
     max_mb = int(SETTINGS.upload.get("max_mb", 50))
     max_bytes = max_mb * 1024 * 1024

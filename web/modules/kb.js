@@ -13,13 +13,9 @@ export const kbState = { category: '', q: '', offset: 0 };
 const KB_PAGE_SIZE = 20;
 
 function kbCenterTabs(active) {
-  const admin = isAdmin();
   return `<div class="ws-tabs kb-unified-tabs" role="tablist">
     <a class="ws-tab${active === 'kb-docs' || active === 'pub' ? ' active' : ''}" href="#/kb">公共知识库</a>
-    <a class="ws-tab${active === 'proj-search' ? ' active' : ''}" href="#/search">项目知识检索</a>
-    <a class="ws-tab${active === 'proj-docs' ? ' active' : ''}" href="#/search?tab=docs">归档文档库</a>
-    ${admin ? `<a class="ws-tab${active === 'src' ? ' active' : ''}" href="#/kb/src">抓取源队列</a>
-    <a class="ws-tab${active === 'settings' ? ' active' : ''}" href="#/kb/settings">抓取参数</a>` : ''}
+    <a class="ws-tab${active === 'proj-search' || active === 'proj-docs' ? ' active' : ''}" href="#/search">项目知识检索</a>
   </div>`;
 }
 

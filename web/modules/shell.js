@@ -157,7 +157,6 @@ export async function renderSidebar() {
 
   $('sidebarNav').innerHTML = `
     <div class="nav-section">
-      <a class="nav-link nav-copilot-entry" data-nav="copilot" href="#/copilot">${icon('spark')}<span class="nav-label">AI 助手</span></a>
       <a class="nav-link" data-nav="dashboard" href="#/dashboard">${icon('dashboard')}<span class="nav-label">今日工作台</span></a>
     </div>
 

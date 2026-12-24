@@ -2,6 +2,7 @@
 import { openModal, closeModal, setTitle } from './shell.js';
 
 const DOCK_PREF_KEY = 'sw_cp_dock';
+const DOCK_WIDE_KEY = 'sw_cp_wide';
 
 const cpState = {
   sessionId: '',
@@ -15,6 +16,7 @@ const cpState = {
   sending: false,
   statusText: '',
   dockOpen: false,
+  dockWide: (() => { try { return localStorage.getItem(DOCK_WIDE_KEY) === '1'; } catch { return false; } })(),
   onFullPage: false,
   loaded: false,
 };
@@ -192,7 +194,7 @@ function _renderInto(root, compact) {
         <div class="cp-dock-tools">
           ${cpState.sessions.length ? `<select class="cp-dock-sel" data-cp-sel-sess aria-label="切换对话"><option value="">新对话</option>${opts}</select>` : ''}
           <button type="button" class="btn ghost sm" data-cp-new="1" title="新对话">＋</button>
-          <a class="btn ghost sm" href="#/copilot" title="全屏打开">↗</a>
+          <button type="button" class="btn ghost sm" data-cp-wide-dock="1" title="${cpState.dockWide ? '恢复标准宽度' : '加宽侧边栏'}">${cpState.dockWide ? '⇥' : '⇤'}</button>
           <button type="button" class="icon-btn" data-cp-close-dock="1" title="收起侧边栏" aria-label="收起侧边栏">×</button>
         </div>
       </div>
@@ -398,6 +400,15 @@ function _bindEvents(root, compact) {
   });
   root.querySelectorAll('[data-cp-close-dock]').forEach(btn => {
     btn.onclick = () => setCopilotDockOpen(false);
+  });
+  root.querySelectorAll('[data-cp-wide-dock]').forEach(btn => {
+    btn.onclick = () => {
+      cpState.dockWide = !cpState.dockWide;
+      try { localStorage.setItem(DOCK_WIDE_KEY, cpState.dockWide ? '1' : '0'); } catch { /* ignore */ }
+      const dock = $('copilotDock');
+      if (dock) dock.classList.toggle('is-wide', cpState.dockWide);
+      _rerender();
+    };
   });
   root.querySelectorAll('[data-cp-sel-sess]').forEach(sel => {
     sel.onchange = () => _openSession(sel.value || '');
@@ -648,7 +659,7 @@ function _bindSyncBannerListener() {
     if (!banner) return;
     banner.classList.add('is-ok');
     const canUndo = Boolean(detail.backupPath && detail.project && detail.activity && detail.relPath);
-    banner.innerHTML = `<span class="sw-sync-text">✓ 已自动同步 <strong>${esc(detail.filename || '')}</strong> 回工作台（旧版已备份）</span>
+    banner.innerHTML = `<span class="sw-sync-text">✓ 已自动同步 <strong>${esc(detail.filename || '')}</strong> 回工作台（${detail.backupReused ? '沿用本轮编辑前快照' : '旧版已备份'}）</span>
       <span class="sw-sync-ops">
         ${canUndo ? '<button type="button" class="btn sm" id="swUndoAutoSync">撤回旧版</button>' : ''}
         <button type="button" class="btn ghost sm" id="swSyncDismiss">知道了</button>
@@ -730,14 +741,28 @@ function _bindSyncBannerListener() {
     if (go) go.onclick = () => banner.classList.add('hidden');
   });
 
-  // 启动时主动拉取一次右键菜单挂起的待归档文件
-  if (window.SW_HOST && typeof window.SW_HOST.takePendingFiles === 'function') {
-    window.SW_HOST.takePendingFiles().then(res => {
-      if (res && Array.isArray(res.paths) && res.paths.length) {
-        _openExternalFilesModal(res.paths);
-      }
-    }).catch(() => {});
-  }
+  // 登录态就绪后安全拉取右键菜单挂起的待归档文件（优先 peek/clear 防未登录丢文件）
+  const _checkPendingFiles = () => {
+    if (!me || !token || !window.SW_HOST) return;
+    if (typeof window.SW_HOST.peekPendingFiles === 'function') {
+      window.SW_HOST.peekPendingFiles().then(res => {
+        if (res && Array.isArray(res.paths) && res.paths.length) {
+          _openExternalFilesModal(res.paths);
+          if (typeof window.SW_HOST.clearPendingFiles === 'function') {
+            window.SW_HOST.clearPendingFiles().catch(() => {});
+          }
+        }
+      }).catch(() => {});
+    } else if (typeof window.SW_HOST.takePendingFiles === 'function') {
+      window.SW_HOST.takePendingFiles().then(res => {
+        if (res && Array.isArray(res.paths) && res.paths.length) {
+          _openExternalFilesModal(res.paths);
+        }
+      }).catch(() => {});
+    }
+  };
+  _checkPendingFiles();
+  window.SW_OPEN_COPILOT = () => setCopilotDockOpen(true);
 }
 
 export function setCopilotDockOpen(open, { persist = true } = {}) {
@@ -747,7 +772,10 @@ export function setCopilotDockOpen(open, { persist = true } = {}) {
   }
   const dock = $('copilotDock');
   const btn = $('btnToggleCopilot');
-  if (dock) dock.classList.toggle('hidden', !cpState.dockOpen || cpState.onFullPage);
+  if (dock) {
+    dock.classList.toggle('hidden', !cpState.dockOpen || cpState.onFullPage);
+    dock.classList.toggle('is-wide', cpState.dockWide);
+  }
   if (btn) btn.classList.toggle('active', cpState.dockOpen && !cpState.onFullPage);
   if (cpState.dockOpen && !cpState.onFullPage) {
     _ensureLoaded().then(() => _rerender());

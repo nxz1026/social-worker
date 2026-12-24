@@ -261,3 +261,69 @@ def test_tidy_plan_and_apply_accepts_int_item_numbers(tmp_path: Path, monkeypatc
     validated_apply = assets_routes.TidyApplyResponse.model_validate(apply_out)
     assert validated_apply.moved == len(validated_plan.actions)
     assert validated_apply.errors == []
+
+
+def test_upload_auto_classify_routes_images_and_reuses_dirs(tmp_path: Path, monkeypatch):
+    act_dir = tmp_path / "01-消防培训"
+    act_dir.mkdir()
+    (act_dir / "10-物资照片资料").mkdir()
+    (act_dir / "11-活动照片资料").mkdir()
+
+    monkeypatch.setattr(assets_routes, "activity_meta_or_404", lambda n, d, u, write=False: (act_dir, {"name": n}))
+    monkeypatch.setattr(assets_routes, "_check_activity_code_owner", lambda n, d: None)
+    monkeypatch.setattr(assets_routes._audit_mod, "audit", lambda *a, **kw: None)
+    user = {"id": 1, "username": "admin", "role": "admin", "projects": {"p": "write"}}
+
+    # 发票图 → 自动创建 12-发票照片/
+    r_inv = assets_routes.api_activity_upload(
+        "p", "01-消防培训", file=UploadFile(filename="发票照片.jpg", file=io.BytesIO(b"inv")),
+        sub="", create_sub=False, overwrite=False, auto_classify=True, expected_sha256="", user=user, conn=None,
+    )
+    assert r_inv["path"] == "12-发票照片/发票照片.jpg"
+
+    # 物资图 → 复用已有 10-物资照片资料/
+    r_mat = assets_routes.api_activity_upload(
+        "p", "01-消防培训", file=UploadFile(filename="横幅.jpg", file=io.BytesIO(b"mat")),
+        sub="", create_sub=False, overwrite=False, auto_classify=True, expected_sha256="", user=user, conn=None,
+    )
+    assert r_mat["path"] == "10-物资照片资料/横幅.jpg"
+
+    # 签字主件 → 保留根目录
+    r_sig = assets_routes.api_activity_upload(
+        "p", "01-消防培训", file=UploadFile(filename="03-签到表.jpg", file=io.BytesIO(b"sig")),
+        sub="", create_sub=False, overwrite=False, auto_classify=True, expected_sha256="", user=user, conn=None,
+    )
+    assert r_sig["path"] == "03-签到表.jpg"
+
+
+def test_upload_overwrite_expected_sha256_conflict_409(tmp_path: Path, monkeypatch):
+    import hashlib
+
+    act_dir = tmp_path / "01-议事"
+    act_dir.mkdir()
+    doc = act_dir / "01-计划书.docx"
+    doc.write_bytes(b"ai-new-version")
+    stale_sha = hashlib.sha256(b"old-wps-base").hexdigest()
+    fresh_sha = hashlib.sha256(b"ai-new-version").hexdigest()
+
+    monkeypatch.setattr(assets_routes, "activity_meta_or_404", lambda n, d, u, write=False: (act_dir, {"name": n}))
+    monkeypatch.setattr(assets_routes, "_check_activity_code_owner", lambda n, d: None)
+    monkeypatch.setattr(assets_routes._audit_mod, "audit", lambda *a, **kw: None)
+    user = {"id": 1, "username": "admin", "role": "admin", "projects": {"p": "write"}}
+
+    # 远端已变 → 返回 409 且不覆盖新版
+    with pytest.raises(HTTPException) as exc:
+        assets_routes.api_activity_upload(
+            "p", "01-议事", file=UploadFile(filename="01-计划书.docx", file=io.BytesIO(b"stale-wps-edit")),
+            sub="", create_sub=False, overwrite=True, auto_classify=False, expected_sha256=stale_sha, user=user, conn=None,
+        )
+    assert exc.value.status_code == 409
+    assert doc.read_bytes() == b"ai-new-version"
+
+    # 基准哈希一致 → 正常覆盖
+    r_ok = assets_routes.api_activity_upload(
+        "p", "01-议事", file=UploadFile(filename="01-计划书.docx", file=io.BytesIO(b"merged-edit")),
+        sub="", create_sub=False, overwrite=True, auto_classify=False, expected_sha256=fresh_sha, user=user, conn=None,
+    )
+    assert r_ok["path"] == "01-计划书.docx"
+    assert doc.read_bytes() == b"merged-edit"

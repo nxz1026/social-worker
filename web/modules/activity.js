@@ -188,7 +188,6 @@ export async function pageActivity(name, dirname, params) {
               ${write ? `<button class="btn sm primary" data-act="act-upload">+ 上传文件</button>
                 <button class="btn sm" data-act="open-photo-upload">传照片</button>
                 <button class="btn sm" data-act="open-fill">✨ 生成</button>` : ''}
-              <a class="btn ghost sm" href="#/docs?project=${enc(name)}">归档</a>
               <button class="btn ghost sm" data-act="refresh-act" title="刷新">↻</button>
             </div>
           </div>

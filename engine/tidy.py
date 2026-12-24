@@ -159,6 +159,50 @@ def _collect_loose_into_dir(act_dir: Path, item: dict) -> list[dict]:
     return out
 
 
+def classify_upload_subdir(act_dir: Path, filename: str) -> str:
+    """为单文件上传判定目标子目录（优先复用已有编号目录；非图片或签字/补充编号主件返回空串留根目录）。"""
+    path = Path(filename)
+    if path.suffix.lower() not in checks.MEDIA_EXT:
+        return ""
+    name = path.name
+    if name.startswith(".") or name.startswith("_"):
+        return ""
+    low = name.lower()
+    if _has_valid_ext_seq(path):
+        return ""
+    if name.startswith(_PROTECTED_IMG_PREFIXES) or any(kw in low for kw in _PROTECTED_IMG_KEYWORDS):
+        return ""
+
+    act_path = Path(act_dir)
+    has_notice_doc = act_path.is_dir() and any(
+        p.is_file() and p.name.startswith("02-") and p.suffix.lower() in _DOC_EXTS
+        for p in act_path.iterdir()
+    )
+    if name.startswith("02-") and not has_notice_doc and not any(kw in low for kw in _NOTICE_SCREENSHOT_KEYWORDS):
+        return ""
+
+    target_no: int | None = None
+    if any(kw in low for kw in _INVOICE_IMG_KEYWORDS):
+        target_no = 12
+    elif any(kw in low for kw in _MATERIAL_IMG_KEYWORDS):
+        target_no = 10
+    elif name.startswith("02-") or any(kw in low for kw in _EVIDENCE_IMG_KEYWORDS):
+        target_no = 13
+    elif not (len(name) >= 3 and name[:2].isdigit() and name[2] == "-"):
+        target_no = 11
+
+    if target_no is None:
+        return ""
+    item = next((it for it in checks.CHECKLIST if it["no"] == target_no), None)
+    if item is None:
+        return ""
+    folder_name = _resolve_item_dir(act_path, item)
+    folder = act_path / folder_name
+    if folder.exists() and not folder.is_dir():
+        return ""
+    return folder_name
+
+
 def _classify_loose_images(
     act_dir: Path,
     already_planned: set[str],

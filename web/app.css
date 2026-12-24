@@ -1394,7 +1394,9 @@ tbody tr:last-child td { border-bottom: 0; }
   flex-direction: column;
   height: 100vh;
   overflow: hidden;
+  transition: width 0.16s ease;
 }
+.cp-dock.is-wide { width: min(560px, 52vw); }
 .cp-dock-inner { display: flex; flex-direction: column; height: 100%; }
 .cp-dock-head {
   height: var(--topbar-h);
