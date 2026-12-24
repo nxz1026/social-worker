@@ -24,6 +24,7 @@ from engine import tidy as _tidy
 from engine.common import atomic_write_bytes
 
 from api.deps import current_user, db, require_write
+from api.services.activity_files import backup_file_before_overwrite
 from api.shared import audit as _audit_mod
 from api.shared.domain import (activity_meta_or_404, activity_sub_dir,
                                activity_upload_filename, activity_yaml_data,
@@ -212,6 +213,7 @@ def api_activity_upload(
     digest = hashlib.sha256()
     size = 0
     backup_rel = ""
+    backup_created = False
 
     if dest.exists() and do_overwrite:
         import os
@@ -227,16 +229,10 @@ def api_activity_upload(
                         raise HTTPException(413, f"文件超过 {max_mb} MB 限制")
                     digest.update(chunk)
                     fh.write(chunk)
-            stamp = datetime.now(TZ).strftime("%Y%m%d-%H%M%S")
-            trash_dir = act_dir / ".trash"
-            trash_dir.mkdir(parents=True, exist_ok=True)
-            backup_dst = trash_dir / f"{stamp}_{dest.name}"
-            n = 1
-            while backup_dst.exists():
-                backup_dst = trash_dir / f"{stamp}-{n}_{dest.name}"
-                n += 1
-            shutil.copy2(dest, backup_dst)
-            backup_rel = backup_dst.relative_to(act_dir.resolve()).as_posix()
+            sha = digest.hexdigest()
+            backup_rel, backup_created = backup_file_before_overwrite(
+                act_dir, dest, new_sha256=sha
+            )
             os.replace(tmp_path, dest)
         except Exception:
             tmp_path.unlink(missing_ok=True)
@@ -269,6 +265,8 @@ def api_activity_upload(
     if backup_rel:
         detail["backup_path"] = backup_rel
         detail["overwrite"] = True
+        if not backup_created:
+            detail["backup_reused"] = True
     _audit_mod.audit(conn, user["id"], "upload_activity_file", project=name,
                      target=rel, detail=detail)
     from api.shared.dashboard_svc import invalidate_dashboard_cache
@@ -276,6 +274,8 @@ def api_activity_upload(
     out = {"path": rel, "size": size, "sha256": sha}
     if backup_rel:
         out["backup_path"] = backup_rel
+        if not backup_created:
+            out["backup_reused"] = True
     if warning:
         out["warning"] = warning
     return out
@@ -302,7 +302,7 @@ class TidyActionItem(BaseModel):
     to: str = Field(..., min_length=1, description="目标路径（相对活动目录）")
     md_from: str | None = Field(default=None, description="可选：同名 .md 镜像源路径")
     md_to: str | None = Field(default=None, description="可选：同名 .md 镜像目标路径")
-    item: str | None = Field(default=None, description="可选：对应归档清单编号")
+    item: int | str | None = Field(default=None, description="可选：对应归档清单编号")
     item_name: str | None = Field(default=None, description="可选：归档清单项名称")
     kind: str | None = Field(default=None, description="可选：file / dir")
     reason: str | None = Field(default=None, description="可选：归位/重命名原因")

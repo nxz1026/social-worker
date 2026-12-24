@@ -169,3 +169,95 @@ def test_build_review_card_and_file_type():
     assert fc._feishu_file_type("b.xlsx") == "xls"
     assert fc._feishu_file_type("c.pdf") == "pdf"
     assert fc._feishu_file_type("d.zip") == "stream"
+
+
+def test_overwrite_backup_cooldown_dedup_and_retention(tmp_path: Path):
+    import hashlib
+    from datetime import datetime, timedelta
+    from api.services.activity_files import backup_file_before_overwrite
+    from api.state import TZ
+
+    act_dir = tmp_path / "01-计划活动"
+    act_dir.mkdir()
+    doc = act_dir / "01-计划书.docx"
+    doc.write_bytes(b"v1")
+
+    # 造一个用户手动软删除的历史子目录，确保裁剪逻辑绝不触碰
+    manual_dir = act_dir / ".trash" / "20261201-090000"
+    manual_dir.mkdir(parents=True)
+    manual_file = manual_dir / "手动删除文件.docx"
+    manual_file.write_bytes(b"manual")
+
+    t0 = datetime(2026, 12, 24, 21, 0, 0, tzinfo=TZ)
+
+    # 1) 首次覆盖（v1 → v2）：新建第 1 份备份
+    sha_v2 = hashlib.sha256(b"v2").hexdigest()
+    b1, c1 = backup_file_before_overwrite(act_dir, doc, new_sha256=sha_v2, now=t0)
+    assert c1 is True
+    assert b1 == ".trash/20261224-210000_01-计划书.docx"
+    assert (act_dir / b1).read_bytes() == b"v1"
+    doc.write_bytes(b"v2")
+
+    # 2) 10 秒后再次覆盖（v2 → v3）：命中 10 分钟冷却期，复用第 1 份快照
+    sha_v3 = hashlib.sha256(b"v3").hexdigest()
+    b2, c2 = backup_file_before_overwrite(act_dir, doc, new_sha256=sha_v3, now=t0 + timedelta(seconds=10))
+    assert c2 is False
+    assert b2 == b1
+    assert len([p for p in (act_dir / ".trash").iterdir() if p.is_file()]) == 1
+    assert (act_dir / b1).read_bytes() == b"v1"
+    doc.write_bytes(b"v3")
+
+    # 3) 内容完全相同（v3 → v3，哪怕已过冷却期）：不新建备份
+    b_same, c_same = backup_file_before_overwrite(act_dir, doc, new_sha256=sha_v3, now=t0 + timedelta(minutes=30))
+    assert c_same is False
+    assert b_same == b1
+    assert len([p for p in (act_dir / ".trash").iterdir() if p.is_file()]) == 1
+
+    # 4) 冷却期外连续覆盖 4 次：加上第 1 份共 5 份，自动裁剪仅保留最近 3 份
+    for i in range(1, 5):
+        new_bytes = f"v{i + 3}".encode("utf-8")
+        new_sha = hashlib.sha256(new_bytes).hexdigest()
+        b_i, c_i = backup_file_before_overwrite(
+            act_dir, doc, new_sha256=new_sha, now=t0 + timedelta(minutes=20 * i)
+        )
+        assert c_i is True
+        doc.write_bytes(new_bytes)
+
+    kept = sorted(p.name for p in (act_dir / ".trash").iterdir() if p.is_file())
+    assert len(kept) == 3
+    assert kept == [
+        "20261224-214000_01-计划书.docx",
+        "20261224-220000_01-计划书.docx",
+        "20261224-222000_01-计划书.docx",
+    ]
+    # 手动软删除子目录不受影响
+    assert manual_file.is_file() and manual_file.read_bytes() == b"manual"
+
+
+def test_tidy_plan_and_apply_accepts_int_item_numbers(tmp_path: Path, monkeypatch):
+    from engine import tidy as tidy_engine
+
+    act_dir = tmp_path / "12-安全隐患专项排查"
+    act_dir.mkdir()
+    (act_dir / "12-发票.pdf").write_bytes(b"pdf1")
+    (act_dir / "13-宣传海报.pdf").write_bytes(b"pdf2")
+
+    raw_plan = tidy_engine.plan(act_dir)
+    assert any(isinstance(a.get("item"), int) for a in raw_plan["actions"])
+
+    user = {"id": 1, "username": "admin", "role": "admin", "projects": {"p": "write"}}
+    monkeypatch.setattr(assets_routes, "activity_meta_or_404", lambda n, d, u, write=False: (act_dir, {"name": n}))
+    monkeypatch.setattr(assets_routes._audit_mod, "audit", lambda *a, **kw: None)
+
+    plan_out = assets_routes.api_activity_tidy_plan("p", "12-安全隐患专项排查", user=user)
+    validated_plan = assets_routes.TidyPlanResponse.model_validate(plan_out)
+    assert len(validated_plan.actions) == len(raw_plan["actions"])
+    dumped_actions = [a.model_dump(by_alias=True, exclude_none=True) for a in validated_plan.actions]
+
+    apply_body = assets_routes.TidyApplyBody.model_validate({"actions": dumped_actions})
+    apply_out = assets_routes.api_activity_tidy_apply(
+        "p", "12-安全隐患专项排查", _FakeReq(), body=apply_body, user=user, conn=None
+    )
+    validated_apply = assets_routes.TidyApplyResponse.model_validate(apply_out)
+    assert validated_apply.moved == len(validated_plan.actions)
+    assert validated_apply.errors == []

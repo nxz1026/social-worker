@@ -363,16 +363,10 @@ def _sw_run_impl(body: dict, request: Request | None, conn, user,
         if not dry_run:
             if target != dst_rel:
                 if auto_backup and dst_rel.is_file():
-                    stamp = datetime.now(TZ).strftime("%Y%m%d-%H%M%S")
-                    trash_dir = act_dir / ".trash"
-                    trash_dir.mkdir(parents=True, exist_ok=True)
-                    backup_dst = trash_dir / f"{stamp}_{dst_rel.name}"
-                    n = 1
-                    while backup_dst.exists():
-                        backup_dst = trash_dir / f"{stamp}-{n}_{dst_rel.name}"
-                        n += 1
-                    shutil.copy2(dst_rel, backup_dst)
-                    backup_rel = backup_dst.relative_to(act_dir).as_posix()
+                    from api.services.activity_files import backup_file_before_overwrite
+                    backup_rel, _created = backup_file_before_overwrite(
+                        act_dir, dst_rel, cooldown_seconds=0, max_keep=5
+                    )
                 dst_rel.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(target, dst_rel)
             save_fill_cache(act_dir, dst_rel, merged)
