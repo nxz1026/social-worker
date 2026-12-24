@@ -457,125 +457,12 @@ def api_cognee_datasets(user=Depends(current_user)):
     return {"total": len(items), "items": items}
 
 
-def _parse_iso_date(val) -> datetime | None:
-    import re
-    raw = str(val or "").strip()
-    m = re.search(r"(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})", raw)
-    if not m:
-        return None
-    try:
-        return datetime(int(m.group(1)), int(m.group(2)), int(m.group(3)), tzinfo=TZ)
-    except ValueError:
-        return None
-
-
 @router.get("/api/dashboard")
 def api_dashboard(user=Depends(current_user)):
-    """仪表盘：项目活动进度、履约风险预警、预算概览与最近 10 个有改动的活动。"""
-    now = datetime.now(TZ)
-    projects: list[dict] = []
-    recent: list[dict] = []
-    alerts: list[dict] = []
+    """仪表盘：项目活动进度、履约风险预警、统一待办 todos 与最近 10 个有改动的活动。"""
+    from api.shared import dashboard_svc
 
-    for item in _projects.list_projects():
-        if not project_allowed(user, item):
-            continue
-        name = str(item.get("name") or "")
-        short = project_short(item)
-        proj_data = _projects.load_project(name) or {}
-        p_sec = proj_data.get("project") if isinstance(proj_data.get("project"), dict) else {}
-        period = p_sec.get("period") if isinstance(p_sec.get("period"), dict) else {}
-        budget = proj_data.get("budget") if isinstance(proj_data.get("budget"), dict) else {}
-        budget_total = budget.get("total")
-        period_end = str(period.get("end") or "").strip()
-        end_dt = _parse_iso_date(period_end)
-        days_left = (end_dt.date() - now.date()).days if end_dt else None
-
-        act_root = Path(_projects.PROJECTS_ROOT) / name / "活动"
-        dirs = ([p for p in sorted(act_root.iterdir(), key=lambda x: x.name)
-                 if p.is_dir() and not p.name.startswith(".")]
-                if act_root.is_dir() else [])
-
-        complete = 0
-        approved_cnt = 0
-        submitted_cnt = 0
-        for act_dir in dirs:
-            act_data = activity_yaml_data(act_dir)
-            wf = act_data.get("workflow") if isinstance(act_data.get("workflow"), dict) else {}
-            wf_stage = str(wf.get("stage") or "draft")
-            if wf_stage == "approved":
-                approved_cnt += 1
-            elif wf_stage == "submitted":
-                submitted_cnt += 1
-                alerts.append({
-                    "level": "info",
-                    "kind": "pending_review",
-                    "project": name,
-                    "short": short,
-                    "activity": act_dir.name,
-                    "message": f"「{short} / {act_dir.name}」已提交督导审阅，待管理员确认",
-                })
-            try:
-                merged = _checks.merge_review_status(
-                    _checks.check(act_dir), _checks.read_reviews(act_dir))
-                ok = merged["complete"]
-            except Exception:
-                ok = False
-            if ok:
-                complete += 1
-            else:
-                act_dt = _parse_iso_date(act_data.get("活动时间"))
-                if act_dt and (now.date() - act_dt.date()).days >= 7:
-                    lag = (now.date() - act_dt.date()).days
-                    alerts.append({
-                        "level": "warn",
-                        "kind": "activity_lag",
-                        "project": name,
-                        "short": short,
-                        "activity": act_dir.name,
-                        "message": f"「{short} / {act_dir.name}」开展已满 {lag} 天但材料仍未齐备",
-                    })
-            recent.append({
-                "project": name,
-                "activity": act_dir.name,
-                "status": str(act_data.get("status") or ""),
-                "workflow_stage": wf_stage,
-                "mtime": datetime.fromtimestamp(
-                    _activity_mtime(act_dir), TZ).isoformat(),
-            })
-
-        total_cnt = len(dirs)
-        pct = round((complete / total_cnt) * 100) if total_cnt else 0
-        if days_left is not None and days_left <= 30 and total_cnt > 0 and pct < 80:
-            alerts.append({
-                "level": "high" if days_left <= 7 else "warn",
-                "kind": "project_deadline",
-                "project": name,
-                "short": short,
-                "activity": "",
-                "message": (
-                    f"「{short}」已超结项期 {abs(days_left)} 天，材料完备率仅 {pct}%"
-                    if days_left < 0
-                    else f"「{short}」距结项仅剩 {days_left} 天，材料完备率 {pct}%（{complete}/{total_cnt}）"
-                ),
-            })
-
-        projects.append({
-            "name": name,
-            "short": short,
-            "activity_total": total_cnt,
-            "activity_complete": complete,
-            "approved_count": approved_cnt,
-            "submitted_count": submitted_cnt,
-            "budget_total": budget_total,
-            "period_end": period_end,
-            "days_left": days_left,
-        })
-
-    level_rank = {"high": 0, "warn": 1, "info": 2}
-    alerts.sort(key=lambda a: (level_rank.get(a["level"], 9), a["project"], a["activity"]))
-    recent.sort(key=lambda x: x["mtime"], reverse=True)
-    return {"projects": projects, "recent": recent[:10], "alerts": alerts[:20]}
+    return dashboard_svc.build_dashboard(user)
 
 
 @router.get("/api/admin/llm-metrics")

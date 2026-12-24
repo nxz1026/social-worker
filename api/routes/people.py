@@ -87,6 +87,10 @@ def _ip(request: Request | None) -> str:
 def _audit(conn, user, action, request, target=None, detail=None):
     _audit_mod.audit(conn, user["id"], action, target=str(target) if target is not None else None,
                      detail=detail, ip=_ip(request))
+    if action in ("people_create", "people_update", "people_status", "people_delete",
+                  "people_merge", "people_note_add", "people_import"):
+        from api.shared.dashboard_svc import invalidate_dashboard_cache
+        invalidate_dashboard_cache()
 
 
 # ---------------------------------------------------------------- 请求体

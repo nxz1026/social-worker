@@ -118,6 +118,8 @@ def api_create_activity(name: str, body: dict,
             _shutil.rmtree(target, ignore_errors=True)
         raise
 
+    from api.shared.dashboard_svc import invalidate_dashboard_cache
+    invalidate_dashboard_cache()
     return {"ok": True, "dirname": dirname, "code": code, "warnings": warnings,
             "activity_yaml": payload}
 
@@ -182,6 +184,8 @@ def api_split_activities(name: str, body: dict,
     }
     if code_errors:
         res["code_errors"] = code_errors
+    from api.shared.dashboard_svc import invalidate_dashboard_cache
+    invalidate_dashboard_cache()
     return res
 
 
@@ -248,6 +252,8 @@ def api_rename_activity(name: str, dirname: str, body: dict,
     res: dict = {"ok": True, "old": dirname, "new": target_dirname}
     if has_fields:
         res["fields"] = updated_fields
+    from api.shared.dashboard_svc import invalidate_dashboard_cache
+    invalidate_dashboard_cache()
     return res
 
 
@@ -368,6 +374,8 @@ def api_transition_activity_workflow(
         return data
 
     _ylock.update_yaml(act_dir / "activity.yaml", _mutate, lock_dir=act_dir)
+    from api.shared.dashboard_svc import invalidate_dashboard_cache
+    invalidate_dashboard_cache()
     if conn is not None:
         _audit_mod.audit(
             conn, user["id"], f"workflow_{action}",
@@ -383,7 +391,7 @@ def api_transition_activity_workflow(
         def _notify_reject() -> None:
             try:
                 from api.state import ROOT
-                import notify as _notify
+                from engine import notify as _notify
 
                 pub = (os.environ.get("SOCIALWORK_PUBLIC_URL") or "https://shegong.me").rstrip("/")
                 link = (
