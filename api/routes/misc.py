@@ -320,7 +320,7 @@ def api_template_suites(user=Depends(current_user)):
 
 @router.get("/api/templates")
 def api_templates(suite: str | None = None, user=Depends(current_user)):
-    """列指定模板套下的 docx/xlsx 及占位符（默认益嘉仁）。"""
+    """列指定模板套下的 docx/xlsx 及占位符（默认取配置指定的模板套）。"""
     suite_name = validate_suite_name(suite)
     suite_dir = template_library() / suite_name
     out: list[dict] = []

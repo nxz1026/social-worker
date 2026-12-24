@@ -43,7 +43,7 @@ export function renderNewProjectModal() {
       ${nameMissing ? `<div class="notice" style="border-color:#f3c6c6;background:#fff2f2;color:#8a2020">
         <b>项目书里没识别到项目名称</b>，请补上（会同时作为目录名）：</div>
         <div class="field" style="margin-top:8px"><span>项目名称</span>
-          <input id="npNameFix" placeholder="如：花都社区微网实格项目"></div>` : ''}
+          <input id="npNameFix" placeholder="如：B社区微网实格项目"></div>` : ''}
       ${unitMissing.length ? `<div class="notice" style="border-color:#f3c6c6;background:#fff2f2;color:#8a2020">
         项目书里缺关键字段：<b>${esc(unitMissing.join('、'))}</b>。
         这两个字段只能来自项目书本身，系统不会替你编 —— 请换一份带「立项单位 / 申报单位」栏目的申报书，
@@ -104,9 +104,9 @@ export function renderNewProjectModal() {
     </div>
     <div class="form-grid">
       <label class="field"><span>项目名称（留空 = 用项目书里的名字）</span>
-        <input id="npName" placeholder="如：花都社区微网实格项目"></label>
+        <input id="npName" placeholder="如：B社区微网实格项目"></label>
       <label class="field"><span>项目简称 short（留空 = 同上；目录名 / 数据集名，必须唯一）</span>
-        <input id="npShort" placeholder="如：花都社区保障资金项目"></label>
+        <input id="npShort" placeholder="如：B社区保障资金项目"></label>
     </div>
     <div class="row">
       <button class="btn primary" data-act="np-upload">上传并解析</button>

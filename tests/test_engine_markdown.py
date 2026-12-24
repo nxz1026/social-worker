@@ -15,7 +15,7 @@ from engine.markdown import docx_to_md, file_to_md, md_to_text, xlsx_to_md  # no
 # 项目资料默认在生产目录；测试机没有时用 SOCIAL_WORK_PROJECTS 指到别处。
 PROJECTS = Path(os.environ.get("SOCIAL_WORK_PROJECTS",
                                "/srv/social-work/projects"))
-ACTIVITY = PROJECTS / "惠民社区保障资金项目" / "活动" / "11-共治行动-第一期"
+ACTIVITY = PROJECTS / "A社区保障资金项目" / "活动" / "11-共治行动-第一期"
 DOCX = ACTIVITY / "01-计划书-共治行动.docx"
 XLSX = ACTIVITY / "21-报销单.xlsx"
 

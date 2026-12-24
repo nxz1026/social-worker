@@ -42,13 +42,13 @@ def test_p2_tidy_rejects_invalid_actions_with_400(tmp_path: Path, monkeypatch) -
 
     with pytest.raises(HTTPException) as exc1:
         _assets_route.api_activity_tidy_apply(
-            "惠民项目", "01-活动", _Req(), body={"actions": ["__invalid__"]}, user=user, conn=None
+            "A社区项目", "01-活动", _Req(), body={"actions": ["__invalid__"]}, user=user, conn=None
         )
     assert exc1.value.status_code == 400
 
     with pytest.raises(HTTPException) as exc2:
         _assets_route.api_activity_tidy_apply(
-            "惠民项目", "01-活动", _Req(), body={"actions": [{"from": "../secret.txt", "to": "a.txt"}]}, user=user, conn=None
+            "A社区项目", "01-活动", _Req(), body={"actions": [{"from": "../secret.txt", "to": "a.txt"}]}, user=user, conn=None
         )
     assert exc2.value.status_code == 400
 
@@ -66,7 +66,7 @@ def test_p2_generate_md_templates_present_and_missing_returns_404_without_path(t
     # 当外部 TEMPLATES_DIR 不存在且仓库内也缺失时，返回 404 且不回显宿主机绝对路径
     monkeypatch.setattr(_misc_route, "TEMPLATES_DIR", tmp_path / "missing_ext")
     monkeypatch.setattr("api.state.REPO_ROOT", tmp_path / "missing_repo")
-    monkeypatch.setattr(_misc_route, "scopes_of", lambda user, project: ["惠民"])
+    monkeypatch.setattr(_misc_route, "scopes_of", lambda user, project: ["A社区"])
     monkeypatch.setattr(_misc_route, "ensure_write", lambda user, project: None)
 
     class _Req:
@@ -75,7 +75,7 @@ def test_p2_generate_md_templates_present_and_missing_returns_404_without_path(t
 
     with pytest.raises(HTTPException) as exc:
         _misc_route.generate(
-            {"type": "活动方案", "project": "惠民", "context": "测试"},
+            {"type": "活动方案", "project": "A社区", "context": "测试"},
             _Req(),
             user={"id": 1, "role": "admin"},
             conn=None,

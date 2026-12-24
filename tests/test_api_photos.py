@@ -28,7 +28,7 @@ import app  # noqa: E402
 from api.routes import agent as agent_routes  # noqa: E402
 from engine import photos as P  # noqa: E402
 
-PROJECT = "惠民社区保障资金项目"
+PROJECT = "A社区保障资金项目"
 ACT = "11-共治行动-第一期"
 ADMIN = {"id": 1, "username": "admin", "role": "admin",
          "projects": {PROJECT: "write"}, "auth_type": "api_key"}
@@ -53,7 +53,7 @@ def env(tmp_path, monkeypatch):
     project = root / PROJECT
     (project / "活动" / ACT).mkdir(parents=True)
     (project / f"{PROJECT}.yaml").write_text(
-        yaml.safe_dump({"project": {"short": "huimin", "code_rules": {}}},
+        yaml.safe_dump({"project": {"short": "community_a", "code_rules": {}}},
                        allow_unicode=True, sort_keys=False),
         encoding="utf-8")
     monkeypatch.setattr(app._projects, "PROJECTS_ROOT", root)

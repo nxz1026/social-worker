@@ -147,7 +147,7 @@ def project_short(item: dict) -> str:
 def _project_keys(project: str) -> set[str]:
     """一个项目可能的授权键：项目名（目录名）与 yaml 里的 project.short。
 
-    不再做 huimin / huadu 这类历史英文键的双向兼容：user_projects 里存的就是
+    不再做 community-a / community-b 这类历史英文键的双向兼容：user_projects 里存的就是
     中文项目名。传入 short 或项目名都能认，是为了调用方少踩坑。
     """
     raw = str(project or "").strip()
@@ -219,7 +219,7 @@ def ledger_scopes() -> list[str]:
 def scopes_of(user, project: str = "") -> list[str]:
     """本次请求允许访问的项目集合（项目名列表）。
 
-    零项目账号返回空列表 —— 绝不能兜底成 `["huadu"]` 或「不过滤」。
+    零项目账号返回空列表 —— 绝不能兜底成 `["community-b"]` 或「不过滤」。
     调用方必须把空列表当成「没有数据」，而不是「全部数据」。
     """
     if project:

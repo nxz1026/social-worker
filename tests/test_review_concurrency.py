@@ -110,7 +110,7 @@ def test_signed_partial_counts_as_complete():
     """第 8 项只有未签字 docx（partial），人工签字后活动应算完成。"""
     items = [{"no": i, "name": f"项{i}", "status": "ok"} for i in range(1, 15)]
     items[7]["status"] = "partial"
-    reviews = {str(i): {"reviewed_by": "聂聃"} for i in range(1, 15)}
+    reviews = {str(i): {"reviewed_by": "社工A"} for i in range(1, 15)}
     reviews["8"]["signed"] = True
 
     out = _merge(items, reviews)
@@ -127,7 +127,7 @@ def test_signed_missing_counts_as_complete():
     """第 9 项文件完全缺失（missing），人工签字后也算齐备。"""
     items = [{"no": i, "name": f"项{i}", "status": "ok"} for i in range(1, 15)]
     items[8]["status"] = "missing"
-    reviews = {str(i): {"reviewed_by": "聂聃"} for i in range(1, 15)}
+    reviews = {str(i): {"reviewed_by": "社工A"} for i in range(1, 15)}
     reviews["9"]["signed"] = True
 
     out = _merge(items, reviews)
@@ -144,7 +144,7 @@ def test_unsigned_missing_still_incomplete():
     """反向：没签字的缺失项仍然卡完成度。"""
     items = [{"no": i, "name": f"项{i}", "status": "ok"} for i in range(1, 15)]
     items[8]["status"] = "missing"
-    reviews = {str(i): {"reviewed_by": "聂聃"} for i in range(1, 15)}
+    reviews = {str(i): {"reviewed_by": "社工A"} for i in range(1, 15)}
 
     out = _merge(items, reviews)
 
@@ -158,7 +158,7 @@ def test_signed_counts_toward_deliverable():
     """签字归位不等于可交付：未核对的必需项仍让 deliverable=False。"""
     items = [{"no": i, "name": f"项{i}", "status": "ok"} for i in range(1, 15)]
     items[8]["status"] = "missing"
-    reviews = {"9": {"reviewed_by": "聂聃", "signed": True}}   # 只核对了 1 项
+    reviews = {"9": {"reviewed_by": "社工A", "signed": True}}   # 只核对了 1 项
 
     out = _merge(items, reviews)
 

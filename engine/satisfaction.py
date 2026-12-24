@@ -3,7 +3,7 @@
 
 用法：
     # 1. 列照片清单，生成/更新 scores.json（分数留空等你手填）
-    python3 scripts/satisfaction.py --activity 惠民社区保障资金项目/11-共治行动-第一期 --list
+    python3 scripts/satisfaction.py --activity A社区保障资金项目/11-共治行动-第一期 --list
 
     # 2. 改完 scores.json 后统计并填汇总表
     python3 scripts/satisfaction.py --activity ... --fill

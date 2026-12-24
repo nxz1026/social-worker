@@ -30,7 +30,7 @@ sys.path.insert(0, str(REPO))
 from engine import calc, checks, coding, invoice, photos, projects  # noqa: E402
 
 # 工单指定的真实活动；缺资产时相关用例 skip
-REAL_ACT = (Path(projects.PROJECTS_ROOT) / "惠民社区保障资金项目"
+REAL_ACT = (Path(projects.PROJECTS_ROOT) / "A社区保障资金项目"
             / "活动" / "11-共治行动-第一期")
 REAL_SKIP = pytest.mark.skipif(not REAL_ACT.is_dir(),
                                reason=f"真实活动目录不存在：{REAL_ACT}")

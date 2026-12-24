@@ -152,7 +152,7 @@ def check_api_upload_name(filename: str) -> str:
         return ""
     return ("文件名不规范（缺少：" + "、".join(missing) + "）。"
             "图片/PDF 经 API 上传必须按「日期-项目名称-图片描述」规范命名"
-            "（例：2026-11-05-花都-爱邻议事会第一期活动签到表.jpg）；"
+            "（例：2026-11-05-B社区-爱邻议事会第一期活动签到表.jpg）；"
             "请客户端自行 OCR 并规范命名后重新上传，服务端不再对未规范命名的图片/PDF 做 OCR/识图。")
 
 
@@ -218,7 +218,7 @@ def canonical_template_name(stem: str) -> str:
 def find_template(name: str, suite: str | None = None) -> Path:
     """按模板名（不含扩展名）在指定模板套里找 docx/xlsx。
 
-    支持先精确匹配，再按模板套 suite.yaml 逻辑名映射（如 suite=昱辰 时「活动通知」→「02活动通知」），
+    支持先精确匹配，再按模板套 suite.yaml 逻辑名映射（如 suite=机构B 时「活动通知」→「02活动通知」），
     最后按去掉前导数字序号兜底。名字非法 → 400；找不到 → 404。
     """
     import re
@@ -269,7 +269,7 @@ def activity_meta_or_404(name: str, dirname: str, user, write: bool = False):
         require_project_write(user, meta)
     elif not project_allowed(user, meta):
         # 2026-12-09 修：原先拿 meta["short"] 去比 scopes_of(user)，
-        # 而 user_projects 存的是项目全名（分水惠和（自主实施）），
+        # 而 user_projects 存的是项目全名（C社区（自主实施）），
         # 非 admin 账号一律 403——pyy 的 Key 就是栽在这。
         raise HTTPException(403, f"无项目 {name} 权限")
     try:
@@ -383,7 +383,7 @@ _ALIAS_CACHE: dict[str, dict[str, list[str]]] = {}
 def _cached_project_aliases() -> dict[str, list[str]]:
     """项目别名表（config/project_aliases.yaml），按 _root() 缓存。
 
-    别名 key 是历史数据里的 huimin / huadu，值是「惠民 / 花都」等中文关键词；
+    别名 key 是历史数据里的 community-a / community-b，值是「A社区 / B社区」等中文关键词；
     用它把旧的英文项目键和真实项目目录名互相对应。
     """
     key = str(_root())
@@ -399,7 +399,7 @@ def _cached_project_aliases() -> dict[str, list[str]]:
 
 
 def _legacy_project_name(value: str) -> str:
-    """把历史台账 / 归档回执里的 huimin、huadu 归一到中文项目名。"""
+    """把历史台账 / 归档回执里的 community-a、community-b 归一到中文项目名。"""
     from engine import projects as _projects
     raw = str(value or "").strip()
     if not raw:

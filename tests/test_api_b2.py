@@ -28,8 +28,8 @@ from api.routes.assets import (api_activity_photos, api_invoice_report,  # noqa:
                                api_sat_list, api_sat_put)
 
 ADMIN = {"id": 1, "username": "admin", "role": "admin",
-         "projects": {"huimin": "write", "huadu": "write"}}
-VIEWER = {"id": 3, "username": "viewer", "role": "viewer", "projects": {"huimin": "readonly"}}
+         "projects": {"community_a": "write", "community_b": "write"}}
+VIEWER = {"id": 3, "username": "viewer", "role": "viewer", "projects": {"community_a": "readonly"}}
 
 ACT = "11-共治行动-第一期"
 
@@ -45,10 +45,10 @@ def _silent_audit(monkeypatch):
 def projects_root(tmp_path, monkeypatch):
     """一个项目 + 活动目录，模板库也落在同一个 tmp ROOT 下。"""
     root = tmp_path / "projects"
-    project = root / "惠民项目"
+    project = root / "A社区项目"
     (project / "活动").mkdir(parents=True)
-    (project / "惠民项目.yaml").write_text(
-        yaml.safe_dump({"project": {"short": "huimin", "code_rules": {}}},
+    (project / "A社区项目.yaml").write_text(
+        yaml.safe_dump({"project": {"short": "community_a", "code_rules": {}}},
                        allow_unicode=True, sort_keys=False),
         encoding="utf-8")
     monkeypatch.setattr(app._projects, "PROJECTS_ROOT", root)
@@ -60,7 +60,7 @@ def projects_root(tmp_path, monkeypatch):
 
 def _activity(projects_root: Path, dirname: str = ACT) -> Path:
     """活动目录：activity.yaml + 发票 / 问卷 / 照片三个子目录。"""
-    act = projects_root / "惠民项目" / "活动" / dirname
+    act = projects_root / "A社区项目" / "活动" / dirname
     (act / "12-发票").mkdir(parents=True)
     (act / "04-满意度调查表资料").mkdir()
     (act / "11-活动照片资料").mkdir()
@@ -74,8 +74,8 @@ def _activity(projects_root: Path, dirname: str = ACT) -> Path:
 def _invoice_set(act: Path) -> None:
     """造三张规范命名的发票 + 决算 1662 + 报销 1662。"""
     for name in (
-        "2026-11-13_增值税发票_300元_刘佳_讲课费_26512000005080500076.pdf",
-        "2026-11-13_电子发票_1190元_温江三圆广告制作部_26512000005078121196.pdf",
+        "2026-11-13_增值税发票_300元_社工B_讲课费_26512000005080500076.pdf",
+        "2026-11-13_电子发票_1190元_某区三圆广告制作部_26512000005078121196.pdf",
         "2026-11-13_电子发票_172元_美诗韵商贸部_劳保手套_26512000005086188106.pdf",
     ):
         (act / "12-发票" / name).write_bytes(b"")   # 文件名解析，不读正文
@@ -124,7 +124,7 @@ def test_invoice_scan_returns_three_way_check(projects_root):
     act = _activity(projects_root)
     _invoice_set(act)
 
-    out = api_invoice_scan("惠民项目", ACT, ADMIN)
+    out = api_invoice_scan("A社区项目", ACT, ADMIN)
 
     assert out["决算"]["value"] == 1662
     assert out["报销"]["value"] == 1662
@@ -138,7 +138,7 @@ def test_invoice_scan_returns_three_way_check(projects_root):
 def test_invoice_scan_viewer_403(projects_root):
     _activity(projects_root)
     with pytest.raises(app.HTTPException) as exc:
-        api_invoice_scan("惠民项目", ACT, VIEWER)
+        api_invoice_scan("A社区项目", ACT, VIEWER)
     assert exc.value.status_code == 403
 
 
@@ -147,14 +147,14 @@ def test_invoice_report_writes_detail_sheet(projects_root):
     _invoice_set(act)
     _report_template(projects_root)
 
-    out = api_invoice_report("惠民项目", ACT, {}, ADMIN)
+    out = api_invoice_report("A社区项目", ACT, {}, ADMIN)
 
     assert out["count"] == 3
     assert out["total"] == 1662
     assert out["path"] == "12-发票/发票明细表.xlsx"
     sheet = openpyxl.load_workbook(str(act / out["path"])).active
     assert sheet.cell(row=2, column=2).value == "2026-11-13"
-    assert sheet.cell(row=2, column=4).value == "刘佳"
+    assert sheet.cell(row=2, column=4).value == "社工B"
     assert sheet.cell(row=2, column=6).value == 300
 
 
@@ -164,11 +164,11 @@ def test_invoice_report_custom_output_and_traversal(projects_root):
     _report_template(projects_root)
 
     out = api_invoice_report(
-        "惠民项目", ACT, {"output": "12-发票/明细-自定义.xlsx"}, ADMIN)
+        "A社区项目", ACT, {"output": "12-发票/明细-自定义.xlsx"}, ADMIN)
     assert (act / out["path"]).is_file()
 
     with pytest.raises(app.HTTPException) as exc:
-        api_invoice_report("惠民项目", ACT, {"output": "../逃逸.xlsx"}, ADMIN)
+        api_invoice_report("A社区项目", ACT, {"output": "../逃逸.xlsx"}, ADMIN)
     assert exc.value.status_code == 400
 
 
@@ -181,7 +181,7 @@ def test_photos_lists_images_and_marks_default(projects_root):
     (folder / "微信图片_001.jpg").write_bytes(b"img")
     (folder / "说明.txt").write_text("不是图片", encoding="utf-8")
 
-    out = api_activity_photos("惠民项目", ACT, user=ADMIN)
+    out = api_activity_photos("A社区项目", ACT, user=ADMIN)
 
     assert [item["name"] for item in out] == ["全景-01.jpg", "微信图片_001.jpg"]
     by_name = {item["name"]: item for item in out}
@@ -195,7 +195,7 @@ def test_photos_lists_images_and_marks_default(projects_root):
 
 def test_photos_missing_subdir_returns_empty(projects_root):
     _activity(projects_root)
-    assert api_activity_photos("惠民项目", ACT, "99-不存在", ADMIN) == []
+    assert api_activity_photos("A社区项目", ACT, "99-不存在", ADMIN) == []
 
 
 def test_captions_use_picked_files(projects_root, monkeypatch):
@@ -215,7 +215,7 @@ def test_captions_use_picked_files(projects_root, monkeypatch):
     monkeypatch.setattr(app._caption, "write_captions", fake_write)
 
     out = api_activity_captions(
-        "惠民项目", ACT, {"sub": "11-活动照片资料", "style": "务实",
+        "A社区项目", ACT, {"sub": "11-活动照片资料", "style": "务实",
                           "picked": ["c.jpg", "a.jpg"]}, ADMIN)
 
     assert [item["file"] for item in out] == ["c.jpg", "a.jpg"]
@@ -232,7 +232,7 @@ def test_captions_empty_picked_falls_back_to_program(projects_root, monkeypatch)
                         lambda photos, facts, *, style="": [
                             {"file": p.name, "caption": "图1 活动现场"} for p in photos])
 
-    out = api_activity_captions("惠民项目", ACT, {"picked": []}, ADMIN)
+    out = api_activity_captions("A社区项目", ACT, {"picked": []}, ADMIN)
 
     assert out == [{"file": "微信图片_001.jpg", "caption": "图1 活动现场"}]
 
@@ -242,7 +242,7 @@ def test_captions_rejects_unknown_picked(projects_root, monkeypatch):
     monkeypatch.setattr(app._caption, "write_captions",
                         lambda *a, **k: pytest.fail("不该调 LLM"))
     with pytest.raises(app.HTTPException) as exc:
-        api_activity_captions("惠民项目", ACT, {"picked": ["没有.jpg"]}, ADMIN)
+        api_activity_captions("A社区项目", ACT, {"picked": ["没有.jpg"]}, ADMIN)
     assert exc.value.status_code == 400
 
 
@@ -259,7 +259,7 @@ def test_captions_fill_writes_template(projects_root):
     doc.save(str(lib / "简报.docx"))
 
     out = api_captions_fill(
-        "惠民项目", ACT,
+        "A社区项目", ACT,
         {"template": "简报",
          "captions": [{"file": "a.jpg", "caption": "图1 活动现场"},
                       {"file": "b.jpg", "caption": "图2 居民签到"}]},
@@ -275,7 +275,7 @@ def test_captions_fill_writes_template(projects_root):
 def test_captions_fill_empty_400(projects_root):
     _activity(projects_root)
     with pytest.raises(app.HTTPException) as exc:
-        api_captions_fill("惠民项目", ACT, {"template": "简报", "captions": []},
+        api_captions_fill("A社区项目", ACT, {"template": "简报", "captions": []},
                               ADMIN)
     assert exc.value.status_code == 400
 
@@ -290,7 +290,7 @@ def test_sat_list_creates_scores_and_keeps_existing(projects_root):
           "satisfied": True}], ensure_ascii=False), encoding="utf-8")
 
     (folder / "微信图片_20261115193203_153_107.jpg").write_bytes(b"")
-    out = api_sat_list("惠民项目", ACT, ADMIN)
+    out = api_sat_list("A社区项目", ACT, ADMIN)
 
     assert out[0]["score"] == 92 and out[0]["satisfied"] is True
     assert out[-1] == {"file": "微信图片_20261115193203_153_107.jpg",
@@ -302,23 +302,23 @@ def test_sat_list_creates_scores_and_keeps_existing(projects_root):
 def test_sat_get_returns_saved_scores(projects_root):
     act = _activity(projects_root)
     _survey_photos(act, count=1)
-    api_sat_list("惠民项目", ACT, ADMIN)
+    api_sat_list("A社区项目", ACT, ADMIN)
 
-    out = api_sat_get("惠民项目", ACT, ADMIN)
+    out = api_sat_get("A社区项目", ACT, ADMIN)
     assert out == [{"file": "微信图片_20261115193201_151_107.jpg",
                     "score": None, "satisfied": None}]
 
 
 def test_sat_get_without_file_returns_empty(projects_root):
     _activity(projects_root)
-    assert api_sat_get("惠民项目", ACT, ADMIN) == []
+    assert api_sat_get("A社区项目", ACT, ADMIN) == []
 
 
 def test_sat_put_writes_scores(projects_root):
     act = _activity(projects_root)
     _survey_photos(act, count=2)
 
-    out = api_sat_put("惠民项目", ACT, {"scores": [
+    out = api_sat_put("A社区项目", ACT, {"scores": [
         {"file": "微信图片_20261115193201_151_107.jpg", "score": 91,
          "satisfied": True},
         {"file": "微信图片_20261115193202_152_107.jpg", "score": 88,
@@ -334,7 +334,7 @@ def test_sat_put_writes_scores(projects_root):
 def test_sat_put_rejects_non_numeric_score(projects_root):
     _activity(projects_root)
     with pytest.raises(app.HTTPException) as exc:
-        api_sat_put("惠民项目", ACT, {"scores": [
+        api_sat_put("A社区项目", ACT, {"scores": [
             {"file": "a.jpg", "score": "九十"}]}, ADMIN)
     assert exc.value.status_code == 400
 
@@ -342,7 +342,7 @@ def test_sat_put_rejects_non_numeric_score(projects_root):
 def test_sat_fill_writes_summary(projects_root, monkeypatch):
     act = _activity(projects_root)
     _survey_photos(act, count=3)
-    api_sat_put("惠民项目", ACT, {"scores": [
+    api_sat_put("A社区项目", ACT, {"scores": [
         {"file": "p1.jpg", "score": 90, "satisfied": True},
         {"file": "p2.jpg", "score": 92, "satisfied": True},
         {"file": "p3.jpg", "score": 94, "satisfied": True},
@@ -365,12 +365,12 @@ def test_sat_fill_writes_summary(projects_root, monkeypatch):
 
     from engine import satisfaction as sat
     monkeypatch.setattr(sat, "_facts", lambda act_dir: {
-        "项目名称": "惠民项目", "活动名称": "共治行动（第一期）",
-        "活动时间": "2026年11月10日", "活动地点": "民乐北巷",
+        "项目名称": "A社区项目", "活动名称": "共治行动（第一期）",
+        "活动时间": "2026年11月10日", "活动地点": "某巷",
         "项目社工": "社工甲", "实际人数": 19, "年月日": "2026年11月19日",
     })
 
-    out = api_sat_fill("惠民项目", ACT, ADMIN)
+    out = api_sat_fill("A社区项目", ACT, ADMIN)
 
     assert out["份数"] == 3
     assert out["总得分"] == 276
@@ -379,14 +379,14 @@ def test_sat_fill_writes_summary(projects_root, monkeypatch):
     assert out["评定等级"] == "优秀"
     assert out["path"] == sat.SUMMARY_NAME
     text = "\n".join(p.text for p in Document(str(act / out["path"])).paragraphs)
-    assert "惠民项目共治行动（第一期）" in text
+    assert "A社区项目共治行动（第一期）" in text
     assert "优秀" in text
 
 
 def test_sat_fill_without_scores_400(projects_root):
     _activity(projects_root)
     with pytest.raises(app.HTTPException) as exc:
-        api_sat_fill("惠民项目", ACT, ADMIN)
+        api_sat_fill("A社区项目", ACT, ADMIN)
     assert exc.value.status_code == 400
     assert "先点" in exc.value.detail
 
@@ -394,8 +394,8 @@ def test_sat_fill_without_scores_400(projects_root):
 def test_sat_fill_without_recorded_scores_400(projects_root):
     act = _activity(projects_root)
     _survey_photos(act, count=2)
-    api_sat_list("惠民项目", ACT, ADMIN)
+    api_sat_list("A社区项目", ACT, ADMIN)
 
     with pytest.raises(app.HTTPException) as exc:
-        api_sat_fill("惠民项目", ACT, ADMIN)
+        api_sat_fill("A社区项目", ACT, ADMIN)
     assert exc.value.status_code == 400

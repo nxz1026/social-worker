@@ -185,8 +185,8 @@ def test_fill_writes_summary_docx(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(satisfaction, "SUMMARY_TEMPLATE", template)
     monkeypatch.setattr(satisfaction, "_facts", lambda act: {
         "项目名称": "某项目", "活动名称": "共治行动（第一期）",
-        "活动时间": "2026年11月10日", "活动地点": "民乐北巷",
-        "项目社工": "聂聃", "实际人数": 19, "年月日": "2026年11月19日",
+        "活动时间": "2026年11月10日", "活动地点": "某巷",
+        "项目社工": "社工A", "实际人数": 19, "年月日": "2026年11月19日",
     })
 
     out = tmp_path / "汇总.docx"
@@ -254,7 +254,7 @@ def test_summary_data_detail_placeholders():
     ]
     stats = satisfaction.summarize(entries)
     facts = {"项目名称": "某项目", "活动名称": "共治行动（第一期）",
-             "活动时间": "2026年11月10日", "活动地点": "民乐北巷",
+             "活动时间": "2026年11月10日", "活动地点": "某巷",
              "项目社工": "社工甲", "实际人数": 19, "年月日": "2026年11月19日"}
 
     data = satisfaction.summary_data(stats, facts, entries)
@@ -320,8 +320,8 @@ def test_fill_renders_new_template(tmp_path: Path):
          "opinion": "讲解时间可以再长一点"},
     ]
     stats = satisfaction.summarize(entries)
-    facts = {"项目名称": "惠民社区保障资金项目", "活动名称": "共治行动（第一期）",
-             "活动时间": "2026年11月10日", "活动地点": "民乐北巷",
+    facts = {"项目名称": "A社区保障资金项目", "活动名称": "共治行动（第一期）",
+             "活动时间": "2026年11月10日", "活动地点": "某巷",
              "项目社工": "社工甲", "实际人数": 19, "年月日": "2026年11月19日"}
 
     out = tmp_path / "out.docx"

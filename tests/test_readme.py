@@ -11,7 +11,8 @@ sys.path.insert(0, str(REPO))
 
 from engine import projects, readme  # noqa: E402
 
-REAL_PROJECT = "惠民社区保障资金项目"
+import os
+REAL_PROJECT = os.environ.get("SOCIALWORK_REAL_PROJECT", "A社区保障资金项目")
 REAL_ACTIVITY = "06-爱邻议事会-第三期"
 REAL_ACT = (Path(projects.PROJECTS_ROOT) / REAL_PROJECT
             / "活动" / REAL_ACTIVITY)

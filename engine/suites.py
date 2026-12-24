@@ -21,7 +21,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 BUILTIN_SUITES_DIR = REPO_ROOT / "config" / "suites"
 DEFAULT_SUITE_NAME = os.environ.get("SOCIALWORK_DEFAULT_SUITE", "益嘉仁").strip() or "益嘉仁"
 
-# 通用活动编号正则：兼容任意机构大写字母前缀（如 CDYJR / CDYC / 新机构前缀）
+# 通用活动编号正则：兼容任意机构大写字母前缀（如机构前缀）
 GENERIC_CODE_RE = re.compile(r"[A-Z]{2,10}\d{4}\d{3}-[Cc]-\d{6,7}")
 
 

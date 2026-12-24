@@ -39,14 +39,14 @@ def _setup_workspace(tmp_path: Path, monkeypatch) -> dict[str, Path]:
     tpl_root = tmp_path / "templates"
     tpl_root.mkdir(parents=True)
 
-    # 项目 A：惠民项目
-    pa = projects_root / "惠民社区保障资金项目"
+    # 项目 A：A社区项目
+    pa = projects_root / "A社区保障资金项目"
     a1 = pa / "活动" / "08-端午节手工制作活动-第一期"
     a2 = pa / "活动" / "11-共治行动-第一期"
     a1.mkdir(parents=True)
     a2.mkdir(parents=True)
     (pa / "project.yaml").write_text(
-        yaml.safe_dump({"project": {"name": "惠民社区保障资金项目", "short": "惠民"}, "suite": "益嘉仁"}, allow_unicode=True),
+        yaml.safe_dump({"project": {"name": "A社区保障资金项目", "short": "A社区"}, "suite": "益嘉仁"}, allow_unicode=True),
         encoding="utf-8",
     )
     (a1 / "activity.yaml").write_text(
@@ -90,19 +90,19 @@ def cp_users():
     return {
         "editor_a": {
             "id": 101, "username": "editor_a", "real_name": "张社工", "role": "editor",
-            "projects": {"惠民社区保障资金项目": "write"},
+            "projects": {"A社区保障资金项目": "write"},
         },
         "editor_both": {
             "id": 102, "username": "editor_both", "real_name": "李社工", "role": "editor",
-            "projects": {"惠民社区保障资金项目": "write", "分水社区服务项目": "write"},
+            "projects": {"A社区保障资金项目": "write", "分水社区服务项目": "write"},
         },
         "viewer_a": {
             "id": 103, "username": "viewer_a", "real_name": "王查看", "role": "viewer",
-            "projects": {"惠民社区保障资金项目": "readonly"},
+            "projects": {"A社区保障资金项目": "readonly"},
         },
         "admin": {
             "id": 1, "username": "admin", "real_name": "陈督导", "role": "admin",
-            "projects": {"惠民社区保障资金项目": "write", "分水社区服务项目": "write"},
+            "projects": {"A社区保障资金项目": "write", "分水社区服务项目": "write"},
         },
     }
 
@@ -122,7 +122,7 @@ def test_resolver_unique_ambiguous_not_found_and_rbac(tmp_path: Path, monkeypatc
     # 单项目权限用户：唯一命中端午手工
     r_unique = cp_resolver.resolve_activity("端午手工", cp_users["editor_a"])
     assert r_unique["status"] == "unique"
-    assert r_unique["best"]["project"] == "惠民社区保障资金项目"
+    assert r_unique["best"]["project"] == "A社区保障资金项目"
     assert r_unique["best"]["dirname"] == "08-端午节手工制作活动-第一期"
 
     # 双项目权限用户：跨项目出现两个相近「端午节手工」→ ambiguous
@@ -152,7 +152,7 @@ def test_extra_instructions_in_prompt_and_auto_backup_undo(tmp_path: Path, monke
     # build_prompt 包含本次用户补充要求
     prompt = eng_prompts.build_prompt(
         "plan",
-        {"项目名称": "惠民社区保障资金项目", "活动名称": "端午节手工制作活动"},
+        {"项目名称": "A社区保障资金项目", "活动名称": "端午节手工制作活动"},
         "务实",
         extra_instructions="预算控制在1200元以内，主要面向独居老人",
     )
@@ -175,7 +175,7 @@ def test_extra_instructions_in_prompt_and_auto_backup_undo(tmp_path: Path, monke
     # 首次生成（无旧版）
     res1 = agent_ops._sw_run_impl(
         {
-            "project": "惠民社区保障资金项目",
+            "project": "A社区保障资金项目",
             "activity": "08-端午节手工制作活动-第一期",
             "task": "plan",
             "extra_instructions": "第一版说明",
@@ -194,7 +194,7 @@ def test_extra_instructions_in_prompt_and_auto_backup_undo(tmp_path: Path, monke
     # 第二次覆盖生成（auto_backup=true → 备份旧版到 .trash/）
     res2 = agent_ops._sw_run_impl(
         {
-            "project": "惠民社区保障资金项目",
+            "project": "A社区保障资金项目",
             "activity": "08-端午节手工制作活动-第一期",
             "task": "plan",
             "extra_instructions": "预算改成800元",
@@ -212,7 +212,7 @@ def test_extra_instructions_in_prompt_and_auto_backup_undo(tmp_path: Path, monke
     # viewer 调 undo 被拒 403
     resp_403 = cp_routes.api_copilot_undo(
         cp_routes.UndoBody(
-            project="惠民社区保障资金项目",
+            project="A社区保障资金项目",
             activity="08-端午节手工制作活动-第一期",
             backup_path=res2["backup_path"],
             target_path=res2["path"],
@@ -226,7 +226,7 @@ def test_extra_instructions_in_prompt_and_auto_backup_undo(tmp_path: Path, monke
     # editor 调 undo 成功恢复第一版
     undo_res = cp_routes.api_copilot_undo(
         cp_routes.UndoBody(
-            project="惠民社区保障资金项目",
+            project="A社区保障资金项目",
             activity="08-端午节手工制作活动-第一期",
             backup_path=res2["backup_path"],
             target_path=res2["path"],
@@ -274,7 +274,7 @@ def test_chat_json_and_sse_and_context_carryover(tmp_path: Path, monkeypatch, cp
                     "function": {
                         "name": "generate_material",
                         "arguments": json.dumps({
-                            "project": "惠民社区保障资金项目",
+                            "project": "A社区保障资金项目",
                             "activity": "08-端午节手工制作活动-第一期",
                             "task": "plan",
                             "extra_instructions": "预算1200元，面向独居老人",
@@ -297,7 +297,7 @@ def test_chat_json_and_sse_and_context_carryover(tmp_path: Path, monkeypatch, cp
         conn=None,
     )
     assert data["session_id"].startswith("cp_")
-    assert data["active_project"] == "惠民社区保障资金项目"
+    assert data["active_project"] == "A社区保障资金项目"
     assert data["active_activity"] == "08-端午节手工制作活动-第一期"
     arts = [c for c in data["cards"] if c["type"] == "artifact"]
     assert len(arts) == 1
@@ -325,7 +325,7 @@ def test_chat_json_and_sse_and_context_carryover(tmp_path: Path, monkeypatch, cp
 
     # 3) 会话消息已持久化且上下文已保留
     sess_detail = cp_routes.api_copilot_get_session(data["session_id"], user=cp_users["editor_a"])
-    assert sess_detail["active_project"] == "惠民社区保障资金项目"
+    assert sess_detail["active_project"] == "A社区保障资金项目"
     assert len(sess_detail["messages"]) == 4
 
 
@@ -338,7 +338,7 @@ def test_confirm_action_lifecycle_and_user_isolation(tmp_path: Path, monkeypatch
         cp_users["editor_a"]["id"],
         "submit_review",
         "提交「08-端午节手工制作活动-第一期」给督导审阅",
-        {"project": "惠民社区保障资金项目", "activity": "08-端午节手工制作活动-第一期", "comment": "请督导审阅"},
+        {"project": "A社区保障资金项目", "activity": "08-端午节手工制作活动-第一期", "comment": "请督导审阅"},
     )
 
     # 另一个普通用户访问他人会话和确认动作 → 403
@@ -384,7 +384,7 @@ def test_confirm_action_lifecycle_and_user_isolation(tmp_path: Path, monkeypatch
         cp_users["editor_a"]["id"],
         "submit_review",
         "测试取消",
-        {"project": "惠民社区保障资金项目", "activity": "11-共治行动-第一期"},
+        {"project": "A社区保障资金项目", "activity": "11-共治行动-第一期"},
     )
     cancel_res = cp_routes.api_copilot_confirm_action(
         action2["id"],
@@ -414,7 +414,7 @@ def test_activity_upload_overwrite_with_auto_backup(tmp_path: Path, monkeypatch,
 
     # 1) 首次上传成功
     r1 = asset_routes.api_activity_upload(
-        "惠民社区保障资金项目",
+        "A社区保障资金项目",
         "08-端午节手工制作活动-第一期",
         file=_make_upload("01-活动计划书.docx", b"version-1"),
         sub="",
@@ -431,7 +431,7 @@ def test_activity_upload_overwrite_with_auto_backup(tmp_path: Path, monkeypatch,
     # 2) 未传 overwrite → 409
     with pytest.raises(HTTPException) as ei:
         asset_routes.api_activity_upload(
-            "惠民社区保障资金项目",
+            "A社区保障资金项目",
             "08-端午节手工制作活动-第一期",
             file=_make_upload("01-活动计划书.docx", b"version-2"),
             sub="",
@@ -445,7 +445,7 @@ def test_activity_upload_overwrite_with_auto_backup(tmp_path: Path, monkeypatch,
 
     # 3) overwrite=True → 覆盖并自动备份旧版至 .trash/
     r2 = asset_routes.api_activity_upload(
-        "惠民社区保障资金项目",
+        "A社区保障资金项目",
         "08-端午节手工制作活动-第一期",
         file=_make_upload("01-活动计划书.docx", b"version-2"),
         sub="",
@@ -460,7 +460,7 @@ def test_activity_upload_overwrite_with_auto_backup(tmp_path: Path, monkeypatch,
     # 4) 可通过 /api/copilot/undo 恢复第一版
     undo_res = cp_routes.api_copilot_undo(
         cp_routes.UndoBody(
-            project="惠民社区保障资金项目",
+            project="A社区保障资金项目",
             activity="08-端午节手工制作活动-第一期",
             backup_path=r2["backup_path"],
             target_path=r2["path"],

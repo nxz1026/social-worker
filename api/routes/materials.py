@@ -176,7 +176,7 @@ def api_set_na(name: str, dirname: str, body: dict,
 @router.patch("/api/projects/{name}/activities/{dirname}/code")
 def api_set_activity_code(name: str, dirname: str, body: dict,
                           user=Depends(require_write), conn=Depends(db)):
-    """补写 / 修改活动编号。body: {"code": "CDYJR2026008-C-1111002"}。
+    """补写 / 修改活动编号。body: {"code": "CDXXA2026008-C-1111002"}。
 
     原来 activity.yaml 的 code 没有任何写入入口：生成材料时若缺 code 就返回
     CODE_MISSING，而提示里指的 PATCH 活动端点其实是重命名端点，强依赖
@@ -593,7 +593,7 @@ def api_activity_llm_fill(name: str, dirname: str, body: dict, request: Request,
 
     merged = _activity.build_data(name, dirname, extra=generated, user=user,
                                   template=tpl.stem)
-    # 带图模板（简报 / 监督记录 / 昱辰 08新闻稿模板等）顺手插图：图注来自 generated["图注"]，
+    # 带图模板（简报 / 监督记录 / 机构B 08新闻稿模板等）顺手插图：图注来自 generated["图注"]，
     # 照片优先用 body.picked，没给就按文件名自动挑。
     canon_stem = canonical_template_name(tpl.stem)
     images = _images_for_fill(act_dir, tpl, body) \

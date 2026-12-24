@@ -23,7 +23,7 @@ import app  # noqa: E402
 from api.routes.materials import api_set_review  # noqa: E402
 from engine import checks  # noqa: E402
 
-PROJECT = "惠民社区保障资金项目"
+PROJECT = "A社区保障资金项目"
 ACT = "11-共治行动-第一期"
 
 ADMIN = {"id": 1, "username": "admin", "role": "admin",
@@ -108,8 +108,8 @@ def _act(tmp_path: Path) -> Path:
 
 def test_save_then_read(tmp_path):
     d = _act(tmp_path)
-    rec = checks.save_review(d, 1, reviewed_by="聂聃", note="金额已核对")
-    assert rec["reviewed_by"] == "聂聃"
+    rec = checks.save_review(d, 1, reviewed_by="社工A", note="金额已核对")
+    assert rec["reviewed_by"] == "社工A"
     assert rec["reviewed_note"] == "金额已核对"
     assert rec["signed"] is False
     assert checks.read_reviews(d)["1"] == rec
@@ -117,7 +117,7 @@ def test_save_then_read(tmp_path):
 
 def test_save_keeps_other_yaml_fields(tmp_path):
     d = _act(tmp_path)
-    checks.save_review(d, 1, reviewed_by="聂聃")
+    checks.save_review(d, 1, reviewed_by="社工A")
     data = yaml.safe_load((d / "activity.yaml").read_text(encoding="utf-8"))
     assert data["code"] == "XH"
     assert data["status"] == "imported"
@@ -130,7 +130,7 @@ def test_save_keeps_other_yaml_fields(tmp_path):
 def test_signed_without_scan_ok(tmp_path):
     """人工点击即可确认签字，扫描件后补。"""
     d = _act(tmp_path)
-    rec = checks.save_review(d, 8, reviewed_by="聂聃", signed=True)
+    rec = checks.save_review(d, 8, reviewed_by="社工A", signed=True)
     assert rec["signed"] is True
     assert not rec.get("scan")
 
@@ -138,7 +138,7 @@ def test_signed_without_scan_ok(tmp_path):
 def test_signed_with_missing_scan_raises(tmp_path):
     d = _act(tmp_path)
     with pytest.raises(ValueError):
-        checks.save_review(d, 8, reviewed_by="聂聃", signed=True,
+        checks.save_review(d, 8, reviewed_by="社工A", signed=True,
                            scan="不存在的.jpg")
 
 
@@ -146,22 +146,22 @@ def test_signed_with_valid_scan(tmp_path):
     d = _act(tmp_path)
     (d / "09-监督记录表").mkdir()
     (d / "09-监督记录表" / "扫描件-20261121.jpg").write_text("x", encoding="utf-8")
-    rec = checks.save_review(d, 8, reviewed_by="聂聃", signed=True,
+    rec = checks.save_review(d, 8, reviewed_by="社工A", signed=True,
                              scan="09-监督记录表/扫描件-20261121.jpg")
     assert rec["scan"] == "09-监督记录表/扫描件-20261121.jpg"
 
 
 def test_clear_removes_record(tmp_path):
     d = _act(tmp_path)
-    checks.save_review(d, 1, reviewed_by="聂聃")
-    checks.save_review(d, 1, reviewed_by="聂聃", clear=True)
+    checks.save_review(d, 1, reviewed_by="社工A")
+    checks.save_review(d, 1, reviewed_by="社工A", clear=True)
     assert checks.read_reviews(d) == {}
 
 
 def test_bad_item_no_raises(tmp_path):
     d = _act(tmp_path)
     with pytest.raises(ValueError):
-        checks.save_review(d, 99, reviewed_by="聂聃")
+        checks.save_review(d, 99, reviewed_by="社工A")
 
 
 def test_read_reviews_tolerates_broken_yaml(tmp_path):
@@ -185,12 +185,12 @@ def _required_nos(d: Path) -> list[int]:
 
 def test_merge_adds_fields_and_counts(tmp_path):
     d = _act(tmp_path)
-    _write_reviews(d, {"1": {"reviewed_by": "聂聃",
+    _write_reviews(d, {"1": {"reviewed_by": "社工A",
                              "reviewed_at": "2026-11-21T20:00:00+08:00",
                              "reviewed_note": "已核对", "signed": False}})
     r = checks.merge_review_status(checks.check(d), checks.read_reviews(d))
     item1 = next(it for it in r["items"] if it["no"] == 1)
-    assert item1["review"]["reviewed_by"] == "聂聃"
+    assert item1["review"]["reviewed_by"] == "社工A"
     assert item1["signed"] is False
     assert r["reviewed_count"] == 1
     assert r["signed_count"] == 0
@@ -207,14 +207,14 @@ def test_deliverable_all_required_reviewed(tmp_path):
     d = _act(tmp_path)
     _full_act(d)
     required = _required_nos(d)
-    _write_reviews(d, {no: {"reviewed_by": "聂聃", "reviewed_at": "t",
+    _write_reviews(d, {no: {"reviewed_by": "社工A", "reviewed_at": "t",
                             "reviewed_note": "", "signed": False}
                        for no in required})
     r = checks.merge_review_status(checks.check(d), checks.read_reviews(d))
     assert r["reviewed_count"] == len(required)
     assert r["deliverable"] is True
 
-    _write_reviews(d, {no: {"reviewed_by": "聂聃", "reviewed_at": "t",
+    _write_reviews(d, {no: {"reviewed_by": "社工A", "reviewed_at": "t",
                             "reviewed_note": "", "signed": False}
                        for no in required[:-1]})
     r = checks.merge_review_status(checks.check(d), checks.read_reviews(d))

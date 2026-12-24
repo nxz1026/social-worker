@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """D1：新建项目（projects/ 动态项目）参与文档归档。
 
-原来 POST /api/docs 只认 config/feishu-flow.yaml 里手写的 huimin / huadu_*，
+原来 POST /api/docs 只认 config/feishu-flow.yaml 里手写的 community_a / community_b_*，
 新建项目上传文档一律 500「未知项目」。这里钉住三件事：
 
 1. engine.dynamic_projects 从 projects/<目录名>/<目录名>.yaml 推出 key/label/vault；
@@ -51,18 +51,18 @@ def test_missing_short_falls_back_to_dirname(tmp_path):
 
 
 def test_collision_with_legacy_key_gets_suffix(tmp_path):
-    _mk_project(tmp_path, "撞名项目", "huimin")
-    projs = dp.dynamic_projects(tmp_path, taken={"huimin"})
-    assert "huimin" not in projs
-    assert "huimin-p2" in projs
-    assert projs["huimin-p2"]["vault"] == "vault-huimin-p2"
+    _mk_project(tmp_path, "撞名项目", "community_a")
+    projs = dp.dynamic_projects(tmp_path, taken={"community_a"})
+    assert "community_a" not in projs
+    assert "community_a-p2" in projs
+    assert projs["community_a-p2"]["vault"] == "vault-community_a-p2"
 
 
 def test_merged_projects_keeps_legacy_rules(tmp_path):
     _mk_project(tmp_path, "新项目乙", "newb")
-    legacy = {"huimin": {"label": "惠民", "vault": "vault-huimin", "folder": "tok"}}
+    legacy = {"community_a": {"label": "A社区", "vault": "vault-community_a", "folder": "tok"}}
     merged = dp.merged_projects(legacy, tmp_path)
-    assert merged["huimin"] == legacy["huimin"]
+    assert merged["community_a"] == legacy["community_a"]
     assert merged["newb"]["label"] == "新项目乙"
 
 

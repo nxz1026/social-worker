@@ -161,7 +161,7 @@ def test_send_feishu_and_import_minutes(tmp_path: Path, monkeypatch):
 
 def test_build_review_card_and_file_type():
     card = fc.build_review_card(
-        project="惠民", activity="08-端午", submitter="张社工", summary="14/14 齐", link="https://shegong.me/app/"
+        project="A社区", activity="08-端午", submitter="张社工", summary="14/14 齐", link="https://shegong.me/app/"
     )
     assert card["header"]["title"]["content"] == "活动材料待督导审阅"
     assert card["elements"][1]["actions"][0]["url"] == "https://shegong.me/app/"

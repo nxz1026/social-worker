@@ -229,7 +229,7 @@ AI Agent 新会话无需先「列项目 → 逐个列活动 → 逐个查详情�
 
 ```bash
 curl -H "Authorization: Bearer sk-sw-xxx" \
-  "https://<host>/sw-api/api/sw/activities?q=共治行动&project=community-a&limit=20"
+  "https://<host>/sw-api/api/sw/activities?q=共治行动&project=项目甲&limit=20"
 ```
 
 | 参数 | 类型 | 默认 | 说明 |
@@ -248,7 +248,7 @@ curl -H "Authorization: Bearer sk-sw-xxx" \
   "items": [
     {
       "project": "A社区保障资金项目",
-      "project_short": "community-a",
+      "project_short": "项目甲",
       "access": "write",
       "dirname": "11-共治行动-第一期",
       "name": "共治行动第一期",
@@ -1645,7 +1645,7 @@ python3 scripts/verify_assets.py
 **`project` 参数两种写法都认**（2026-12-02 起）：
 - 中文项目名，取自 `projects/` 目录名：`A社区保障资金项目`、`B社区保障资金项目`、
   `B社区激励资金项目`、`共享参考资料`；
-- 配置 key（`config/feishu-flow.yaml`）：`community-a`、`community-b_baozhang`、`community-b_jili`、`共享参考资料`。
+- 配置 key（`config/feishu-flow.yaml`）：`项目甲`、`项目乙_baozhang`、`项目乙_jili`、`共享参考资料`。
 
 权限按中文项目名授权（`/api/me` 的 `projects`）。内部会归一到 key 再归档，原件落
 `sources/projects/<中文项目名>/<类别>/`。查询类端点（`GET /api/docs`、`/api/docs/health`）
@@ -1673,7 +1673,7 @@ curl -X POST -H "X-Token: $TOKEN" \
 
 返回里 `project` 是中文项目名，`md` 指向 `vault-<short>/…`。`GET /api/docs` 的列表项
 同时给出 `project`（中文名）与 `project_key`（归档 key），项目过滤传中文名即可。
-动态项目与历史项目（community-a / community-b_*）可以并存，历史项目的行为不变。
+动态项目与历史项目（项目甲 / 项目乙_*）可以并存，历史项目的行为不变。
 
 #### 11.1.4 系统维护（仅 admin，`dashboard` 除外）
 
@@ -1772,7 +1772,7 @@ POST /api/projects/{name}/activities/{dirname}/trash/restore  # 恢复（Web 端
 | `tasks` 端点返回 501 | 无真实异步任务，所有操作同步完成 |
 | 照片只收 zip | `.7z`/`.rar` 需客户端先解压 |
 | 照片默认压缩 | 默认压到 2560px q95（约 1/3 体积）；传 `compress=false` 可保留原图 |
-| 旧项目键歧义 | `community-b` 可能指激励或保障，读旧台账时按列表顺序落到保障资金 |
+| 旧项目键歧义 | `项目乙` 可能指激励或保障，读旧台账时按列表顺序落到保障资金 |
 | 满意度分数需人工录 | 手写体不 OCR，Agent 可读写 `scores.json` |
 
 ## 13. Agent 常见误判（实测踩过的）

@@ -34,15 +34,15 @@ from api.shared.paths import safe_rel_path  # noqa: E402
 import apikey  # noqa: E402
 
 ADMIN = {"id": 1, "username": "admin", "role": "admin",
-         "projects": {"huimin": "write", "huadu": "write"},
+         "projects": {"community_a": "write", "community_b": "write"},
          "auth_type": "api_key"}
 VIEWER = {"id": 3, "username": "viewer", "role": "viewer",
-          "projects": {"huimin": "readonly"}, "auth_type": "api_key"}
+          "projects": {"community_a": "readonly"}, "auth_type": "api_key"}
 # editor 才有全局写权限；项目级 readonly 用来验 READONLY
 READONLY_EDITOR = {"id": 4, "username": "ro", "role": "editor",
-                   "projects": {"huimin": "readonly"}, "auth_type": "api_key"}
+                   "projects": {"community_a": "readonly"}, "auth_type": "api_key"}
 EDITOR = {"id": 2, "username": "editor", "role": "editor",
-          "projects": {"huimin": "write"}, "auth_type": "api_key"}
+          "projects": {"community_a": "write"}, "auth_type": "api_key"}
 
 ACT = "11-共治行动-第一期"
 
@@ -112,10 +112,10 @@ def _silent_audit(monkeypatch):
 def env(tmp_path, monkeypatch):
     """一个项目 + 一个活动 + 一个模板库。"""
     root = tmp_path / "projects"
-    project = root / "惠民项目"
+    project = root / "A社区项目"
     (project / "活动" / ACT).mkdir(parents=True)
-    (project / "惠民项目.yaml").write_text(
-        yaml.safe_dump({"project": {"short": "huimin", "code_rules": {}}},
+    (project / "A社区项目.yaml").write_text(
+        yaml.safe_dump({"project": {"short": "community_a", "code_rules": {}}},
                        allow_unicode=True, sort_keys=False),
         encoding="utf-8")
     (project / "活动" / ACT / "activity.yaml").write_text(
@@ -138,7 +138,7 @@ def env(tmp_path, monkeypatch):
 
 
 def _key_row(*, revoked=None, expires=None, user_id=1, username="admin",
-             role="admin", enabled=True, real_name="聂聃"):
+             role="admin", enabled=True, real_name="社工A"):
     return (7, user_id, expires, revoked, username, role, enabled, real_name)
 
 
@@ -215,7 +215,7 @@ def test_capabilities_no_auth():
 def test_readonly_project_write_403_readonly(env):
     with pytest.raises(app.ApiError) as exc:
         agent_routes.api_sw_run(
-            {"project": "惠民项目", "activity": ACT, "template": "简报"},
+            {"project": "A社区项目", "activity": ACT, "template": "简报"},
             Req(), None, READONLY_EDITOR)
     assert exc.value.status_code == 403
     assert exc.value.code == "READONLY"
@@ -223,40 +223,40 @@ def test_readonly_project_write_403_readonly(env):
 
 def test_cross_project_403_forbidden(env):
     outsider = {"id": 9, "username": "out", "role": "editor",
-                "projects": {"huadu": "write"}, "auth_type": "api_key"}
+                "projects": {"community_b": "write"}, "auth_type": "api_key"}
     with pytest.raises(app.ApiError) as exc:
         agent_routes.api_sw_run(
-            {"project": "惠民项目", "activity": ACT, "template": "简报"},
+            {"project": "A社区项目", "activity": ACT, "template": "简报"},
             Req(), None, outsider)
     assert exc.value.code == "FORBIDDEN"
 
 
 def test_project_name_and_short_match_each_other(env):
-    """user_projects 存项目名或 short 都能互认（旧的 huimin/huadu 映射已移除）。"""
-    (env / "惠民项目" / "惠民项目.yaml").write_text(
-        yaml.safe_dump({"project": {"short": "惠民社区保障资金项目"}},
+    """user_projects 存项目名或 short 都能互认（旧的 community_a/community_b 映射已移除）。"""
+    (env / "A社区项目" / "A社区项目.yaml").write_text(
+        yaml.safe_dump({"project": {"short": "A社区保障资金项目"}},
                        allow_unicode=True, sort_keys=False),
         encoding="utf-8")
     by_short = {"id": 5, "username": "a", "role": "editor",
-                "projects": {"惠民社区保障资金项目": "write"}}
+                "projects": {"A社区保障资金项目": "write"}}
     by_name = {"id": 6, "username": "b", "role": "editor",
-               "projects": {"惠民项目": "readonly"}}
+               "projects": {"A社区项目": "readonly"}}
     # 存 short，传目录名
-    assert can_write(by_short, "惠民项目") is True
+    assert can_write(by_short, "A社区项目") is True
     # 存目录名，传 short
-    assert project_access(by_name, "惠民社区保障资金项目") == "readonly"
+    assert project_access(by_name, "A社区保障资金项目") == "readonly"
     # 旧英文别名不再兜底
     legacy = {"id": 7, "username": "c", "role": "editor",
-              "projects": {"huimin": "write"}}
-    assert can_write(legacy, "惠民项目") is False
+              "projects": {"community_a": "write"}}
+    assert can_write(legacy, "A社区项目") is False
 
 
 def test_can_write_and_check_project(env):
-    assert can_write(READONLY_EDITOR, "惠民项目") is False
-    assert can_write(EDITOR, "惠民项目") is True
+    assert can_write(READONLY_EDITOR, "A社区项目") is False
+    assert can_write(EDITOR, "A社区项目") is True
     assert can_write(ADMIN, "任意项目") is True
     with pytest.raises(app.ApiError) as exc:
-        check_project(READONLY_EDITOR, "惠民项目", write=True)
+        check_project(READONLY_EDITOR, "A社区项目", write=True)
     assert exc.value.code == "READONLY"
 
 
@@ -264,10 +264,10 @@ def test_can_write_and_check_project(env):
 
 def test_run_template_writes_file(env):
     out = agent_routes.api_sw_run(
-        {"project": "惠民项目", "activity": ACT, "template": "简报",
+        {"project": "A社区项目", "activity": ACT, "template": "简报",
          "data": {"自定义": "测试值"}, "output": "07-简报.docx"},
         Req(), None, ADMIN)
-    dst = env / "惠民项目" / "活动" / ACT / "07-简报.docx"
+    dst = env / "A社区项目" / "活动" / ACT / "07-简报.docx"
     assert dst.is_file()
     assert out["ok"] is True
     assert out["path"] == f"活动/{ACT}/07-简报.docx"
@@ -277,12 +277,12 @@ def test_run_template_writes_file(env):
 
 def test_run_template_dry_run_does_not_write(env):
     out = agent_routes.api_sw_run(
-        {"project": "惠民项目", "activity": ACT, "template": "简报",
+        {"project": "A社区项目", "activity": ACT, "template": "简报",
          "dry_run": True},
         Req(), None, ADMIN)
     assert out["dry_run"] is True
     assert out["path"] == f"活动/{ACT}/07-简报.docx"   # 默认名带序号
-    assert not (env / "惠民项目" / "活动" / ACT / "简报.docx").exists()
+    assert not (env / "A社区项目" / "活动" / ACT / "简报.docx").exists()
 
 
 def test_run_task_uses_llm_and_default_template(env, monkeypatch):
@@ -291,20 +291,20 @@ def test_run_task_uses_llm_and_default_template(env, monkeypatch):
         lambda task, facts, style="", context_block="": {
             "自定义": "AI 生成内容", "_check": {"ok": True, "score": 100}})
     out = agent_routes.api_sw_run(
-        {"project": "惠民项目", "activity": ACT, "task": "brief", "style": "务实"},
+        {"project": "A社区项目", "activity": ACT, "task": "brief", "style": "务实"},
         Req(), None, ADMIN)
     assert "AI 生成内容" in out["preview"]
     assert out["self_check"]["ok"] is True
-    assert (env / "惠民项目" / "活动" / ACT / "07-简报.docx").is_file()
+    assert (env / "A社区项目" / "活动" / ACT / "07-简报.docx").is_file()
 
 
 def test_run_template_missing_code_is_code_missing(env):
-    (env / "惠民项目" / "活动" / ACT / "activity.yaml").write_text(
+    (env / "A社区项目" / "活动" / ACT / "activity.yaml").write_text(
         yaml.safe_dump({"status": "imported"}, allow_unicode=True),
         encoding="utf-8")
     with pytest.raises(app.ApiError) as exc:
         agent_routes.api_sw_run(
-            {"project": "惠民项目", "activity": ACT, "template": "简报"},
+            {"project": "A社区项目", "activity": ACT, "template": "简报"},
             Req(), None, ADMIN)
     assert exc.value.code == "CODE_MISSING"
 
@@ -312,7 +312,7 @@ def test_run_template_missing_code_is_code_missing(env):
 def test_run_template_not_found(env):
     with pytest.raises(app.ApiError) as exc:
         agent_routes.api_sw_run(
-            {"project": "惠民项目", "activity": ACT, "template": "不存在的模板"},
+            {"project": "A社区项目", "activity": ACT, "template": "不存在的模板"},
             Req(), None, ADMIN)
     assert exc.value.code == "TEMPLATE_NOT_FOUND"
 
@@ -320,12 +320,12 @@ def test_run_template_not_found(env):
 def test_sw_me_shape():
     out = api_sw_me(ADMIN)
     assert out["auth_type"] == "api_key"
-    assert out["projects"]["huimin"] == "write"
+    assert out["projects"]["community_a"] == "write"
 
 
 def test_batch_check(env):
     out = agent_routes.api_sw_batch(
-        {"action": "check", "project": "惠民项目", "activities": [ACT]},
+        {"action": "check", "project": "A社区项目", "activities": [ACT]},
         Req(), None, ADMIN)
     assert out["results"][0]["activity"] == ACT
     assert out["results"][0]["status"] == "ok"
@@ -423,12 +423,12 @@ def multi_env(tmp_path, monkeypatch):
     """两个项目 + 多个已有/计划活动，覆盖关键词/编号/状态/权限隔离。"""
     root = tmp_path / "projects"
 
-    p1 = root / "惠民项目"
+    p1 = root / "A社区项目"
     (p1 / "活动" / "11-共治行动-第一期").mkdir(parents=True)
     (p1 / "活动" / "12-政策宣讲-第二期").mkdir(parents=True)
-    (p1 / "惠民项目.yaml").write_text(
+    (p1 / "A社区项目.yaml").write_text(
         yaml.safe_dump({
-            "project": {"short": "惠民简称", "code_rules": {}},
+            "project": {"short": "A社区简称", "code_rules": {}},
             "indicators": [
                 {"name": "共治行动", "count": 2},
                 {"name": "政策宣讲", "count": 2},
@@ -457,11 +457,11 @@ def multi_env(tmp_path, monkeypatch):
         encoding="utf-8",
     )
 
-    p2 = root / "花都项目"
+    p2 = root / "B社区项目"
     (p2 / "活动" / "01-端午包粽子-第一期").mkdir(parents=True)
-    (p2 / "花都项目.yaml").write_text(
+    (p2 / "B社区项目.yaml").write_text(
         yaml.safe_dump({
-            "project": {"short": "花都简称", "code_rules": {}},
+            "project": {"short": "B社区简称", "code_rules": {}},
             "indicators": [{"name": "端午包粽子", "count": 1}],
         }, allow_unicode=True, sort_keys=False),
         encoding="utf-8",
@@ -490,7 +490,7 @@ def test_sw_search_activities_filters(multi_env):
     assert all(item["exists"] is True for item in res["items"])
 
     # q 多词 AND（跨项目简称 + 活动名）
-    res_q = agent_routes.api_sw_search_activities(q="惠民简称 议事会", user=ADMIN)
+    res_q = agent_routes.api_sw_search_activities(q="A社区简称 议事会", user=ADMIN)
     assert res_q["total"] == 1
     assert res_q["items"][0]["dirname"] == "11-共治行动-第一期"
     assert res_q["items"][0]["name"] == "共治邻里议事会"
@@ -501,9 +501,9 @@ def test_sw_search_activities_filters(multi_env):
     assert res_code["items"][0]["dirname"] == "12-政策宣讲-第二期"
 
     # project 按简称 / 全名过滤
-    assert agent_routes.api_sw_search_activities(project="花都简称", user=ADMIN)["total"] == 1
-    assert agent_routes.api_sw_search_activities(project="惠民项目", user=ADMIN)["total"] == 2
-    assert agent_routes.api_sw_search_activities(project="花都", user=ADMIN)["total"] == 1
+    assert agent_routes.api_sw_search_activities(project="B社区简称", user=ADMIN)["total"] == 1
+    assert agent_routes.api_sw_search_activities(project="A社区项目", user=ADMIN)["total"] == 2
+    assert agent_routes.api_sw_search_activities(project="B社区", user=ADMIN)["total"] == 1
 
     # status 同时匹配 status 和 workflow_stage
     assert agent_routes.api_sw_search_activities(status="imported", user=ADMIN)["total"] == 2
@@ -518,8 +518,8 @@ def test_sw_search_activities_filters(multi_env):
 
 def test_sw_search_activities_include_planned_and_dedup(multi_env):
     res = agent_routes.api_sw_search_activities(
-        project="惠民简称", include_planned=True, user=ADMIN)
-    # 惠民有 2 个已有目录（匹配 2 条指标），另外 2 条未建目录计划项 → 共 4 条不重复
+        project="A社区简称", include_planned=True, user=ADMIN)
+    # A社区有 2 个已有目录（匹配 2 条指标），另外 2 条未建目录计划项 → 共 4 条不重复
     assert res["total"] == 4
     by_dir = {item["dirname"]: item for item in res["items"]}
     assert by_dir["11-共治行动-第一期"]["exists"] is True
@@ -531,25 +531,25 @@ def test_sw_search_activities_include_planned_and_dedup(multi_env):
 
     # 传 code/status 时未建目录项自然不匹配
     assert agent_routes.api_sw_search_activities(
-        project="惠民简称", include_planned=True, code="CDYJR", user=ADMIN)["total"] == 2
+        project="A社区简称", include_planned=True, code="CDYJR", user=ADMIN)["total"] == 2
     assert agent_routes.api_sw_search_activities(
-        project="惠民简称", include_planned=True, status="submitted", user=ADMIN)["total"] == 1
+        project="A社区简称", include_planned=True, status="submitted", user=ADMIN)["total"] == 1
 
 
 def test_sw_search_activities_permission_isolation(multi_env):
-    only_huimin = {
+    only_community_a = {
         "id": 21,
         "username": "ro_hm",
         "role": "editor",
-        "projects": {"惠民简称": "readonly"},
+        "projects": {"A社区简称": "readonly"},
         "auth_type": "api_key",
     }
-    res = agent_routes.api_sw_search_activities(user=only_huimin)
+    res = agent_routes.api_sw_search_activities(user=only_community_a)
     assert res["total"] == 2
-    assert {item["project"] for item in res["items"]} == {"惠民项目"}
+    assert {item["project"] for item in res["items"]} == {"A社区项目"}
     assert all(item["access"] == "readonly" for item in res["items"])
     # 无权项目显式查询也返回空
-    assert agent_routes.api_sw_search_activities(project="花都项目", user=only_huimin)["total"] == 0
+    assert agent_routes.api_sw_search_activities(project="B社区项目", user=only_community_a)["total"] == 0
 
 
 def test_public_skill_markdown():

@@ -45,7 +45,7 @@ _sys.path.insert(0, str(__import__("pathlib").Path(__file__).parent))
 from verify_guard import pytestmark  # noqa: E402,F401  生产验证套件守卫
 
 HOST, PORT = "127.0.0.1", 8001
-PROJECT = "惠民社区保障资金项目"
+PROJECT = "A社区保障资金项目"
 TMP_KEY_NAME = "__sec_verify_tmp__"
 # 限速用例用不存在的随机用户名（见 _fresh_rate_user），不锁 admin。
 # 本文件登录产生的会话 token；session 级收尾时按 token 精确删（ua 列为空，
@@ -63,7 +63,7 @@ EDITOR = {"id": 2, "username": "editor", "role": "editor",
 VIEWER = {"id": 3, "username": "viewer", "role": "viewer",
           "projects": {PROJECT: "readonly"}, "auth_type": "session"}
 OUTSIDER = {"id": 9, "username": "out", "role": "editor",
-            "projects": {"花都社区保障资金项目": "write"}, "auth_type": "api_key"}
+            "projects": {"B社区保障资金项目": "write"}, "auth_type": "api_key"}
 ZERO = {"id": 5, "username": "zero", "role": "editor", "projects": {},
         "auth_type": "session"}
 
@@ -389,7 +389,7 @@ def test_current_user_matrix_with_fake_db():
         current_user(_Req({"authorization": "Bearer nope"}), _Conn())
     assert exc.value.status_code == 401
     # 有效 Key 行：8 列 (id,user_id,expires,revoked,username,role,enabled,real_name)
-    row = (7, 1, None, None, "admin", "admin", True, "聂聃")
+    row = (7, 1, None, None, "admin", "admin", True, "社工A")
     user = current_user(_Req({"x-api-key": "sk-sw-valid"}),
                         _Conn(key_row=row, user_row=(1, "admin", "admin", True),
                               projects=((PROJECT, "write"),)))

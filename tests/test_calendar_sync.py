@@ -48,7 +48,7 @@ def test_sync_create_then_update_and_404_recreate(tmp_path, monkeypatch):
     act_dir = tmp_path / "01-健康讲座"
     act_dir.mkdir()
     merged = {
-        "项目名称": "惠民项目",
+        "项目名称": "A社区项目",
         "活动名称": "01-长者健康讲座",  # 模拟目录序号前缀，验证标题精简
         "活动时间": "2026年12月20日",
         "活动地点": "社区活动室",
@@ -57,7 +57,7 @@ def test_sync_create_then_update_and_404_recreate(tmp_path, monkeypatch):
         "活动目的内容": "提升长者冬季防寒意识。",
     }
 
-    r1 = cs.sync_activity_calendar("惠民项目", act_dir, merged, raw_time="2026-12-20 14:00-15:30")
+    r1 = cs.sync_activity_calendar("A社区项目", act_dir, merged, raw_time="2026-12-20 14:00-15:30")
     assert r1["synced"] is True
     assert r1["action"] == "created"
     assert r1["event_id"] == "ev_1"
@@ -68,14 +68,14 @@ def test_sync_create_then_update_and_404_recreate(tmp_path, monkeypatch):
     assert (act_dir / cs.SYNC_STATE_FILE).is_file()
 
     # 第二次生成走 PATCH 更新，不重复建日程
-    r2 = cs.sync_activity_calendar("惠民项目", act_dir, merged, raw_time="2026-12-20 14:30-16:00")
+    r2 = cs.sync_activity_calendar("A社区项目", act_dir, merged, raw_time="2026-12-20 14:30-16:00")
     assert r2["synced"] is True
     assert r2["action"] == "updated"
     assert calls[1][0] == "PATCH"
     assert "/ev_1" in calls[1][1]
 
     # 第三次假设日历上被删了（PATCH 404），自动回退 POST 重建
-    r3 = cs.sync_activity_calendar("惠民项目", act_dir, merged, raw_time="2026-12-20 14:30-16:00")
+    r3 = cs.sync_activity_calendar("A社区项目", act_dir, merged, raw_time="2026-12-20 14:30-16:00")
     assert r3["synced"] is True
     assert r3["action"] == "created"
     assert calls[2][0] == "PATCH"
@@ -97,7 +97,7 @@ def test_sync_failure_does_not_raise(tmp_path, monkeypatch):
 
     act_dir = tmp_path / "02-邻里节"
     act_dir.mkdir()
-    r = cs.sync_activity_calendar("惠民项目", act_dir, {"活动名称": "邻里节", "活动时间": "2026-12-25"})
+    r = cs.sync_activity_calendar("A社区项目", act_dir, {"活动名称": "邻里节", "活动时间": "2026-12-25"})
     assert r["synced"] is False
     assert "connection refused" in r["error"]
 
@@ -126,7 +126,7 @@ def test_sync_via_cli_backend(tmp_path, monkeypatch):
 
     act_dir = tmp_path / "03-茶话会"
     act_dir.mkdir()
-    r = cs.sync_activity_calendar("惠民项目", act_dir, {"活动名称": "茶话会", "活动时间": "2026-12-26"})
+    r = cs.sync_activity_calendar("A社区项目", act_dir, {"活动名称": "茶话会", "活动时间": "2026-12-26"})
     assert r["synced"] is True
     assert r["backend"] == "gcalendar_cli"
     assert r["event_id"] == "cli_ev_9"
@@ -154,7 +154,7 @@ def test_sync_via_feishu_backend(tmp_path, monkeypatch):
 
     act_dir = tmp_path / "05-飞书测试"
     act_dir.mkdir()
-    r = cs.sync_activity_calendar("惠民项目", act_dir, {"活动名称": "飞书测试", "活动时间": "2026-12-27 10:00-11:00"})
+    r = cs.sync_activity_calendar("A社区项目", act_dir, {"活动名称": "飞书测试", "活动时间": "2026-12-27 10:00-11:00"})
     assert r["synced"] is True
     assert r["event_id"] == "ev_g"  # Google event
     assert r["feishu_event_id"] == "fe_1"
@@ -187,7 +187,7 @@ def test_sync_feishu_failure_does_not_break_google(tmp_path, monkeypatch):
 
     act_dir = tmp_path / "06-飞书失败"
     act_dir.mkdir()
-    r = cs.sync_activity_calendar("惠民项目", act_dir, {"活动名称": "飞书失败", "活动时间": "2026-12-28"})
+    r = cs.sync_activity_calendar("A社区项目", act_dir, {"活动名称": "飞书失败", "活动时间": "2026-12-28"})
     assert r["synced"] is True  # Google 同步成功
     assert r["event_id"] == "ev_g2"
     assert r["feishu_event_id"] == ""  # 飞书失败，event_id 为空
@@ -273,7 +273,7 @@ def test_sync_all_day_event_display_hours(tmp_path, monkeypatch):
 
     act_dir = tmp_path / "07-乒乓球比赛"
     act_dir.mkdir()
-    r = cs.sync_activity_calendar("惠民项目", act_dir, {"活动名称": "07-乒乓球比赛", "活动时间": "2026-12-31"})
+    r = cs.sync_activity_calendar("A社区项目", act_dir, {"活动名称": "07-乒乓球比赛", "活动时间": "2026-12-31"})
     assert r["synced"] is True
     # 全天事件在飞书侧：start=8:30, end=20:30（同一天）
     assert ran[0][ran[0].index("--start") + 1] == "2026-12-31T08:30:00+08:00"
@@ -298,7 +298,7 @@ def test_sync_via_feishu_update_when_event_id_exists(tmp_path, monkeypatch):
     monkeypatch.setattr(cs.subprocess, "run", fake_run)
 
     event = {
-        "summary": "12/20 09:00-11:00 · 七彩花都B2 · 居民共治公益活动",
+        "summary": "12/20 09:00-11:00 · 某小区B2 · 居民共治公益活动",
         "start": "2026-12-20T09:00:00",
         "end": "2026-12-20T11:00:00",
         "allDay": False,
@@ -337,7 +337,7 @@ def test_sync_google_failure_still_syncs_feishu(tmp_path, monkeypatch):
 
     act_dir = tmp_path / "08-飞书独立"
     act_dir.mkdir()
-    r = cs.sync_activity_calendar("惠民项目", act_dir, {"活动名称": "08-独立验证", "活动时间": "2027-01-05 10:00-11:00"})
+    r = cs.sync_activity_calendar("A社区项目", act_dir, {"活动名称": "08-独立验证", "活动时间": "2027-01-05 10:00-11:00"})
     assert r["synced"] is False  # Google 失败
     assert "HTTP 500" in r["error"]
     assert r["feishu_event_id"] == "fe_only"  # 飞书成功
@@ -361,7 +361,7 @@ def test_sync_feishu_disabled_switch(tmp_path, monkeypatch):
 
     act_dir = tmp_path / "09-飞书关闭"
     act_dir.mkdir()
-    r = cs.sync_activity_calendar("惠民项目", act_dir, {"活动名称": "关闭验证", "活动时间": "2027-01-06"})
+    r = cs.sync_activity_calendar("A社区项目", act_dir, {"活动名称": "关闭验证", "活动时间": "2027-01-06"})
     assert r["synced"] is True
     assert r["feishu_event_id"] == ""
     assert ran == []  # 没有任何 subprocess 调用

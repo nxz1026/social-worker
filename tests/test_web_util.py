@@ -87,7 +87,7 @@ def test_esc_empty_null_undefined(expr, expected):
 
 
 def test_esc_keeps_plain_text_and_chinese():
-    assert _node("esc('惠民社区 2026')") == "惠民社区 2026"
+    assert _node("esc('A社区 2026')") == "A社区 2026"
 
 
 # ---------------- fmtBytes：文件大小 ----------------
@@ -119,19 +119,19 @@ def test_fmt_bytes_invalid(expr, expected):
 
 def test_project_short_prefers_backend_short():
     assert _node(
-        "projectShort({name:'惠民项目', data:{project:{short:'惠民'}}})"
-    ) == "惠民"
+        "projectShort({name:'A社区项目', data:{project:{short:'A社区'}}})"
+    ) == "A社区"
 
 
 def test_project_short_falls_back_to_dir_name():
-    assert _node("projectShort({name:'花都项目', data:{}} )") == "花都项目"
+    assert _node("projectShort({name:'B社区项目', data:{}} )") == "B社区项目"
     assert _node("projectShort({name:'激励项目'})") == "激励项目"
 
 
 def test_project_short_does_not_strip_suffix():
     # 现状：裁剪只来自后端 data.project.short，函数本身不按「社区/项目」后缀处理。
     # 这里锁住实际行为，避免误以为前端有后缀裁剪逻辑。
-    assert _node("projectShort({name:'惠民社区项目'})") == "惠民社区项目"
+    assert _node("projectShort({name:'A社区项目'})") == "A社区项目"
 
 
 def test_project_short_empty():
@@ -301,7 +301,7 @@ def test_ph_key_null():
 # ---------------- activityNameFromDir ----------------
 
 @pytest.mark.parametrize("dirname,expected", [
-    ("01-惠民社区活动", "惠民社区活动"),
+    ("01-A社区活动", "A社区活动"),
     ("02_敬老活动_第3期", "敬老活动（第3期）"),
     ("03-走访_第12期", "走访（第12期）"),
     ("", ""),
@@ -419,11 +419,11 @@ def test_review_text_escapes_user_input():
 # ---------------- permText / maskSecret / projectCodeHint ----------------
 
 def test_perm_text_maps_access():
-    assert _node("permText({huimin:'write', huadu:'readonly'})") == (
-        "huimin：读写；huadu：只读"
+    assert _node("permText({community_a:'write', community_b:'readonly'})") == (
+        "community_a：读写；community_b：只读"
     )
     # 非 write 一律按只读显示（沿用原逻辑）
-    assert _node("permText({huimin:'other'})") == "huimin：只读"
+    assert _node("permText({community_a:'other'})") == "community_a：只读"
 
 
 def test_perm_text_empty():

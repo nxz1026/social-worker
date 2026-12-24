@@ -47,7 +47,7 @@ def plan_activities(data: dict) -> list[dict]:
         name = str(ind.get("name") or "").strip()
         # 期数只认显式 count 字段。
         # 试过从 target 文本推（「6次」→6期），但 target 是**服务量指标**不是期数：
-        # 花都激励「楼栋网格矛盾排查 target: ≥3次」实际只建了 1 个活动目录，
+        # B社区激励「楼栋网格矛盾排查 target: ≥3次」实际只建了 1 个活动目录，
         # 按 target 拆会凭空多出 2 个（2026-11-25 实测 11 → 13）。
         # 需要多期就在指标里显式写 count。
         # 需要「本项目某个指标实际分几期」时，看磁盘上已存在的目录数，不看 target。
@@ -66,7 +66,7 @@ def plan_activities(data: dict) -> list[dict]:
             except (TypeError, ValueError):
                 budget = 0
         # periods 可选：把每期的小区名登记下来，目录名就用小区名而不是「第N期」。
-        # 例：安全隐患专项排查按小区分 6 期，目录名是「12-安全隐患专项排查-七彩花都B1」。
+        # 例：安全隐患专项排查按小区分 6 期，目录名是「12-安全隐患专项排查-某小区B1」。
         declared = ind.get("periods")
         by_period: dict[int, dict] = {}
         if isinstance(declared, list):
@@ -115,8 +115,8 @@ def activity_key(dirname: str) -> str:
     """活动目录的比对键：去掉序号前缀后的名字。
 
     目录序号是历史遗留，同一个活动在不同时期可能叫：
-      12-安全隐患专项排查-七彩花都B1   （用户手工建的）
-      13-安全隐患专项排查-七彩花都B1   （按指标顺序算出来的）
+      12-安全隐患专项排查-某小区B1   （用户手工建的）
+      13-安全隐患专项排查-某小区B1   （按指标顺序算出来的）
     序号不同但活动是同一个。比对「是否已存在」必须忽略序号，
     否则 split 会把已有活动当成新的再建一遍（2026-11-25 实测：
     dry_run 建议新建 10 个，其中 7 个已存在）。
@@ -190,7 +190,7 @@ def _safe_dirname(name: str) -> str:
 
 
 # 活动目录名规范：`<两位序号>-<活动名>-<期次或小区>`
-# 例：12-安全隐患专项排查-七彩花都B1、04-爱邻议事会-第一期
+# 例：12-安全隐患专项排查-某小区B1、04-爱邻议事会-第一期
 _DIRNAME_RE = re.compile(r"^(\d{2,3})-([^-]+)-(.+)$")
 _FORBIDDEN_CHARS = set('\\/:*?"<>|\t\n\r')
 
@@ -225,7 +225,7 @@ def validate_activity_dirname(name: str, *,
     if not m:
         raise ValueError(
             f"活动目录名格式不符：{raw}；"
-            "要求「两位序号-活动名-期次或小区」，如 12-安全隐患专项排查-七彩花都B1")
+            "要求「两位序号-活动名-期次或小区」，如 12-安全隐患专项排查-某小区B1")
     seq, title, tail = m.group(1), m.group(2).strip(), m.group(3).strip()
     if not title:
         raise ValueError(f"活动目录名缺活动名：{raw}")

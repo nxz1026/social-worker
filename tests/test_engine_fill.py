@@ -122,13 +122,13 @@ def test_render_is_idempotent(tmp_path):
 @requires_bao_xiao
 def test_render_xlsx_keeps_style_and_formula(tmp_path):
     dst = tmp_path / "报销单-已填.xlsx"
-    data = {"费用归属部门": "温江柳城", "填表日期": "2026年11月18日",
+    data = {"费用归属部门": "某区柳城", "填表日期": "2026年11月18日",
             "人民币大写": "壹仟陆佰陆拾贰元整"}
     result = fill.render_xlsx(BAO_XIAO, dst, data)
 
     wb = openpyxl.load_workbook(str(dst))
     sheet = wb.worksheets[0]
-    assert "温江柳城" in sheet["A3"].value
+    assert "某区柳城" in sheet["A3"].value
     assert "2026年11月18日" in sheet["B3"].value
     assert sheet["C13"].value == "壹仟陆佰陆拾贰元整"
     assert sheet["C12"].value == "=SUM(C6:C11)"     # 公式保留
@@ -384,7 +384,7 @@ def test_render_docx_repairs_corrupted_ooxml_namespaces_and_order(tmp_path):
                 zout.writestr(info, zin.read(info.filename))
 
     out = tmp_path / "out.docx"
-    stats = fill.render_docx(corrupted, out, {"项目名称": "花都项目", "活动名称": "共治活动"})
+    stats = fill.render_docx(corrupted, out, {"项目名称": "B社区项目", "活动名称": "共治活动"})
     assert stats["filled"] == 2
 
     # 3. 校验修复后的 OOXML 结构
@@ -415,7 +415,7 @@ def test_render_docx_repairs_corrupted_ooxml_namespaces_and_order(tmp_path):
     assert fill.sanitize_docx_ooxml(out) == []
     reopened = Document(str(out))
     assert reopened.tables[0].cell(0, 0).text == "共治活动"
-    assert reopened.sections[0].header.paragraphs[0].text == "花都项目"
+    assert reopened.sections[0].header.paragraphs[0].text == "B社区项目"
 
 
 def test_real_templates_have_valid_ooxml_namespaces():

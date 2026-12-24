@@ -93,8 +93,8 @@ def root(tmp_path, monkeypatch):
     """两个项目各一个活动，编号分别落在同一天。"""
     proj_root = tmp_path / "projects"
     for proj, dirname, code in [
-        ("惠民社区保障资金项目", "15-志愿服务-第二期", "CDYJR2026006-C-1209001"),
-        ("分水惠和（自主实施）", "01-耕读记-第一期", "CDYJR2026007-C-1209002"),
+        ("A社区保障资金项目", "15-志愿服务-第二期", "CDYJR2026006-C-1209001"),
+        ("C社区（自主实施）", "01-耕读记-第一期", "CDYJR2026007-C-1209002"),
     ]:
         d = proj_root / proj / "活动" / dirname
         d.mkdir(parents=True)

@@ -32,7 +32,7 @@ def test_new_org_suite_zero_code_onboarding(tmp_path: Path, monkeypatch):
         """
 name: 星光社工
 org:
-  full_name: 成都市星光社会工作服务中心
+  full_name: 某市星光社会工作服务中心
   short_name: 星光社工
   brand: 星光
   code_prefix: CDXG
@@ -67,7 +67,7 @@ extended_plan_rows:
     orgs = suites.known_orgs(library_dir=lib)
     assert any(brand == "星光" for _, _, brand in orgs)
     fixed, changed = llm_prompts.sanitize_org_names(
-        "成都市星光社会工作服务中心联合居民开展活动",
+        "某市星光社会工作服务中心联合居民开展活动",
         "成都市昱辰社会工作服务中心",
     )
     assert changed is True
@@ -140,33 +140,33 @@ def test_sw_run_empty_shell_warning_strict_and_code_mismatch(tmp_path: Path, mon
     doc.save(str(tpl_dir / "计划书.docx"))
 
     # 造最小项目（立项月 006，但活动编号立项月写成 008 模拟串号）
-    pdir = tmp_path / "惠民演示"
+    pdir = tmp_path / "A社区演示"
     adir = pdir / "活动" / "01-测试"
     adir.mkdir(parents=True)
     (pdir / "project.yaml").write_text(
         yaml.safe_dump({
             "project": {
-                "name": "惠民演示",
-                "short": "惠民演示",
+                "name": "A社区演示",
+                "short": "A社区演示",
                 "code_rules": {"prefix": "CDYJR", "establish_month": 6},
             },
-            "staff": {"leader": {"name": "聂聃"}},
+            "staff": {"leader": {"name": "社工A"}},
         }, allow_unicode=True),
         encoding="utf-8",
     )
     (adir / "activity.yaml").write_text(
-        yaml.safe_dump({"code": "CDYJR2026008-C-1110002", "执行社工": "聂聃"}, allow_unicode=True),
+        yaml.safe_dump({"code": "CDYJR2026008-C-1110002", "执行社工": "社工A"}, allow_unicode=True),
         encoding="utf-8",
     )
 
     monkeypatch.setattr(api_state, "ROOT", tmp_path)
     monkeypatch.setenv("SOCIAL_WORK_ROOT", str(tmp_path))
     monkeypatch.setattr(eng_projects, "PROJECTS_ROOT", tmp_path)
-    user = {"id": 1, "username": "admin", "role": "admin", "projects": {"惠民演示": "write"}}
+    user = {"id": 1, "username": "admin", "role": "admin", "projects": {"A社区演示": "write"}}
 
     # 1. 默认纯模板填充：给 incomplete_content + 空壳告警 + 串号立项月告警
     res = agent_ops._sw_run_impl(
-        {"project": "惠民演示", "activity": "01-测试", "template": "计划书", "dry_run": True},
+        {"project": "A社区演示", "activity": "01-测试", "template": "计划书", "dry_run": True},
         request=None, conn=None, user=user,
     )
     assert res["incomplete_content"] is True
@@ -179,7 +179,7 @@ def test_sw_run_empty_shell_warning_strict_and_code_mismatch(tmp_path: Path, mon
     with pytest.raises(ApiError) as ei:
         agent_ops._sw_run_impl(
             {
-                "project": "惠民演示", "activity": "01-测试", "template": "计划书",
+                "project": "A社区演示", "activity": "01-测试", "template": "计划书",
                 "output": "_strict_test.docx", "strict_content": True,
             },
             request=None, conn=None, user=user,

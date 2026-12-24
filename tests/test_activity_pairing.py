@@ -22,9 +22,9 @@ def _plan(*names):
 
 
 def test_pair_drifted_seq_prefix():
-    planned = _plan("12-安全隐患专项排查-七彩花都B1",
+    planned = _plan("12-安全隐患专项排查-某小区B1",
                     "18-爱邻议事会-第一期")
-    existing = ["12-安全隐患专项排查-七彩花都B1", "13-爱邻议事会-第一期"]
+    existing = ["12-安全隐患专项排查-某小区B1", "13-爱邻议事会-第一期"]
     out, missing, extra = activities.pair_planned(planned, existing)
     assert missing == [] and extra == []
     assert out[1]["existing"] == "13-爱邻议事会-第一期"

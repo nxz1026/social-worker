@@ -278,7 +278,7 @@ def test_llm_prompt_and_sanitize_org_name():
     from engine import llm_prompts
 
     facts = {
-        "项目名称": "花都项目",
+        "项目名称": "B社区项目",
         "活动名称": "邻里队招募",
         "承办机构": "成都市昱辰社会工作服务中心",
     }

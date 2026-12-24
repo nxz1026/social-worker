@@ -3,7 +3,7 @@
 
 用法：
     python3 tools/oneoff/autofill_plan_xlsx.py \
-      --activity 惠民社区保障资金项目/11-共治行动-第一期 \
+      --activity A社区保障资金项目/11-共治行动-第一期 \
       --out /tmp/计划书-自动填写.xlsx
     python3 tools/oneoff/autofill_plan_xlsx.py --activity ... --dry-run   # 只打印将写入的数据
 

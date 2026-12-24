@@ -73,7 +73,7 @@ def test_merge_review_all_na_and_empty_missing_semantics():
 
 def test_dashboard_counts_empty_and_uncreated_planned_activities(tmp_path: Path, monkeypatch):
     projects_root = tmp_path / "projects"
-    proj_dir = projects_root / "花都测试项目"
+    proj_dir = projects_root / "B社区测试项目"
     act_done = proj_dir / "活动" / "01-已完成活动-第一期"
     act_empty = proj_dir / "活动" / "02-空活动-第一期"
     act_done.mkdir(parents=True)
@@ -82,7 +82,7 @@ def test_dashboard_counts_empty_and_uncreated_planned_activities(tmp_path: Path,
     # 配置 3 期指标，磁盘仅建了 2 个目录（1 个完整、1 个空目录，另 1 个未建目录）
     (proj_dir / "project.yaml").write_text(
         yaml.safe_dump({
-            "project": {"name": "花都测试项目", "short": "花都测试"},
+            "project": {"name": "B社区测试项目", "short": "B社区测试"},
             "indicators": [
                 {"code": "I1", "name": "已完成活动", "count": 1},
                 {"code": "I2", "name": "空活动", "count": 1},
@@ -118,7 +118,7 @@ def test_dashboard_counts_empty_and_uncreated_planned_activities(tmp_path: Path,
     monkeypatch.setattr(eng_checks, "read_reviews", lambda _d: {})
     dashboard_svc.invalidate_dashboard_cache()
 
-    admin = {"id": 1, "username": "admin", "role": "admin", "projects": {"花都测试项目": "write"}}
+    admin = {"id": 1, "username": "admin", "role": "admin", "projects": {"B社区测试项目": "write"}}
     out = dashboard_svc.build_dashboard(admin, use_cache=False)
     assert len(out["projects"]) == 1
     p = out["projects"][0]

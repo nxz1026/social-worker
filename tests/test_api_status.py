@@ -23,14 +23,14 @@ def test_md5_and_sha256(tmp_path):
 
 
 def test_extract_entities_dedup_and_alias():
-    text = "见 [[惠民]]、[[民乐北巷|北巷]]，再 [[惠民]]"
-    assert status.extract_entities(text) == ["惠民", "民乐北巷"]
+    text = "见 [[A社区]]、[[某巷|北巷]]，再 [[A社区]]"
+    assert status.extract_entities(text) == ["A社区", "某巷"]
 
 
 def test_relations_group_by_roster():
-    out = status.relations_status("[[惠民]] [[志愿者]]", {"惠民": "projects"})
+    out = status.relations_status("[[A社区]] [[志愿者]]", {"A社区": "projects"})
     assert out["count"] == 2
-    assert out["by_type"]["projects"] == ["惠民"]
+    assert out["by_type"]["projects"] == ["A社区"]
     assert out["by_type"]["其他"] == ["志愿者"]
 
 
@@ -63,7 +63,7 @@ def test_doc_status_full(tmp_path):
     src = tmp_path / "sources" / "a.pdf"
     src.write_bytes(b"PDF")
     md = tmp_path / "vault" / "a.md"
-    md.write_text("[[惠民]]", encoding="utf-8")
+    md.write_text("[[A社区]]", encoding="utf-8")
     entry = {
         "original": "sources/a.pdf",
         "md": "vault/a.md",
@@ -76,22 +76,22 @@ def test_doc_status_full(tmp_path):
     out = status.doc_status(
         tmp_path, "local-1", entry,
         [{"name": "a", "contentHash": status.md5_of(md), "extension": "txt"}],
-        "https://f/{token}", {"惠民": "projects"},
+        "https://f/{token}", {"A社区": "projects"},
     )
     assert out["source"]["state"] == "ok"
     assert out["md"]["state"] == "ok"
     assert out["feishu"]["state"] == "uploaded"
     assert out["index"]["state"] == "indexed"
-    assert out["relations"]["by_type"]["projects"] == ["惠民"]
+    assert out["relations"]["by_type"]["projects"] == ["A社区"]
 
 
 def test_backlinks_and_shared_entities(tmp_path):
     """反链：谁写了 [[这一篇]]；共享实体：谁和我提到同一个实体。"""
     (tmp_path / "md").mkdir()
     a = tmp_path / "md" / "甲.md"
-    a.write_text("[[惠民]] [[民乐北巷]]", encoding="utf-8")
+    a.write_text("[[A社区]] [[某巷]]", encoding="utf-8")
     b = tmp_path / "md" / "乙.md"
-    b.write_text("参见 [[甲]] 和 [[惠民]]", encoding="utf-8")
+    b.write_text("参见 [[甲]] 和 [[A社区]]", encoding="utf-8")
     c = tmp_path / "md" / "丙.md"
     c.write_text("无关内容", encoding="utf-8")
 
@@ -103,13 +103,13 @@ def test_backlinks_and_shared_entities(tmp_path):
     assert out["count"] == 1
     assert out["backlinks"][0]["token"] == "t-b"
     shared = {s["entity"]: [d["token"] for d in s["docs"]] for s in out["shared"]}
-    assert shared["惠民"] == ["t-b"]
-    assert "民乐北巷" not in shared        # 只有自己提到，不算共享
+    assert shared["A社区"] == ["t-b"]
+    assert "某巷" not in shared        # 只有自己提到，不算共享
 
 
 def test_backlinks_skips_self_and_deleted_md(tmp_path):
     (tmp_path / "md").mkdir()
-    (tmp_path / "md" / "甲.md").write_text("[[甲]] [[惠民]]", encoding="utf-8")
+    (tmp_path / "md" / "甲.md").write_text("[[甲]] [[A社区]]", encoding="utf-8")
     docs = [("t-a", "甲.md", "md/甲.md"), ("t-x", "无.md", "md/无.md")]
     out = status.backlinks(tmp_path, "t-a", {"name": "甲.md", "md": "md/甲.md"}, docs)
     assert out["count"] == 0 and out["shared"] == []
@@ -117,7 +117,7 @@ def test_backlinks_skips_self_and_deleted_md(tmp_path):
 
 def test_doc_entities_cached_by_mtime(tmp_path):
     p = tmp_path / "a.md"
-    p.write_text("[[惠民]]", encoding="utf-8")
-    assert status.doc_entities(p) == ["惠民"]
-    p.write_text("[[花都]]", encoding="utf-8")
-    assert status.doc_entities(p) == ["花都"]
+    p.write_text("[[A社区]]", encoding="utf-8")
+    assert status.doc_entities(p) == ["A社区"]
+    p.write_text("[[B社区]]", encoding="utf-8")
+    assert status.doc_entities(p) == ["B社区"]

@@ -105,7 +105,7 @@ def cn_date(text) -> str | None:
 
 
 # 活动编号里的活动日期：{机构前缀}{立项年}{立项月:03d}-C-{活动月}{活动日}{流水}
-# 例：CDYJR2026006-C-1209001 / CDYC2026008-C-1209001 → 2026年12月9日
+# 例：CDXXA2026006-C-1209001 / CDXXB2026008-C-1209001 → 2026年12月9日
 _CODE_DATE_RE = re.compile(
     r"^(?P<prefix>[A-Z]{2,10})(?P<year>\d{4})\d{3}-[cC]-(?P<month>\d{2})(?P<day>\d{2})\d{3}$"
 )
@@ -156,7 +156,7 @@ _ADMIN_PREFIX = re.compile(r"^(?:四川省|\d{2}省)?(?:成都市)?(?:[\u4e00-\u
 def _community_short(name: str | None) -> str | None:
     """社区全称 → 通知抬头用的简称。
 
-    「四川省成都市温江区公平街道惠民社区居民委员会」→「惠民社区居民委员会」。
+    「某省某市某区某街道A社区居民委员会」→「A社区居民委员会」。
     去掉省/市/区/街道前缀，方便「XX社区居民委员会居民：」这种抬头。
     """
     text = _text(name)
@@ -252,7 +252,7 @@ def _as_int(value) -> int | None:
 
 
 def _count_names(text) -> int | None:
-    """从「①聂聃（…）；②刘佳（…）；③史佳红（…）」里数出人名个数。
+    """从「①社工A（…）；②社工B（…）；③社工C（…）」里数出人名个数。
 
     真正的执行团队常写在 activity.yaml 的「执行社工团队」里，
     比项目 staff 岗位数准（一项目多岗、单场活动只来部分人）。
@@ -561,7 +561,7 @@ def build_data(project_name: str, activity_dir: str,
     # 活动日期三个来源，按可靠性排序：
     # 1) activity.yaml 的 活动时间 / time / date
     # 2) 01-计划书 / 06-总结报告 回读出来的活动时间
-    # 3) 活动编号里的月日（CDYJR2026006-C-1209001 → 2026年12月9日）
+    # 3) 活动编号里的月日（CDXXA2026006-C-1209001 → 2026年12月9日）
     # 都没有就留 None，让模板空着，不拿「当天」冒充活动日期。
     act_time_raw = (_text(activity.get("活动时间")) or _text(activity.get("time"))
                     or _text(activity.get("date"))
@@ -606,7 +606,7 @@ def build_data(project_name: str, activity_dir: str,
         "社区全称": community,
         "联系电话": phone,
         # activity.yaml
-        # 活动编号与项目编号在 yaml 里是同一个 code 字段（CDYJR{立项年}{立项月:03d}-C-{活动月}{活动日}{当天流水}）。
+        # 活动编号与项目编号在 yaml 里是同一个 code 字段（{机构前缀}{立项年}{立项月:03d}-C-{活动月}{活动日}{当天流水}）。
         # 签到表等对外文书抬头写「档案编号/活动编号」，这里给个别名，语义更准。
         "项目编号": (_text(activity.get("code")) or _text(activity.get("项目编号"))
                      or _project_code(project_name)),
@@ -701,7 +701,7 @@ def build_data(project_name: str, activity_dir: str,
         or _staff_count(staff)
     )
     data["项目社工人数"] = str(staff_cnt)
-    # 执行社工未显式填写时回落到项目社工，避免昱辰模板 {{执行社工}} 留空
+    # 执行社工未显式填写时回落到项目社工，避免机构B模板 {{执行社工}} 留空
     data["执行社工"] = data.get("执行社工") or data.get("项目社工")
     # 活动编号默认等同项目编号，但尊重调用方在 extra 里显式传入的「活动编号」
     if not data.get("活动编号"):
@@ -717,7 +717,7 @@ def build_data(project_name: str, activity_dir: str,
         body = re.sub(r"[。．.；;，,！!？?、\s]+$", "", str(data["活动简介"]))
         data["活动简介_suffix"] = "，" + body if body else ""
 
-    # 第二套模板（分水自主实施）纯代码别名与派生字段
+    # 第二套模板（机构C自主实施）纯代码别名与派生字段
     data.setdefault("预计参与人数", data.get("预计人数"))
     data.setdefault("签到人数", data.get("实际人数") or data.get("预计人数"))
     data.setdefault("目标人群", data.get("服务对象"))

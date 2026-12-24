@@ -32,7 +32,7 @@ from verify_guard import pytestmark  # noqa: E402,F401  生产验证套件守卫
 
 # ---------- 服务端真实数据 ----------
 BASE = os.environ.get("SW_TEST_BASE_URL", "http://127.0.0.1:8001").rstrip("/")
-PROJECT = "惠民社区保障资金项目"       # token 对应的 admin 对该项目有 write 权限
+PROJECT = "A社区保障资金项目"       # token 对应的 admin 对该项目有 write 权限
 ACTIVITY = "11-共治行动-第一期"         # 真实活动：有编号、15 项核对、材料较齐全
 TIMEOUT = 30
 

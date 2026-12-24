@@ -63,28 +63,28 @@ def test_list_keys_web_session_passes_session_gate():
 # ---------- P1-A：只读 Key 不能写活动 ----------
 
 def test_require_project_write_blocks_readonly_key():
-    user = _key_user(role="admin", scopes=["readonly"], projects={"惠民": "write"})
+    user = _key_user(role="admin", scopes=["readonly"], projects={"A社区": "write"})
     with pytest.raises(HTTPException) as ei:
-        deps.require_project_write(user, {"name": "惠民"})
+        deps.require_project_write(user, {"name": "A社区"})
     assert ei.value.status_code == 403
     assert "只读" in ei.value.detail
 
 
 def test_require_project_write_blocks_readonly_project():
-    user = _session_user("editor", {"惠民": "readonly"})
+    user = _session_user("editor", {"A社区": "readonly"})
     with pytest.raises(HTTPException) as ei:
-        deps.require_project_write(user, {"name": "惠民"})
+        deps.require_project_write(user, {"name": "A社区"})
     assert ei.value.status_code == 403
 
 
 def test_require_project_write_allows_writable_session():
-    user = _session_user("editor", {"惠民": "write"})
-    deps.require_project_write(user, {"name": "惠民"})   # 不抛就是通过
+    user = _session_user("editor", {"A社区": "write"})
+    deps.require_project_write(user, {"name": "A社区"})   # 不抛就是通过
 
 
 def test_ensure_write_still_blocks_viewer():
     with pytest.raises(ApiError) as ei:
-        deps.ensure_write(_session_user("viewer", {"惠民": "write"}), "惠民")
+        deps.ensure_write(_session_user("viewer", {"A社区": "write"}), "A社区")
     assert ei.value.status_code == 403
 
 

@@ -26,12 +26,12 @@ def test_pick_photos_prefers_keyword_names(tmp_path: Path):
     """规范命中词优先，微信默认名排后面。"""
     folder = tmp_path / "11-活动照片资料"
     _touch(folder, "微信图片_001.jpg", "微信图片_002.jpg",
-           "2026-11-10-惠民-共治行动横幅-01.jpg", "2026-11-10-惠民-活动全景-01.jpg")
+           "2026-11-10-A社区-共治行动横幅-01.jpg", "2026-11-10-A社区-活动全景-01.jpg")
 
     picked = [path.name for path in caption.pick_photos(tmp_path)]
 
-    assert picked[:2] == ["2026-11-10-惠民-活动全景-01.jpg",
-                          "2026-11-10-惠民-共治行动横幅-01.jpg"]
+    assert picked[:2] == ["2026-11-10-A社区-活动全景-01.jpg",
+                          "2026-11-10-A社区-共治行动横幅-01.jpg"]
     assert picked[2:] == ["微信图片_001.jpg", "微信图片_002.jpg"]
 
 

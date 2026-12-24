@@ -24,7 +24,7 @@ from api.deps import ensure_write  # noqa: E402
 from api.errors import ApiError  # noqa: E402
 from api.routes import agent  # noqa: E402
 
-PROJECT = "惠民社区保障资金项目"
+PROJECT = "A社区保障资金项目"
 
 
 _DEFAULT_PROJECTS = {PROJECT: "write"}

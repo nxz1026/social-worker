@@ -44,7 +44,7 @@ def test_user_skills_strict_isolation_between_users():
         message="以后写老年人活动计划书都用平实一点的文风，回复简洁要点，不要写空泛口号",
         reply="好的，已按平实文风整理。",
         tool_calls=[{"name": "generate_material", "ok": True}],
-        active_project="惠民项目",
+        active_project="A社区项目",
         allow_async_llm=False,
     )
 
@@ -55,7 +55,7 @@ def test_user_skills_strict_isolation_between_users():
     assert sk_a["profile"]["reply_style"] == "简洁要点"
     assert "老年人" in sk_a["profile"]["focus_groups"]
     assert "空泛口号" in sk_a["profile"]["avoid_phrases"]
-    assert sk_a["profile"]["common_projects"] == ["惠民项目"]
+    assert sk_a["profile"]["common_projects"] == ["A社区项目"]
 
     # 用户 B 完全干净，不受 A 影响
     assert sk_b["version"] == 1

@@ -66,7 +66,7 @@ def test_resolve_style_matches_type_by_substring(monkeypatch):
     assert llm.resolve_style("某项目", "11-共治行动-第一期") == "务实"
     assert llm.resolve_style("某项目", "17-项目成果展-第一期") == "党建"
     # 完整活动名里含类型词也能命中
-    assert llm.resolve_style("", "惠民共治行动——街区通道疏通") == "务实"
+    assert llm.resolve_style("", "A社区共治行动——街区通道疏通") == "务实"
 
 
 def test_resolve_style_falls_back_to_config_default(monkeypatch):
@@ -83,7 +83,7 @@ def _brief_facts() -> dict:
     return {
         "活动名称": "共治行动（第一期）",
         "活动时间": "2026年11月10日",
-        "活动地点": "民乐北巷",
+        "活动地点": "某巷",
         "预计人数": 20,
         "活动目标": ["清理乱停车辆", "划定临时停放区"],
         "环节": ["集合签到", "分组整治"],
@@ -104,7 +104,7 @@ def test_build_prompt_contains_three_layers():
 
 def test_build_prompt_renders_facts_and_skeleton():
     prompt = llm.build_prompt("brief", _brief_facts(), "务实")
-    assert "- 活动地点：民乐北巷" in prompt
+    assert "- 活动地点：某巷" in prompt
     assert "- 活动目标：清理乱停车辆、划定临时停放区" in prompt   # 列表用顿号连接
     assert '"简报导语"' in prompt and '"达到目标"' in prompt
     assert "正文合计 260~460 字（Word 口径，含标点）" in prompt
@@ -260,11 +260,11 @@ def test_notice_rules_cover_hard_constraints():
 
 def test_notice_prompt_renders_rules_facts_and_schema():
     facts = {"活动名称": "共治行动（第一期）", "活动时间_cn": "二〇二六年十一月十日",
-             "活动地点": "民乐北巷", "服务对象": "院落居民"}
+             "活动地点": "某巷", "服务对象": "院落居民"}
     prompt = llm.build_prompt("notice", facts, "务实")
 
     assert '"活动简介"' in prompt
-    assert "- 活动地点：民乐北巷" in prompt
+    assert "- 活动地点：某巷" in prompt
     assert "60~100 字" in prompt
     # 结尾那段是模型最先参照的，字数硬约束要在里面
     # 末条规则：禁止「我们」自称 —— 模板正文已有「我们将在…」，接「我们在…」会重复

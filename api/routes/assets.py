@@ -87,9 +87,9 @@ def api_activity_files(name: str, dirname: str, sub: str = "",
 def _check_activity_code_owner(name: str, act_dir: Path) -> None:
     """activity.yaml 有 code 时，编号前缀必须属于本项目。
 
-    前缀 = CDYJR + 立项年 + 三位立项月（如花都 CDYJR2026005）。
+    前缀 = 机构前缀 + 立项年 + 三位立项月（如 CDXXA2026005）。
     期望值优先取项目 yaml 的 code_rules；但实际数据里 yaml 的立项月可能与
-    既有编号不一致（惠民 yaml 写 6、既有活动编号却是 CDYJR2026008），
+    既有编号不一致（A社区 yaml 写 6、既有活动编号却是 CDXXA2026008），
     因此再并入「同项目其他活动」的既有前缀作为事实来源。
     两边都对不上，说明活动目录是从别的项目混进来的，直接 400。
     """

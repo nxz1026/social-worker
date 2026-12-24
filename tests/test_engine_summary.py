@@ -91,8 +91,8 @@ def test_build_data_staffing_includes_grids(tmp_path):
 
 def test_build_data_keeps_explicit_staffing(tmp_path):
     data = activity.build_data("不存在的项目", str(tmp_path),
-                               extra={"人手分配": "3名项目社工（聂聃、刘佳、史佳红）"})
-    assert data["人手分配"] == "3名项目社工（聂聃、刘佳、史佳红）"
+                               extra={"人手分配": "3名项目社工（社工A、社工B、社工C）"})
+    assert data["人手分配"] == "3名项目社工（社工A、社工B、社工C）"
 
 
 # --------------------------------------------------------------------------
@@ -100,10 +100,10 @@ def test_build_data_keeps_explicit_staffing(tmp_path):
 # --------------------------------------------------------------------------
 
 def test_parse_person_skips_headcount_line():
-    md = ("项目社工人数及分工：3人：①聂聃（现场总协调）；②刘佳（讲者）\n"
-          "项目社工：聂聃                               项目负责人：刘佳\n")
-    assert activity_facts._parse_person(md, "项目社工") == "聂聃"
-    assert activity_facts._parse_person(md, "项目负责人") == "刘佳"
+    md = ("项目社工人数及分工：3人：①社工A（现场总协调）；②社工B（讲者）\n"
+          "项目社工：社工A                               项目负责人：社工B\n")
+    assert activity_facts._parse_person(md, "项目社工") == "社工A"
+    assert activity_facts._parse_person(md, "项目负责人") == "社工B"
 
 
 def test_parse_difficulties_from_table():

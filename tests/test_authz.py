@@ -29,12 +29,12 @@ def _user(projects=None, role="editor"):
 
 def test_scopes_of_zero_projects_is_empty():
     assert scopes_of(_user({})) == []
-    assert scopes_of(_user({"huadu": "write"})) == ["huadu"]
+    assert scopes_of(_user({"community_b": "write"})) == ["community_b"]
 
 
 def test_scopes_of_rejects_foreign_project():
     with pytest.raises(app.HTTPException) as exc:
-        scopes_of(_user({"huimin": "write"}), "huadu")
+        scopes_of(_user({"community_a": "write"}), "community_b")
     assert exc.value.status_code == 403
 
 
@@ -71,13 +71,13 @@ def test_generate_zero_projects_403_without_template(monkeypatch):
 def test_safe_detail_redacts_secrets_and_case_text():
     out = safe_detail({
         "password": "<占位口令>", "token": "abc", "context": "个案正文",
-        "role": "admin", "projects": ["huadu"],
+        "role": "admin", "projects": ["community_b"],
     })
     assert out["password"] == "<redacted>"
     assert out["token"] == "<redacted>"
     assert out["context"] == "<redacted>"
     assert out["role"] == "admin"
-    assert out["projects"] == ["huadu"]
+    assert out["projects"] == ["community_b"]
 
 
 def test_role_and_bool_parsing():

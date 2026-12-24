@@ -11,15 +11,15 @@ sys.path.insert(0, str(REPO))
 
 from engine import activities, projects  # noqa: E402
 
-HUADU_JILI = "花都社区激励资金项目"
-HUIMIN = "惠民社区保障资金项目"
-HUADU_BAOZHANG = "花都社区保障资金项目"
+HUADU_JILI = "B社区激励资金项目"
+HUIMIN = "A社区保障资金项目"
+HUADU_BAOZHANG = "B社区保障资金项目"
 
 # 这两个用例读真实项目 yaml；测试机没有项目资料时跳过，不能 fail。
-requires_huadu_jili = pytest.mark.skipif(
+requires_community_b_jili = pytest.mark.skipif(
     not (projects.PROJECTS_ROOT / HUADU_JILI).is_dir(),
     reason=f"缺少项目资料 {projects.PROJECTS_ROOT / HUADU_JILI}")
-requires_huimin = pytest.mark.skipif(
+requires_community_a = pytest.mark.skipif(
     not (projects.PROJECTS_ROOT / HUIMIN).is_dir(),
     reason=f"缺少项目资料 {projects.PROJECTS_ROOT / HUIMIN}")
 
@@ -38,8 +38,8 @@ def test_ordinal_tens_and_out_of_range():
     assert activities.ordinal(100) == "100"
 
 
-@requires_huadu_jili
-def test_plan_activities_huadu_jili():
+@requires_community_b_jili
+def test_plan_activities_community_b_jili():
     data = projects.load_project(HUADU_JILI)
     acts = activities.plan_activities(data)
     assert len(acts) == 11
@@ -52,8 +52,8 @@ def test_plan_activities_huadu_jili():
     assert acts[3]["activity_budget"] == round(4400 / 3, 2)
 
 
-@requires_huimin
-def test_plan_activities_huimin():
+@requires_community_a
+def test_plan_activities_community_a():
     data = projects.load_project(HUIMIN)
     acts = activities.plan_activities(data)
     assert len(acts) == 17
@@ -70,7 +70,7 @@ def test_load_project_rejects_traversal():
     with pytest.raises(ValueError):
         projects.load_project("..")
     with pytest.raises(ValueError):
-        projects.load_project("../花都社区激励资金项目")
+        projects.load_project("../B社区激励资金项目")
     with pytest.raises(ValueError):
         projects.load_project("")
     with pytest.raises(ValueError):

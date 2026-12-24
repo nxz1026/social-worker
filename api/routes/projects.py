@@ -34,8 +34,8 @@ router = APIRouter()
 # ---------- 项目 ----------
 
 # 社区/村名从 funder（自主实施项目回退 executer）全称里取：
-#   四川省成都市温江区公平街道惠民社区居民委员会 → 惠民
-#   四川省成都市温江区公平街道分水惠和村村民委员会 → 分水惠和
+#   某省某市某区某街道A社区居民委员会 → A社区
+#   某省某市某区某街道C社区村民委员会 → C社区
 _COMMUNITY_WITH_TOWN_RE = re.compile(
     r"(?:街道|镇|乡)([\u4e00-\u9fa5]{2,6})(?:社区居民委员会|村村民委员会)"
 )
@@ -262,7 +262,7 @@ def _read_upload_to_tmp(upload: "UploadFile", suffix: str) -> tuple[Path, int]:
 
 
 def _unique_project_name(base: str) -> str:
-    """项目名重名时加序号：花都微格 -> 花都微格（2）。只改目录名，不改项目书里的名字。"""
+    """项目名重名时加序号：B社区微格 -> B社区微格（2）。只改目录名，不改项目书里的名字。"""
     root = Path(_projects.PROJECTS_ROOT)
     for n in (1, *range(2, 100)):
         cand = base if n == 1 else f"{base}（{n}）"
@@ -280,7 +280,7 @@ def _bootstrap_activities(name: str, yaml_data: dict, user, conn=None,
     每个指标先建 1 个活动（第一期），后续期数由调用方用
     POST .../activities/split 补 —— 因为 target 文本（「3期」「6次」
     「120人次」）是**服务量指标不是目录数**，按它拆会凭空多建
-    （实测：花都激励 11 个活动会被拆成 13 个）。
+    （实测：B社区激励 11 个活动会被拆成 13 个）。
 
     max_per_indicator > 1 时按最少期数建，仅供将来扩用。
     编号写进每个活动的 activity.yaml（走 api_project_code）。
@@ -663,7 +663,7 @@ def api_project_code(name: str, act_month: int, act_day: int,
                      conn=Depends(db)):
     """生成一个项目编号。
 
-    格式：CDYJR{立项年}{立项月:03d}-C-{活动月:02d}{活动日:02d}{流水:03d}。
+    格式：{机构前缀}{立项年}{立项月:03d}-C-{活动月:02d}{活动日:02d}{流水:03d}（前缀见 engine/coding.py）。
     serial=0 表示从**全机构号池**取当天下一个流水（跨项目连续，见
     api/code_pool.py）；这里只算不占号，真分配走 allocate_activity_code。
     """

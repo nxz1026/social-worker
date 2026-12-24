@@ -367,7 +367,7 @@ def _activity_type(activity_name: str) -> str:
     """活动名 → 活动类型：去掉目录编号与「-第X期」后缀。
 
     「11-共治行动-第一期」→「共治行动」；
-    「惠民共治行动——民乐北巷…」保持原样，靠子串匹配落到「共治行动」。
+    「A社区共治行动——某巷…」保持原样，靠子串匹配落到「共治行动」。
     """
     raw = re.sub(r"^\d+\s*[-_]", "", str(activity_name or "").strip())
     return re.sub(r"\s*[-_]第[一二三四五六七八九十百\d]+期$", "", raw).strip()
@@ -442,7 +442,7 @@ def executer_org_name(facts: dict | None) -> str:
 
 
 def _org_short_name(full_name: str) -> str:
-    """从机构全称提取简称（如「成都市昱辰社会工作服务中心」→「昱辰社工」）。"""
+    """从机构全称提取简称（如「某市某某社会工作服务中心」→「某某社工」）。"""
     m = re.match(r"^(?:成都市|四川省)?([\u4e00-\u9fa5]{2,6}?)(?:社会工作服务中心|社工服务中心|服务中心)$",
                  full_name.strip())
     if m:

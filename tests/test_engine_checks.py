@@ -11,7 +11,7 @@ sys.path.insert(0, str(REPO))
 
 from engine import checks, projects  # noqa: E402
 
-HUADU_BAOZHANG = "花都社区保障资金项目"
+HUADU_BAOZHANG = "B社区保障资金项目"
 # 工单指定的完整包；机器上没有就跳过，不伪造
 REAL_ACT = (Path(projects.PROJECTS_ROOT) / HUADU_BAOZHANG
             / "活动" / "18-爱邻议事会-第一期")

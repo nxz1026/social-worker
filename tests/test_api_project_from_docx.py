@@ -90,11 +90,11 @@ def _silent_audit(monkeypatch):
 def projects_root(tmp_path, monkeypatch):
     """一个既有项目；PROJECTS_ROOT 指向 tmp。"""
     root = tmp_path / "projects"
-    proj = root / "惠民社区保障资金项目"
+    proj = root / "A社区保障资金项目"
     for sub in ("方案", "协议", "报告", "活动", "其他"):
         (proj / sub).mkdir(parents=True)
-    (proj / "惠民社区保障资金项目.yaml").write_text(
-        yaml.safe_dump({"project": {"short": "惠民社区保障资金项目", "code_rules": {}}},
+    (proj / "A社区保障资金项目.yaml").write_text(
+        yaml.safe_dump({"project": {"short": "A社区保障资金项目", "code_rules": {}}},
                        allow_unicode=True, sort_keys=False),
         encoding="utf-8")
     monkeypatch.setattr(_projects, "PROJECTS_ROOT", root)
@@ -120,8 +120,8 @@ def _docx_bytes(rows: list[tuple[str, str]], *, table: bool = True) -> bytes:
 
 FULL_ROWS = [
     ("项目名称", "“测试微格·精服善治”2026年测试社区项目"),
-    ("立项单位", "四川省成都市温江区公平街道测试社区居民委员会"),
-    ("申报单位", "成都市某某社会工作服务中心"),
+    ("立项单位", "某省某市某区某街道测试社区居民委员会"),
+    ("申报单位", "某市某某社会工作服务中心"),
     ("项目负责人", "张三 13800138000"),
     ("项目周期", "2026年7月-2027年2月"),
     ("申请类别", "□社区总体营造    ☑小区、院落（网格）营建"),
@@ -334,7 +334,7 @@ def test_from_docx_short_conflict_409(projects_root):
     with pytest.raises(app.HTTPException) as exc:
         app.api_create_project_from_docx(
             request=_Req(), file=_Up("a.docx", _docx_bytes(FULL_ROWS)), project_name="新目录名",
-            short="惠民社区保障资金项目", user=ADMIN, conn=None)
+            short="A社区保障资金项目", user=ADMIN, conn=None)
     assert exc.value.status_code == 409
     assert not (projects_root / "新目录名").exists()
 
@@ -344,7 +344,7 @@ def test_from_docx_short_cannot_equal_existing_dirname(projects_root):
     with pytest.raises(app.HTTPException) as exc:
         app.api_create_project_from_docx(
             request=_Req(), file=_Up("a.docx", _docx_bytes(FULL_ROWS)), project_name="新目录名2",
-            short="惠民社区保障资金项目", user=ADMIN, conn=None)
+            short="A社区保障资金项目", user=ADMIN, conn=None)
     assert exc.value.status_code == 409
 
 
@@ -452,7 +452,7 @@ def test_from_docx_dry_run_still_validates_short(projects_root):
     with pytest.raises(app.HTTPException) as exc:
         app.api_create_project_from_docx(
             request=_Req(), file=_Up("a.docx", _docx_bytes(FULL_ROWS)),
-            project_name="预演", short="惠民社区保障资金项目", preview_only=True,
+            project_name="预演", short="A社区保障资金项目", preview_only=True,
             user=ADMIN, conn=None)
     assert exc.value.status_code == 409
 
@@ -506,7 +506,7 @@ def test_permissions_audit_lists_users_without_access(projects_root):
         users=[(1, "admin", "管理员", "admin", True),
                (2, "ed", "编辑", "editor", True),
                (3, "vv", "查看", "viewer", False)],
-        grants=[(2, "惠民社区保障资金项目", "readonly")])
+        grants=[(2, "A社区保障资金项目", "readonly")])
     audit = app.api_project_permissions_audit("审计项目", ADMIN, conn)
     assert audit["project"] == "审计项目"
     assert {u["username"] for u in audit["users_without_access"]} == {"ed", "vv"}
@@ -531,7 +531,7 @@ def test_permissions_audit_recognizes_short_key(projects_root):
 
 def test_create_project_rejects_duplicate_short(projects_root):
     with pytest.raises(app.HTTPException) as exc:
-        app.api_create_project({"name": "新目录", "short": "惠民社区保障资金项目"},
+        app.api_create_project({"name": "新目录", "short": "A社区保障资金项目"},
                                _Req(), ADMIN, None)
     assert exc.value.status_code == 409
 

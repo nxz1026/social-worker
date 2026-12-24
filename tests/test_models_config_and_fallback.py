@@ -76,7 +76,7 @@ def test_decide_missing_items_recalculates_counts(tmp_path, monkeypatch):
 
 
 def test_kb_backend_fallback_to_keyword(tmp_path):
-    proj_dir = tmp_path / "projects" / "惠民项目" / "方案"
+    proj_dir = tmp_path / "projects" / "A社区项目" / "方案"
     proj_dir.mkdir(parents=True)
     (proj_dir / "安全排查方案.md").write_text(
         "本次消防安全隐患排查覆盖尚西花郡社区全部 12 栋楼宇。", encoding="utf-8"
@@ -87,7 +87,7 @@ def test_kb_backend_fallback_to_keyword(tmp_path):
         "model_id": "broken-embed",
         "dimensions": "1024",
     }):
-        res = kb_backend.search_kb("尚西花郡 消防安全", project="惠民项目", root=tmp_path, dsn="")
+        res = kb_backend.search_kb("尚西花郡 消防安全", project="A社区项目", root=tmp_path, dsn="")
     assert res["backend"] == "keyword_fallback"
     assert res["degraded"] is True
     assert len(res["hits"]) == 1

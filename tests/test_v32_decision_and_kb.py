@@ -35,7 +35,7 @@ def test_kb_backend_uses_pg_pool(monkeypatch):
     monkeypatch.setattr(api_db, "get_conn", _fake_get_conn)
     monkeypatch.setattr(kb_backend, "embed_texts", lambda texts, cfg=None: [[0.1, 0.2]])
 
-    rows = kb_backend._pg_vector_search("postgresql://test/db", "走访", "惠民", 5, {})
+    rows = kb_backend._pg_vector_search("postgresql://test/db", "走访", "A社区", 5, {})
     assert used_pool == ["postgresql://test/db"]
     assert len(rows) == 1 and rows[0]["score"] == 0.91
 
@@ -46,7 +46,7 @@ def test_decide_missing_items_passes_chinese_activity_meta(tmp_path: Path, monke
     (adir / "activity.yaml").write_text(
         yaml.safe_dump({
             "活动时间": "2026-12-14",
-            "执行社工": "聂聃",
+            "执行社工": "社工A",
             "服务对象": "社区居民",
             "预算": 0,
         }, allow_unicode=True),
@@ -70,7 +70,7 @@ def test_decide_missing_items_passes_chinese_activity_meta(tmp_path: Path, monke
     }
     out = checks.decide_missing_items(adir, res)
     assert captured_state["activity_meta"]["活动时间"] == "2026-12-14"
-    assert captured_state["activity_meta"]["执行社工"] == "聂聃"
+    assert captured_state["activity_meta"]["执行社工"] == "社工A"
     assert captured_state["activity_meta"]["预算"] == 0
     assert out["items"][0]["status"] == "na"
     assert out["complete"] is True

@@ -16,7 +16,7 @@ import yaml
 
 from .suites import GENERIC_CODE_RE
 
-# 包内编号，兼容任意机构前缀（CDYJR / CDYC / 新机构）及旧数据小写 c
+# 包内编号，兼容任意机构前缀（CDXXA / CDXXB / 新机构）及旧数据小写 c
 CODE_RE = GENERIC_CODE_RE
 
 ACTIVITY_YAML = "activity.yaml"
@@ -37,7 +37,7 @@ def import_activity_tree(src_dir: Path, dst_dir: Path) -> dict:
         result["errors"].append(f"源目录不存在：{src}")
         return result
 
-    # 目标活动目录不存在时先建（花都的爱邻议事会目录还没建）
+    # 目标活动目录不存在时先建（B社区的爱邻议事会目录还没建）
     try:
         dst.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
@@ -91,7 +91,7 @@ def _code_in_docx(path: Path) -> str | None:
 def read_activity_code(root: Path) -> str | None:
     """从活动目录里找编号：
 
-    1. 找 00-*.docx（目录文件），提取 CDYJRxxx-... 编号
+    1. 找 00-*.docx（目录文件），提取 CDXXAxxx-... 编号
     2. 失败再找 01-*.docx（计划书）
     3. 都失败返回 None
     """
@@ -122,7 +122,7 @@ def write_activity_yaml(act_dir: Path, *, code: str | None, source: str,
                         imported_at: str) -> Path:
     """在 act_dir 下写 activity.yaml：
 
-    code: "CDYJR..."
+    code: "CDXXA..."
     source: "/tmp/act4/xxx"        # 来源路径，追溯用
     imported_at: "2026-11-18T16:30:00+08:00"
     status: imported               # imported | generated | archived

@@ -11,14 +11,14 @@ sys.path.insert(0, str(REPO))
 
 from engine import activities, coding, projects  # noqa: E402
 
-HUADU_JILI = "花都社区激励资金项目"
-HUIMIN = "惠民社区保障资金项目"
+HUADU_JILI = "B社区激励资金项目"
+HUIMIN = "A社区保障资金项目"
 
 # 这两个用例读真实项目 yaml；测试机没有项目资料时跳过，不能 fail。
-requires_huadu_jili = pytest.mark.skipif(
+requires_community_b_jili = pytest.mark.skipif(
     not (projects.PROJECTS_ROOT / HUADU_JILI).is_dir(),
     reason=f"缺少项目资料 {projects.PROJECTS_ROOT / HUADU_JILI}")
-requires_huimin = pytest.mark.skipif(
+requires_community_a = pytest.mark.skipif(
     not (projects.PROJECTS_ROOT / HUIMIN).is_dir(),
     reason=f"缺少项目资料 {projects.PROJECTS_ROOT / HUIMIN}")
 
@@ -135,8 +135,8 @@ def test_bump_serial():
     assert coding.bump_serial("垃圾") == "垃圾"
 
 
-@requires_huadu_jili
-def test_project_meta_huadu_jili():
+@requires_community_b_jili
+def test_project_meta_community_b_jili():
     meta = projects.project_meta(HUADU_JILI)
     assert meta["name"] == HUADU_JILI
     assert meta["short"] == HUADU_JILI
@@ -146,8 +146,8 @@ def test_project_meta_huadu_jili():
     assert meta["code"] == ""
 
 
-@requires_huimin
-def test_project_meta_huimin():
+@requires_community_a
+def test_project_meta_community_a():
     meta = projects.project_meta(HUIMIN)
     assert meta["establish_month"] == 6
     assert meta["act_types"] == {

@@ -266,7 +266,7 @@ export async function pageSearch(params) {
     ${kbCenterTabs('proj-search')}
     <div class="card">
       <div class="row">
-        <input id="searchQ" class="grow" value="${esc(wantQ)}" placeholder="检索词，例：民乐北巷 治理公约 协商议事">
+        <input id="searchQ" class="grow" value="${esc(wantQ)}" placeholder="检索词，例：某巷 治理公约 协商议事">
         <select id="searchProject"><option value="">全部授权项目</option>${projOptions}</select>
         <button class="btn primary" data-act="search-run">检索</button>
       </div>

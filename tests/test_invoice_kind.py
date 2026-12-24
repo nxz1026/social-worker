@@ -5,8 +5,8 @@ from engine.invoice import _from_name
 
 
 def test_invoice_kind_pupiao():
-    res = _from_name(Path("2026-12-03_普票_160元_成都某公司_12345678901234567890.jpg"))
-    assert res["merchant"] == "成都某公司"
+    res = _from_name(Path("2026-12-03_普票_160元_某市某公司_12345678901234567890.jpg"))
+    assert res["merchant"] == "某市某公司"
     assert "普票" not in res["item"]
 
 

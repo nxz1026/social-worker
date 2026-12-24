@@ -40,7 +40,7 @@ export async function pageTemplates(params) {
             </select>
           </label>
           <label class="field full"><span>主题 / 关键词</span>
-            <textarea id="genContext" placeholder="例：惠民社区为老服务活动，参与者 30 人"></textarea>
+            <textarea id="genContext" placeholder="例：A社区为老服务活动，参与者 30 人"></textarea>
           </label>
         </div>
         <div class="row" style="margin-top:12px">

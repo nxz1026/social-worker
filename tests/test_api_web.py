@@ -36,10 +36,10 @@ from api.routes.misc import (  # noqa: E402
     api_dashboard, api_sync_feishu, api_templates)
 
 ADMIN = {"id": 1, "username": "admin", "role": "admin",
-         "projects": {"huimin": "write", "huadu": "write", "jili": "write"},
+         "projects": {"community_a": "write", "community_b": "write", "jili": "write"},
          "auth_type": "session"}
-EDITOR = {"id": 2, "username": "editor", "role": "editor", "projects": {"huimin": "write"}}
-VIEWER = {"id": 3, "username": "viewer", "role": "viewer", "projects": {"huimin": "readonly"}}
+EDITOR = {"id": 2, "username": "editor", "role": "editor", "projects": {"community_a": "write"}}
+VIEWER = {"id": 3, "username": "viewer", "role": "viewer", "projects": {"community_a": "readonly"}}
 
 
 class _Req:
@@ -58,9 +58,9 @@ def _silent_audit(monkeypatch):
 
 @pytest.fixture
 def projects_root(tmp_path, monkeypatch):
-    """三个项目：惠民 / 花都 / 激励，各带一份最小 yaml 与 活动/ 目录。"""
+    """三个项目：A社区 / B社区 / 激励，各带一份最小 yaml 与 活动/ 目录。"""
     root = tmp_path / "projects"
-    for name, short in (("惠民项目", "huimin"), ("花都项目", "huadu"),
+    for name, short in (("A社区项目", "community_a"), ("B社区项目", "community_b"),
                         ("激励项目", "jili")):
         d = root / name
         (d / "活动").mkdir(parents=True)
@@ -137,7 +137,7 @@ def test_create_project_rejects_traversal(projects_root):
 
 def test_update_project_overwrites_yaml(projects_root):
     out = app.api_update_project(
-        "惠民项目",
+        "A社区项目",
         {"project": {"short": "hm2", "code_rules": {"establish_month": 6}},
          "indicators": [{"name": "走访调研", "count": 2}]},
         _Req(), ADMIN, None)
@@ -150,8 +150,8 @@ def test_update_project_overwrites_yaml(projects_root):
 # ---------------- B. 活动管理 ----------------
 
 def test_activity_detail(projects_root):
-    _activity(projects_root, "惠民项目", "01-走访调研-第一期")
-    out = api_activity_detail("惠民项目", "01-走访调研-第一期", ADMIN)
+    _activity(projects_root, "A社区项目", "01-走访调研-第一期")
+    out = api_activity_detail("A社区项目", "01-走访调研-第一期", ADMIN)
 
     assert out["dirname"] == "01-走访调研-第一期"
     assert out["code"] == "CDYJR2026008-C-16110001"
@@ -163,51 +163,51 @@ def test_activity_detail(projects_root):
 
 def test_activity_detail_带活动日期(projects_root):
     """生成材料弹窗靠「活动时间_cn」把满意度表单的日期栏预填成活动日期。"""
-    d = _activity(projects_root, "惠民项目", "02-爱邻议事会-第三期")
+    d = _activity(projects_root, "A社区项目", "02-爱邻议事会-第三期")
     (d / "activity.yaml").write_text(
         yaml.safe_dump({"活动时间": "2026-11-10"}, allow_unicode=True,
                        sort_keys=False),
         encoding="utf-8")
 
-    out = api_activity_detail("惠民项目", "02-爱邻议事会-第三期", ADMIN)
+    out = api_activity_detail("A社区项目", "02-爱邻议事会-第三期", ADMIN)
     assert out["活动时间"] == "2026-11-10"
     assert out["活动时间_cn"] == "2026年11月10日"
 
 
 def test_activity_files_sub(projects_root):
-    _activity(projects_root, "惠民项目", "01-走访调研-第一期")
-    out = api_activity_files("惠民项目", "01-走访调研-第一期", "11-活动照片", ADMIN)
+    _activity(projects_root, "A社区项目", "01-走访调研-第一期")
+    out = api_activity_files("A社区项目", "01-走访调研-第一期", "11-活动照片", ADMIN)
     assert out == [{"name": "a.jpg", "size": 3,
                     "mtime": out[0]["mtime"], "is_dir": False}]
 
 
 def test_activity_files_traversal_400(projects_root):
-    _activity(projects_root, "惠民项目", "01-走访调研-第一期")
+    _activity(projects_root, "A社区项目", "01-走访调研-第一期")
     with pytest.raises(app.HTTPException) as exc:
-        api_activity_files("惠民项目", "01-走访调研-第一期", "../..", ADMIN)
+        api_activity_files("A社区项目", "01-走访调研-第一期", "../..", ADMIN)
     assert exc.value.status_code == 400
 
 
 def test_download_traversal_400(projects_root):
-    _activity(projects_root, "惠民项目", "01-走访调研-第一期")
+    _activity(projects_root, "A社区项目", "01-走访调研-第一期")
     with pytest.raises(app.HTTPException) as exc:
-        api_activity_download("惠民项目", "01-走访调研-第一期",
+        api_activity_download("A社区项目", "01-走访调研-第一期",
                               "../../../../etc/passwd", ADMIN)
     assert exc.value.status_code == 400
 
 
 def test_download_returns_file(projects_root):
-    _activity(projects_root, "惠民项目", "01-走访调研-第一期")
-    resp = api_activity_download("惠民项目", "01-走访调研-第一期",
+    _activity(projects_root, "A社区项目", "01-走访调研-第一期")
+    resp = api_activity_download("A社区项目", "01-走访调研-第一期",
                                  "11-活动照片/a.jpg", ADMIN)
     assert isinstance(resp, FileResponse)
     assert Path(resp.path).name == "a.jpg"
 
 
 def test_delete_file_moves_to_trash(projects_root):
-    act = _activity(projects_root, "惠民项目", "01-走访调研-第一期")
+    act = _activity(projects_root, "A社区项目", "01-走访调研-第一期")
     out = api_activity_delete_file(
-        "惠民项目", "01-走访调研-第一期", {"path": "01-活动计划.docx"},
+        "A社区项目", "01-走访调研-第一期", {"path": "01-活动计划.docx"},
         _Req(), ADMIN, None)
 
     assert out["ok"] is True
@@ -216,10 +216,10 @@ def test_delete_file_moves_to_trash(projects_root):
 
 
 def test_viewer_write_403(projects_root):
-    _activity(projects_root, "惠民项目", "01-走访调研-第一期")
+    _activity(projects_root, "A社区项目", "01-走访调研-第一期")
     with pytest.raises(app.HTTPException) as exc:
         api_activity_delete_file(
-            "惠民项目", "01-走访调研-第一期", {"path": "01-活动计划.docx"},
+            "A社区项目", "01-走访调研-第一期", {"path": "01-活动计划.docx"},
             _Req(), VIEWER, None)
     assert exc.value.status_code == 403
 
@@ -231,9 +231,9 @@ def test_viewer_admin_endpoint_403(projects_root):
 
 
 def test_editor_foreign_project_403(projects_root):
-    _activity(projects_root, "花都项目", "01-走访调研-第一期")
+    _activity(projects_root, "B社区项目", "01-走访调研-第一期")
     with pytest.raises(app.HTTPException) as exc:
-        api_activity_detail("花都项目", "01-走访调研-第一期", EDITOR)
+        api_activity_detail("B社区项目", "01-走访调研-第一期", EDITOR)
     assert exc.value.status_code == 403
 
 
@@ -264,10 +264,10 @@ def test_fill_writes_output(tmp_path, projects_root, monkeypatch):
     _docx_template(lib / "简报.docx", [])
     monkeypatch.setattr(app, "ROOT", tmp_path)
     monkeypatch.setattr("api.state.ROOT", tmp_path)
-    act = _activity(projects_root, "惠民项目", "01-走访调研-第一期")
+    act = _activity(projects_root, "A社区项目", "01-走访调研-第一期")
 
     out = api_activity_fill(
-        "惠民项目", "01-走访调研-第一期",
+        "A社区项目", "01-走访调研-第一期",
         {"template": "简报", "data": {"合计金额": "1000"},
          "output": "07-简报.docx"},
         _Req(), ADMIN, None)
@@ -287,14 +287,14 @@ def test_images_fill_把照片插进监督记录(tmp_path, projects_root, monkey
     _docx_template(lib / "监督记录.docx", ["活动图片_1", "活动图片_2"])
     monkeypatch.setattr(app, "ROOT", tmp_path)
     monkeypatch.setattr("api.state.ROOT", tmp_path)
-    act = _activity(projects_root, "惠民项目", "01-走访调研-第一期")
+    act = _activity(projects_root, "A社区项目", "01-走访调研-第一期")
     photos = act / "11-活动照片资料"
     photos.mkdir()
     for name in ("a.jpg", "b.jpg"):
         Image.new("RGB", (200, 150), (10, 20, 30)).save(photos / name)
 
     out = api_images_fill(
-        "惠民项目", "01-走访调研-第一期",
+        "A社区项目", "01-走访调研-第一期",
         {"template": "监督记录", "output": "09-监督记录.docx"},
         _Req(), ADMIN, None)
 
@@ -312,7 +312,7 @@ def test_images_fill_按picked顺序插图(tmp_path, projects_root, monkeypatch)
     _docx_template(lib / "监督记录.docx", ["活动图片_1", "活动图片_2"])
     monkeypatch.setattr(app, "ROOT", tmp_path)
     monkeypatch.setattr("api.state.ROOT", tmp_path)
-    act = _activity(projects_root, "惠民项目", "01-走访调研-第一期")
+    act = _activity(projects_root, "A社区项目", "01-走访调研-第一期")
     photos = act / "11-活动照片资料"
     photos.mkdir()
     for name in ("a.jpg", "b.jpg"):
@@ -326,7 +326,7 @@ def test_images_fill_按picked顺序插图(tmp_path, projects_root, monkeypatch)
                         real_build(tpl, acts, mats))
 
     api_images_fill(
-        "惠民项目", "01-走访调研-第一期",
+        "A社区项目", "01-走访调研-第一期",
         {"template": "监督记录", "picked": ["b.jpg", "a.jpg"],
          "output": "09-监督记录.docx"},
         _Req(), ADMIN, None)
@@ -340,11 +340,11 @@ def test_images_fill_非docx模板400(tmp_path, projects_root, monkeypatch):
     (lib / "决算表.xlsx").write_bytes(b"")
     monkeypatch.setattr(app, "ROOT", tmp_path)
     monkeypatch.setattr("api.state.ROOT", tmp_path)
-    _activity(projects_root, "惠民项目", "01-走访调研-第一期")
+    _activity(projects_root, "A社区项目", "01-走访调研-第一期")
 
     with pytest.raises(app.HTTPException) as exc:
         api_images_fill(
-            "惠民项目", "01-走访调研-第一期",
+            "A社区项目", "01-走访调研-第一期",
             {"template": "决算表"}, _Req(), ADMIN, None)
     assert exc.value.status_code == 400
 
@@ -354,17 +354,17 @@ def test_fill_without_code_400(tmp_path, projects_root, monkeypatch):
     _docx_template(lib / "简报.docx", [])
     monkeypatch.setattr(app, "ROOT", tmp_path)
     monkeypatch.setattr("api.state.ROOT", tmp_path)
-    act = _activity(projects_root, "惠民项目", "01-走访调研-第一期")
+    act = _activity(projects_root, "A社区项目", "01-走访调研-第一期")
     (act / "activity.yaml").write_text("status: imported\n", encoding="utf-8")
 
     with pytest.raises(app.HTTPException) as exc:
-        api_activity_fill("惠民项目", "01-走访调研-第一期",
+        api_activity_fill("A社区项目", "01-走访调研-第一期",
                               {"template": "简报"}, _Req(), ADMIN, None)
     assert exc.value.status_code == 400
 
 
 def test_llm_returns_result_without_writing(projects_root, monkeypatch):
-    act = _activity(projects_root, "惠民项目", "01-走访调研-第一期")
+    act = _activity(projects_root, "A社区项目", "01-走访调研-第一期")
     before = {p.name for p in act.iterdir()}
     seen = {}
 
@@ -378,7 +378,7 @@ def test_llm_returns_result_without_writing(projects_root, monkeypatch):
         return {"导语": "测试导语", "目的": "测试目的"}
 
     monkeypatch.setattr(app._llm, "write", fake_write)
-    out = api_activity_llm("惠民项目", "01-走访调研-第一期",
+    out = api_activity_llm("A社区项目", "01-走访调研-第一期",
                                {"task": "brief", "style": "务实"}, _Req(), ADMIN, None)
 
     assert out["result"]["导语"] == "测试导语"
@@ -402,13 +402,13 @@ def test_llm_fill_writes_output(tmp_path, projects_root, monkeypatch):
     _docx_template(lib / "简报.docx", ["导语"])
     monkeypatch.setattr(app, "ROOT", tmp_path)
     monkeypatch.setattr("api.state.ROOT", tmp_path)
-    act = _activity(projects_root, "惠民项目", "01-走访调研-第一期")
+    act = _activity(projects_root, "A社区项目", "01-走访调研-第一期")
     # 端点在 llm.write 上会传 on_progress / context_block（冷化），替身要收下
     monkeypatch.setattr(app._llm, "write",
                         lambda task, facts, style="", **kw: {"导语": "AI 写的导语"})
 
     out = api_activity_llm_fill(
-        "惠民项目", "01-走访调研-第一期",
+        "A社区项目", "01-走访调研-第一期",
         {"task": "brief", "template": "简报", "output": "07-简报.docx"},
         _Req(), ADMIN, None)
 
@@ -422,9 +422,9 @@ def test_template_name_traversal_400(tmp_path, projects_root, monkeypatch):
     _template_root(tmp_path)
     monkeypatch.setattr(app, "ROOT", tmp_path)
     monkeypatch.setattr("api.state.ROOT", tmp_path)
-    _activity(projects_root, "惠民项目", "01-走访调研-第一期")
+    _activity(projects_root, "A社区项目", "01-走访调研-第一期")
     with pytest.raises(app.HTTPException) as exc:
-        api_activity_fill("惠民项目", "01-走访调研-第一期",
+        api_activity_fill("A社区项目", "01-走访调研-第一期",
                               {"template": "../简报"}, _Req(), ADMIN, None)
     assert exc.value.status_code == 400
 
@@ -436,12 +436,12 @@ def test_sync_feishu_schedules_background(projects_root, monkeypatch):
     monkeypatch.setattr(_misc, "_run_feishu_sync", lambda projects, uid=None: called.extend(projects))
     bg = BackgroundTasks()
 
-    out = api_sync_feishu({"project": "惠民项目"}, bg, _Req(), ADMIN, None)
+    out = api_sync_feishu({"project": "A社区项目"}, bg, _Req(), ADMIN, None)
     assert out["started"] is True
-    assert [p["name"] for p in out["projects"]] == ["惠民项目"]
+    assert [p["name"] for p in out["projects"]] == ["A社区项目"]
     assert called == []                    # 请求阶段不跑
     asyncio.run(bg())
-    assert called == ["惠民项目"]           # 响应后才跑
+    assert called == ["A社区项目"]           # 响应后才跑
 
 
 def test_sync_feishu_unknown_project_404(projects_root):
@@ -453,17 +453,17 @@ def test_sync_feishu_unknown_project_404(projects_root):
 
 
 def test_dashboard_three_projects(projects_root):
-    _activity(projects_root, "惠民项目", "01-走访调研-第一期", complete=True)
-    _activity(projects_root, "花都项目", "02-爱邻议事会-第一期", complete=False)
+    _activity(projects_root, "A社区项目", "01-走访调研-第一期", complete=True)
+    _activity(projects_root, "B社区项目", "02-爱邻议事会-第一期", complete=False)
     # 激励项目没有活动，也应出现在项目列表里
 
     out = api_dashboard(ADMIN)
     assert len(out["projects"]) == 3
     by_name = {p["name"]: p for p in out["projects"]}
-    assert by_name["惠民项目"]["activity_total"] == 1
-    assert by_name["惠民项目"]["activity_complete"] == 1
-    assert by_name["花都项目"]["activity_total"] == 1
-    assert by_name["花都项目"]["activity_complete"] == 0
+    assert by_name["A社区项目"]["activity_total"] == 1
+    assert by_name["A社区项目"]["activity_complete"] == 1
+    assert by_name["B社区项目"]["activity_total"] == 1
+    assert by_name["B社区项目"]["activity_complete"] == 0
     assert by_name["激励项目"]["activity_total"] == 0
 
     assert len(out["recent"]) == 2
@@ -473,7 +473,7 @@ def test_dashboard_three_projects(projects_root):
 
 def test_dashboard_filters_by_scope(projects_root):
     out = api_dashboard(VIEWER)
-    assert [p["short"] for p in out["projects"]] == ["huimin"]
+    assert [p["short"] for p in out["projects"]] == ["community_a"]
 
 
 def test_llm_progress_tracks_stages(projects_root, monkeypatch):
@@ -481,13 +481,13 @@ def test_llm_progress_tracks_stages(projects_root, monkeypatch):
 
     一次调用 100~240 秒，前端靠这个端点把「生成中」细化成具体阶段。
     """
-    _activity(projects_root, "惠民项目", "01-走访调研-第一期")
-    BASE = "/projects/惠民项目/activities/01-走访调研-第一期"
+    _activity(projects_root, "A社区项目", "01-走访调研-第一期")
+    BASE = "/projects/A社区项目/activities/01-走访调研-第一期"
     USER = {"id": 1, "username": "admin", "role": "admin",
-            "projects": {"惠民项目": "write"}}
+            "projects": {"A社区项目": "write"}}
 
     # 空闲
-    assert api_llm_progress("惠民项目", "01-走访调研-第一期", USER) == {"running": False}
+    assert api_llm_progress("A社区项目", "01-走访调研-第一期", USER) == {"running": False}
 
     # 生成期间：替身在回调里检查进度表已被写入
     seen = []
@@ -496,16 +496,16 @@ def test_llm_progress_tracks_stages(projects_root, monkeypatch):
         cb = kwargs.get("on_progress")
         if cb:
             cb("generating", 10)
-            seen.append(api_llm_progress("惠民项目", "01-走访调研-第一期", USER))
+            seen.append(api_llm_progress("A社区项目", "01-走访调研-第一期", USER))
             cb("rewriting", 70)
-            seen.append(api_llm_progress("惠民项目", "01-走访调研-第一期", USER))
+            seen.append(api_llm_progress("A社区项目", "01-走访调研-第一期", USER))
         return {"导语": "x"}
 
     monkeypatch.setattr(app._llm, "write", fake_write)
-    api_activity_llm("惠民项目", "01-走访调研-第一期", {"task": "plan"},
+    api_activity_llm("A社区项目", "01-走访调研-第一期", {"task": "plan"},
                      _Req(), USER, None)
 
     assert seen[0]["running"] is True and seen[0]["stage"] == "generating"
     assert seen[1]["stage"] == "rewriting" and seen[1]["percent"] == 70
     # 完成后必须清掉，否则前端永远显示生成中
-    assert api_llm_progress("惠民项目", "01-走访调研-第一期", USER) == {"running": False}
+    assert api_llm_progress("A社区项目", "01-走访调研-第一期", USER) == {"running": False}

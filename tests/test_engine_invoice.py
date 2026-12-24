@@ -59,9 +59,9 @@ def act_dir(tmp_path: Path) -> Path:
     _make_decision(act_dir)
     _make_reimburse(act_dir)
     _make_invoices(act_dir, [
-        "2026-11-13_电子发票_1190元_温江三圆广告制作部_26512000005078121196.pdf",
+        "2026-11-13_电子发票_1190元_某区三圆广告制作部_26512000005078121196.pdf",
         "2026-11-13_电子发票_172元_美诗韵商贸部_劳保手套签字笔矿泉水_26512000005086188106.pdf",
-        "2026-11-13_增值税发票_300元_刘佳_讲课费_26512000005080500076.pdf",
+        "2026-11-13_增值税发票_300元_社工B_讲课费_26512000005080500076.pdf",
     ])
     return act_dir
 
@@ -89,14 +89,14 @@ def test_parse_standard_name_with_item(tmp_path: Path):
 
 def test_parse_name_without_item(tmp_path: Path):
     """文件名省略事项段时 item 为空，其余字段照常。"""
-    path = tmp_path / ("2026-11-13_电子发票_1190元_温江三圆广告制作部_"
+    path = tmp_path / ("2026-11-13_电子发票_1190元_某区三圆广告制作部_"
                        "26512000005078121196.pdf")
     path.write_bytes(b"%PDF-1.4\n")
 
     result = invoice.parse_invoice_pdf(path)
 
     assert result["amount"] == 1190.0
-    assert result["merchant"] == "温江三圆广告制作部"
+    assert result["merchant"] == "某区三圆广告制作部"
     assert result["item"] == ""
 
 
@@ -158,7 +158,7 @@ def test_cross_check_decision_differs(act_dir: Path):
 
 def test_cross_check_invoice_total_differs(act_dir: Path):
     """少一张发票：发票合计变小，报销-发票 不一致。"""
-    (act_dir / "12-发票" / "2026-11-13_增值税发票_300元_刘佳_讲课费_26512000005080500076.pdf").unlink()
+    (act_dir / "12-发票" / "2026-11-13_增值税发票_300元_社工B_讲课费_26512000005080500076.pdf").unlink()
 
     result = invoice.cross_check(act_dir)
 

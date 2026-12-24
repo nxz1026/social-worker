@@ -12,10 +12,10 @@ sys.path.insert(0, str(REPO / "scripts"))
 
 import ima_sync  # noqa: E402
 
-PROJECT = "花都社区激励资金项目"
+PROJECT = "B社区激励资金项目"
 ACT = "01-队伍招募与组建-第一期"
 PUSHABLE = [
-    "协议/花小帮邻里队-花都社区矛盾纠纷预防与化解微治理项目协议.doc",
+    "协议/花小帮邻里队-B社区矛盾纠纷预防与化解微治理项目协议.doc",
     "方案/花小帮邻里队-项目申报书-20260921.docx",
     f"活动/{ACT}/01-计划书-队伍招募与组建（第一期）.docx",
     f"活动/{ACT}/02-活动通知.docx",
@@ -35,8 +35,8 @@ DISTRACTORS = [
     f"活动/{ACT}/_01-队伍招募与组建-第一期-资料索引.md",
     f"活动/{ACT}/.trash/01-计划书.docx",
     f"活动/{ACT}/.preview/01-计划书.docx",
-    "协议/花小帮邻里队-花都社区矛盾纠纷预防与化解微治理项目协议.md",
-    "_花都社区激励资金项目-项目资料索引.md",
+    "协议/花小帮邻里队-B社区矛盾纠纷预防与化解微治理项目协议.md",
+    "_B社区激励资金项目-项目资料索引.md",
 ]
 
 
@@ -188,7 +188,7 @@ def test_one_failure_continues_and_exits_3(tmp_path, monkeypatch):
         if name.endswith("create_folder"):
             return _ok({"media_id": "folder_" + body["name"]})
         if name.endswith("check_repeated_names"):
-            if body["params"][0]["name"].startswith("花小帮邻里队-花都社区"):
+            if body["params"][0]["name"].startswith("花小帮邻里队-B社区"):
                 return {"code": 500, "msg": "服务端炸了", "data": {}}
             return _ok({"results": [{"is_repeated": False}]})
         if name.endswith("create_media"):

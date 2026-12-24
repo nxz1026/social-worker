@@ -11,7 +11,7 @@ def test_item17_matches_evaluation_report_variants():
 
     kw = [it for it in PROJECT_CHECKLIST if it["no"] == 17][0]["keywords"]
     variants = [
-        "花都保障资金中期质效评估报告.docx",
+        "B社区保障资金中期质效评估报告.docx",
         "中期评估报告.docx",
         "质效评估报告2026.docx",
         "项目中期自评报告.docx",

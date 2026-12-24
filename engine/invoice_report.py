@@ -2,7 +2,7 @@
 """命令行：扫发票 → 填发票明细表 → 三表金额校验。
 
 用法：
-    python3 scripts/invoice_report.py --activity 惠民社区保障资金项目/11-共治行动-第一期
+    python3 scripts/invoice_report.py --activity A社区保障资金项目/11-共治行动-第一期
     python3 scripts/invoice_report.py --activity ... --out /tmp/发票明细表.xlsx
 
 流程：
@@ -30,7 +30,7 @@ from engine import invoice  # noqa: E402
 
 # 发票明细表模板（表头 7 列、20 行数据行、末行合计公式）。
 # 模板按「模板套」存放（<库根>/<套名>/发票明细表.xlsx）；调用方应显式传 template，
-# 不传时用默认套（益嘉仁）。
+# 不传时用配置的默认模板套。
 DETAIL_TEMPLATE_NAME = "发票明细表.xlsx"
 DEFAULT_SUITE = "益嘉仁"
 # 明细表默认落在发票目录，和票据原件放在一起

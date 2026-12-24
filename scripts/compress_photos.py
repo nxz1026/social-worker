@@ -3,8 +3,8 @@
 
 用法：
     python3 scripts/compress_photos.py --dry-run          # 只看能省多少
-    python3 scripts/compress_photos.py --project 惠民社区保障资金项目
-    python3 scripts/compress_photos.py --project 惠民社区保障资金项目 --activity 11-共治行动-第一期
+    python3 scripts/compress_photos.py --project A社区保障资金项目
+    python3 scripts/compress_photos.py --project A社区保障资金项目 --activity 11-共治行动-第一期
 
 只处理 10-物资照片资料 / 11-活动照片资料 / 12-发票 下的 .jpg/.jpeg；
 原图就地覆盖（先写 .tmp 再 replace），不删除、不改名。

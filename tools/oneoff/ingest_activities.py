@@ -22,10 +22,10 @@ from engine import activities, ingest, projects  # noqa: E402
 # 来源：2026-11-18 活动包解压目录 /tmp/act4（P2.5 工单给定的四包）
 # 顺序：源目录、归属项目、活动关键词、期数
 IMPORTS = [
-    ("/tmp/act4/爱邻议事会第一期20261105", "花都社区保障资金项目", "爱邻议事会", "第一期"),
-    ("/tmp/act4/共治行动第一期",         "惠民社区保障资金项目", "共治行动", "第一期"),
-    ("/tmp/act4/志愿服务第一期",         "惠民社区保障资金项目", "志愿服务", "第一期"),
-    ("/tmp/act4/爱邻议事会第三期",       "惠民社区保障资金项目", "爱邻议事会", "第三期"),
+    ("/tmp/act4/爱邻议事会第一期20261105", "B社区保障资金项目", "爱邻议事会", "第一期"),
+    ("/tmp/act4/共治行动第一期",         "A社区保障资金项目", "共治行动", "第一期"),
+    ("/tmp/act4/志愿服务第一期",         "A社区保障资金项目", "志愿服务", "第一期"),
+    ("/tmp/act4/爱邻议事会第三期",       "A社区保障资金项目", "爱邻议事会", "第三期"),
 ]
 
 CN_TZ = timezone(timedelta(hours=8))
@@ -100,7 +100,7 @@ def run(dry_run: bool = False) -> int:
             print(f"   [dry-run] 复制 {will_copy} 个文件，跳过已存在 {will_skip} 个")
             continue
 
-        # 目标目录不存在时先建（花都的爱邻议事会目录还没建）
+        # 目标目录不存在时先建（B社区的爱邻议事会目录还没建）
         if created:
             activities.create_activity_dirs(_project_dir(project_name), [{"dirname": target.name}])
 

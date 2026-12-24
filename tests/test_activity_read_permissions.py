@@ -1,12 +1,12 @@
 """活动级读权限：user_projects 存项目全名时不能再 403。
 
-2026-12-09 实测：pyy（editor，user_projects 存「分水惠和（自主实施）」write）
+2026-12-09 实测：pyy（editor，user_projects 存「C社区（自主实施）」write）
 用自己签发的 API Key 调活动详情/文件列表/下载，全部 403「无项目 … 权限」，
 但 GET /api/me 和项目详情都正常。
 
 根因：activity_meta_or_404 用 `meta["short"] not in scopes_of(user)` 判读权限，
-而 scopes_of 返回的是 user_projects 的项目名（全名）；分水惠和的 short 是
-「分水惠和」，比不中 → 非 admin 账号一律 403。/check、/code 两个端点同病。
+而 scopes_of 返回的是 user_projects 的项目名（全名）；C社区的 short 是
+「C社区」，比不中 → 非 admin 账号一律 403。/check、/code 两个端点同病。
 """
 from __future__ import annotations
 
@@ -29,14 +29,14 @@ from api.routes import projects as project_routes  # noqa: E402
 from api.shared.domain import activity_meta_or_404  # noqa: E402
 from engine import projects as _projects  # noqa: E402
 
-NAME = "分水惠和（自主实施）"
-SHORT = "分水惠和"
+NAME = "C社区（自主实施）"
+SHORT = "C社区"
 ACT = "01-耕读记志愿传播服务-第一期"
 
 RYAN = {"id": 433, "username": "pyy", "role": "editor",
         "projects": {NAME: "write"}, "auth_type": "api_key"}
 OUTSIDER = {"id": 9, "username": "out", "role": "editor",
-            "projects": {"惠民社区保障资金项目": "write"}, "auth_type": "api_key"}
+            "projects": {"A社区保障资金项目": "write"}, "auth_type": "api_key"}
 
 
 @pytest.fixture

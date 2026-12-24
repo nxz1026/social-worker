@@ -294,7 +294,7 @@ def test_build_cognee_text_only_activity_fact(tmp_path):
                   "2026-11-10", scene="主会场")
     P.save_photos(act, [("b.jpg", _jpeg_bytes(color=(2, 2, 2)))],
                   "2026-11-11", scene="分组走访")
-    text = P.build_cognee_text("惠民社区保障资金项目", "共治行动（第一期）",
+    text = P.build_cognee_text("A社区保障资金项目", "共治行动（第一期）",
                                "CDYJR2026008-C-1110002", P.load_meta(act))
     assert "共治行动（第一期）" in text
     assert "有现场照片 2 张" in text

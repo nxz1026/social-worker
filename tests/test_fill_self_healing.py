@@ -21,13 +21,13 @@ def test_multi_syntax_and_synonyms_keep_ordinary_brackets(tmp_path: Path):
     res = fill.render_docx(src, dst, {
         "活动名称": "重阳茶话会",
         "参与人数": 38,
-        "执行机构": "惠民社工站",
+        "执行机构": "A社区社工站",
     })
     assert res["filled"] == 3
     text = Document(str(dst)).paragraphs[0].text
     assert "重阳茶话会" in text
     assert "38" in text
-    assert "惠民社工站" in text
+    assert "A社区社工站" in text
     # 非字段普通方括号原样保留
     assert "[内部留档]" in text
 

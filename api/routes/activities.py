@@ -45,8 +45,8 @@ def api_create_activity(name: str, body: dict,
                         user=Depends(current_user), conn=Depends(db)):
     """新建单个活动目录。body:
 
-        {"dirname": "12-安全隐患专项排查-七彩花都B1",
-         "code": "CDYJR2026005-C-16010017",     # 可选，不给就自动分配
+        {"dirname": "12-安全隐患专项排查-某小区B1",
+         "code": "CDXXA2026005-C-16010017",     # 可选，不给就自动分配
          "fields": {"活动时间": "2026-12-01 下午"}  # 可选，写进 activity.yaml
         }
 

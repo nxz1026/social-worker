@@ -22,7 +22,7 @@ from engine import activities  # noqa: E402
 
 
 @pytest.mark.parametrize("name", [
-    "12-安全隐患专项排查-七彩花都B1",
+    "12-安全隐患专项排查-某小区B1",
     "04-爱邻议事会-第一期",
     "01-项目启动-第一期",
     "12-安全隐患专项排查-朝阳时代西锦",
@@ -60,16 +60,16 @@ def test_duplicate_activity_key_rejected():
     """
     with pytest.raises(activities.DuplicateActivityError) as exc:
         activities.validate_activity_dirname(
-            "13-安全隐患专项排查-七彩花都B1",
-            existing=["12-安全隐患专项排查-七彩花都B1"])
+            "13-安全隐患专项排查-某小区B1",
+            existing=["12-安全隐患专项排查-某小区B1"])
     assert "同活动已存在" in str(exc.value)
 
 
 def test_duplicate_activity_key_can_be_explicitly_allowed():
     """显式 allow_duplicate_key=True 时才放行（内部批量建期用）。"""
     warnings = activities.validate_activity_dirname(
-        "13-安全隐患专项排查-七彩花都B1",
-        existing=["12-安全隐患专项排查-七彩花都B1"],
+        "13-安全隐患专项排查-某小区B1",
+        existing=["12-安全隐患专项排查-某小区B1"],
         allow_duplicate_key=True)
     assert isinstance(warnings, list)
 
@@ -77,7 +77,7 @@ def test_duplicate_activity_key_can_be_explicitly_allowed():
 def test_duplicate_seq_warns():
     warnings = activities.validate_activity_dirname(
         "12-新活动-第一期",
-        existing=["12-安全隐患专项排查-七彩花都B1"])
+        existing=["12-安全隐患专项排查-某小区B1"])
     assert any("已被" in w and "目录使用" in w for w in warnings)
 
 
@@ -88,10 +88,10 @@ def test_activity_key_strips_seq():
 
 def test_match_existing_ignores_seq():
     """方案 A：按活动名匹配，忽略序号。"""
-    planned = ["13-安全隐患专项排查-七彩花都B1", "16-新活动-第一期"]
-    existing = ["12-安全隐患专项排查-七彩花都B1"]
+    planned = ["13-安全隐患专项排查-某小区B1", "16-新活动-第一期"]
+    existing = ["12-安全隐患专项排查-某小区B1"]
     to_create, to_skip = activities.match_existing(planned, existing)
-    assert to_skip == ["13-安全隐患专项排查-七彩花都B1"]
+    assert to_skip == ["13-安全隐患专项排查-某小区B1"]
     assert to_create == ["16-新活动-第一期"]
 
 
