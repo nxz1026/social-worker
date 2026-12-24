@@ -24,7 +24,7 @@ from engine import readme  # noqa: E402
 @pytest.fixture(scope="module")
 def idx_mod():
     spec = importlib.util.spec_from_file_location(
-        "_idx_cognee_test", REPO / "scripts" / "index_cognee.py")
+        "_idx_cognee_test", REPO / "engine" / "cognee_sync.py")
     mod = importlib.util.module_from_spec(spec)
     sys.modules["_idx_cognee_test"] = mod
     spec.loader.exec_module(mod)

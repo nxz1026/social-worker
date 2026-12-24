@@ -26,11 +26,7 @@ from api.shared.audit import audit
 from api.shared.domain import _manifest_file
 from api.state import REPO_ROOT, ROOT, SCRIPTS
 
-# scripts/ 不在包里；从仓库源码目录加载，避免 dev 根目录（/srv）缺新脚本。
-_REPO_SCRIPTS = REPO_ROOT / "scripts"
-if str(_REPO_SCRIPTS) not in sys.path:
-    sys.path.insert(0, str(_REPO_SCRIPTS))
-import wx_ingest as _wx_ingest  # noqa: E402
+from engine import wx_ingest as _wx_ingest
 
 router = APIRouter()
 

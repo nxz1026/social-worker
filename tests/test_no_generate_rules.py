@@ -53,7 +53,7 @@ def test_expense_certificate_excluded_from_index():
     sys.path.insert(0, str(REPO / "scripts"))
     import importlib.util
     spec = importlib.util.spec_from_file_location(
-        "index_cognee_mod", REPO / "scripts" / "index_cognee.py")
+        "index_cognee_mod", REPO / "engine" / "cognee_sync.py")
     mod = importlib.util.module_from_spec(spec)
     sys.modules["index_cognee_mod"] = mod
     spec.loader.exec_module(mod)

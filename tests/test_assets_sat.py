@@ -63,7 +63,7 @@ def _activity(projects_root: Path) -> Path:
 
 def test_sat_fill_returns_detail_rows(projects_root, monkeypatch):
     """端点返回 明细（≤4 行）、missing 为空，成品里落进明细得分。"""
-    from api.shared.domain import DEFAULT_TEMPLATE_SUITE, script
+    from api.shared.domain import DEFAULT_TEMPLATE_SUITE
     from scripts import build_sat_summary_template as tpl
 
     act = _activity(projects_root)

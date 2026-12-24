@@ -12,10 +12,7 @@ from api.deps import current_user, db, require_admin
 from api.state import REPO_ROOT, ROOT, TZ
 from engine.common import atomic_write_text
 
-_SCRIPTS = REPO_ROOT / "scripts"
-if str(_SCRIPTS) not in sys.path:
-    sys.path.insert(0, str(_SCRIPTS))
-import wx_ingest as _wx_ingest  # noqa: E402
+from engine import wx_ingest as _wx_ingest
 
 router = APIRouter()
 _PROJECT = "共享参考资料"

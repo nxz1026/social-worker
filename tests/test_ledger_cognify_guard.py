@@ -19,7 +19,7 @@ SCRIPTS = REPO / "scripts"
 
 def _load():
     spec = importlib.util.spec_from_file_location(
-        "sw_index_cognee_guard", SCRIPTS / "index_cognee.py")
+        "sw_index_cognee_guard", REPO / "engine" / "cognee_sync.py")
     mod = importlib.util.module_from_spec(spec)
     sys.modules["sw_index_cognee_guard"] = mod
     spec.loader.exec_module(mod)
