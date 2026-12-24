@@ -30,8 +30,8 @@ import pytest
 REPO = Path(__file__).resolve().parent.parent
 TEMPLATES = Path(os.environ.get("SOCIAL_WORK_TEMPLATES",
                                 "/srv/social-work/templates/library"))
-# 2026-12-10：web/app.js 拆成 ESM 后，LLM 任务映射随活动模板逻辑进了 activity.js
-APP_JS = REPO / "web" / "modules" / "activity.js"
+# 2026-12-24：v4 Stage 4 拆出 activity-modals.js，LLM 任务映射随填表弹窗迁入该模块
+APP_JS = REPO / "web" / "modules" / "activity-modals.js"
 
 sys.path.insert(0, str(REPO))
 from engine import fill, llm  # noqa: E402
@@ -311,7 +311,7 @@ def _parse_required_llm() -> list[str]:
         return re.findall(r"'([^']+)'", match.group(1))
     # 2026-12-23：支持多套件模板名后，前端改用 REQUIRED_LLM_TASKS 按 task 判定必填
     match_tasks = re.search(r"const REQUIRED_LLM_TASKS = \[(.*?)\];", text, re.S)
-    assert match_tasks, "web/modules/activity.js 里找不到 REQUIRED_LLM 或 REQUIRED_LLM_TASKS"
+    assert match_tasks, "web/modules/activity-modals.js 里找不到 REQUIRED_LLM 或 REQUIRED_LLM_TASKS"
     req_tasks = set(re.findall(r"'([^']+)'", match_tasks.group(1)))
     return [name for name, task in _parse_llm_task_map().items() if task in req_tasks]
 

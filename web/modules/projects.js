@@ -8,10 +8,7 @@ import { canWrite, openModal, pageHead, setTitle } from './shell.js';
 export async function pageDashboard() {
   setTitle('工作台总览');
   $('view').innerHTML = loading();
-  const [d, peopleStats] = await Promise.all([
-    api('/dashboard'),
-    api('/people/stats').catch(() => null),   // 通讯录是附加模块，取不到不影响总览
-  ]);
+  const d = await api('/dashboard');
   const ps = d.projects || [];
   const total = ps.reduce((s, p) => s + Number(p.activity_total || 0), 0);
   const done = ps.reduce((s, p) => s + Number(p.activity_complete || 0), 0);
@@ -47,31 +44,20 @@ export async function pageDashboard() {
     </div>`;
   }).join('');
 
-  const alerts = (d.alerts || []).slice(0, 8);
-  const alertsHtml = alerts.length
-    ? `<div class="card alert-card">
-        <div class="card-head"><h3>履约与审阅预警</h3><span class="badge warn">${alerts.length} 条</span></div>
-        <div class="alert-list">${alerts.map(a => {
-          const href = a.activity
-            ? `#/project/${enc(a.project)}/activity/${enc(a.activity)}`
-            : `#/project/${enc(a.project)}`;
-          const cls = a.level === 'high' ? 'err' : a.level === 'warn' ? 'warn' : 'muted';
-          const tag = a.level === 'high' ? '紧急' : a.level === 'warn' ? '预警' : '待审';
-          return `<a class="alert-row" href="${href}"><span class="badge ${cls}">${tag}</span><span>${esc(a.message)}</span></a>`;
+  const todos = (d.todos || []).slice(0, 8);
+  const todosHtml = todos.length
+    ? `<div class="card alert-card" style="margin-bottom:16px">
+        <div class="card-head"><h3>今日待办</h3><span class="badge warn">${d.todos.length} 条</span></div>
+        <div class="alert-list">${todos.map(t => {
+          const href = t.href || (t.activity
+            ? `#/project/${enc(t.project)}/activity/${enc(t.activity)}`
+            : (t.project ? `#/project/${enc(t.project)}` : '#/people'));
+          const cls = t.priority === 'high' ? 'err' : (t.priority === 'medium' ? 'warn' : 'muted');
+          const tag = t.priority === 'high' ? '紧急' : (t.priority === 'medium' ? '待办' : '提醒');
+          return `<a class="alert-row" href="${href}"><span class="badge ${cls}">${tag}</span><span>${esc(t.title)}</span></a>`;
         }).join('')}</div>
       </div>`
-    : '';
-
-  const pdue = peopleStats && peopleStats.follow_due !== undefined
-    ? Number(peopleStats.follow_due || 0) : 0;
-  const pstale = peopleStats && peopleStats.overdue !== undefined ? Number(peopleStats.overdue || 0) : 0;
-  const peopleHtml = (pdue || pstale)
-    ? `<div class="card alert-card"><div class="card-head"><h3>人员跟进提醒</h3><a class="btn sm" href="#/people">去通讯录 →</a></div>
-        <div class="alert-list">
-          ${pdue ? `<a class="alert-row" href="#/people"><span class="badge warn">待跟进</span><span>${pdue} 人到了约定的跟进日期</span></a>` : ''}
-          ${pstale ? `<a class="alert-row" href="#/people"><span class="badge warn">久未联系</span><span>${pstale} 位居民超过 ${esc(String(peopleStats.overdue_days))} 天没有联系记录</span></a>` : ''}
-        </div></div>`
-    : '';
+    : `<div class="card" style="margin-bottom:16px"><div class="card-head"><h3>今日待办</h3><span class="badge ok">已清空</span></div><div class="muted" style="font-size:13px">今天暂无紧急待办，继续保持！</div></div>`;
 
   const recent = (d.recent || []).slice(0, 8).map(r => `<a class="recent-item" href="#/project/${enc(r.project)}/activity/${enc(r.activity)}">
       <div class="t"><b>${esc(r.activity)}</b><span>${esc(projectShort(ps.find(p => p.name === r.project) || { name: r.project }))}</span></div>
@@ -88,6 +74,7 @@ export async function pageDashboard() {
       </div>
       <div class="dash-hero-actions">
         ${canWrite() ? '<button class="btn primary" data-act="open-newproject">+ 新建项目</button>' : ''}
+        <a class="btn" href="#/people">人员通讯录</a>
         <a class="btn" href="#/kb">知识中心</a>
         <a class="btn" href="#/sync">自动化中心</a>
       </div>
@@ -100,6 +87,8 @@ export async function pageDashboard() {
       <div class="kpi-cell"><span class="k">待完善活动</span><strong class="v ${pending ? 'warn' : ''}">${pending}</strong></div>
     </div>
 
+    ${todosHtml}
+
     <div class="dash-grid">
       <div class="card">
         <div class="card-head">
@@ -110,8 +99,6 @@ export async function pageDashboard() {
       </div>
 
       <div class="dash-side">
-        ${alertsHtml}
-        ${peopleHtml}
         <div class="card">
           <div class="card-head"><h3>最近活动动态</h3><span class="muted">最新修改</span></div>
           ${recent ? `<div class="recent-list">${recent}</div>` : empty('暂无改动记录')}
