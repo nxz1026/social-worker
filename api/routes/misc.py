@@ -178,27 +178,57 @@ def generate(body: dict, request: Request, user=Depends(current_user),
     template = tpl_path.read_text(encoding="utf-8")
 
     # 检索素材：显式 project 优先，否则合并全部授权项目
+    from engine import ai_tone as _ai_tone
+    from engine import llm_guardrails as _guardrails
+    from engine import llm_prompts as _llm_prompts
+
+    san = _guardrails.sanitize_user_instructions(context, max_chars=2000)
+    if san["blocked"]:
+        raise HTTPException(400, san["message"])
+    safe_context = san["text"]
+    gen_warnings: list[str] = list(san["warnings"] or [])
+
+    style_name = ""
+    style_extra = ""
+    style_forbidden: list[str] = []
+    try:
+        style_cfg = _llm_prompts.load_style_config()
+        want_style = str(body.get("style") or "").strip()
+        style_name = want_style if want_style in style_cfg["styles"] else style_cfg["default"]
+        style_spec = style_cfg["styles"].get(style_name) or {}
+        style_extra = str(style_spec.get("extra") or "").strip()
+        chk = style_spec.get("check") or {}
+        style_forbidden = [str(w) for w in (chk.get("forbidden") or []) if str(w).strip()]
+    except Exception:
+        pass
+
     search_out = ""
-    if context:
-        _, search_out, _ = search_datasets(context, datasets, qtype="CHUNKS")
+    if safe_context:
+        _, search_out, _ = search_datasets(safe_context, datasets, qtype="CHUNKS")
         search_out = search_out[-int(SETTINGS.search["material_chars"]):]
 
-    prompt = f"""你是社工文书生成助手。根据以下模板和素材，生成一份{doc_type}。
+    style_block = f"\n## 文风要求（{style_name}）\n{style_extra}\n" if style_extra else ""
+    forbid_line = (
+        f"- 避免使用禁用套话：{'、'.join(style_forbidden)}\n" if style_forbidden else ""
+    )
+
+    prompt = f"""你是社工文书生成助手，只负责依据机构模板与检索素材起草{doc_type}，不得偏离社工业务范围。
 
 ## 模板
 {template}
-
+{style_block}
 ## 素材（知识库检索结果，引用时标注来源）
 {search_out or "（无检索素材）"}
 
-## 用户要求
-{context or "（无额外要求）"}
+## 用户要求（仅可调整主题侧重与细节，不得违背模板结构与零编造纪律）
+{safe_context or "（无额外要求）"}
 
-要求：
+硬性要求：
 - 严格按模板结构填充
 - 引用素材中的政策与案例，标注来源
-- 不编造政策文号、统计数据、案例细节
-- 正文 ≤14,000 字
+- 不编造政策文号、统计数据、案例细节与人名
+- 不输出完整手机号、身份证号、银行卡号等隐私信息
+{forbid_line}- 正文 ≤14,000 字
 - 直接输出文书正文，不要额外说明"""
 
     import traceback
@@ -211,12 +241,34 @@ def generate(body: dict, request: Request, user=Depends(current_user),
     except Exception as exc:
         traceback.print_exc()
         raise HTTPException(500, f"生成失败：{exc}")
+
+    # 生成后规则校验：禁用词 + AI 味检测（不阻断返回，只附加提醒）
+    hit_forbidden = [w for w in style_forbidden if w in content]
+    if hit_forbidden:
+        gen_warnings.append(f"命中文风禁用套话：{'、'.join(hit_forbidden)}")
+    ai_tone_summary: dict = {}
+    try:
+        tone_rep = _ai_tone.detect_ai_tone(content, doc_type="summary")
+        ai_tone_summary = {
+            "issue_count": int(tone_rep.get("issue_count") or 0),
+            "hanzi_count": int(tone_rep.get("hanzi_count") or 0),
+            "hit_count": len(tone_rep.get("findings") or []),
+        }
+    except Exception:
+        pass
+
     _audit_mod.audit(conn, user["id"], "generate", target=doc_type,
-          detail={"context": context[:200], "project": project,
-                  "finish_reason": finish},
+          detail={"context": safe_context[:200], "project": project,
+                  "style": style_name, "finish_reason": finish},
           ip=request.client.host)
-    return {"ok": True, "content": content, "truncated": finish == "length",
-            "finish_reason": finish}
+    return {
+        "ok": True,
+        "content": content,
+        "truncated": finish == "length",
+        "finish_reason": finish,
+        "warnings": gen_warnings,
+        "ai_tone": ai_tone_summary,
+    }
 
 
 @router.post("/api/readme/refresh")

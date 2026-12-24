@@ -15,6 +15,7 @@ from typing import Any, Callable
 from fastapi import HTTPException
 
 from api.errors import ApiError
+from engine import llm_guardrails as _guardrails
 from . import resolver as _resolver
 from . import store as _store
 
@@ -425,12 +426,17 @@ class CopilotToolbox:
         if not task:
             return {"ok": False, "error": "不支持的材料类型，可选：plan/brief/summary/supervision/notice"}
 
+        san = _guardrails.sanitize_user_instructions(str(args.get("extra_instructions") or ""))
+        if san["blocked"]:
+            return {"ok": False, "code": "PII_BLOCKED", "error": san["message"]}
+        extra_warnings = list(san["warnings"] or [])
+
         body = {
             "project": project,
             "activity": activity,
             "task": task,
             "style": str(args.get("style") or "").strip(),
-            "extra_instructions": str(args.get("extra_instructions") or "").strip(),
+            "extra_instructions": san["text"],
             "with_images": bool(args.get("with_images", False)),
             "auto_backup": True,
         }
@@ -463,6 +469,8 @@ class CopilotToolbox:
         actual_act = str(res.get("activity") or activity)
         self._set_active(project, actual_act)
         card = _build_artifact_card(project=project, activity=actual_act, task=task, run_res=res)
+        if extra_warnings:
+            card["warnings"] = [*extra_warnings, *card["warnings"]]
         self._add_card(card)
         return {
             "ok": True,
@@ -488,6 +496,13 @@ class CopilotToolbox:
             return {"ok": False, "error": "缺少 project 或 activity，请先定位活动"}
         if not text:
             return {"ok": False, "error": "速记内容不能为空"}
+        pii = _guardrails.detect_pii(text)
+        if pii["has_high_risk"]:
+            return {
+                "ok": False,
+                "code": "PII_BLOCKED",
+                "error": "现场速记中疑似包含身份证号或银行卡号，请先脱敏后再记录。",
+            }
         act_dir, meta = _sw_activity_dir(project, activity, self.user, write=True)
         self._set_active(meta["name"], act_dir.name)
         author = str(self.user.get("real_name") or self.user.get("username") or "")

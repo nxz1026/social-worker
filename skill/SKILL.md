@@ -71,3 +71,4 @@ HTTP 409 `DUPLICATE`；非公众号链接返回 400 `INVALID_URL`。完整字段
 - 不编造政策文号、统计数据、案例细节；引用给可核查来源；正文 ≤14,000 字
 - token 失效（401）→ 让用户重新登录 `${SOCIALWORK_WEB:-https://<host>/app/}` 并更新 `.token`
 - **不要**调 `/api/admin/*` 或 `/api/sw/keys`：API Key 访问这些端点一律 403，这是设计而非故障
+- 运行时三层约束已收口至 `engine/llm_guardrails.py`（代码护栏）、`config/copilot_skills.yaml`（侧边栏业务 Skill 与范围红线）及 `config/llm_style.yaml`（文风与禁用词自检）

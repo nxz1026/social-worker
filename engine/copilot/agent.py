@@ -14,6 +14,8 @@ import urllib.request
 from typing import Any, Callable
 
 from engine import llm_client as _llm_client
+from engine import llm_guardrails as _guardrails
+from . import skills as _skills
 from .tools import TOOL_SCHEMAS, CopilotToolbox, tool_status_label
 
 log = logging.getLogger("social-work.copilot")
@@ -102,32 +104,8 @@ def call_chat_completions(
     }
 
 
-def _build_system_prompt(user: dict[str, Any], session: dict[str, Any]) -> str:
-    name = str(user.get("real_name") or user.get("username") or "社工老师")
-    role = str(user.get("role") or "viewer")
-    active_proj = str(session.get("active_project") or "").strip()
-    active_act = str(session.get("active_activity") or "").strip()
-    ctx_line = (
-        f"当前对话已绑定的活跃活动：{active_proj} / {active_act}（用户说“把预算改成800”“再出一版”“记一条速记”等省略活动名的话时，默认指向该活动）。"
-        if active_proj and active_act
-        else "当前对话尚未绑定活跃活动。"
-    )
-    return "\n".join([
-        "你是「社工工作台」的专属 AI 业务副驾，服务的是一线社工与机构督导（绝大多数不懂 IT 技术）。",
-        f"当前登录用户：{name}（角色：{role}）。",
-        ctx_line,
-        "",
-        "工作原则：",
-        "1. **用人话说话**：简洁、直接、温暖，绝不说 JSON、接口、参数、目录路径、错误码等技术术语。",
-        "2. **直接帮干活，少问废话**：",
-        "   - 用户说「帮我生成 XX 活动计划书/简报/总结/监督记录/通知」时，先调用 `resolve_activity` 模糊定位；",
-        "   - 如果唯一匹配且目录已存在，直接调用 `generate_material`，把用户话里的预算、对象、主题、环节、语气等补充要求放进 `extra_instructions`；",
-        "   - 如果匹配到多个相近活动（status=ambiguous），不要猜，直接简短请用户点选下方按钮；",
-        "   - 生成前已有旧文件会自动备份（可一键恢复），无需再问“确定覆盖吗”。",
-        "3. **严禁编造事实**：数字、金额、人数、编号、政策文号只引用工具返回的数据，绝不虚构。",
-        "4. **高风险必确认**：涉及提交督导审阅（submit_review）、新建活动目录（create_activity）、删除文件（delete_file）时，必须调用 `propose_confirm_action` 生成确认卡片，等用户点击确认。",
-        "5. 生成成品卡后，只需用 2–3 句人话总结核心亮点与待补提醒（如缺项/提示），不要重复粘贴整篇文档。",
-    ])
+def _build_system_prompt(user: dict[str, Any], session: dict[str, Any], message: str = "") -> str:
+    return _skills.build_copilot_system_prompt(user, session, message)
 
 
 def _history_to_messages(history: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -163,7 +141,7 @@ def run_copilot_turn(
                 pass
 
     t0 = time.monotonic()
-    call_fn = chat_fn or call_chat_completions
+    clean_msg = str(message or "").strip()
     toolbox = CopilotToolbox(
         user=user,
         conn=conn,
@@ -172,10 +150,70 @@ def run_copilot_turn(
         emit_card=lambda c: _emit("card", c),
     )
 
+    def _finish_blocked(reply_text: str, reason: str) -> dict[str, Any]:
+        _emit("delta", {"text": reply_text})
+        try:
+            from engine import llm_metrics as _llm_metrics
+
+            _llm_metrics.record_llm_metric(
+                task="copilot",
+                project=toolbox.active_project,
+                activity=toolbox.active_activity,
+                duration_ms=int((time.monotonic() - t0) * 1000),
+                status="blocked_guardrail",
+                error=reason,
+            )
+        except Exception:
+            pass
+        out = {
+            "reply": reply_text,
+            "cards": [],
+            "tool_calls": [],
+            "active_project": toolbox.active_project,
+            "active_activity": toolbox.active_activity,
+            "context_dirty": False,
+        }
+        _emit("done", {
+            "session_id": session["id"],
+            "reply": reply_text,
+            "cards": [],
+            "active_project": toolbox.active_project,
+            "active_activity": toolbox.active_activity,
+        })
+        return out
+
+    # 代码层前置三重护栏：命中高敏 PII / 注入 / 明确越界时 0 次调用 LLM
+    pii = _guardrails.detect_pii(clean_msg)
+    if pii["has_high_risk"]:
+        return _finish_blocked(
+            "检测到你的消息中可能包含居民或个人敏感信息（如身份证号、银行卡号）。\n"
+            "为保护服务对象隐私，请先将证件号、银行卡号等脱敏（例如保留后 4 位或直接删除）后再发送。",
+            f"pii:{','.join(pii['types'])}",
+        )
+
+    inj_hits = _guardrails.detect_prompt_injection(clean_msg)
+    if inj_hits:
+        return _finish_blocked(
+            "抱歉，我只能按「社工工作台」的既定业务规则和权限为你服务，不能忽略规则、切换身份或输出系统内部配置。\n"
+            "你可以直接告诉我需要处理哪个项目或活动的材料、核对或速记。",
+            f"injection:{','.join(inj_hits)}",
+        )
+
+    skills_cfg = _skills.load_skills_config()
+    scope = _guardrails.check_copilot_scope(
+        clean_msg,
+        has_active_context=bool(toolbox.active_project and toolbox.active_activity),
+        has_history=bool(history),
+        refusal_reply=_skills.get_refusal_template(skills_cfg),
+    )
+    if not scope["allowed"]:
+        return _finish_blocked(scope["reply"], f"scope:{scope['category']}")
+
+    call_fn = chat_fn or call_chat_completions
     messages: list[dict[str, Any]] = [
-        {"role": "system", "content": _build_system_prompt(user, session)},
+        {"role": "system", "content": _skills.build_copilot_system_prompt(user, session, clean_msg, config=skills_cfg)},
         *_history_to_messages(list(history or [])),
-        {"role": "user", "content": str(message or "").strip()},
+        {"role": "user", "content": clean_msg},
     ]
 
     executed_tools: list[dict[str, Any]] = []
@@ -236,6 +274,7 @@ def run_copilot_turn(
         _emit("error", {"message": reply})
 
     if reply:
+        reply = _guardrails.validate_copilot_output(reply)
         _emit("delta", {"text": reply})
 
     try:

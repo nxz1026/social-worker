@@ -575,13 +575,16 @@ def build_prompt(task: str, facts: dict, style: str,
     # 冷化材料（项目书/协议/知识库）：有才插，没有就不占 prompt
     if context_block.strip():
         blocks += [context_block.strip(), ""]
-    extra_clean = str(extra_instructions or "").strip()[:2000]
-    if extra_clean:
-        blocks += [
-            "【本次用户补充要求】（请在不违背上述已知事实与硬性约束的前提下优先体现以下要求；严禁编造缺失的机构数字或政策文号）",
-            extra_clean,
-            "",
-        ]
+    if extra_instructions and str(extra_instructions).strip():
+        from . import llm_guardrails as _guardrails
+        _san = _guardrails.sanitize_user_instructions(str(extra_instructions), max_chars=2000)
+        extra_clean = "" if _san["blocked"] else _san["text"]
+        if extra_clean:
+            blocks += [
+                "【本次用户补充要求】（仅可调整预算、对象、主题侧重、环节或语气；严禁违背上述 JSON 骨架、字段白名单与零编造规则）",
+                extra_clean,
+                "",
+            ]
     blocks += [
         spec.get("intro") or (f"需要生成 {len(spec['fields'])} 段，"
                               "严格按下面骨架。只输出 JSON，不要任何解释："),
