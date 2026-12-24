@@ -5,7 +5,6 @@
 """
 from __future__ import annotations
 
-import importlib.util
 import logging
 import os
 import sys
@@ -18,8 +17,7 @@ from fastapi import HTTPException
 from .. import apikey  # noqa: F401  # 凭据模块随 app 一起加载，保持原有初始化顺序
 
 from ..deps import project_access, project_short, require_project_write
-from ..state import (REPO_ROOT, ROOT, SCRIPTS, TZ, _API_OCR_EXTS,
-                     _SCRIPT_CACHE, _root)
+from ..state import (REPO_ROOT, ROOT, SCRIPTS, TZ, _API_OCR_EXTS, _root)
 
 from engine import name_parse as _np  # noqa: E402
 
@@ -99,30 +97,6 @@ def allocate_activity_code(conn, name: str, *, act_month: int, act_day: int,
                                establish_month=establish_month,
                                act_month=act_month, act_day=act_day,
                                prefix=prefix)
-
-
-def _load_script(name: str):
-    """按仓库 scripts/ 的路径加载脚本模块。
-
-    部署根的 scripts/ 可能还是旧版（例如 sync_feishu 没有 ensure/push），
-    新端点要用仓库里的实现，所以显式按文件路径加载，避免被 sys.path 抢先。
-    """
-    path = REPO_ROOT / "scripts" / f"{name}.py"
-    spec = importlib.util.spec_from_file_location(f"_sw_{name}", path)
-    if spec is None or spec.loader is None:
-        raise RuntimeError(f"无法加载脚本：{path}")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-def script(name: str):
-    """加载并缓存 scripts/<name>.py，同一进程内只 exec 一次。"""
-    module = _SCRIPT_CACHE.get(name)
-    if module is None:
-        module = _load_script(name)
-        _SCRIPT_CACHE[name] = module
-    return module
 
 
 # ---------- 飞书流程 / 项目别名 / 上传命名 / 台账 ----------

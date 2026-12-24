@@ -16,7 +16,7 @@ from api.deps import (can_write, current_user, db, ensure_write, ledger_scopes, 
                       require_admin, scopes_of)
 from api.errors import ApiError
 from api.shared import audit as _audit_mod
-from api.shared.domain import (DEFAULT_TEMPLATE_SUITE, _load_script,
+from api.shared.domain import (DEFAULT_TEMPLATE_SUITE,
                                activity_yaml_data, list_template_suites,
                                project_allowed, template_library,
                                validate_suite_name)
@@ -232,7 +232,7 @@ def _run_feishu_sync(projects: list[str] | str, user_id: int | None = None) -> l
     """后台任务：飞书同步（按用户解析凭据并仅同步指定项目）。"""
     from .. import user_creds as _uc
     creds = _uc.resolve_for_user(user_id, "feishu") if user_id is not None else {}
-    mod = _load_script("sync_feishu")
+    from engine import feishu_sync as mod
     target_list = [projects] if isinstance(projects, str) else list(projects)
     # 临时注入用户飞书凭据到环境变量（若脚本支持或 lark-cli 读取）
     old_id = os.environ.get("FEISHU_APP_ID")
@@ -259,7 +259,8 @@ def _run_feishu_sync(projects: list[str] | str, user_id: int | None = None) -> l
 
 def _run_cognee_index(project: str) -> dict:
     """后台任务：Cognee 入库。单独成函数，测试可 monkeypatch。"""
-    return _load_script("index_cognee").run(ROOT, project)
+    from engine import cognee_sync
+    return cognee_sync.run(ROOT, project)
 
 
 def _activity_mtime(act_dir: Path) -> float:

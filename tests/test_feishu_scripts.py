@@ -32,14 +32,23 @@ if str(ONEOFF) not in sys.path:
     sys.path.insert(0, str(ONEOFF))
 
 
+_ENGINE_MAP = {
+    "sync_feishu": REPO / "engine" / "feishu_sync.py",
+    "index_cognee": REPO / "engine" / "cognee_sync.py",
+}
+
+
 def _load(name: str):
-    """按文件路径加载 scripts/<name>.py 或 tools/oneoff/<name>.py。
+    """按文件路径加载 engine / scripts / tools/oneoff 下的模块。
 
     必须注册进 sys.modules：index_cognee 用 @dataclass，类注解求值时要按
     __module__ 回查模块字典，否则抛 AttributeError。
     """
-    path = next((d / f"{name}.py" for d in (SCRIPTS, ONEOFF)
-                 if (d / f"{name}.py").is_file()), None)
+    if name in _ENGINE_MAP and _ENGINE_MAP[name].is_file():
+        path = _ENGINE_MAP[name]
+    else:
+        path = next((d / f"{name}.py" for d in (SCRIPTS, ONEOFF)
+                     if (d / f"{name}.py").is_file()), None)
     assert path is not None, f"找不到待测脚本 {name}.py"
     spec = importlib.util.spec_from_file_location(f"sw_{name}", path)
     mod = importlib.util.module_from_spec(spec)

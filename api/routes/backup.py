@@ -15,7 +15,7 @@ from api.deps import db, require_admin
 from api.shared import audit as _audit_mod
 from api.shared.bg_jobs import BackgroundJobManager
 from api.state import REPO_ROOT, ROOT
-from scripts import sw_backup
+from engine import backup as sw_backup
 
 router = APIRouter()
 
