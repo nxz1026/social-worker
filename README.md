@@ -78,7 +78,7 @@ social-worker/
 │   └── modules/         # copilot / activity / activity-stage / activity-modals / people-activity /
 │                        # projects / credentials / docs / kb / admin / shell / ui / events
 ├── config/
-│   ├── suites/          # 内置模板套契约（益嘉仁.yaml / 昱辰.yaml / 分水自主实施.yaml）
+│   ├── suites/          # 内置模板套契约（机构A.yaml / 机构B.yaml / 机构C自主实施.yaml）
 │   ├── copilot_skills.yaml # 侧边栏运行时业务 Skill 与服务范围红线
 │   └── ...              # api.yaml / tenant.yaml.sample / llm_style.yaml / ai_tone_rules.yaml / 分类词典
 ├── landing/             # 公开官网（shegong.me，中英文双语 + Nginx 按 IP 自动切换）
@@ -118,12 +118,12 @@ curl -H "Authorization: Bearer sk-sw-xxx" https://<host>/sw-api/api/sw/capabilit
 
 # 2) 记录活动现场速记（写简报时自动作为最高优先级一手事实注入）
 curl -X POST -H "Authorization: Bearer sk-sw-xxx" -H "Content-Type: application/json" \
-  -d '{"text":"今天实到 32 位居民，张阿姨反馈剪纸活动很解压","source":"feishu_voice"}' \
-  "https://<host>/sw-api/api/projects/惠民社区保障资金项目/activities/11-共治行动-第一期/field-notes"
+  -d '{"text":"今天实到 32 位居民，居民A反馈剪纸活动很解压","source":"feishu_voice"}' \
+  "https://<host>/sw-api/api/projects/A社区保障资金项目/activities/11-共治行动-第一期/field-notes"
 
 # 3) 异步生成带图简报（返回 202 + task_id，持久化至 PG sw_tasks）
 curl -X POST -H "Authorization: Bearer sk-sw-xxx" -H "Content-Type: application/json" \
-  -d '{"project":"惠民社区保障资金项目","activity":"11-共治行动-第一期","task":"brief","with_images":true,"async":true}' \
+  -d '{"project":"A社区保障资金项目","activity":"11-共治行动-第一期","task":"brief","with_images":true,"async":true}' \
   https://<host>/sw-api/api/sw/run
 
 # 4) 轮询异步任务（含 stage / percent / status）
@@ -131,7 +131,7 @@ curl -H "Authorization: Bearer sk-sw-xxx" https://<host>/sw-api/api/sw/tasks/<ta
 
 # 5) 一键导出整项目评估验收包 ZIP（内含 00-项目材料完备度自评报告.md）
 curl -L -H "Authorization: Bearer sk-sw-xxx" \
-  -o 验收包.zip "https://<host>/sw-api/api/projects/分水惠和（自主实施）/export-pack"
+  -o 验收包.zip "https://<host>/sw-api/api/projects/C社区自主实施项目/export-pack"
 ```
 
 ---

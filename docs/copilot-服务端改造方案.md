@@ -79,7 +79,7 @@
 {
   "type": "artifact",
   "title": "已生成活动计划书",
-  "project": "惠民社区保障资金项目",
+  "project": "A社区保障资金项目",
   "activity": "08-端午节手工制作活动-第一期",
   "task": "plan",
   "filename": "01-活动计划书.docx",
@@ -92,7 +92,7 @@
   "incomplete_content": false,
   "client_action": {
     "type": "open_file",
-    "project": "惠民社区保障资金项目",
+    "project": "A社区保障资金项目",
     "activity": "08-端午节手工制作活动-第一期",
     "rel_path": "01-活动计划书.docx",
     "filename": "01-活动计划书.docx"

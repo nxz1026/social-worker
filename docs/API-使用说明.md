@@ -148,8 +148,8 @@ curl -H "Authorization: Bearer sk-sw-xxx" https://<host>/sw-api/api/sw/me
 ```
 
 ```json
-{"username":"admin","real_name":"聂聃","role":"admin",
- "projects":{"惠民社区保障资金项目":"write","花都社区保障资金项目":"write","花都社区激励资金项目":"write"},
+{"username":"admin","real_name":"社工A","role":"admin",
+ "projects":{"A社区保障资金项目":"write","B社区保障资金项目":"write","B社区激励资金项目":"write"},
  "auth_type":"api_key"}
 ```
 
@@ -172,7 +172,7 @@ DELETE /api/sw/keys/{key_id}   # 吊销（软删，写 revoked_at）
 `/api/sw/*` 的错误统一为：
 
 ```json
-{"error":{"code":"READONLY","message":"项目 惠民社区保障资金项目 只读，不能执行写操作",
+{"error":{"code":"READONLY","message":"项目 A社区保障资金项目 只读，不能执行写操作",
           "hint":"向管理员申请该项目的 write 权限"}}
 ```
 
@@ -229,7 +229,7 @@ AI Agent 新会话无需先「列项目 → 逐个列活动 → 逐个查详情�
 
 ```bash
 curl -H "Authorization: Bearer sk-sw-xxx" \
-  "https://<host>/sw-api/api/sw/activities?q=共治行动&project=huimin&limit=20"
+  "https://<host>/sw-api/api/sw/activities?q=共治行动&project=community-a&limit=20"
 ```
 
 | 参数 | 类型 | 默认 | 说明 |
@@ -247,12 +247,12 @@ curl -H "Authorization: Bearer sk-sw-xxx" \
   "returned": 1,
   "items": [
     {
-      "project": "惠民社区保障资金项目",
-      "project_short": "huimin",
+      "project": "A社区保障资金项目",
+      "project_short": "community-a",
       "access": "write",
       "dirname": "11-共治行动-第一期",
       "name": "共治行动第一期",
-      "code": "CDYJR2026008-C-1110002",
+      "code": "CDXXA2026008-C-1110002",
       "date": "2026-11-10",
       "status": "imported",
       "workflow_stage": "draft",
@@ -269,7 +269,7 @@ curl -H "Authorization: Bearer sk-sw-xxx" https://<host>/sw-api/api/sw/projects
 ```
 
 ```json
-{"total":3,"items":[{"name":"惠民社区保障资金项目","yaml_path":"...","access":"write","data":{"project":{...}}}]}
+{"total":3,"items":[{"name":"A社区保障资金项目","yaml_path":"...","access":"write","data":{"project":{...}}}]}
 ```
 
 `data` 是项目 yaml 的完整内容，含 `project.name`、`code_rules`、`budget`、`indicators`、`indicators[].act_types`。
@@ -278,7 +278,7 @@ curl -H "Authorization: Bearer sk-sw-xxx" https://<host>/sw-api/api/sw/projects
 
 ```bash
 curl -H "Authorization: Bearer sk-sw-xxx" \
-  "https://<host>/sw-api/api/sw/projects/惠民社区保障资金项目/activities"
+  "https://<host>/sw-api/api/sw/projects/A社区保障资金项目/activities"
 ```
 
 ```json
@@ -295,11 +295,11 @@ curl -H "Authorization: Bearer sk-sw-xxx" \
 
 ```bash
 curl -H "Authorization: Bearer sk-sw-xxx" \
-  "https://<host>/sw-api/api/sw/projects/惠民社区保障资金项目/activities/11-共治行动-第一期"
+  "https://<host>/sw-api/api/sw/projects/A社区保障资金项目/activities/11-共治行动-第一期"
 ```
 
 ```json
-{"dirname":"11-共治行动-第一期","code":"CDYJR2026008-C-1110002","status":"imported",
+{"dirname":"11-共治行动-第一期","code":"CDXXA2026008-C-1110002","status":"imported",
  "files":[{"name":"01-计划书-共治行动.docx","size":12345,"mtime":"..."}],
  "dirs":[{"name":"11-活动照片资料","count":31}],
  "check":{"ok_count":13,"partial_count":1,"missing_count":0,"na_count":1,"complete":false,
@@ -338,7 +338,7 @@ curl -H "Authorization: Bearer sk-sw-xxx" \
 | 文件缺、已签字 | 不变 | +1 | 可完成 |
 | 文件缺、未签字 | 不变 | 不变 | 不能完成 |
 
-实测 惠民01-走访调研：物理 `ok=5 missing=8`，有效 `ok=13 missing=1`，
+实测 A社区01-走访调研：物理 `ok=5 missing=8`，有效 `ok=13 missing=1`，
 `signed_absent_count=7`。**这份活动有 7 项没有文件、只靠签字标记**，界面用
 橙色「签字补位 7」标出，不给「完整」二字盖过去。
 
@@ -357,7 +357,7 @@ curl -H "Authorization: Bearer sk-sw-xxx" \
 ```bash
 curl -X POST -H "x-token: $TOK" -H "Content-Type: application/json" \
   -d '{"item":1,"note":"金额已核对","signed":false,"scan":""}' \
-  "https://<host>/sw-api/api/projects/惠民社区保障资金项目/activities/11-共治行动-第一期/review"
+  "https://<host>/sw-api/api/projects/A社区保障资金项目/activities/11-共治行动-第一期/review"
 ```
 
 - `item`：材料序号 1–15；`note` 备注可选；`signed` 是否已签字；`scan` 可选，
@@ -397,7 +397,7 @@ curl -X POST -H "x-token: $TOK" -H "Content-Type: application/json" \
 
 ```bash
 curl -H "Authorization: Bearer sk-sw-xxx" \
-  "https://<host>/sw-api/api/sw/search?q=决算金额&project=惠民社区保障资金项目&limit=10"
+  "https://<host>/sw-api/api/sw/search?q=决算金额&project=A社区保障资金项目&limit=10"
 ```
 
 返回 `{"query":"…","results":[…]}`。`limit` 上限 50（默认 10）；`project` 省略时检索
@@ -428,7 +428,7 @@ curl -H "Authorization: Bearer sk-sw-xxx" \
 {"total":4,
  "categories":[{"category":"时事资讯","count":3},{"category":"其他","count":1}],
  "recent":[{"token":"local-8490e6926a998bad",
-            "name":"成都市民政局关于开展2025年成都市社会组织能力提升培训（第一期）的通知-20251013.md",
+            "name":"某市民政局关于开展2025年某市社会组织能力提升培训（第一期）的通知-20251013.md",
             "category":"时事资讯","archived_at":"2026-12-03T08:29:37+08:00"}],
  "last_archived_at":"2026-12-03T08:29:37+08:00"}
 ```
@@ -443,7 +443,7 @@ curl -H "x-token: $TOK" \
 
 ```json
 {"total":3,
- "items":[{"token":"local-8490e6926a998bad","name":"成都市民政局…-20251013.md",
+ "items":[{"token":"local-8490e6926a998bad","name":"某市民政局…-20251013.md",
            "category":"时事资讯","archived_at":"2026-12-03T08:29:37+08:00",
            "status":"done","summary":"培训共3期9天，第一期10月21日至23日，每家任选一天参训",
            "url":"https://mp.weixin.qq.com/s/yg0R326rKdZmtYJ34pRf3w"}]}
@@ -452,7 +452,7 @@ curl -H "x-token: $TOK" \
 `doc/{token}` 返回全文；`body` 是完整 md，`md` / `original` 是服务端相对路径：
 
 ```json
-{"token":"local-8490e6926a998bad","name":"成都市民政局…-20251013.md",
+{"token":"local-8490e6926a998bad","name":"某市民政局…-20251013.md",
  "category":"时事资讯","archived_at":"2026-12-03T08:29:37+08:00","status":"done",
  "md":"vault-shared/md/时事资讯/…/….md",
  "original":"sources/projects/共享/时事资讯/….md",
@@ -465,7 +465,7 @@ curl -H "x-token: $TOK" \
 
 ```json
 {"items":[{"dataset":"共享参考资料",
-           "source":"【学员招募】2026年成都市家事社工实务实训项目学员招募开始啦！-20261202",
+           "source":"【学员招募】2026年某市家事社工实务实训项目学员招募开始啦！-20261202",
            "score":0.386,"text":"阶段 课程名称 内容要点 学时 …"}]}
 ```
 
@@ -527,7 +527,7 @@ curl -X POST -H "Authorization: Bearer sk-sw-xxx" \
 ```json
 {"title": "文章标题", "content": "正文（纯文本或 markdown，10~60000 字）",
  "source_url": "https://mp.weixin.qq.com/s/xxxxxxxx",
- "account": "成都社工", "publish_date": "2026-12-03",
+ "account": "某市社工", "publish_date": "2026-12-03",
  "category": "时事资讯"}
 ```
 
@@ -692,7 +692,7 @@ md 里只有一个规则词表生成的 `#tags` 行（`scripts/wx_news.py:TAG_WO
 
 ```bash
 curl -X POST -H "Authorization: Bearer sk-sw-xxx" -H "Content-Type: application/json" \
-  -d '{"project":"惠民社区保障资金项目","activity":"11-共治行动-第一期",
+  -d '{"project":"A社区保障资金项目","activity":"11-共治行动-第一期",
        "template":"活动目录","data":{},"dry_run":false}' \
   https://<host>/sw-api/api/sw/run
 ```
@@ -701,7 +701,7 @@ curl -X POST -H "Authorization: Bearer sk-sw-xxx" -H "Content-Type: application/
 
 ```bash
 curl -X POST -H "Authorization: Bearer sk-sw-xxx" -H "Content-Type: application/json" \
-  -d '{"project":"惠民社区保障资金项目","activity":"11-共治行动-第一期",
+  -d '{"project":"A社区保障资金项目","activity":"11-共治行动-第一期",
        "task":"brief","style":"务实"}' \
   https://<host>/sw-api/api/sw/run
 ```
@@ -712,8 +712,8 @@ curl -X POST -H "Authorization: Bearer sk-sw-xxx" -H "Content-Type: application/
 |---|---|
 | `project` | 项目名（必填） |
 | `activity` | 活动目录名（必填） |
-| `template` | 模板名，如 `活动目录`、`计划书`、`简报`（配合 `suite` 支持逻辑名自动映射，如 `suite=昱辰` 时 `活动通知`→`02活动通知`、`简报`→`08新闻稿模板`） |
-| `suite` | 模板套名（默认 `益嘉仁`，可选 `昱辰`、`分水自主实施`） |
+| `template` | 模板名，如 `活动目录`、`计划书`、`简报`（配合 `suite` 支持逻辑名自动映射，如 `suite=机构B` 时 `活动通知`→`02活动通知`、`简报`→`08新闻稿模板`） |
+| `suite` | 模板套名（默认 `机构A`，可选 `机构B`、`机构C自主实施`） |
 | `task` | LLM 任务：`brief`（简报）/`plan`（计划书）/`summary`（总结报告）/`supervision`（监督记录）/`notice`（活动通知正文）。支持与 `suite` 组合按套解析模板，各 task 的输出字段见 5.3 |
 | `style` | 文风：`务实`（默认）/`平实`/`党建`/`轻松活泼`（详见 5.3.1） |
 | `data` | 覆盖字段，key 就是占位符名，不带 `{{}}`（显式传 `活动编号` 不会被覆盖；模板不存在的 key 会记入 `warnings`） |
@@ -726,7 +726,7 @@ curl -X POST -H "Authorization: Bearer sk-sw-xxx" -H "Content-Type: application/
 ```json
 {"ok":true,"path":"活动/11-共治行动-第一期/活动目录.docx",
  "filled":6,"missing":["归档人"],
- "preview":"共治行动（第一期）管理\n归档目录\n项目编号CDYJR2026008-C-1110002\n...",
+ "preview":"共治行动（第一期）管理\n归档目录\n项目编号CDXXA2026008-C-1110002\n...",
  "self_check":{"ok":true,"score":100,"words":704,"rewrites":0}}
 ```
 
@@ -837,7 +837,7 @@ curl -X POST -H "Authorization: Bearer sk-sw-xxx" -H "Content-Type: application/
 | `GET .../check` | 读 | 15 项核对结果（已合并人工签字）；支持 `?ai_decide=true` 开启决策模型二次判定（带 3 层失效兜底，返回 `decision_meta`） |
 | `PATCH .../check` | write | 标记不适用：`{"not_applicable":[15,3]}`（序号 1–15） |
 | `POST .../review` | write | 标记核对/签字：`{"item":1,"note":"","signed":false,"scan":"","clear":false}` |
-| `PATCH .../code` | write | 补写编号：`{"code":"CDYJR…"}` / `{"code":"CDYC…"}` 或 `{"auto":true}`（按项目 `code_rules.prefix` 或承接机构自动分配前缀） |
+| `PATCH .../code` | write | 补写编号：`{"code":"CDXXA…"}` / `{"code":"CDXXB…"}` 或 `{"auto":true}`（按项目 `code_rules.prefix` 或承接机构自动分配前缀） |
 | `POST .../fill` | write | 模板填充：`{"template":"计划书","suite"?,"data":{...},"dry_run"?:false}` → 写盘，返回 `{path,filled,missing,warnings?}`；`dry_run:true` 不落盘并附 `preview` |
 | `POST .../llm` | write | LLM 生成，**只返回不落盘**：`{"task":"summary","style":"务实"}`。实测 2–4 分钟 |
 | `GET .../llm-progress` | 读 | 生成进度：`{running, stage, percent}`。前端轮询它显示阶段 |
@@ -874,7 +874,7 @@ curl -X POST -H "Authorization: Bearer sk-sw-xxx" -H "Content-Type: application/
 - **缺字段清空**（2026-11-23）：成品里绝不留 `{{占位符}}`；缺了什么只在 `missing` 里报告
 - **默认命名带序号**（2026-11-23）：不给 `output` 时按「序号-模板名」命名，如 `01-计划书.docx`
 - **统一 `dry_run` 语义与字段告警（2026-12-14）**：`fill`、`llm-fill`、`/api/sw/run` 三入口传 `dry_run: true` 均渲染到临时目录后删除、**不写盘也不改状态**，返回 `preview`/`filled`/`missing`；若 `data` 中传入了模板不存在的 key，返回 `warnings` 列表；显式传入 `data.活动编号` 时不会被 `build_data` 覆盖。
-- **多模板套兼容与表格空行裁剪（2026-12-14）**：`suite=昱辰` 与 `suite=分水自主实施` 均支持按逻辑名（`计划书`/`签到表`/`简报`/`总结报告`/`决算表`/`监督记录`等）自动映射到对应模板文件（如 `01计划书`/`08新闻稿模板` 与 `01活动计划书`/`05活动简报`）；计划书同时展开 `环节*_N` 与 `安排*_N`（`01计划书` 支持 10 行安排、11 行物资），渲染时自动裁剪填充后全空的表格数据行（保留表头、合计行与含图/合并单元格行）。
+- **多模板套兼容与表格空行裁剪（2026-12-14）**：`suite=机构B` 与 `suite=机构C自主实施` 均支持按逻辑名（`计划书`/`签到表`/`简报`/`总结报告`/`决算表`/`监督记录`等）自动映射到对应模板文件（如 `01计划书`/`08新闻稿模板` 与 `01活动计划书`/`05活动简报`）；计划书同时展开 `环节*_N` 与 `安排*_N`（`01计划书` 支持 10 行安排、11 行物资），渲染时自动裁剪填充后全空的表格数据行（保留表头、合计行与含图/合并单元格行）。
 - **OOXML 完整性自愈与页眉制表符保护（2026-12-17）**：`fill.render_docx` 写盘后自动调用 `sanitize_docx_ooxml`，将任意 `ns0`/`ns1`/`ns2` 前缀还原为标准 OOXML 前缀、补齐 `mc:Ignorable` 引用的命名空间声明并按 ECMA-376 `xsd:sequence` 规范修正 `<w:pPr>`/`<w:rPr>`/`<w:tcBorders>` 子元素顺序，防止 Word 报“文件已损坏”；段落重写时保留独立 `<w:tab/>` run（避免吞并页眉右对齐制表符与文本字体格式）。
 
 **插图（2026-12-10）**：`fill` / `llm-fill` / `captions/fill` / `images/fill` 都接受 `images={占位符: 图片路径}`，
@@ -888,10 +888,10 @@ curl -X POST -H "Authorization: Bearer sk-sw-xxx" -H "Content-Type: application/
 | 尺寸配置 | 模板旁放 `<模板名>.layout.json` 可覆盖上表（`body_w_cm`/`body_h_cm`/`cell_w_cm`/`cell_h_cm`），改尺寸不用改代码 |
 | 图示 | 简报图片区是 2 列网格表（活动 4 行 × 2 列、物资 2 行 × 2 列），`简报.layout.json` 的 `cell_h_cm` 5.6 ≈ 一页 6 张，7.2 ≈ 一页 4 张 |
 | 图片来源 | `picked` / `materials` 传文件名或相对路径，解析不到直接跳过，不让整篇失败 |
-| 自动带图 | `captions/fill`、`llm-fill`、`/api/sw/run`（`with_images:true`）遇到 简报 / 监督记录 / 总结报告（含昱辰 `08新闻稿模板` / `10监督记录表` / `09总结报告`）自动插图；其它模板没有图位，不传 |
+| 自动带图 | `captions/fill`、`llm-fill`、`/api/sw/run`（`with_images:true`）遇到 简报 / 监督记录 / 总结报告（含机构B `08新闻稿模板` / `10监督记录表` / `09总结报告`）自动插图；其它模板没有图位，不传 |
 
 **活动日期兜底（2026-12-10，2026-12-14 扩展多机构前缀，2026-12-17 统一表头纯日期）**：`activity.yaml` 没写活动时间时，`活动时间_cn` 由活动编号反推——
-`CDYJR2026006-C-1209001` / `CDYC2026008-C-1209001` → `2026年12月9日`（格式不对或月日非法则不猜，留空）。
+`CDXXA2026006-C-1209001` / `CDXXB2026008-C-1209001` → `2026年12月9日`（格式不对或月日非法则不猜，留空）。
 渲染模板时（非给 LLM 写正文的 `for_llm=True` facts），所有模板表头/基本信息栏的 `{{活动时间}}` / `{{活动时间_cn}}`，以及满意度/简报/活动决算表类表单（`服务对象满意度调查表` / `满意度测评汇总表` / `满意度调查表` / `活动满意度调查表` / `简报` / `活动简报` / `新闻稿模板` / `活动决算表`）的 `{{年月日}}` 均统一只留纯活动日期（自动剥离 `9:30-11:30` 等具体钟点，优先级：`activity.yaml` → 计划书回读 → 活动编号日期）；给 LLM 写正文的 `facts` 与正文流程环节时间仍保留完整具体时间。
 
 **不可生成的模板**（`api/shared/paths.py` 的 `NO_GENERATE`）：
@@ -918,7 +918,7 @@ curl -X POST -H "Authorization: Bearer sk-sw-xxx" -H "Content-Type: application/
 | 简报 | `07-简报.docx` | 物资领取表 | `25-...docx` |
 | 支出证明单 | `26-...xlsx` | 对公付款申请单 | `27-...docx` |
 
-模板存放路径是 **`<库根>/<模板套>/<模板名>.docx`**，默认套名 `益嘉仁`（`api/shared/domain.py` 的 `DEFAULT_TEMPLATE_SUITE`）；
+模板存放路径是 **`<库根>/<模板套>/<模板名>.docx`**，默认套名 `机构A`（`api/shared/domain.py` 的 `DEFAULT_TEMPLATE_SUITE`）；
 放在 `library/` 根下会被 `template_suite_dir()` 绕过，报「模板不存在」（2026-12-10 修过测试夹具）。
 
 活动目录 / 项目管理目录 是归档索引，不带序号。传了 `output` 就完全按它来。
@@ -952,7 +952,7 @@ stage 依次为 `generating`（首次生成，约占 2/3 时间）→ `checking`
 |---|---|
 | `{{项目名称}}` | 项目 yaml `project.name` |
 | `{{活动名称}}` | activity.yaml 活动名称 / 目录名 |
-| `{{社区名称}}` | `parties.funder.name` 去掉省市区街道前缀 →「惠民社区居民委员会」 |
+| `{{社区名称}}` | `parties.funder.name` 去掉省市区街道前缀 →「A社区居民委员会」 |
 | `{{活动时间}}` / `{{活动时间_cn}}` | activity.yaml 活动时间；后者转成「2026年11月11日」 |
 | `{{活动地点}}` / `{{服务对象}}` | activity.yaml 同名字段，没填就留空 |
 | `{{活动简介}}` / `{{活动简介_suffix}}` | 可选；有内容时 suffix 自动补「，」 |
@@ -1014,7 +1014,7 @@ stage 依次为 `generating`（首次生成，约占 2/3 时间）→ `checking`
 标签匹配允许字符间有散空格（真实模板用 `人　　数：` `对　　象：` 全角对齐）。
 
 实测 13-爱邻议事会：回读前四项全空，回读后
-`世纪光华物业二楼党群办公室 / 社区议事代表… / 11 / 11`。
+`某物业二楼党群办公室 / 社区议事代表… / 11 / 11`。
 
 #### 5.5.6 活动编号：补写 / 自动分配
 
@@ -1022,7 +1022,7 @@ stage 依次为 `generating`（首次生成，约占 2/3 时间）→ `checking`
 
 ```http
 PATCH /api/projects/{name}/activities/{dirname}/code
-      {"code": "CDYJR2026008-C-1111004"}      # 显式指定
+      {"code": "CDXXA2026008-C-1111004"}      # 显式指定
       {"auto": true}                          # 按项目规则自动生成
 POST  /api/projects/{name}/activities/backfill-code
       {"dry_run": true}                       # 预演；false 才真写
@@ -1032,16 +1032,16 @@ POST  /api/projects/{name}/activities/backfill-code
 预演模式返回 `would_fill` 列表。
 
 **流水号全机构共用（2026-12-09 起，2026-12-14 扩展至跨机构前缀共享）**：编号最后 3 位按「立项年 + 活动月日」
-在全机构内连续，**不再按项目或机构前缀（`CDYJR` / `CDYC`）各算各的**。以前两个项目同一天办活动各发
-`…-1209001`，现在 006 项目拿了 001，007 项目（或昱辰套 `CDYC` 项目）当天下一场就是 002 起。
+在全机构内连续，**不再按项目或机构前缀（`CDXXA` / `CDXXB`）各算各的**。以前两个项目同一天办活动各发
+`…-1209001`，现在 006 项目拿了 001，007 项目（或机构B套 `CDXXB` 项目）当天下一场就是 002 起。
 号池落在 DB 表 `activity_codes`（`api/code_pool.py`）：分配先占号再建目录，
 并发下靠 `code` 主键冲突重试，不会撞号；磁盘上已有编号会幂等补登记进池。
 `GET /api/projects/{name}/code` 返回的是「全机构下一个可用流水」（只算不占），
 所以不同项目同一天会看到同一个流水号，这是预期行为。
 
-**存量重复流水已重排（2026-12-09）**：分水惠和（自主实施）按老规则发出的
-14 条 12-09 编号 `1209001`–`1209014` 与惠民保障资金的 `1209001` 撞了，
-已统一后移一位改为 `1209002`–`1209015`（惠民保持 001，不动的理由是它的
+**存量重复流水已重排（2026-12-09）**：C社区自主实施项目按老规则发出的
+14 条 12-09 编号 `1209001`–`1209014` 与A社区保障资金的 `1209001` 撞了，
+已统一后移一位改为 `1209002`–`1209015`（A社区保持 001，不动的理由是它的
 编号已经对外发过）。改动落在三处：DB `activity_codes` 14 行、
 各活动 `activity.yaml` 的 `code`、`_X-资料索引.md` 与
 `_项目名-项目资料索引.md` 里的编号；序号目录名（`01-…`）与编号无关，未动。
@@ -1099,7 +1099,7 @@ POST /api/projects/from-docx      multipart/form-data + query
 各活动的 `activity.yaml`。返回体带 `activities` 与 `activity_count`。
 
 只建 1 期是刻意的：项目书的 `target`（「3期」「6次」「120人次」）是
-**服务量指标不是目录数**，按它拆会凭空多建（实测花都激励 11 个活动会被
+**服务量指标不是目录数**，按它拆会凭空多建（实测B社区激励 11 个活动会被
 拆成 13 个）。要补剩余期数，用 `POST .../activities/split`，
 或在项目 yaml 的指标里显式写 `count` / `periods`。
 
@@ -1117,8 +1117,8 @@ POST /api/projects/from-docx      multipart/form-data + query
 
 ```http
 POST /api/projects/{name}/activities
-{"dirname": "12-安全隐患专项排查-七彩花都B1",
- "code": "CDYJR2026005-C-16010017",          // 可选，不给就自动分配
+{"dirname": "12-安全隐患专项排查-某小区B1",
+ "code": "CDXXA2026005-C-16010017",          // 可选，不给就自动分配
  "fields": {"活动时间": "2026-12-01 下午"}}   // 可选，写进 activity.yaml
 ```
 
@@ -1171,8 +1171,8 @@ POST /api/projects/{name}/activities/split
 | `extra_on_disk` | 磁盘上有、指标里没登记的人工活动目录 |
 
 **为什么忽略序号**：已有目录的序号是历史遗留，与按指标顺序算出的序号未必一致。
-同一个活动可能叫 `12-安全隐患专项排查-七彩花都B1`（手建）或
-`13-安全隐患专项排查-七彩花都B1`（按序算出）。比全名会把已有活动判成新的、
+同一个活动可能叫 `12-安全隐患专项排查-某小区B1`（手建）或
+`13-安全隐患专项排查-某小区B1`（按序算出）。比全名会把已有活动判成新的、
 重复建目录——实测曾一次建议新建 10 个，其中 7 个已存在。
 
 **用精确匹配不用模糊包含**：`爱邻议事会-第一期` 与 `爱邻议事会-第十期`
@@ -1257,7 +1257,7 @@ POST /api/projects/{name}/activities/{dirname}/tidy   # 执行 {"actions":[...]}
 - **保护规则（原地保留）**：带补充编号 `21-`~`27-` 的图片、`03-`/`04-`/`09-` 或含「签到/满意度/问卷/监督」的签字主件图片、无通知文档且不含截图/宣传词的唯一 `02-` 图片；目标重名自动追加 `-2`/`-3` 不覆盖。
 - 响应体 `TidyActionItem.item` 兼容 `int | str | None`（修复清单整数编号 `12`/`13` 触发 `ResponseValidationError` 的 500 报错）。
 
-实测：`02-活动通知-截图1~3.jpg`、`通知图片.jpg` → `13-其他佐证/`；`6.jpg`、`七彩花郡1~2.jpg` → `11-活动照片资料/`。
+实测：`02-活动通知-截图1~3.jpg`、`通知图片.jpg` → `13-其他佐证/`；`6.jpg`、`某小区1~2.jpg` → `11-活动照片资料/`。
 
 #### 5.5.12 LLM 冷化（项目级隔离）
 
@@ -1469,7 +1469,7 @@ Content-Type: multipart/form-data
 **二元判断**：命中 19 项清单就归到对应项，落在 `报告/`；不命中落 `其他/` 并给改名建议。
 
 ```json
-{"stored":"报告/花都保障资金中期质效评估报告.docx","size":3450883,
+{"stored":"报告/B社区保障资金中期质效评估报告.docx","size":3450883,
  "matched":{"item":17,"name":"项目中期（结项）自评报告"}}
 ```
 
@@ -1490,7 +1490,7 @@ Content-Type: multipart/form-data
 
 ```bash
 curl -X POST -H "Authorization: Bearer sk-sw-xxx" -H "Content-Type: application/json" \
-  -d '{"action":"check","project":"惠民社区保障资金项目","activities":[]}' \
+  -d '{"action":"check","project":"A社区保障资金项目","activities":[]}' \
   https://<host>/sw-api/api/sw/batch
 ```
 
@@ -1522,7 +1522,7 @@ curl -X POST -H "Authorization: Bearer sk-sw-xxx" -H "Content-Type: application/
 ```bash
 # 1) 提交异步任务
 curl -X POST -H "Authorization: Bearer sk-sw-xxx" -H "Content-Type: application/json" \
-  -d '{"project":"惠民社区保障资金项目","activity":"11-共治行动-第一期","task":"brief","with_images":true,"async":true}' \
+  -d '{"project":"A社区保障资金项目","activity":"11-共治行动-第一期","task":"brief","with_images":true,"async":true}' \
   https://<host>/sw-api/api/sw/run
 # → HTTP 202: {"task_id": "6ff1361cfaad", "status": "pending"}
 
@@ -1539,11 +1539,11 @@ curl -H "Authorization: Bearer sk-sw-xxx" https://<host>/sw-api/api/sw/tasks/{ta
 ```bash
 # 1. 看活动现状
 curl -H "Authorization: Bearer sk-sw-xxx" \
-  "$BASE/api/sw/projects/惠民社区保障资金项目/activities/11-共治行动-第一期"
+  "$BASE/api/sw/projects/A社区保障资金项目/activities/11-共治行动-第一期"
 
 # 2. 生成简报
 curl -X POST -H "Authorization: Bearer sk-sw-xxx" -H "Content-Type: application/json" \
-  -d '{"project":"惠民社区保障资金项目","activity":"11-共治行动-第一期","task":"brief","style":"务实"}' \
+  -d '{"project":"A社区保障资金项目","activity":"11-共治行动-第一期","task":"brief","style":"务实"}' \
   "$BASE/api/sw/run"
 
 # 3. 生成总结报告
@@ -1554,7 +1554,7 @@ curl -X POST ... -d '{"...":"...","template":"活动目录"}' "$BASE/api/sw/run"
 
 # 5. 核对 15 项
 curl -H "Authorization: Bearer sk-sw-xxx" \
-  "$BASE/api/sw/projects/惠民社区保障资金项目/activities/11-共治行动-第一期"
+  "$BASE/api/sw/projects/A社区保障资金项目/activities/11-共治行动-第一期"
 ```
 
 ### 10.2 新项目立项
@@ -1643,9 +1643,9 @@ python3 scripts/verify_assets.py
 **客户端超时建议 300 秒**。
 
 **`project` 参数两种写法都认**（2026-12-02 起）：
-- 中文项目名，取自 `projects/` 目录名：`惠民社区保障资金项目`、`花都社区保障资金项目`、
-  `花都社区激励资金项目`、`共享参考资料`；
-- 配置 key（`config/feishu-flow.yaml`）：`huimin`、`huadu_baozhang`、`huadu_jili`、`共享参考资料`。
+- 中文项目名，取自 `projects/` 目录名：`A社区保障资金项目`、`B社区保障资金项目`、
+  `B社区激励资金项目`、`共享参考资料`；
+- 配置 key（`config/feishu-flow.yaml`）：`community-a`、`community-b_baozhang`、`community-b_jili`、`共享参考资料`。
 
 权限按中文项目名授权（`/api/me` 的 `projects`）。内部会归一到 key 再归档，原件落
 `sources/projects/<中文项目名>/<类别>/`。查询类端点（`GET /api/docs`、`/api/docs/health`）
@@ -1673,15 +1673,15 @@ curl -X POST -H "X-Token: $TOKEN" \
 
 返回里 `project` 是中文项目名，`md` 指向 `vault-<short>/…`。`GET /api/docs` 的列表项
 同时给出 `project`（中文名）与 `project_key`（归档 key），项目过滤传中文名即可。
-动态项目与历史项目（huimin / huadu_*）可以并存，历史项目的行为不变。
+动态项目与历史项目（community-a / community-b_*）可以并存，历史项目的行为不变。
 
 #### 11.1.4 系统维护（仅 admin，`dashboard` 除外）
 
 | 端点 | 说明 |
 |---|---|
 | `GET  /api/dashboard` | 仪表盘：项目/活动数、完整性、最近活动，以及优先级 `todos`（督导退回 / 结项临期 / 滞后未齐 / 待审阅 / 通讯录待跟进）；内置 15s TTL 内存缓存并在写操作后即时失效（登录即可，不要求 admin） |
-| `GET  /api/template-suites` | 可用模板套列表与默认套（默认 `益嘉仁`，已内置第二套 `分水自主实施`、第三套 `昱辰`） |
-| `GET  /api/templates?suite=<套名>` | 指定模板套下的模板清单：`name` / `suite` / `kind` / `placeholders` / `fillable` / `reason`（不传 `suite` 默认 `益嘉仁`，支持 `分水自主实施`、`昱辰`） |
+| `GET  /api/template-suites` | 可用模板套列表与默认套（默认 `机构A`，已内置第二套 `机构C自主实施`、第三套 `机构B`） |
+| `GET  /api/templates?suite=<套名>` | 指定模板套下的模板清单：`name` / `suite` / `kind` / `placeholders` / `fillable` / `reason`（不传 `suite` 默认 `机构A`，支持 `机构C自主实施`、`机构B`） |
 | `POST /api/template-suites` | 新建模板套（仅 `admin`），body: `{"name": "第二套"}` |
 | `POST /api/template-suites/{suite}/templates` | 上传 `.docx`/`.xlsx` 模板到指定套（仅 `admin`），`multipart/form-data` 字段 `file` |
 | `POST /api/readme/refresh` | 全量重写所有活动索引 md。**有全局副作用**，耗时长 |
@@ -1772,7 +1772,7 @@ POST /api/projects/{name}/activities/{dirname}/trash/restore  # 恢复（Web 端
 | `tasks` 端点返回 501 | 无真实异步任务，所有操作同步完成 |
 | 照片只收 zip | `.7z`/`.rar` 需客户端先解压 |
 | 照片默认压缩 | 默认压到 2560px q95（约 1/3 体积）；传 `compress=false` 可保留原图 |
-| 旧项目键歧义 | `huadu` 可能指激励或保障，读旧台账时按列表顺序落到保障资金 |
+| 旧项目键歧义 | `community-b` 可能指激励或保障，读旧台账时按列表顺序落到保障资金 |
 | 满意度分数需人工录 | 手写体不 OCR，Agent 可读写 `scores.json` |
 
 ## 13. Agent 常见误判（实测踩过的）
@@ -1977,7 +1977,7 @@ POST /api/projects/{name}/activities/{dirname}/trash/restore  # 恢复（Web 端
 | GET | `/api/search` | 登录 | 知识库检索 | `q,project?` |
 | POST | `/api/generate` | 写 | LLM 生成文书 | `{type,context,project}` |
 | GET | `/api/template-suites` | 登录 | 可用模板套列表与默认套 | — |
-| GET | `/api/templates` | 登录 | 模板清单（支持 `?suite=`，默认 `益嘉仁`） | — |
+| GET | `/api/templates` | 登录 | 模板清单（支持 `?suite=`，默认 `机构A`） | — |
 | POST | `/api/template-suites` | admin | 新建模板套 | — |
 | POST | `/api/template-suites/{suite}/templates` | admin | 上传模板到指定套（单文件上限 20MB，超限返回 413） | — |
 | POST | `/api/readme/refresh` | **admin** | 全量重写索引 | — |
