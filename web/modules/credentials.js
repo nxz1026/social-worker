@@ -64,7 +64,7 @@ const PROVIDERS_META = [
   {
     key: 'feishu',
     title: '飞书应用凭据',
-    desc: '用于飞书云文档镜像与知识库扫描。',
+    desc: '用于 Web/桌面端直连飞书 OpenAPI（发到飞书、审批卡片、语音识别等；定时云盘镜像与机器人独立走 lark-cli 密钥链）。',
     fields: [
       { id: 'app_id', label: 'App ID', placeholder: 'cli_xxxxxxxx' },
       { id: 'app_secret', label: 'App Secret', secret: true, placeholder: 'App Secret' },

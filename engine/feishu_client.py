@@ -40,6 +40,17 @@ def resolve_app_credentials() -> tuple[str, str]:
         return app_id, app_secret
 
     try:
+        from api import user_creds as _uc
+        adm_cfg = _uc.resolve_for_user(None, "feishu")
+        if isinstance(adm_cfg, dict):
+            app_id = app_id or str(adm_cfg.get("app_id") or "").strip()
+            app_secret = app_secret or str(adm_cfg.get("app_secret") or "").strip()
+    except Exception:
+        pass
+    if app_id and app_secret:
+        return app_id, app_secret
+
+    try:
         from engine.llm_client import _api_config
         cfg = _api_config().get("feishu")
         if isinstance(cfg, dict):
