@@ -381,7 +381,7 @@ def api_transition_activity_workflow(
             conn, user["id"], f"workflow_{action}",
             project=meta["name"], target=act_dir.name,
             detail={"stage": next_stage, "comment": comment[:200]},
-            ip=request.client.host if request.client else "",
+            ip=_audit_mod.client_ip(request),
         )
     if action == "request_changes":
         import os

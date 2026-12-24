@@ -71,6 +71,12 @@ def safe_detail(detail, *, _depth: int = 0, _budget: list[int] | None = None,
     return detail
 
 
+def client_ip(request) -> str:
+    """安全提取客户端 IP；request 为空或缺少 client 属性时返回空串。"""
+    client = getattr(request, "client", None) if request is not None else None
+    return str(getattr(client, "host", "") or "")
+
+
 def audit(conn, user_id, action, project=None, target=None, detail=None, ip=None):
     with conn.cursor() as cur:
         cur.execute(

@@ -369,7 +369,7 @@ def _sw_run_impl(body: dict, request: Request | None, conn, user,
         detail["template"] = tpl.stem
     if task:
         detail["task"] = task
-    ip = client_ip or (request.client.host if (request and request.client) else "")
+    ip = client_ip or _audit_mod.client_ip(request)
     if conn is not None:
         _audit_mod.audit(conn, user["id"], "sw_run", project=meta["name"], target=rel,
                          detail=detail, ip=ip)
@@ -808,44 +808,29 @@ def upload_project_file(project: str, file: UploadFile, user: dict, conn) -> dic
 def delete_activity_file(p: str, a: str, rel_in: str, request: Request,
                          user: dict, conn) -> dict:
     """删除活动内单个文件（软删除到 .trash/，可恢复）。"""
+    from api.services.activity_files import ActivityFileError, soft_delete_file
+
     act_dir, _meta = activity_meta_or_404(p, a, user, write=True)
-    target = safe_rel_path(act_dir, rel_in)
-    if not target.is_file():
-        raise ApiError(404, "NOT_FOUND", f"文件不存在：{rel_in}")
-
-    rel = target.relative_to(act_dir.resolve())
-    if rel.parts and rel.parts[0] == ".trash":
-        raise ApiError(400, "VALIDATION", "不能删除回收站里的文件")
-
-    stamp = datetime.now(TZ).strftime("%Y%m%d-%H%M%S")
-    dest = act_dir / ".trash" / stamp / rel
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    n = 1
-    while dest.exists():
-        dest = dest.with_name(f"{dest.stem}-{n}{dest.suffix}")
-        n += 1
-    shutil.move(str(target), str(dest))
+    try:
+        rel_path, trash_path = soft_delete_file(act_dir, rel_in)
+    except ActivityFileError as exc:
+        raise ApiError(exc.status, exc.code, exc.message) from None
 
     _audit_mod.audit(conn, user["id"], "delete_activity_file", project=p,
-                     target=rel.as_posix(),
-                     detail={"activity": a, "via": "agent_api",
-                             "trash": dest.relative_to(act_dir).as_posix()},
-                     ip=request.client.host)
-    return {"ok": True, "path": rel.as_posix(),
-            "trash": dest.relative_to(act_dir).as_posix(),
+                     target=rel_path,
+                     detail={"activity": a, "via": "agent_api", "trash": trash_path},
+                     ip=_audit_mod.client_ip(request))
+    return {"ok": True, "path": rel_path, "trash": trash_path,
             "recover": "在活动页「回收站」可恢复；或调 POST .../trash/restore"}
 
 
 def list_activity_trash(p: str, a: str, user: dict) -> dict:
     """列出活动回收站内容。"""
+    from api.services.activity_files import list_trash_entries
+
     act_dir, _meta = activity_meta_or_404(p, a, user)
-    root = act_dir / ".trash"
-    items: list[dict] = []
-    if root.is_dir():
-        for f in sorted(root.rglob("*")):
-            if f.is_file():
-                rel = f.relative_to(act_dir).as_posix()
-                items.append({"trash_path": rel,
-                              "deleted_at": f.parts[-3] if len(f.parts) >= 3 else "",
-                              "size": f.stat().st_size})
+    items = [
+        {"trash_path": e["trash"], "deleted_at": e["deleted_at"], "size": e["size"]}
+        for e in list_trash_entries(act_dir)
+    ]
     return {"total": len(items), "items": items}

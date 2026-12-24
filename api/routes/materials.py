@@ -54,6 +54,8 @@ def _mark_generated(act_dir: Path) -> None:
         return data
 
     _ylock.update_yaml(act_dir / _ingest.ACTIVITY_YAML, _mutate, lock_dir=act_dir)
+    from api.shared.dashboard_svc import invalidate_dashboard_cache
+    invalidate_dashboard_cache()
 
 # 带图归档件：生成时自动把活动照片插进「活动图片/物资图片/图注」区。
 # 其它模板（签到表、决算表等）没有图位，不插图。
@@ -166,6 +168,8 @@ def api_set_na(name: str, dirname: str, body: dict,
     # 各自「读全量 → 改 → 覆盖写」在并发下会互相丢字段（审计 R-02）。
     from engine import ylock as _ylock
     _ylock.update_yaml(act_dir / _ingest.ACTIVITY_YAML, _mutate, lock_dir=act_dir)
+    from api.shared.dashboard_svc import invalidate_dashboard_cache
+    invalidate_dashboard_cache()
     return {"ok": True, "not_applicable": sorted(nos)}
 
 
@@ -211,6 +215,8 @@ def api_set_activity_code(name: str, dirname: str, body: dict,
 
     from engine import ylock as _ylock
     _ylock.update_yaml(act_dir / _ingest.ACTIVITY_YAML, _mutate, lock_dir=act_dir)
+    from api.shared.dashboard_svc import invalidate_dashboard_cache
+    invalidate_dashboard_cache()
     return {"ok": True, "code": code}
 
 
@@ -267,6 +273,9 @@ def api_backfill_codes(name: str, body: dict, user=Depends(require_write),
         _ylock.update_yaml(act_dir / _ingest.ACTIVITY_YAML, _mutate, lock_dir=act_dir)
         filled.append({"activity": dirname, "code": code})
 
+    if filled:
+        from api.shared.dashboard_svc import invalidate_dashboard_cache
+        invalidate_dashboard_cache()
     return {"dry_run": False, "filled": filled, "total": len(filled)}
 
 

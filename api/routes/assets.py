@@ -234,6 +234,8 @@ def api_activity_upload(
     _audit_mod.audit(conn, user["id"], "upload_activity_file", project=name,
                      target=rel, detail={"activity": dirname, "size": size,
                                          "sha256": sha})
+    from api.shared.dashboard_svc import invalidate_dashboard_cache
+    invalidate_dashboard_cache()
     out = {"path": rel, "size": size, "sha256": sha}
     if warning:
         out["warning"] = warning
@@ -369,7 +371,7 @@ def api_activity_tidy_apply(name: str, dirname: str,
                      detail={"moved": result["moved"],
                              "actions": [{"from": a.get("from"), "to": a.get("to")}
                                          for a in result["actions"]]},
-                     ip=request.client.host)
+                     ip=_audit_mod.client_ip(request))
     return result
 
 
@@ -412,32 +414,20 @@ def api_activity_preview(name: str, dirname: str, path: str,
 def api_activity_delete_file(name: str, dirname: str, body: dict, request: Request,
                              user=Depends(require_write), conn=Depends(db)):
     """删除活动内文件：移到 <活动目录>/.trash/<时间戳>/ 下，不真删。"""
+    from api.services.activity_files import ActivityFileError, soft_delete_file
+
     require_write(user)
     act_dir, _meta = activity_meta_or_404(name, dirname, user, write=True)
-    target = safe_rel_path(act_dir, body.get("path"))
-    if not target.is_file():
-        raise HTTPException(404, f"文件不存在：{body.get('path')}")
-
-    rel = target.relative_to(act_dir.resolve())
-    if rel.parts and rel.parts[0] == ".trash":
-        raise HTTPException(400, "不能删除回收站里的文件")
-
-    stamp = datetime.now(TZ).strftime("%Y%m%d-%H%M%S")
-    dest = act_dir / ".trash" / stamp / rel
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    n = 1
-    while dest.exists():
-        dest = dest.with_name(f"{dest.stem}-{n}{dest.suffix}")
-        n += 1
-    shutil.move(str(target), str(dest))
+    try:
+        rel_path, trash_path = soft_delete_file(act_dir, body.get("path"))
+    except ActivityFileError as exc:
+        raise HTTPException(exc.status, exc.message) from None
 
     _audit_mod.audit(conn, user["id"], "delete_activity_file", project=name,
-                     target=rel.as_posix(),
-                     detail={"activity": dirname,
-                             "trash": dest.relative_to(act_dir).as_posix()},
-                     ip=request.client.host)
-    return {"ok": True, "path": rel.as_posix(),
-            "trash": dest.relative_to(act_dir).as_posix()}
+                     target=rel_path,
+                     detail={"activity": dirname, "trash": trash_path},
+                     ip=_audit_mod.client_ip(request))
+    return {"ok": True, "path": rel_path, "trash": trash_path}
 
 
 def _photo_thumb(path: Path) -> str:
@@ -665,33 +655,10 @@ def api_activity_trash_list(name: str, dirname: str,
 
     界面此前只说「已移入回收站，可在磁盘恢复」，普通用户没有入口（审计 PR-06）。
     """
+    from api.services.activity_files import list_trash_entries
+
     act_dir, _meta = activity_meta_or_404(name, dirname, user, write=False)
-    base = act_dir / ".trash"
-    if not base.is_dir():
-        return {"items": []}
-    items = []
-    for p in base.rglob("*"):
-        if not p.is_file():
-            continue
-        rel = p.relative_to(base)
-        parts = rel.parts
-        if len(parts) < 2:
-            continue                     # 时间戳目录下必须有实际文件
-        stamp, orig = parts[0], "/".join(parts[1:])
-        try:
-            st = p.stat()
-        except OSError:
-            continue
-        items.append({
-            # 带 .trash/ 前缀，恢复端点直接拿这个值回传，不用调用方拼
-            "trash": (Path(".trash") / rel).as_posix(),
-            "original": orig,
-            "deleted_at": stamp,
-            "size": st.st_size,
-            "mtime": datetime.fromtimestamp(st.st_mtime, TZ).isoformat(),
-        })
-    items.sort(key=lambda x: x["deleted_at"], reverse=True)
-    return {"items": items}
+    return {"items": list_trash_entries(act_dir)}
 
 
 @router.post("/api/projects/{name}/activities/{dirname}/trash/restore")
@@ -738,5 +705,7 @@ def api_activity_trash_restore(name: str, dirname: str, body: dict,
     _audit_mod.audit(conn, user["id"], "restore_activity_file", project=name,
                      target=original,
                      detail={"activity": dirname, "from_trash": raw},
-                     ip=request.client.host)
+                     ip=_audit_mod.client_ip(request))
+    from api.shared.dashboard_svc import invalidate_dashboard_cache
+    invalidate_dashboard_cache()
     return {"ok": True, "path": original}

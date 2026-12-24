@@ -81,7 +81,7 @@ def _respond(fn):
 
 
 def _ip(request: Request | None) -> str:
-    return request.client.host if request is not None and request.client else ""
+    return _audit_mod.client_ip(request)
 
 
 def _audit(conn, user, action, request, target=None, detail=None):
