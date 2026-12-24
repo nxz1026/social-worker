@@ -1,13 +1,28 @@
-// 社工管理界面 · 拆分模块 projects.js（原生 ES Module）
+// 社工工作台 UI v5 · 今日工作台 & 统一项目工作区 projects.js（原生 ES Module）
 import { renderChecklistHtml } from './activity.js';
 import { parseHash } from './project-wizard.js';
-import { canWrite, openModal, pageHead, setTitle } from './shell.js';
-import { badge, emptyBox } from './ui.js';
+import { canWrite, openModal, setTitle } from './shell.js';
+import { badge, dropdownMenu, emptyBox, progressRing, segmentedTabs } from './ui.js';
+
+function todayLabel() {
+  const d = new Date();
+  const wk = ['日', '一', '二', '三', '四', '五', '六'][d.getDay()];
+  return `${d.getMonth() + 1}月${d.getDate()}日 · 星期${wk}`;
+}
+
+function summarizeActs(acts) {
+  const planned = acts.planned || [];
+  const existing = acts.existing || [];
+  const missing = acts.missing || [];
+  const extra = acts.extra || [];
+  return { planned, existing, missing, extra, total: planned.length || existing.length };
+}
+
 /* ============================================================
- * 1. 仪表盘
+ * 1. 今日工作台（面向行动）
  * ============================================================ */
 export async function pageDashboard() {
-  setTitle('工作台总览');
+  setTitle('今日工作台');
   $('view').innerHTML = loading();
   const d = await api('/dashboard');
   const ps = d.projects || [];
@@ -15,204 +30,364 @@ export async function pageDashboard() {
   const done = ps.reduce((s, p) => s + Number(p.activity_complete || 0), 0);
   const pending = Math.max(0, total - done);
   const overallPct = total ? Math.round(done / total * 100) : 0;
+  const todosAll = d.todos || [];
+  const todos = todosAll.slice(0, 8);
 
   const cards = ps.map(p => {
     const t = Number(p.activity_total || 0);
     const c = Number(p.activity_complete || 0);
     const ap = Number(p.approved_count || 0);
     const pct = t ? Math.round(c / t * 100) : 0;
-    const pillCls = pct === 100 && t > 0 ? 'ok' : pct >= 50 ? 'warn' : '';
-    const budgetPart = p.budget_total != null ? ` · 预算 ¥${esc(String(p.budget_total))}` : '';
-    const duePart = p.days_left != null
-      ? (p.days_left < 0 ? ` · 超期 ${Math.abs(p.days_left)} 天` : ` · 剩 ${p.days_left} 天`)
+    const dueCls = p.days_left != null && p.days_left < 0 ? 'err' : p.days_left != null && p.days_left <= 30 ? 'warn' : 'muted';
+    const dueText = p.days_left != null
+      ? (p.days_left < 0 ? `超期 ${Math.abs(p.days_left)} 天` : `剩 ${p.days_left} 天`)
       : '';
-    return `<div class="proj-card-v2">
-      <div class="proj-card-top">
-        <div>
-          <a class="name" href="#/project/${enc(p.name)}/activities">${esc(projectShort(p))}</a>
-          <div class="meta">${esc(p.name)}${budgetPart}${duePart}</div>
+    return `<div class="proj-card">
+      <div class="proj-card-head">
+        <div class="proj-card-title-wrap">
+          <a class="proj-card-title" href="#/project/${enc(p.name)}/activities">${esc(projectShort(p))}</a>
+          <div class="proj-card-sub">${esc(p.name)}</div>
         </div>
-        <span class="pill ${pillCls}">${pct}%</span>
+        ${progressRing(pct, 46, 4.5, `活动完备率 ${pct}%`)}
       </div>
-      <div class="bar"><i style="width:${pct}%"></i></div>
+      <div class="proj-card-tags">
+        ${p.budget_total != null ? `<span class="meta-pill">预算 ¥${esc(String(p.budget_total))}</span>` : ''}
+        ${dueText ? `<span class="meta-pill tone-${dueCls}">${esc(dueText)}</span>` : ''}
+        <span class="meta-pill">完整 <b>${c}</b>/${t}</span>
+        <span class="meta-pill">已审 <b>${ap}</b></span>
+      </div>
       <div class="proj-card-foot">
-        <span class="muted">完整 <b>${c}</b>/${t} · 督导通过 <b>${ap}</b></span>
-        <div class="proj-card-links">
-          <a class="btn ghost sm" href="#/project/${enc(p.name)}">概览</a>
-          <a class="btn sm" href="#/project/${enc(p.name)}/activities">活动列表 →</a>
-        </div>
+        <a class="btn ghost sm" href="#/project/${enc(p.name)}">项目档案</a>
+        <a class="btn primary sm" href="#/project/${enc(p.name)}/activities">进入活动 →</a>
       </div>
     </div>`;
   }).join('');
 
-  const todos = (d.todos || []).slice(0, 8);
   const todosHtml = todos.length
-    ? `<div class="card alert-card" style="margin-bottom:16px">
-        <div class="card-head"><h3>今日待办</h3>${badge(`${d.todos.length} 条`, 'warn')}</div>
-        <div class="alert-list">${todos.map(t => {
+    ? `<div class="card todo-card">
+        <div class="card-head">
+          <h3>需要你立即处理</h3>
+          ${badge(`${todosAll.length} 项待办`, todosAll.some(t => t.priority === 'high') ? 'err' : 'warn')}
+        </div>
+        <div class="todo-list">${todos.map(t => {
           const href = t.href || (t.activity
             ? `#/project/${enc(t.project)}/activity/${enc(t.activity)}`
             : (t.project ? `#/project/${enc(t.project)}` : '#/people'));
-          const cls = t.priority === 'high' ? 'err' : (t.priority === 'medium' ? 'warn' : 'muted');
-          const tag = t.priority === 'high' ? '紧急' : (t.priority === 'medium' ? '待办' : '提醒');
-          return `<a class="alert-row" href="${href}">${badge(tag, cls)}<span>${esc(t.title)}</span></a>`;
+          const pri = t.priority === 'high' ? 'high' : t.priority === 'medium' ? 'medium' : 'low';
+          const tag = pri === 'high' ? '紧急' : pri === 'medium' ? '待办' : '提醒';
+          return `<a class="todo-row pri-${pri}" href="${href}">
+            <span class="todo-dot"></span>
+            <span class="todo-tag">${tag}</span>
+            <span class="todo-text">${esc(t.title)}</span>
+            <span class="todo-go">去处理 →</span>
+          </a>`;
         }).join('')}</div>
       </div>`
-    : `<div class="card" style="margin-bottom:16px"><div class="card-head"><h3>今日待办</h3>${badge('已清空', 'ok')}</div><div class="muted" style="font-size:13px">今天暂无紧急待办，继续保持！</div></div>`;
+    : `<div class="card todo-card todo-clear">
+        <div class="todo-clear-inner">
+          <span class="todo-clear-ico">✓</span>
+          <div>
+            <strong>今日紧急待办已清空</strong>
+            <div class="muted" style="font-size:12.5px">所有活动进展有序，可直接点击下方项目继续推进材料。</div>
+          </div>
+        </div>
+      </div>`;
 
-  const recent = (d.recent || []).slice(0, 8).map(r => `<a class="recent-item" href="#/project/${enc(r.project)}/activity/${enc(r.activity)}">
-      <div class="t"><b>${esc(r.activity)}</b><span>${esc(projectShort(ps.find(p => p.name === r.project) || { name: r.project }))}</span></div>
-      ${statusBadge(r.status)}
-      <div class="when">${esc(fmtTime(r.mtime))}</div>
-    </a>`).join('');
+  const recent = (d.recent || []).slice(0, 8).map(r => {
+    const pObj = ps.find(p => p.name === r.project) || { name: r.project };
+    return `<a class="recent-row" href="#/project/${enc(r.project)}/activity/${enc(r.activity)}">
+      <div class="recent-main">
+        <div class="recent-title">${esc(r.activity)}</div>
+        <div class="recent-sub">${esc(projectShort(pObj))}</div>
+      </div>
+      <div class="recent-right">
+        ${statusBadge(r.status)}
+        <span class="recent-time">${esc(fmtTime(r.mtime))}</span>
+      </div>
+    </a>`;
+  }).join('');
 
   $('view').innerHTML = `
-    <div class="dash-hero card">
+    <section class="dash-welcome">
       <div>
-        <div class="dash-kicker">今日工作台 · 社工项目材料</div>
-        <h2>欢迎回来，${esc(me ? me.username : '')}</h2>
-        <p class="muted">当前共管理 ${ps.length} 个项目、${total} 场活动，整体材料完备率 ${overallPct}%。</p>
+        <div class="dash-date">${esc(todayLabel())}</div>
+        <h2>你好，${esc((me && (me.real_name || me.username)) || '')}</h2>
+        <p class="muted">在手 <b>${ps.length}</b> 个项目 · 共 <b>${total}</b> 场活动 · 材料完备率 <b>${overallPct}%</b></p>
       </div>
-      <div class="dash-hero-actions">
+      <div class="dash-actions">
         ${canWrite() ? '<button class="btn primary" data-act="open-newproject">+ 新建项目</button>' : ''}
         <a class="btn" href="#/people">人员通讯录</a>
         <a class="btn" href="#/kb">知识中心</a>
-        <a class="btn" href="#/sync">自动化中心</a>
       </div>
-    </div>
+    </section>
 
-    <div class="kpi-strip">
-      <div class="kpi-cell"><span class="k">在手项目</span><strong class="v">${ps.length}</strong></div>
-      <div class="kpi-cell"><span class="k">活动总数</span><strong class="v">${total}</strong></div>
-      <div class="kpi-cell"><span class="k">已完整活动</span><strong class="v ok">${done}<small style="font-size:13px;font-weight:500"> (${overallPct}%)</small></strong></div>
-      <div class="kpi-cell"><span class="k">待完善活动</span><strong class="v ${pending ? 'warn' : ''}">${pending}</strong></div>
-    </div>
+    <section class="kpi-strip">
+      <div class="kpi-cell tone-primary"><span class="k">在手项目</span><strong class="v">${ps.length}</strong></div>
+      <div class="kpi-cell tone-neutral"><span class="k">活动总数</span><strong class="v">${total}</strong></div>
+      <div class="kpi-cell tone-ok"><span class="k">整体完备率</span><strong class="v">${overallPct}%<small>${done}/${total}</small></strong></div>
+      <div class="kpi-cell tone-${pending ? 'warn' : 'ok'}"><span class="k">待补材料活动</span><strong class="v">${pending}</strong></div>
+    </section>
 
     ${todosHtml}
 
-    <div class="dash-grid">
+    <section class="dash-split">
       <div class="card">
         <div class="card-head">
-          <h3>活跃项目与进度</h3>
-          <span class="muted">点击项目进入活动材料工作台</span>
+          <h3>活跃项目</h3>
+          <span class="muted">${ps.length} 个项目</span>
         </div>
-        ${cards ? `<div class="proj-grid-v2">${cards}</div>` : emptyBox('还没有项目')}
+        ${cards ? `<div class="proj-grid">${cards}</div>` : emptyBox('还没有项目', '点击右上角「+ 新建项目」上传项目书即可自动建档')}
       </div>
 
-      <div class="dash-side">
-        <div class="card">
-          <div class="card-head"><h3>最近活动动态</h3><span class="muted">最新修改</span></div>
-          ${recent ? `<div class="recent-list">${recent}</div>` : emptyBox('暂无改动记录')}
+      <div class="card">
+        <div class="card-head">
+          <h3>最近动态</h3>
+          <span class="muted">最新修改</span>
         </div>
+        ${recent ? `<div class="recent-list">${recent}</div>` : emptyBox('暂无改动记录')}
       </div>
-    </div>`;
+    </section>`;
 }
 
 /* ============================================================
- * 2. 项目概览
+ * 2. 统一项目工作区公共头部与页签
  * ============================================================ */
-export async function pageProject(name) {
-  setTitle('项目概览');
+function renderProjectWorkspaceShell(proj, acts, activeTab, bodyHtml) {
+  const name = proj.name;
+  const d = proj.data || {};
+  const p = d.project || {};
+  const staff = d.staff || {};
+  const budget = d.budget || {};
+  const period = p.period || d.period || {};
+  const { planned, existing, missing, total } = summarizeActs(acts);
+  const doneRatio = total ? Math.round(((existing.length) / Math.max(total, existing.length, 1)) * 100) : 0;
+
+  const periodStr = [period.start, period.end].filter(Boolean).join(' ～ ');
+  const metaPills = [
+    p.level ? `<span class="meta-pill">${esc(p.level)}</span>` : '',
+    periodStr ? `<span class="meta-pill">${esc(periodStr)}</span>` : '',
+    (staff.leader || {}).name ? `<span class="meta-pill">负责人：${esc(staff.leader.name)}</span>` : '',
+    budget.total != null ? `<span class="meta-pill">预算 ¥${esc(String(budget.total))}</span>` : '',
+  ].filter(Boolean).join('');
+
+  const write = canWrite();
+  const primaryBtn = activeTab === 'activities' && write
+    ? `<button class="btn primary sm" data-act="open-create-act" data-project="${esc(name)}">+ 新建活动</button>`
+    : (write
+      ? `<button class="btn primary sm" data-act="open-projfile" data-project="${esc(name)}">+ 上传项目资料</button>`
+      : `<a class="btn primary sm" href="#/project/${enc(name)}/activities">查看活动</a>`);
+
+  const moreSections = `
+    <div class="dd-group">
+      <div class="dd-group-title">项目资料</div>
+      <button class="dd-item" type="button" data-act="open-projfile" data-project="${esc(name)}" ${write ? '' : 'disabled'}>上传项目资料</button>
+      <button class="dd-item" type="button" data-act="export-proj-pack" data-project="${esc(name)}">导出验收包 (.zip)</button>
+    </div>
+    ${write ? `<div class="dd-group">
+      <div class="dd-group-title">目录与编号维护</div>
+      <button class="dd-item" type="button" data-act="open-split">按指标初始化目录${missing.length ? `<span class="dd-item-badge warn">缺 ${missing.length}</span>` : ''}</button>
+      <button class="dd-item" type="button" data-act="do-backfill-code" data-project="${esc(name)}">编号批量回填</button>
+    </div>` : ''}
+    ${isAdmin() ? `<div class="dd-group">
+      <div class="dd-group-title">管理</div>
+      <button class="dd-item" type="button" data-act="open-perm-audit" data-project="${esc(name)}">权限审计</button>
+    </div>` : ''}`;
+
+  const tabsHtml = segmentedTabs([
+    { key: 'activities', label: '活动执行', count: planned.length || existing.length, href: `#/project/${enc(name)}/activities` },
+    { key: 'check', label: '项目档案核对', count: '19', href: `#/project/${enc(name)}` },
+    { key: 'info', label: '项目信息与指标', count: (d.indicators || []).length || null, href: `#/project/${enc(name)}?tab=info` },
+  ], activeTab, 'ws-tabs');
+
+  return `
+    <section class="ws-head card pad0">
+      <div class="ws-head-top">
+        <div class="ws-head-info">
+          <div class="ws-title-row">
+            <h2>${esc(projectShort(proj))}</h2>
+            ${p.category ? badge(p.category, 'info') : ''}
+          </div>
+          <div class="ws-sub">${esc(p.name || name)}</div>
+          <div class="ws-meta-row">${metaPills}</div>
+        </div>
+        <div class="ws-head-right">
+          ${progressRing(doneRatio, 50, 4.5, `已建活动 ${existing.length}/${Math.max(planned.length, existing.length)}`)}
+          <div class="ws-actions">
+            ${primaryBtn}
+            <button class="btn sm" data-act="export-proj-pack" data-project="${esc(name)}">导出验收包</button>
+            ${dropdownMenu('更多', moreSections, { badgeText: missing.length ? String(missing.length) : '' })}
+          </div>
+        </div>
+      </div>
+      <div class="ws-head-tabs">${tabsHtml}</div>
+    </section>
+    <div class="ws-body">${bodyHtml}</div>`;
+}
+
+/* ============================================================
+ * 3. 项目档案核对 / 项目信息与指标（#/project/:name[?tab=info]）
+ * ============================================================ */
+export async function pageProject(name, params = null) {
+  const tab = params && params.get && params.get('tab') === 'info' ? 'info' : 'check';
+  setTitle(tab === 'info' ? '项目信息与指标' : '项目档案核对', [
+    { label: '工作台', href: '#/dashboard' },
+    { label: name },
+  ]);
   $('view').innerHTML = loading();
   const [proj, acts, projCheck] = await Promise.all([
     api('/projects/' + enc(name)),
     api(`/projects/${enc(name)}/activities`),
-    // 项目级核对失败不该拖垮整个项目页
     api(`/projects/${enc(name)}/check`).catch(() => null),
   ]);
-  const d = proj.data || {};
-  const p = d.project || {};
-  const parties = d.parties || {};
-  const staff = d.staff || {};
-  const budget = d.budget || {};
-  // period 在 project 下（项目 yaml 的 project.period.start/end），
-  // 不是顶层 d.period —— 原来读错层级，项目周期恒显示「—」（E2E-3 发现）
-  const period = p.period || d.period || {};
-  const planned = acts.planned || [];
-  const existing = acts.existing || [];
-  const missing = acts.missing || [];
-  const extra = acts.extra || [];
+  const short = projectShort(proj);
+  setTitle(short, [
+    { label: '今日工作台', href: '#/dashboard' },
+    { label: short },
+  ]);
 
-  const indicators = (d.indicators || []).map((ind, i) => `<tr>
-      <td class="nowrap">${esc(ind.code || String(i + 1))}</td>
-      <td>${esc(ind.strategy || '')}</td>
+  let bodyHtml = '';
+  if (tab === 'info') {
+    const d = proj.data || {};
+    const p = d.project || {};
+    const parties = d.parties || {};
+    const staff = d.staff || {};
+    const budget = d.budget || {};
+    const period = p.period || d.period || {};
+    const indList = d.indicators || [];
+    const totalCount = indList.reduce((s, it) => s + Number(it.count || 1), 0);
+    const totalBudget = indList.reduce((s, it) => s + Number(it.budget || 0), 0);
+    const kv = (k, v) => `<div class="kv-row"><span class="k">${esc(k)}</span><span class="v">${v}</span></div>`;
+
+    const indicators = indList.map((ind, i) => `<tr>
+      <td class="nowrap mono">${esc(ind.code || String(i + 1))}</td>
+      <td>${esc(ind.strategy || '—')}</td>
       <td>${esc(ind.name || '')}</td>
-      <td>${esc(ind.target || '')}</td>
+      <td>${esc(ind.target || '—')}</td>
       <td class="num">${esc(ind.count || 1)}</td>
-      <td class="num">${esc(ind.budget ?? '')}</td>
+      <td class="num">${ind.budget != null ? esc(String(ind.budget)) : '—'}</td>
     </tr>`).join('');
 
-  const kv = (k, v) => `<div class="kv-row"><span class="k">${esc(k)}</span><span class="v">${v}</span></div>`;
+    bodyHtml = `
+      <div class="info-split">
+        <div class="card">
+          <div class="card-head"><h3>基本信息与主体</h3></div>
+          <div class="kv-group">
+            <div class="kv-group-title">项目概况</div>
+            <div class="kv">
+              ${kv('项目简称', esc(p.short || name))}
+              ${kv('类别 / 级别', esc([p.category, p.level].filter(Boolean).join(' · ') || '—'))}
+              ${kv('项目周期', esc([period.start, period.end].filter(Boolean).join(' ～ ') || '—'))}
+              ${kv('项目负责人', esc((staff.leader || {}).name || '—'))}
+            </div>
+          </div>
+          <div class="kv-group">
+            <div class="kv-group-title">立项与执行方</div>
+            <div class="kv">
+              ${kv('立项社区', esc((parties.funder || {}).name || '—'))}
+              ${kv('执行机构', esc((parties.executer || {}).name || '—'))}
+            </div>
+          </div>
+          <div class="kv-group">
+            <div class="kv-group-title">预算与编码规则</div>
+            <div class="kv">
+              ${kv('预算总额', budget.total != null ? `<b>¥${esc(String(budget.total))}</b>` : '—')}
+              ${kv('活动编号规则', `<span class="mono muted">${esc(projectCodeHint(p))}</span>`)}
+              ${kv('存储目录', `<span class="mono muted">${esc(name)}</span>`)}
+            </div>
+          </div>
+        </div>
 
-  $('view').innerHTML = `
-    <div class="crumb"><a href="#/dashboard">仪表盘</a> / 项目</div>
-    ${pageHead(projectShort(proj), esc(p.name || name), `
-      <a class="btn" href="#/project/${enc(name)}/activities">活动列表</a>
-      <button class="btn" data-act="export-proj-pack" data-project="${esc(name)}">📦 导出验收包</button>
-      <button class="btn" data-act="open-projfile" data-project="${esc(name)}"
-        ${canWrite() ? '' : 'disabled title="需 editor/admin"'}>上传项目资料</button>
-      ${isAdmin() ? `<button class="btn ghost" data-act="open-perm-audit" data-project="${esc(name)}">🛡 权限审计</button>` : ''}
-      <a class="btn primary" href="#/project/${enc(name)}/activities?view=plan">按指标建目录</a>`)}
-    <div class="stats">
-      <div class="stat"><div class="k">计划活动</div><div class="v">${planned.length}</div></div>
-      <div class="stat"><div class="k">磁盘已有</div><div class="v">${existing.length}</div></div>
-      <div class="stat"><div class="k">缺目录</div><div class="v">${missing.length}</div></div>
-      <div class="stat"><div class="k">多出目录</div><div class="v">${extra.length}</div></div>
-    </div>
-    <div class="card">
-      <div class="card-head"><h3>项目主数据</h3></div>
-      <div class="kv">
-        ${kv('目录名', `<span class="mono">${esc(name)}</span>`)}
-        ${kv('项目简称', esc(p.short || name))}
-        ${kv('项目类别', esc(p.category || '—'))}
-        ${kv('项目级别', esc(p.level || '—'))}
-        ${kv('项目周期', esc([period.start, period.end].filter(Boolean).join(' ～ ') || '—'))}
-        ${kv('立项社区', esc((parties.funder || {}).name || '—'))}
-        ${kv('执行机构', esc((parties.executer || {}).name || '—'))}
-        ${kv('项目负责人', esc((staff.leader || {}).name || '—'))}
-        ${kv('预算总额', esc(budget.total != null ? budget.total : '—'))}
-        ${kv('项目编号规则', `<span class="mono">${esc(projectCodeHint(p))}</span>`)}
-      </div>
-    </div>
-    <div class="card checklist pad0">
-      <div class="card-head" style="padding:14px 14px 0"><h3>项目级核对</h3>
-        <span class="muted">19 项 · 依据项目管理目录</span></div>
-      <div>${projCheck ? renderChecklistHtml(projCheck) : empty('项目级核对不可用')}</div>
-      <div class="check-sum">${projCheck ? checkSummary(projCheck) : ''}</div>
-    </div>
-    <div class="card pad0">
-      <div class="card-head" style="padding:16px 16px 0"><h3>量化指标</h3><span class="muted">指标决定活动目录拆分</span></div>
-      <div class="table-wrap">
-        <table>
-          <thead><tr><th>编号</th><th>策略</th><th>指标</th><th>目标</th><th class="num">期数</th><th class="num">预算</th></tr></thead>
-          <tbody>${indicators || `<tr><td colspan="6">${empty('项目 yaml 里没有 indicators')}</td></tr>`}</tbody>
-        </table>
-      </div>
-    </div>`;
+        <div class="card pad0">
+          <div class="card-head" style="padding:16px 18px 12px">
+            <h3>量化指标</h3>
+            <span class="muted">共 ${indList.length} 条 · 合计 ${totalCount} 期</span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>编号</th><th>策略</th><th>指标</th><th>目标</th><th class="num">期数</th><th class="num">预算</th></tr></thead>
+              <tbody>
+                ${indicators || `<tr><td colspan="6">${empty('项目配置中暂无量化指标')}</td></tr>`}
+                ${indList.length ? `<tr class="table-sum-row"><td colspan="4">合计</td><td class="num">${totalCount}</td><td class="num">${totalBudget ? '¥' + esc(String(totalBudget)) : '—'}</td></tr>` : ''}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>`;
+  } else {
+    const items = (projCheck && projCheck.items) || [];
+    const okC = Number((projCheck && projCheck.ok_count) || 0);
+    const partC = Number((projCheck && projCheck.partial_count) || 0);
+    const missC = Number((projCheck && projCheck.missing_count) || 0);
+    const naC = Number((projCheck && projCheck.na_count) || 0);
+    const appl = okC + partC + missC;
+    const pct = appl ? Math.round(okC / appl * 100) : 0;
+
+    bodyHtml = `
+      <div class="card checklist pad0" id="projCheckCard">
+        <div class="check-toolbar">
+          <div class="check-toolbar-left">
+            <div class="check-prog-line">
+              <span class="check-prog-label">档案完备度 <b>${pct}%</b></span>
+              <span class="muted">${okC} 已齐 · ${partC} 待补 · ${missC} 缺失${naC ? ` · ${naC} 不适用` : ''}</span>
+            </div>
+            <div class="bar"><i style="width:${pct}%"></i></div>
+          </div>
+          <div class="filter-pills" data-filter-group="proj-check">
+            <button type="button" class="fp-btn active" data-act="proj-check-filter" data-filter="all">全部 ${items.length}</button>
+            <button type="button" class="fp-btn" data-act="proj-check-filter" data-filter="missing">缺失 ${missC}</button>
+            <button type="button" class="fp-btn" data-act="proj-check-filter" data-filter="partial">待补 ${partC}</button>
+            <button type="button" class="fp-btn" data-act="proj-check-filter" data-filter="ok">已齐 ${okC}</button>
+          </div>
+        </div>
+        <div id="projCheckList" class="check-list-body">
+          ${projCheck ? renderChecklistHtml(projCheck) : empty('项目级核对暂不可用')}
+        </div>
+        ${projCheck ? `<div class="check-sum">${checkSummary(projCheck)}</div>` : ''}
+      </div>`;
+  }
+
+  $('view').innerHTML = renderProjectWorkspaceShell(proj, acts, tab, bodyHtml);
 }
 
 /* ============================================================
- * 3. 活动列表
+ * 4. 活动执行清单（#/project/:name/activities）
  * ============================================================ */
 export async function pageActivities(name, params) {
-  setTitle('活动列表');
   const view = ['plan', 'disk', 'diff'].includes(params.get('view')) ? params.get('view') : 'plan';
+  setTitle('活动执行', [
+    { label: '今日工作台', href: '#/dashboard' },
+    { label: name },
+  ]);
   $('view').innerHTML = loading();
-  const data = await api(`/projects/${enc(name)}/activities`);
+  const [proj, data] = await Promise.all([
+    api('/projects/' + enc(name)).catch(() => ({ name, data: {} })),
+    api(`/projects/${enc(name)}/activities`),
+  ]);
+  const short = projectShort(proj);
+  setTitle(short, [
+    { label: '今日工作台', href: '#/dashboard' },
+    { label: short },
+    { label: '活动执行' },
+  ]);
+
   const planned = data.planned || [];
   const existing = data.existing || [];
   const missing = data.missing || [];
   const extra = data.extra || [];
 
-  // 每个已有目录取一次详情（编号 / 状态 / 核对）
   const details = {};
   await Promise.all(existing.map(async dir => {
     try { details[dir] = await api(`/projects/${enc(name)}/activities/${enc(dir)}`); }
-    catch (e) { details[dir] = null; }
+    catch { details[dir] = null; }
   }));
 
-  const tabs = [['plan', '计划列表'], ['disk', '磁盘实际'], ['diff', '差异']].map(([k, label]) =>
-    `<button data-act="act-view" data-view="${k}" class="${view === k ? 'active' : ''}">${label}</button>`).join('');
+  const subTabs = [
+    ['plan', '执行清单'],
+    ['disk', '文件夹视图'],
+    ['diff', `指标差异${missing.length + extra.length ? ` (${missing.length + extra.length})` : ''}`],
+  ].map(([k, label]) =>
+    `<button type="button" data-act="act-view" data-view="${k}" class="seg-btn${view === k ? ' active' : ''}">${esc(label)}</button>`
+  ).join('');
 
   let body = '';
   if (view === 'plan') {
@@ -226,7 +401,7 @@ export async function pageActivities(name, params) {
       const diskSeq = real ? seqOf(real) : '';
       const shownSeq = diskSeq || planSeq;
       const driftTip = exists && diskSeq !== planSeq
-        ? `计划序号 ${planSeq}，磁盘沿用历史序号 ${diskSeq}` : '';
+        ? `计划序号 ${planSeq}，沿用历史序号 ${diskSeq}` : '';
       items.push({
         planIdx: idx,
         shownSeq,
@@ -251,7 +426,7 @@ export async function pageActivities(name, params) {
         dir,
         exists: true,
         isExtra: true,
-        driftTip: '磁盘目录（未在指标中配置）',
+        driftTip: '未在指标中配置的补充目录',
         det,
         code: (det && det.code) || '',
         status: det ? String(det.status || 'created') : '',
@@ -261,32 +436,38 @@ export async function pageActivities(name, params) {
 
     const drift = planned.filter(i => i.existing && seqOf(i.existing) !== String(i.seq).padStart(2, '0')).length;
     const statusOpts = [...new Set(items.map(i => i.status).filter(Boolean))].sort();
+
     body = `
-      <div class="toolbar" style="display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 12px;align-items:center">
-        <input id="act-filter-q" type="search" placeholder="搜索目录名或编号..." style="min-width:200px;flex:1" />
-        <select id="act-filter-status">
-          <option value="">全部状态</option>
-          ${statusOpts.map(s => `<option value="${esc(s)}">${s === '__missing__' ? '未建目录' : esc(s)}</option>`).join('')}
-        </select>
-        <select id="act-filter-check">
-          <option value="">全部核对</option>
-          <option value="done">核对已齐</option>
-          <option value="todo">待补齐</option>
-        </select>
-        <select id="act-sort">
-          <option value="seq-asc" selected>按序号 ↑</option>
-          <option value="seq-desc">按序号 ↓</option>
-          <option value="plan">按指标顺序</option>
-          <option value="code-asc">按活动编号 ↑</option>
-        </select>
-        <span id="act-filter-count" class="muted" style="font-size:12px"></span>
+      <div class="table-toolbar">
+        <div class="seg-control">${subTabs}</div>
+        <div class="table-filters">
+          <input id="act-filter-q" type="search" placeholder="搜索活动名称或编号…" />
+          <select id="act-filter-status">
+            <option value="">全部状态</option>
+            ${statusOpts.map(s => `<option value="${esc(s)}">${s === '__missing__' ? '未初始化' : esc(STATUS_TEXT[s] || s)}</option>`).join('')}
+          </select>
+          <select id="act-filter-check">
+            <option value="">全部核对</option>
+            <option value="done">核对已齐</option>
+            <option value="todo">待补齐</option>
+          </select>
+          <select id="act-sort">
+            <option value="seq-asc" selected>序号 ↑</option>
+            <option value="seq-desc">序号 ↓</option>
+            <option value="plan">指标顺序</option>
+            <option value="code-asc">编号 ↑</option>
+          </select>
+        </div>
+        <span id="act-filter-count" class="muted toolbar-count"></span>
       </div>
       <div class="table-wrap"><table>
-        <thead><tr><th class="num">序号</th><th>目录名</th><th>编号</th><th>状态</th><th>核对状态</th><th>操作</th></tr></thead>
+        <thead><tr><th class="num" style="width:52px">序号</th><th>活动名称 / 编号</th><th style="width:120px">状态</th><th style="width:130px">材料核对</th><th style="width:108px">操作</th></tr></thead>
         <tbody id="act-plan-tbody"></tbody>
       </table></div>
-      ${drift ? `<div class="hint" style="padding:10px 12px">${drift} 项沿用了历史目录序号（与指标顺序不一致），已按活动名对齐；序号列显示磁盘实际编号。</div>` : ''}
-      ${extra.length ? '<div class="hint" style="padding:10px 12px">带提示图标的序号为磁盘上多出的目录（指标中未配置）。</div>' : ''}`;
+      ${(drift || extra.length) ? `<div class="table-foot-hints">
+        ${drift ? `<span>${drift} 项沿用历史编号，已按活动名自动对齐</span>` : ''}
+        ${extra.length ? `<span>含 ${extra.length} 个指标外补充活动目录</span>` : ''}
+      </div>` : ''}`;
 
     const renderPlanRows = () => {
       const q = ($('act-filter-q')?.value || '').trim().toLowerCase();
@@ -315,69 +496,84 @@ export async function pageActivities(name, params) {
         const href = `#/project/${enc(name)}/activity/${enc(it.dir)}`;
         return `<tr>
           <td class="num${it.isExtra ? ' muted' : ''}"${it.driftTip ? ` title="${esc(it.driftTip)}"` : ''}>${esc(it.shownSeq)}</td>
-          <td>${it.exists ? `<a href="${href}">${esc(it.dir)}</a>` : esc(it.dir)}</td>
-          <td class="mono">${it.code ? esc(it.code) : '—'}</td>
-          <td>${it.det ? statusBadge(it.det.status) : '<span class="badge muted">未建目录</span>'}</td>
-          <td>${it.det ? checkBadge(it.det.check) : '<span class="badge muted">—</span>'}</td>
-          <td class="nowrap">${it.exists ? `<a class="btn sm" href="${href}">打开</a>` : '<span class="muted">未建目录</span>'}</td>
+          <td>
+            <div class="cell-primary">${it.exists ? `<a href="${href}">${esc(it.dir)}</a>` : esc(it.dir)}</div>
+            ${it.code ? `<div class="cell-sub mono">${esc(it.code)}</div>` : ''}
+          </td>
+          <td class="nowrap">${it.det ? statusBadge(it.det.status) : '<span class="badge muted">待初始化</span>'}</td>
+          <td class="nowrap">${it.det ? checkBadge(it.det.check) : '<span class="badge muted">—</span>'}</td>
+          <td class="nowrap">${it.exists ? `<a class="btn sm" href="${href}">进入工作台</a>` : '<span class="muted" style="font-size:12px">待建目录</span>'}</td>
         </tr>`;
-      }).join('') : `<tr><td colspan="6">${empty('没有匹配的活动')}</td></tr>`;
+      }).join('') : `<tr><td colspan="5">${empty('没有匹配的活动')}</td></tr>`;
       const cntEl = $('act-filter-count');
-      if (cntEl) cntEl.textContent = `显示 ${filtered.length} / ${items.length} 项`;
+      if (cntEl) cntEl.textContent = `${filtered.length} / ${items.length} 项`;
     };
 
     requestAnimationFrame(() => {
       renderPlanRows();
       ['act-filter-q', 'act-filter-status', 'act-filter-check', 'act-sort'].forEach(id => {
-        const el = $(id);
-        if (!el) return;
-        el.addEventListener(id === 'act-filter-q' ? 'input' : 'change', renderPlanRows);
+        const elNode = $(id);
+        if (!elNode) return;
+        elNode.addEventListener(id === 'act-filter-q' ? 'input' : 'change', renderPlanRows);
       });
     });
   } else if (view === 'disk') {
     const rows = existing.map((dir, i) => {
       const det = details[dir];
       const fileCount = det ? (det.files || []).length + (det.dirs || []).length : '—';
+      const href = `#/project/${enc(name)}/activity/${enc(dir)}`;
       return `<tr>
         <td class="num">${i + 1}</td>
-        <td><a href="#/project/${enc(name)}/activity/${enc(dir)}">${esc(dir)}</a></td>
-        <td class="mono">${det && det.code ? esc(det.code) : '—'}</td>
-        <td>${det ? statusBadge(det.status) : '<span class="badge muted">—</span>'}</td>
-        <td>${det ? checkBadge(det.check) : '<span class="badge muted">—</span>'}</td>
+        <td>
+          <div class="cell-primary"><a href="${href}">${esc(dir)}</a></div>
+          ${det && det.code ? `<div class="cell-sub mono">${esc(det.code)}</div>` : ''}
+        </td>
+        <td class="nowrap">${det ? statusBadge(det.status) : '<span class="badge muted">—</span>'}</td>
+        <td class="nowrap">${det ? checkBadge(det.check) : '<span class="badge muted">—</span>'}</td>
         <td class="num">${esc(fileCount)}</td>
-        <td class="nowrap"><a class="btn sm" href="#/project/${enc(name)}/activity/${enc(dir)}">打开</a></td>
+        <td class="nowrap"><a class="btn sm" href="${href}">进入工作台</a></td>
       </tr>`;
     }).join('');
-    body = `<div class="table-wrap"><table>
-      <thead><tr><th class="num">#</th><th>目录名</th><th>编号</th><th>状态</th><th>核对状态</th><th class="num">顶层条目</th><th>操作</th></tr></thead>
-      <tbody>${rows || `<tr><td colspan="7">${empty('活动目录下还没有子目录')}</td></tr>`}</tbody>
-    </table></div>`;
-  } else {
-    const list = (arr, cls, label) => arr.length
-      ? `<div class="chips">${arr.map(d => `<a class="chip" href="#/project/${enc(name)}/activity/${enc(d)}">${esc(d)}</a>`).join('')}</div>`
-      : `<div class="muted">无</div>`;
-    body = `<div class="card">
-        <div class="card-head"><h3>计划有、磁盘没有</h3><span class="badge warn">${missing.length} 项</span></div>
-        ${list(missing)}
-        <div class="hint" style="margin-top:8px">可点右上角「按指标建目录」补齐。</div>
+    body = `
+      <div class="table-toolbar">
+        <div class="seg-control">${subTabs}</div>
+        <span class="muted toolbar-count">共 ${existing.length} 个活动文件夹</span>
       </div>
-      <div class="card">
-        <div class="card-head"><h3>磁盘有、计划没有</h3><span class="badge muted">${extra.length} 项</span></div>
-        ${list(extra)}
-        <div class="hint" style="margin-top:8px">这些目录不在 indicators 拆分结果里，请人工确认是否保留。</div>
+      <div class="table-wrap"><table>
+        <thead><tr><th class="num" style="width:46px">#</th><th>活动目录 / 编号</th><th style="width:110px">状态</th><th style="width:120px">核对</th><th class="num" style="width:76px">条目</th><th style="width:108px">操作</th></tr></thead>
+        <tbody>${rows || `<tr><td colspan="6">${empty('还没有已创建的活动文件夹')}</td></tr>`}</tbody>
+      </table></div>`;
+  } else {
+    const chipList = (arr, isMissing) => arr.length
+      ? `<div class="chips">${arr.map(d => isMissing
+        ? `<span class="chip">${esc(d)}</span>`
+        : `<a class="chip" href="#/project/${enc(name)}/activity/${enc(d)}">${esc(d)}</a>`).join('')}</div>`
+      : '<div class="muted" style="font-size:13px">无差异</div>';
+    body = `
+      <div class="table-toolbar">
+        <div class="seg-control">${subTabs}</div>
+      </div>
+      <div class="diff-grid">
+        <div class="diff-card">
+          <div class="card-head">
+            <h3>待初始化目录（指标已规划）</h3>
+            ${badge(`${missing.length} 项`, missing.length ? 'warn' : 'ok')}
+          </div>
+          ${chipList(missing, true)}
+          ${canWrite() && missing.length ? '<div style="margin-top:12px"><button class="btn primary sm" data-act="open-split">按指标初始化目录</button></div>' : ''}
+        </div>
+        <div class="diff-card">
+          <div class="card-head">
+            <h3>指标外补充目录</h3>
+            ${badge(`${extra.length} 项`, 'muted')}
+          </div>
+          ${chipList(extra, false)}
+          <div class="hint" style="margin-top:10px">这些活动不在项目指标自动拆分结果中，通常为临时新增场次。</div>
+        </div>
       </div>`;
   }
 
-  $('view').innerHTML = `
-    <div class="crumb"><a href="#/dashboard">仪表盘</a> / <a href="#/project/${enc(name)}">${esc(name)}</a> / 活动</div>
-    ${pageHead('活动列表', `项目：${esc(name)} · 计划 ${planned.length} 项 / 磁盘 ${existing.length} 项`,
-      canWrite() ? `<button class="btn" data-act="open-create-act" data-project="${esc(name)}">+ 单场新建</button>
-        <button class="btn ghost" data-act="do-backfill-code" data-project="${esc(name)}">编号批量回填</button>
-        <button class="btn primary" data-act="open-split">按指标建目录</button>` : '')}
-    <div class="card">
-      <div class="tabs">${tabs}</div>
-      ${body}
-    </div>`;
+  $('view').innerHTML = renderProjectWorkspaceShell(proj, data, 'activities', `<div class="card pad0">${body}</div>`);
 }
 
 export async function openSplitModal() {
@@ -388,11 +584,11 @@ export async function openSplitModal() {
   });
   const create = pre.would_create || [];
   const skip = pre.would_skip || [];
-  const listHtml = (arr, cls) => arr.length
+  const listHtml = arr => arr.length
     ? `<div class="chips">${arr.map(d => `<span class="chip">${esc(d)}</span>`).join('')}</div>`
     : '<div class="muted">无</div>';
-  openModal('按指标建目录 · 预演', `
-    <div class="notice blue">预演不会写磁盘。确认后只创建缺失的目录，已存在的目录会跳过。</div>
+  openModal('按指标初始化目录 · 预演', `
+    <div class="notice blue">预演不会修改任何文件。确认后仅补建缺失的活动目录，已有目录自动跳过。</div>
     <div class="section-title">将新建（${create.length}）</div>${listHtml(create)}
     <div class="section-title">已存在，跳过（${skip.length}）</div>${listHtml(skip)}
   `, `<button class="btn" data-close-modal>取消</button>

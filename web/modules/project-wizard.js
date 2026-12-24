@@ -255,7 +255,7 @@ export async function route() {
     if (parts[0] === 'project' && parts[1] && parts[2] === 'activity' && parts[3]) {
       await pageActivity(parts[1], parts[3], params); return;
     }
-    if (parts[0] === 'project' && parts[1]) { await pageProject(parts[1]); return; }
+    if (parts[0] === 'project' && parts[1]) { await pageProject(parts[1], params); return; }
     if (parts[0] === 'templates') { await pageTemplates(params); return; }
     if (parts[0] === 'sync') { await pageSync(); return; }
     if (parts[0] === 'search') { await pageSearch(params); return; }

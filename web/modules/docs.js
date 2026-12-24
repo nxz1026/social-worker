@@ -31,10 +31,12 @@ export async function pageSearch(params) {
   </div>`;
 
   const wantQ = params.get('q') || '';
-  const centerTabs = `<div class="sw-tabs">
-    <a class="sw-tab active" href="#/search">项目文档与检索</a>
-    <a class="sw-tab" href="#/kb">公共知识库</a>
-    <a class="sw-tab" href="#/kb/src">公众号抓取源</a>
+  const centerTabs = `<div class="ws-tabs kb-unified-tabs" role="tablist">
+    <a class="ws-tab" href="#/kb">公共知识库</a>
+    <a class="ws-tab${tab === 'search' ? ' active' : ''}" href="#/search">项目知识检索</a>
+    <a class="ws-tab${tab === 'docs' ? ' active' : ''}" href="#/search?tab=docs">归档文档库</a>
+    ${isAdmin() ? `<a class="ws-tab" href="#/kb/src">抓取源队列</a>
+    <a class="ws-tab" href="#/kb/settings">抓取参数</a>` : ''}
   </div>`;
 
   if (tab === 'search') {
@@ -42,7 +44,6 @@ export async function pageSearch(params) {
       ${pageHead('知识中心', '项目知识库全文检索与归档文档')}
       ${centerTabs}
       <div class="card">
-        ${tabs}
         <div class="row">
           <input id="searchQ" class="grow" value="${esc(wantQ)}" placeholder="检索词，例：民乐北巷 治理公约 协商议事">
           <select id="searchProject"><option value="">全部授权项目</option>${projOptions}</select>
@@ -59,7 +60,6 @@ export async function pageSearch(params) {
     ${pageHead('知识中心', '归档文档的浏览、上传、下载与编辑')}
     ${centerTabs}
     <div class="card">
-      ${tabs}
       <div class="row">
         <select id="dProject"><option value="">全部项目</option>${projOptions}</select>
         <select id="dCategory"><option value="">全部类别</option>

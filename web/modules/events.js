@@ -1,7 +1,7 @@
 // 社工管理界面 · 拆分模块 events.js（原生 ES Module）
 import { addFieldNote, openWorkflowRejectModal, runWorkflowAction, submitWorkflowReject } from './activity-stage.js';
 import { applyCaptions, fillSatSummary, generateCaptions, openCaptionModal, openInvoiceModal, openSatModal, refreshSatStats, saveScores, submitInvoiceReport, syncCapCount } from './activity-tools.js';
-import { applyLlm, applyTidy, clearReview, deleteActivityFile, doProjectFileUpload, downloadActivityFile, gotoSub, openActivityFileNative, openActivityUploadModal, openFillModal, openPhotoUploadModal, openPreview, openProjectFileModal, openReviewModal, openTidyModal, openTrash, recheckActivity, refreshActivity, restoreFromTrash, runLlm, runPhotoPrecheck, submitFill, submitReview, uploadActivityFile, uploadPhotos } from './activity.js';
+import { applyCheckFilter, applyLlm, applyTidy, clearChecklistFilter, clearReview, deleteActivityFile, doProjectFileUpload, downloadActivityFile, gotoSub, openActivityFileNative, openActivityUploadModal, openFillModal, openPhotoUploadModal, openPreview, openProjectFileModal, openReviewModal, openTidyModal, openTrash, recheckActivity, refreshActivity, restoreFromTrash, runLlm, runPhotoPrecheck, submitFill, submitReview, switchActivityWsTab, uploadActivityFile, uploadPhotos } from './activity.js';
 import { toggleCopilotDock } from './copilot.js';
 import { copyText, createUser, issueUserKey, keyLegacy, openUserEdit, openUserPerms, pageUsers, revealKey, saveUser, saveUserPerms } from './admin.js';
 import { deleteDoc, loadDocsPane, pageDoc, runSearch, uploadDoc } from './docs.js';
@@ -16,6 +16,12 @@ import { bindTopSpotlight, exportActivityZip, openAiToneModal, openCreateActivit
  * ============================================================ */
 bindTopSpotlight();
 document.addEventListener('click', async e => {
+  // 点击下拉菜单外部或选中某项后自动收起 <details class="sw-dropdown">
+  document.querySelectorAll('details.sw-dropdown[open]').forEach(dd => {
+    if (!dd.contains(e.target) || e.target.closest('.dd-item')) {
+      dd.removeAttribute('open');
+    }
+  });
   const closer = e.target.closest('[data-close-modal]');
   if (closer) {
     const created = newProjState && newProjState.step === 'done';
@@ -39,6 +45,27 @@ document.addEventListener('click', async e => {
     if (act === 'act-view') {
       const name = parseHash().parts[1];
       location.hash = `#/project/${enc(name)}/activities?view=${node.dataset.view}`;
+      return;
+    }
+    if (act === 'act-ws-tab') {
+      switchActivityWsTab(node.dataset.tab || 'files');
+      return;
+    }
+    if (act === 'act-check-filter') {
+      const mode = node.dataset.filter || 'all';
+      if (actCtx) actCtx.ckFilter = mode;
+      els('[data-filter-group="act-check"] .fp-btn').forEach(b => b.classList.toggle('active', b.dataset.filter === mode));
+      applyCheckFilter('#checkList', mode);
+      return;
+    }
+    if (act === 'proj-check-filter') {
+      const mode = node.dataset.filter || 'all';
+      els('[data-filter-group="proj-check"] .fp-btn').forEach(b => b.classList.toggle('active', b.dataset.filter === mode));
+      applyCheckFilter('#projCheckList', mode);
+      return;
+    }
+    if (act === 'clear-check-filter') {
+      clearChecklistFilter();
       return;
     }
     if (act === 'open-split') { await openSplitModal(); return; }

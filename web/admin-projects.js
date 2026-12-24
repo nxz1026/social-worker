@@ -70,8 +70,13 @@ async function pageAdminProjects(params) {
     </tr>`).join('');
 
   $('view').innerHTML = `
-    ${pageHead('项目管理', `${apCache.length} 个项目 · 仅 admin 可见`,
+    ${pageHead('系统管理', `${apCache.length} 个项目 · 仅 admin 可见`,
       '<button class="btn primary" data-act="open-newproject">+ 新建项目</button>')}
+    <div class="ws-tabs admin-tabs" role="tablist">
+      <a class="ws-tab active" href="#/admin/projects" role="tab" aria-selected="true">项目管理</a>
+      <a class="ws-tab" href="#/admin/users" role="tab" aria-selected="false">用户与权限</a>
+      <a class="ws-tab" href="#/admin/audit" role="tab" aria-selected="false">AI 看板与审计</a>
+    </div>
     <div class="card">
       <div class="card-head"><h3>按类别筛选</h3><span class="muted">点类别只看该分类</span></div>
       <div class="chips">${chips}</div>

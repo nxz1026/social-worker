@@ -1,4 +1,4 @@
-// 社工管理界面 · 拆分模块 activity-stage.js（4 阶段引导 + 一线现场速记 + 督导审阅流）
+// 社工工作台 UI v5 · 活动阶段条 + 一线现场速记 + 督导审阅流 activity-stage.js
 import { closeModal, openModal } from './shell.js';
 
 const PRE_NOS = [1, 2, 3];          // 活动前：计划书 / 通知 / 签到表
@@ -27,10 +27,10 @@ export function computeActivityStage(check, fieldNotes, workflow) {
   const s4Done = stageDone(items, FINANCE_NOS) && wfStage === 'approved';
 
   const stages = [
-    { key: 'pre', no: 1, title: '活动前备料', sub: '计划书 · 通知 · 签到表', done: s1Done, active: !s1Done },
-    { key: 'field', no: 2, title: '现场采集', sub: `照片 + ${notes.length} 条速记`, done: s2Done, active: s1Done && !s2Done },
-    { key: 'post', no: 3, title: '活动后出稿', sub: '简报 · 总结 · 满意度', done: s3Done, active: s1Done && s2Done && !s3Done },
-    { key: 'archive', no: 4, title: '报账与督导审阅', sub: '三表核对 · 审阅归档', done: s4Done, active: s1Done && s2Done && s3Done && !s4Done },
+    { key: 'pre', no: 1, title: '活动前备料', sub: '计划书·通知·签到', done: s1Done, active: !s1Done },
+    { key: 'field', no: 2, title: '现场采集', sub: `照片·${notes.length}条速记`, done: s2Done, active: s1Done && !s2Done },
+    { key: 'post', no: 3, title: '活动后出稿', sub: '简报·总结·满意度', done: s3Done, active: s1Done && s2Done && !s3Done },
+    { key: 'archive', no: 4, title: '报账与审阅', sub: '核对·审阅归档', done: s4Done, active: s1Done && s2Done && s3Done && !s4Done },
   ];
 
   const activeKey = !s1Done ? 'pre' : !s2Done ? 'field' : !s3Done ? 'post' : 'archive';
@@ -40,7 +40,7 @@ export function computeActivityStage(check, fieldNotes, workflow) {
       { label: '上传文件', act: 'act-upload', primary: false, writeOnly: true },
     ],
     field: [
-      { label: '📷 上传照片', act: 'open-photo-upload', primary: true, writeOnly: true },
+      { label: '📷 上传现场照片', act: 'open-photo-upload', primary: true, writeOnly: true },
       { label: '📦 ZIP 批量传图', act: 'open-photo-zip', primary: false, writeOnly: true },
     ],
     post: [
@@ -52,120 +52,91 @@ export function computeActivityStage(check, fieldNotes, workflow) {
       { label: '重新核对', act: 'do-check', primary: false, writeOnly: false },
     ],
   };
-  const stageActions = stageActionMap[activeKey];
 
-  // 计算唯一推荐下一步（Next Best Action）
   let nextAction;
   if (wfStage === 'changes_requested') {
     nextAction = {
-      label: '✨ 按督导批注修改并重生成',
-      hint: `督导已驳回：${workflow.comment || '请查看批注并补充材料'}`,
+      label: '✨ 按批注修改并重生成',
+      hint: `督导驳回：${workflow.comment || '请查看批注并补充材料'}`,
       act: 'open-fill',
     };
   } else if (!s1Done) {
     nextAction = {
-      label: '✨ 生成活动前材料（计划书/通知）',
-      hint: '当前处于【活动前备料】阶段，先补齐计划书、通知与签到表。',
+      label: '✨ 生成计划书/通知',
+      hint: '当前：活动前备料，建议先补齐计划书、通知与签到表',
       act: 'open-fill',
     };
   } else if (!s2Done) {
     nextAction = {
       label: '📷 上传现场照片',
-      hint: '当前处于【现场采集】阶段，可在此上传照片，或在飞书发 /现场 直接传图与语音速记。',
+      hint: '当前：现场采集，上传照片或在飞书发 /现场 传图与速记',
       act: 'open-photo-upload',
     };
   } else if (!s3Done) {
     nextAction = {
-      label: '✨ 一键生成活动后简报 / 总结',
+      label: '✨ 生成简报/总结',
       hint: notes.length
-        ? `已收录 ${notes.length} 条一手现场速记，生成简报时将自动作为最高优先级事实引用。`
-        : '现场照片已就位，可一键生成带图简报、总结与满意度汇总。',
+        ? `已收录 ${notes.length} 条现场速记，出稿时自动作为优先事实`
+        : '照片已就位，可一键生成带图简报、总结与满意度表',
       act: 'open-fill',
     };
   } else if (!stageDone(items, FINANCE_NOS) && stageAny(items, FINANCE_NOS)) {
     nextAction = {
-      label: '🧾 执行报销三表校验',
-      hint: '当前处于【报账与归档】阶段，核对决算、报销单与发票金额一致。',
+      label: '🧾 报销三表校验',
+      hint: '当前：报账与归档，核对决算、报销单与发票金额一致',
       act: 'open-invoice',
     };
   } else if (wfStage === 'submitted') {
     nextAction = {
-      label: '✅ 督导审阅通过',
-      hint: '材料已提交督导审阅，管理员核对无误后可点击通过锁定。',
+      label: '✓ 督导审阅通过',
+      hint: '已提交审阅，管理员核对无误后点击通过',
       act: 'wf-approve',
       adminOnly: true,
     };
   } else if (wfStage !== 'approved') {
     nextAction = {
-      label: '📤 提交督导审阅',
-      hint: '主要材料已齐备，点击提交督导在线审阅与归档确认。',
+      label: '提交督导审阅',
+      hint: '主要材料已齐备，可提交督导在线审阅与归档确认',
       act: 'wf-submit',
     };
   } else {
     nextAction = {
-      label: '📦 导出整活动验收包',
-      hint: '本场活动已通过督导审阅，可随时归档或导出交付。',
-      act: 'do-check',
+      label: '导出活动包',
+      hint: '本场活动已通过督导审阅，可随时归档交付',
+      act: 'export-act-zip',
     };
   }
 
-  return { stages, nextAction, activeKey, stageActions };
+  return { stages, nextAction, activeKey, stageActions: stageActionMap[activeKey] };
 }
 
-const WF_LABELS = {
-  draft: { text: '草稿编辑中', cls: 'muted' },
+export const WF_LABELS = {
+  draft: { text: '草稿中', cls: 'muted' },
   submitted: { text: '待督导审阅', cls: 'warn' },
-  changes_requested: { text: '督导驳回待改', cls: 'err' },
-  approved: { text: '督导已通过', cls: 'ok' },
+  changes_requested: { text: '驳回待改', cls: 'err' },
+  approved: { text: '已审通过', cls: 'ok' },
 };
 
-export function renderStageGuideHtml(check, fieldNotes, workflow, write, admin) {
+export function renderStageGuideHtml(check, fieldNotes, workflow, _write, _admin) {
   const wf = workflow || { stage: 'draft', comment: '' };
-  const wfMeta = WF_LABELS[wf.stage] || WF_LABELS.draft;
   const { stages, nextAction } = computeActivityStage(check, fieldNotes, wf);
 
   const stepsHtml = stages.map(st => {
     const cls = st.done ? 'done' : st.active ? 'active' : '';
-    return `<div class="stage-step ${cls}">
+    return `<div class="stage-chip ${cls}" title="${esc(st.sub)}">
       <span class="stage-num">${st.done ? '✓' : st.no}</span>
-      <div>
-        <div class="stage-title">${esc(st.title)}</div>
-        <div class="stage-sub">${esc(st.sub)}</div>
-      </div>
+      <span class="stage-name">${esc(st.title)}</span>
     </div>`;
-  }).join('');
-
-  const ctaDisabled = (nextAction.adminOnly ? !admin : !write) ? 'disabled' : '';
-  const wfBtns = [];
-  if (write && (wf.stage === 'draft' || wf.stage === 'changes_requested')) {
-    wfBtns.push('<button class="btn sm" data-act="wf-submit">提交审阅</button>');
-  }
-  if (admin && wf.stage === 'submitted') {
-    wfBtns.push('<button class="btn primary sm" data-act="wf-approve">督导通过</button>');
-    wfBtns.push('<button class="btn danger sm" data-act="wf-reject-open">驳回批注</button>');
-  }
-  if (write && (wf.stage === 'approved' || wf.stage === 'submitted')) {
-    wfBtns.push('<button class="btn ghost sm" data-act="wf-reopen">退回草稿</button>');
-  }
+  }).join('<span class="stage-sep" aria-hidden="true">›</span>');
 
   const rejectBanner = wf.stage === 'changes_requested' && wf.comment
     ? `<div class="stage-reject-note"><b>督导批注（${esc(wf.updated_by || '管理员')}）：</b>${esc(wf.comment)}</div>`
     : '';
 
-  return `<div class="stage-guide">
-    <div class="stage-stepper">${stepsHtml}</div>
-    <div class="stage-nba">
-      <div class="stage-nba-left">
-        <span class="badge ${wfMeta.cls}">${wfMeta.text}</span>
-        <span class="stage-nba-hint">${esc(nextAction.hint)}</span>
-      </div>
-      <div class="stage-nba-actions">
-        <button class="btn primary sm" data-act="${esc(nextAction.act)}" ${ctaDisabled}>${esc(nextAction.label)}</button>
-        ${wfBtns.join('')}
-      </div>
-    </div>
-    ${rejectBanner}
-  </div>`;
+  return `<div class="stage-bar">
+    <div class="stage-chips">${stepsHtml}</div>
+    <div class="stage-hint">${esc(nextAction.hint)}</div>
+  </div>${rejectBanner}`;
 }
 
 const SRC_LABEL = {
@@ -181,19 +152,22 @@ export function renderFieldNotesCardHtml(fieldNotes, write) {
         const ts = String(it.ts || '').slice(0, 16).replace('T', ' ');
         const src = SRC_LABEL[it.source] || '现场记录';
         return `<div class="fn-item">
-          <div class="fn-meta">
-            <span class="badge muted">${esc(src)}</span>
-            ${it.author ? `<span>${esc(it.author)}</span>` : ''}
-            <span class="muted">${esc(ts)}</span>
+          <div class="fn-dot"></div>
+          <div class="fn-body">
+            <div class="fn-meta">
+              <span class="badge muted">${esc(src)}</span>
+              ${it.author ? `<span>${esc(it.author)}</span>` : ''}
+              <span class="muted">${esc(ts)}</span>
+            </div>
+            <div class="fn-text">${esc(it.text)}</div>
           </div>
-          <div class="fn-text">${esc(it.text)}</div>
         </div>`;
       }).join('')
-    : '<div class="muted" style="font-size:13px;padding:6px 0">暂无现场速记。在飞书给机器人发 <code>/现场</code> 传语音/文字，或直接在下方随手记一条，写简报时将优先引用。</div>';
+    : '<div class="empty">暂无现场速记。在飞书给机器人发 <code>/现场</code> 传语音/文字，或直接在上方录入，写简报时将自动优先引用。</div>';
 
   const form = write ? `<div class="fn-form">
       <input id="fnInput" type="text" placeholder="记录现场真实人数、居民反馈或亮点（写简报时优先引用）…">
-      <button class="btn sm primary" data-act="fn-add">记录速记</button>
+      <button class="btn primary sm" data-act="fn-add">记录速记</button>
     </div>` : '';
 
   return `<div class="card field-notes-card" id="fieldNotesCard">
@@ -201,8 +175,8 @@ export function renderFieldNotesCardHtml(fieldNotes, write) {
       <h3>一线现场速记</h3>
       <span class="muted">共 ${items.length} 条 · 飞书现场采集自动汇总</span>
     </div>
-    <div class="fn-list">${rows}</div>
     ${form}
+    <div class="fn-timeline">${rows}</div>
   </div>`;
 }
 
@@ -237,7 +211,7 @@ export function openWorkflowRejectModal() {
   openModal('督导驳回与修改批注', `
     <div class="form-grid">
       <label class="field full">
-        <span>修改意见（必填，社工将在活动页顶部看到）</span>
+        <span>修改意见（必填，社工将在活动工作台顶部看到）</span>
         <textarea id="wfRejectComment" rows="4" placeholder="例如：第 7 项简报需补充现场参与人数，第 9 项监督记录缺签字扫描件"></textarea>
       </label>
     </div>

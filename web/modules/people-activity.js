@@ -12,10 +12,17 @@ export async function mountActivityPeople(project, dirname) {
   if (!host) return;
   let r;
   try { r = await api(`/people/by-activity?project=${enc(project)}&activity=${enc(dirname)}`); }
-  catch { host.innerHTML = ''; return; }          // 没权限 / 没开通：静默不显示
+  catch {
+    host.innerHTML = '<div class="card"><div class="empty">当前账号无权限查看参与人员</div></div>';
+    const tabCnt = document.querySelector('#actTabPeople .tab-count');
+    if (tabCnt) tabCnt.textContent = '0';
+    return;
+  }
   Object.assign(actCtx2, { project, dir: dirname });
   actCtx2.canLink = canWrite() && (isAdmin() || (me.projects || {})[project] === 'write');
   const items = r.items || [];
+  const tabCnt = document.querySelector('#actTabPeople .tab-count');
+  if (tabCnt) tabCnt.textContent = String(items.length);
   host.innerHTML = `<div class="card">
     <div class="card-head"><h3>参与人员 <span class="muted">${items.length} 人</span></h3>
       ${actCtx2.canLink ? '<span><button class="btn sm" data-pp="act-bulk">批量加入（粘贴名单）</button> <button class="btn sm primary" data-pp="act-add">+ 添加</button></span>' : ''}</div>

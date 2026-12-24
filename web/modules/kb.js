@@ -13,22 +13,25 @@ export const kbState = { category: '', q: '', offset: 0 };
 const KB_PAGE_SIZE = 20;
 
 function kbCenterTabs(active) {
-  return `<div class="sw-tabs">
-    <a class="sw-tab ${active === 'proj' ? 'active' : ''}" href="#/search">项目文档与检索</a>
-    <a class="sw-tab ${active === 'pub' ? 'active' : ''}" href="#/kb">公共知识库</a>
+  const admin = isAdmin();
+  return `<div class="ws-tabs kb-unified-tabs" role="tablist">
+    <a class="ws-tab${active === 'kb-docs' || active === 'pub' ? ' active' : ''}" href="#/kb">公共知识库</a>
+    <a class="ws-tab${active === 'proj-search' ? ' active' : ''}" href="#/search">项目知识检索</a>
+    <a class="ws-tab${active === 'proj-docs' ? ' active' : ''}" href="#/search?tab=docs">归档文档库</a>
+    ${admin ? `<a class="ws-tab${active === 'src' ? ' active' : ''}" href="#/kb/src">抓取源队列</a>
+    <a class="ws-tab${active === 'settings' ? ' active' : ''}" href="#/kb/settings">抓取参数</a>` : ''}
   </div>`;
 }
 
 function kbTabs(active) {
-  const admin = isAdmin();
-  const tabs = [
+  const items = [
     ['overview', '概览'],
     ['docs', '文档'],
     ['search', '语义检索'],
-    ...(admin ? [['src', '公众号抓取源'], ['settings', '参数']] : [])
   ];
-  return `<div class="tabs">${tabs.map(([k, label]) =>
-    `<button data-act="kb-tab" data-tab="${k}" class="${active === k ? 'active' : ''}">${label}</button>`).join('')}</div>`;
+  if (active === 'src' || active === 'settings') return '';
+  return `<div class="seg-control" style="margin-bottom:14px">${items.map(([k, label]) =>
+    `<button type="button" data-act="kb-tab" data-tab="${k}" class="seg-btn${active === k ? ' active' : ''}">${label}</button>`).join('')}</div>`;
 }
 
 export async function pageKb(tab, sub) {
@@ -278,10 +281,9 @@ function kbSrcStatusHtml() {
 }
 function kbSrcShell() {
   return `
-    ${pageHead('公共知识库', '公众号抓取源与运行参数')}
-    ${kbCenterTabs('pub')}
+    ${pageHead('知识中心', '公众号抓取源队列与运行状态')}
+    ${kbCenterTabs('src')}
     <div class="card">
-      ${kbTabs('src')}
       <div id="kbSrcStatus"></div>
     </div>
     <div class="card">
@@ -399,10 +401,9 @@ function kbSettingsShell(d, runs) {
     return `<label class="field"><span>时间${['一', '二', '三', '四'][i]}</span><input class="kb-set-time" type="time" value="${esc(times[i] || fallback)}"></label>`;
   }).join('');
   return `
-    ${pageHead('公共知识库', '公众号抓取源与运行参数')}
-    ${kbCenterTabs('pub')}
+    ${pageHead('知识中心', '公众号定时抓取与推送参数')}
+    ${kbCenterTabs('settings')}
     <div class="card">
-      ${kbTabs('settings')}
       <form id="kbSetForm">
         <div class="form-grid">
           <div class="field"><span>类别</span><div class="row">${catBox}</div></div>

@@ -1,6 +1,15 @@
 // 社工管理界面 · 拆分模块 admin.js（原生 ES Module）
 import { closeModal, ensureProjects, openModal, pageHead, setTitle } from './shell.js';
+import { dropdownMenu, segmentedTabs } from './ui.js';
 import { renderAiOpsBoardHtml } from './workbench-ext.js';
+
+function adminTabs(active) {
+  return segmentedTabs([
+    { key: 'projects', label: '项目管理', href: '#/admin/projects' },
+    { key: 'users', label: '用户与权限', href: '#/admin/users' },
+    { key: 'audit', label: 'AI 看板与审计', href: '#/admin/audit' },
+  ], active, 'ws-tabs admin-tabs');
+}
 /* ============================================================
  * 8. 管理：用户 / 审计
  * ============================================================ */
@@ -56,24 +65,34 @@ export async function pageUsers(params) {
     if (k.active && !latestKey[k.user_id]) latestKey[k.user_id] = k;
   }
 
-  const rows = users.map(u => `<tr>
-      <td>${esc(u.real_name || '—')}</td>
-      <td>${esc(u.username)}</td>
+  const rows = users.map(u => {
+    const moreOps = `
+      <div class="dd-group">
+        <button class="dd-item" type="button" data-act="user-creds" data-uid="${u.id}" data-name="${esc(u.username)}">参数与凭据</button>
+        <button class="dd-item" type="button" data-act="user-pass" data-uid="${u.id}" data-name="${esc(u.username)}">重置密码</button>
+        <button class="dd-item" type="button" data-act="user-kick" data-uid="${u.id}" data-name="${esc(u.username)}">踢下线</button>
+        <button class="dd-item" type="button" data-act="user-toggle" data-uid="${u.id}" data-enabled="${u.enabled ? '1' : '0'}">${u.enabled ? '禁用账号' : '启用账号'}</button>
+        ${u.id === me.id ? '' : `<button class="dd-item danger" type="button" data-act="user-del" data-uid="${u.id}" data-name="${esc(u.username)}">删除账号</button>`}
+      </div>`;
+    return `<tr>
+      <td>
+        <div class="cell-primary">${esc(u.real_name || u.username)}</div>
+        <div class="cell-sub mono">${esc(u.username)}</div>
+      </td>
       <td><span class="badge ${u.role === 'admin' ? 'info' : u.role === 'editor' ? 'ok' : 'muted'}">${esc(u.role)}</span></td>
       <td>${u.enabled ? '<span class="badge ok">启用</span>' : '<span class="badge err">禁用</span>'}</td>
       <td class="nowrap">${u.feishu_bound ? '<span class="badge ok" title="可使用飞书卡片一键免登">已绑</span>' : '<span class="badge muted">未绑</span>'}</td>
-      <td class="muted" title="${esc(permText(u.projects))}">${esc(permText(u.projects))}
-        ${u.role === 'admin' ? '' : `<button class="btn sm" data-act="user-perms" data-uid="${u.id}">项目权限</button>`}</td>
+      <td class="muted" title="${esc(permText(u.projects))}" style="max-width:220px;overflow:hidden;text-overflow:ellipsis">${esc(permText(u.projects))}</td>
       <td class="nowrap">${keyCell(u, latestKey[u.id])}</td>
       <td class="nowrap">
-        <button class="btn sm" data-act="user-edit" data-uid="${u.id}">编辑</button>
-        <button class="btn sm" data-act="user-creds" data-uid="${u.id}" data-name="${esc(u.username)}">凭据</button>
-        <button class="btn sm" data-act="user-toggle" data-uid="${u.id}" data-enabled="${u.enabled ? '1' : '0'}">${u.enabled ? '禁用' : '启用'}</button>
-        <button class="btn sm" data-act="user-pass" data-uid="${u.id}" data-name="${esc(u.username)}">重置密码</button>
-        <button class="btn sm" data-act="user-kick" data-uid="${u.id}" data-name="${esc(u.username)}">踢下线</button>
-        ${u.id === me.id ? '' : `<button class="btn sm danger" data-act="user-del" data-uid="${u.id}" data-name="${esc(u.username)}">删除</button>`}
+        <div class="row-actions">
+          ${u.role === 'admin' ? '' : `<button class="btn sm" data-act="user-perms" data-uid="${u.id}">项目权限</button>`}
+          <button class="btn sm" data-act="user-edit" data-uid="${u.id}">编辑</button>
+          ${dropdownMenu('更多', moreOps, { btnCls: 'btn ghost sm' })}
+        </div>
       </td>
-    </tr>`).join('');
+    </tr>`;
+  }).join('');
 
   // 每个项目被多少非 admin 账号授权（含 0）——新建项目在这里能立刻看出「还没人有权」
   const grantedCount = {};
@@ -90,7 +109,8 @@ export async function pageUsers(params) {
   }).join('');
 
   $('view').innerHTML = `
-    ${pageHead('用户管理', '真实姓名、角色与项目权限')}
+    ${pageHead('系统管理', '项目管理、账号权限与 AI 审计看板')}
+    ${adminTabs('users')}
     ${grantProject ? `<div class="notice green" style="margin-bottom:12px">
       <b>新项目「${esc(grantProject)}」还没有分配权限。</b>
       编辑用户 → 在项目权限里选「只读 / 读写」→ 保存即可生效
@@ -123,8 +143,8 @@ export async function pageUsers(params) {
     <div class="card pad0">
       <div class="card-head" style="padding:16px 16px 0"><h3>用户列表</h3><span class="muted">${users.length} 个</span></div>
       <div class="table-wrap"><table>
-        <thead><tr><th>真实姓名</th><th>用户名</th><th>角色</th><th>状态</th><th>飞书</th><th>项目权限</th><th>API Key</th><th>操作</th></tr></thead>
-        <tbody>${rows || `<tr><td colspan="8">${empty('暂无用户')}</td></tr>`}</tbody>
+        <thead><tr><th>用户</th><th>角色</th><th>状态</th><th>飞书</th><th>项目权限</th><th>API Key</th><th>操作</th></tr></thead>
+        <tbody>${rows || `<tr><td colspan="7">${empty('暂无用户')}</td></tr>`}</tbody>
       </table></div>
     </div>`;
 }
@@ -317,7 +337,8 @@ export async function pageAudit() {
   };
 
   $('view').innerHTML = `
-    ${pageHead('AI 看板与审计', 'LLM 调用监控、去 AI 味采纳统计与最近 100 条操作审计')}
+    ${pageHead('系统管理', 'LLM 调用监控、去 AI 味采纳统计与最近 100 条操作审计')}
+    ${adminTabs('audit')}
     ${aiBoard}
     <div class="card pad0">
       <div class="card-head" style="padding:14px 16px 10px">
