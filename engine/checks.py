@@ -182,7 +182,7 @@ def merge_review_status(result: dict, reviews: dict) -> dict:
     # 一个物理缺 8 项的活动，因为签字就显示「齐 14 / 缺 0 / 完成」，
     # 对甲方交付判断是失真（2026-11-24 审计发现）。
     # 现在物理与有效分开：*_count 是物理事实，effective_* 才是叠加人工确认后的。
-    eff_ok = sum(1 for it in items if _effective_status(it) in ("ok", "partial"))
+    eff_ok = sum(1 for it in items if _effective_status(it) == "ok")
     eff_partial = sum(1 for it in items
                       if it.get("status") == "partial" and not it.get("signed"))
     eff_missing = sum(1 for it in items
@@ -190,8 +190,8 @@ def merge_review_status(result: dict, reviews: dict) -> dict:
     result["effective_ok_count"] = eff_ok
     result["effective_partial_count"] = eff_partial
     result["effective_missing_count"] = eff_missing
-    # complete 仍按有效状态 —— 「签了字就算完成」是用户明确要的产品语义，
-    # 但必须同时能看到 effective_missing_count，不能只剩一个被修饰过的数。
+    # complete 仍按有效状态 —— 「签了字就算完成」是用户明确要的产品语义；
+    # 全标 na 的活动同样按现有契约视为 complete=True（见 test_api_web.py）。
     result["complete"] = eff_partial == 0 and eff_missing == 0
     # 物理缺失但已签字的项数：界面上要能看到「这些其实是空着的」
     result["signed_absent_count"] = sum(

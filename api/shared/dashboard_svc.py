@@ -17,6 +17,7 @@ from typing import Any
 from api.deps import project_access, project_short
 from api.shared.domain import activity_yaml_data, project_allowed
 from api.state import PG_DSN, TZ
+from engine import activities as _activities
 from engine import checks as _checks
 from engine import projects as _projects
 
@@ -166,6 +167,8 @@ def build_dashboard(user: dict, *, use_cache: bool = True) -> dict[str, Any]:
         )
 
         complete = 0
+        empty_cnt = 0
+        in_progress_cnt = 0
         approved_cnt = 0
         submitted_cnt = 0
         for act_dir in dirs:
@@ -206,12 +209,23 @@ def build_dashboard(user: dict, *, use_cache: bool = True) -> dict[str, Any]:
                 merged = _checks.merge_review_status(
                     _checks.check(act_dir), _checks.read_reviews(act_dir)
                 )
-                ok = merged["complete"]
+                ok = bool(merged.get("complete"))
+                is_empty = (
+                    not ok
+                    and int(merged.get("ok_count") or 0) == 0
+                    and int(merged.get("partial_count") or 0) == 0
+                    and int(merged.get("signed_count") or 0) == 0
+                )
             except Exception:
+                is_empty = False
                 ok = False
             if ok:
                 complete += 1
             else:
+                if is_empty:
+                    empty_cnt += 1
+                else:
+                    in_progress_cnt += 1
                 act_dt = _parse_iso_date(act_data.get("活动时间"))
                 if act_dt and (now.date() - act_dt.date()).days >= 7:
                     lag = (now.date() - act_dt.date()).days
@@ -240,7 +254,21 @@ def build_dashboard(user: dict, *, use_cache: bool = True) -> dict[str, Any]:
                 "mtime": datetime.fromtimestamp(_activity_mtime(act_dir), TZ).isoformat(),
             })
 
+        # 若项目配置了 indicators，分母必须包含尚未建目录的计划活动，避免只建 2 个完整目录就虚高 100%
         total_cnt = len(dirs)
+        if proj_data.get("indicators"):
+            try:
+                planned_items = _activities.plan_activities(proj_data)
+                planned_names = [a["dirname"] for a in planned_items]
+                existing_names = [d.name for d in dirs]
+                missing_dirs, _matched = _activities.match_existing(planned_names, existing_names)
+                planned_keys = {_activities.activity_key(n) for n in planned_names}
+                extra_dirs = [n for n in existing_names if _activities.activity_key(n) not in planned_keys]
+                total_cnt = len(planned_items) + len(extra_dirs)
+                empty_cnt += len(missing_dirs)
+            except Exception:
+                total_cnt = len(dirs)
+
         pct = round((complete / total_cnt) * 100) if total_cnt else 0
         if days_left is not None and days_left <= 30 and total_cnt > 0 and pct < 80:
             msg = (
@@ -271,6 +299,8 @@ def build_dashboard(user: dict, *, use_cache: bool = True) -> dict[str, Any]:
             "short": short,
             "activity_total": total_cnt,
             "activity_complete": complete,
+            "activity_empty": empty_cnt,
+            "activity_in_progress": in_progress_cnt,
             "approved_count": approved_cnt,
             "submitted_count": submitted_cnt,
             "budget_total": budget_total,

@@ -12,7 +12,7 @@
 const STATUS_TEXT = {
   // created：目录刚建好、还没传任何材料。由建目录 API 与 split 写入
   // （2026-11-25 补：原来没有这个键，界面上显示成「未知状态（created）」）
-  created: '新建（待上传）',
+  created: '未开始（空活动）',
   imported: '已入库',
   generated: '已生成（未核对）',
   edited: '人工修改',

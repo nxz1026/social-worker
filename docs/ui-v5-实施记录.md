@@ -19,3 +19,13 @@
 - `./scripts/run_tests.sh`：`1486 passed, 90 skipped in 45.16s`（0 failed）
 - 缓存版本：`app.css?v=20261224f`、`app.js?v=20261224f`、`admin-projects.js?v=20261224f`
 - 契约守卫：`test_repo.py`、`test_template_llm_coverage.py`、`test_web_util.py` 全部通过（保留 `activity-modals.js` 的 `LLM_TASK_BY_TPL` 与 `REQUIRED_LLM_TASKS`、仅 1 段 `sw_theme` 内联脚本、POST `#loginForm`、全部静态 ID）
+
+## 2026-12-24 · 统计口径全链路排查与修复
+
+- **项目工作区头部 `100%` bug**：原 `renderProjectWorkspaceShell()` 误把「目录建好率」（`existing / total`）画进进度环，导致 24 个空目录也显示绿圈 `100%`；已改为前后端同源的真实活动完备率 `activity_complete / activity_total`，并同步展示 `完整 X/Y` 与 `未开始 Z`。
+- **空活动文案优化**：`web/util.js` 中 `STATUS_TEXT.created` 从「新建（待上传）」改为「未开始（空活动）」。
+- **活动列表筛选「核对已齐」bug**：`projects.js` 中 `checkDone` 误读不存在的 `passed === total`，已修正为 `Boolean(det && det.check && det.check.complete)`。
+- **后端仪表盘分母与分类对齐**：`api/shared/dashboard_svc.py` 在项目有 `indicators` 配置时将未建目录的计划项纳入 `activity_total` 并拆分输出 `activity_empty` / `activity_in_progress`（空活动缺项仍照常触发 `activity_lag` 预警）。
+- **`engine/checks.py`**：`effective_ok_count` 修正为仅统计有效状态为 `ok` 的项（排除未签字的 `partial`），保留既有全标 `na` 契约。
+- **活动工作台进度环**：`web/modules/activity.js` 改用 `effective_ok_count / required_count`，与 `check.complete` 同源（有签字待补扫描件时 tooltip 注明）。
+- 缓存版本升至 `?v=20261224g`；新增 `tests/test_stats_consistency.py`，全量测试 `1497 passed, 90 skipped`（0 failed）。

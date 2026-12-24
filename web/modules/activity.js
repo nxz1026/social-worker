@@ -60,8 +60,17 @@ export async function pageActivity(name, dirname, params) {
   const admin = isAdmin();
   const dis = write ? '' : 'disabled title="需 editor/admin"';
 
-  const applicable = (check.ok_count || 0) + (check.partial_count || 0) + (check.missing_count || 0);
-  const readyPct = applicable ? Math.round(((check.ok_count || 0) / applicable) * 100) : 0;
+  const effOk = check.effective_ok_count != null
+    ? Number(check.effective_ok_count)
+    : Number(check.ok_count || 0) + Number(check.pending_upload_count || 0);
+  const applicable = check.required_count != null
+    ? Number(check.required_count)
+    : (Number(check.ok_count || 0) + Number(check.partial_count || 0) + Number(check.missing_count || 0));
+  const readyPct = applicable ? Math.round((effOk / applicable) * 100) : 0;
+  const pendUpload = Number(check.pending_upload_count || 0);
+  const ringLabel = pendUpload
+    ? `材料完备度 ${readyPct}%（${effOk}/${applicable}，含 ${pendUpload} 项已签字待补扫描件）`
+    : `材料完备度 ${readyPct}%（${effOk}/${applicable}）`;
   const { nextAction } = computeActivityStage(check, fieldNotes, wf);
   const ctaDisabled = (nextAction.adminOnly ? !admin : (!write && nextAction.act !== 'export-act-zip')) ? 'disabled' : '';
 
@@ -139,7 +148,7 @@ export async function pageActivity(name, dirname, params) {
           </div>
         </div>
         <div class="ws-head-right">
-          ${progressRing(readyPct, 46, 4.5, `材料完备度 ${readyPct}%`)}
+          ${progressRing(readyPct, 46, 4.5, ringLabel)}
           <div class="ws-actions">
             <button class="btn primary sm" data-act="${esc(nextAction.act)}" ${ctaDisabled}>${esc(nextAction.label)}</button>
             ${wfBtns.join('')}

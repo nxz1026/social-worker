@@ -15,7 +15,43 @@ function summarizeActs(acts) {
   const existing = acts.existing || [];
   const missing = acts.missing || [];
   const extra = acts.extra || [];
-  return { planned, existing, missing, extra, total: planned.length || existing.length };
+  const total = planned.length ? (planned.length + extra.length) : existing.length;
+  return { planned, existing, missing, extra, total };
+}
+
+function isEmptyCheck(check) {
+  if (!check) return true;
+  return (
+    Number(check.ok_count || 0) === 0
+    && Number(check.partial_count || 0) === 0
+    && Number(check.signed_count || 0) === 0
+  );
+}
+
+function computeStatsFromDetails(acts, details) {
+  const { planned, existing, missing, extra, total } = summarizeActs(acts);
+  let complete = 0;
+  let empty = missing.length;
+  let inProgress = 0;
+  for (const dir of existing) {
+    const det = details[dir];
+    const ck = det && det.check;
+    if (!ck) {
+      empty += 1;
+    } else if (ck.complete) {
+      complete += 1;
+    } else if (isEmptyCheck(ck)) {
+      empty += 1;
+    } else {
+      inProgress += 1;
+    }
+  }
+  return {
+    total: total || (planned.length + extra.length),
+    complete,
+    empty,
+    inProgress,
+  };
 }
 
 /* ============================================================
@@ -28,6 +64,8 @@ export async function pageDashboard() {
   const ps = d.projects || [];
   const total = ps.reduce((s, p) => s + Number(p.activity_total || 0), 0);
   const done = ps.reduce((s, p) => s + Number(p.activity_complete || 0), 0);
+  const emptyTotal = ps.reduce((s, p) => s + Number(p.activity_empty || 0), 0);
+  const inProgTotal = ps.reduce((s, p) => s + Number(p.activity_in_progress || 0), 0);
   const pending = Math.max(0, total - done);
   const overallPct = total ? Math.round(done / total * 100) : 0;
   const todosAll = d.todos || [];
@@ -36,6 +74,8 @@ export async function pageDashboard() {
   const cards = ps.map(p => {
     const t = Number(p.activity_total || 0);
     const c = Number(p.activity_complete || 0);
+    const emp = Number(p.activity_empty || 0);
+    const prog = Number(p.activity_in_progress || 0);
     const ap = Number(p.approved_count || 0);
     const pct = t ? Math.round(c / t * 100) : 0;
     const dueCls = p.days_left != null && p.days_left < 0 ? 'err' : p.days_left != null && p.days_left <= 30 ? 'warn' : 'muted';
@@ -48,13 +88,15 @@ export async function pageDashboard() {
           <a class="proj-card-title" href="#/project/${enc(p.name)}/activities">${esc(projectShort(p))}</a>
           <div class="proj-card-sub">${esc(p.name)}</div>
         </div>
-        ${progressRing(pct, 46, 4.5, `活动完备率 ${pct}%`)}
+        ${progressRing(pct, 46, 4.5, `活动完备率 ${pct}%（已完成 ${c}/${t}，进行中 ${prog}，未开始 ${emp}）`)}
       </div>
       <div class="proj-card-tags">
         ${p.budget_total != null ? `<span class="meta-pill">预算 ¥${esc(String(p.budget_total))}</span>` : ''}
         ${dueText ? `<span class="meta-pill tone-${dueCls}">${esc(dueText)}</span>` : ''}
         <span class="meta-pill">完整 <b>${c}</b>/${t}</span>
-        <span class="meta-pill">已审 <b>${ap}</b></span>
+        ${prog ? `<span class="meta-pill">进行中 <b>${prog}</b></span>` : ''}
+        ${emp ? `<span class="meta-pill">未开始 <b>${emp}</b></span>` : ''}
+        ${ap ? `<span class="meta-pill">已审 <b>${ap}</b></span>` : ''}
       </div>
       <div class="proj-card-foot">
         <a class="btn ghost sm" href="#/project/${enc(p.name)}">项目档案</a>
@@ -123,9 +165,9 @@ export async function pageDashboard() {
 
     <section class="kpi-strip">
       <div class="kpi-cell tone-primary"><span class="k">在手项目</span><strong class="v">${ps.length}</strong></div>
-      <div class="kpi-cell tone-neutral"><span class="k">活动总数</span><strong class="v">${total}</strong></div>
+      <div class="kpi-cell tone-neutral"><span class="k">活动总数</span><strong class="v">${total}${emptyTotal ? `<small>未开始 ${emptyTotal}</small>` : ''}</strong></div>
       <div class="kpi-cell tone-ok"><span class="k">整体完备率</span><strong class="v">${overallPct}%<small>${done}/${total}</small></strong></div>
-      <div class="kpi-cell tone-${pending ? 'warn' : 'ok'}"><span class="k">待补材料活动</span><strong class="v">${pending}</strong></div>
+      <div class="kpi-cell tone-${pending ? 'warn' : 'ok'}"><span class="k">待补/未齐活动</span><strong class="v">${pending}${inProgTotal ? `<small>进行中 ${inProgTotal}</small>` : ''}</strong></div>
     </section>
 
     ${todosHtml}
@@ -152,15 +194,20 @@ export async function pageDashboard() {
 /* ============================================================
  * 2. 统一项目工作区公共头部与页签
  * ============================================================ */
-function renderProjectWorkspaceShell(proj, acts, activeTab, bodyHtml) {
+function renderProjectWorkspaceShell(proj, acts, activeTab, bodyHtml, stats = null, checkCount = null) {
   const name = proj.name;
   const d = proj.data || {};
   const p = d.project || {};
   const staff = d.staff || {};
   const budget = d.budget || {};
   const period = p.period || d.period || {};
-  const { planned, existing, missing, total } = summarizeActs(acts);
-  const doneRatio = total ? Math.round(((existing.length) / Math.max(total, existing.length, 1)) * 100) : 0;
+  const { missing, total } = summarizeActs(acts);
+  const stTotal = stats && stats.total != null ? Number(stats.total) : total;
+  const stComplete = stats && stats.complete != null ? Number(stats.complete) : 0;
+  const stEmpty = stats && stats.empty != null ? Number(stats.empty) : 0;
+  const stInProg = stats && stats.inProgress != null ? Number(stats.inProgress) : Math.max(0, stTotal - stComplete - stEmpty);
+  const doneRatio = stTotal ? Math.round((stComplete / stTotal) * 100) : 0;
+  const ringTip = `材料完备率 ${doneRatio}%（已完整 ${stComplete}/${stTotal}，进行中 ${stInProg}，未开始 ${stEmpty}）`;
 
   const periodStr = [period.start, period.end].filter(Boolean).join(' ～ ');
   const metaPills = [
@@ -168,6 +215,8 @@ function renderProjectWorkspaceShell(proj, acts, activeTab, bodyHtml) {
     periodStr ? `<span class="meta-pill">${esc(periodStr)}</span>` : '',
     (staff.leader || {}).name ? `<span class="meta-pill">负责人：${esc(staff.leader.name)}</span>` : '',
     budget.total != null ? `<span class="meta-pill">预算 ¥${esc(String(budget.total))}</span>` : '',
+    stTotal ? `<span class="meta-pill">完整 <b>${stComplete}</b>/${stTotal}</span>` : '',
+    stEmpty ? `<span class="meta-pill">未开始 <b>${stEmpty}</b></span>` : '',
   ].filter(Boolean).join('');
 
   const write = canWrite();
@@ -194,8 +243,8 @@ function renderProjectWorkspaceShell(proj, acts, activeTab, bodyHtml) {
     </div>` : ''}`;
 
   const tabsHtml = segmentedTabs([
-    { key: 'activities', label: '活动执行', count: planned.length || existing.length, href: `#/project/${enc(name)}/activities` },
-    { key: 'check', label: '项目档案核对', count: '19', href: `#/project/${enc(name)}` },
+    { key: 'activities', label: '活动执行', count: stTotal, href: `#/project/${enc(name)}/activities` },
+    { key: 'check', label: '项目档案核对', count: checkCount != null ? String(checkCount) : '19', href: `#/project/${enc(name)}` },
     { key: 'info', label: '项目信息与指标', count: (d.indicators || []).length || null, href: `#/project/${enc(name)}?tab=info` },
   ], activeTab, 'ws-tabs');
 
@@ -211,7 +260,7 @@ function renderProjectWorkspaceShell(proj, acts, activeTab, bodyHtml) {
           <div class="ws-meta-row">${metaPills}</div>
         </div>
         <div class="ws-head-right">
-          ${progressRing(doneRatio, 50, 4.5, `已建活动 ${existing.length}/${Math.max(planned.length, existing.length)}`)}
+          ${progressRing(doneRatio, 50, 4.5, ringTip)}
           <div class="ws-actions">
             ${primaryBtn}
             <button class="btn sm" data-act="export-proj-pack" data-project="${esc(name)}">导出验收包</button>
@@ -234,11 +283,20 @@ export async function pageProject(name, params = null) {
     { label: name },
   ]);
   $('view').innerHTML = loading();
-  const [proj, acts, projCheck] = await Promise.all([
+  const [proj, acts, projCheck, dash] = await Promise.all([
     api('/projects/' + enc(name)),
     api(`/projects/${enc(name)}/activities`),
     api(`/projects/${enc(name)}/check`).catch(() => null),
+    api('/dashboard').catch(() => ({ projects: [] })),
   ]);
+  const dashProj = (dash && dash.projects || []).find(x => x.name === name);
+  const wsStats = dashProj ? {
+    total: Number(dashProj.activity_total || 0),
+    complete: Number(dashProj.activity_complete || 0),
+    empty: Number(dashProj.activity_empty || 0),
+    inProgress: Number(dashProj.activity_in_progress || 0),
+  } : null;
+  const checkCount = projCheck && Array.isArray(projCheck.items) ? projCheck.items.length : 19;
   const short = projectShort(proj);
   setTitle(short, [
     { label: '今日工作台', href: '#/dashboard' },
@@ -346,7 +404,7 @@ export async function pageProject(name, params = null) {
       </div>`;
   }
 
-  $('view').innerHTML = renderProjectWorkspaceShell(proj, acts, tab, bodyHtml);
+  $('view').innerHTML = renderProjectWorkspaceShell(proj, acts, tab, bodyHtml, wsStats, checkCount);
 }
 
 /* ============================================================
@@ -413,7 +471,7 @@ export async function pageActivities(name, params) {
         det,
         code: (det && det.code) || '',
         status: det ? String(det.status || 'created') : '__missing__',
-        checkDone: !!(det && det.check && det.check.passed === det.check.total && det.check.total > 0),
+        checkDone: Boolean(det && det.check && det.check.complete),
       });
     });
     extra.forEach((dir, idx) => {
@@ -430,7 +488,7 @@ export async function pageActivities(name, params) {
         det,
         code: (det && det.code) || '',
         status: det ? String(det.status || 'created') : '',
-        checkDone: !!(det && det.check && det.check.passed === det.check.total && det.check.total > 0),
+        checkDone: Boolean(det && det.check && det.check.complete),
       });
     });
 
@@ -573,7 +631,8 @@ export async function pageActivities(name, params) {
       </div>`;
   }
 
-  $('view').innerHTML = renderProjectWorkspaceShell(proj, data, 'activities', `<div class="card pad0">${body}</div>`);
+  const wsStats = computeStatsFromDetails(data, details);
+  $('view').innerHTML = renderProjectWorkspaceShell(proj, data, 'activities', `<div class="card pad0">${body}</div>`, wsStats);
 }
 
 export async function openSplitModal() {
