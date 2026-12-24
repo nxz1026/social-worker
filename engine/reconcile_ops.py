@@ -372,50 +372,57 @@ def main(argv=None):
     if lock_fd is None:
         log("· 另一个对账正在跑，本轮跳过（定时器下一轮会补）")
         return 0
-    flow_path = root / "feishu-flow.yaml"
-    flow = yaml.safe_load(flow_path.read_text(encoding="utf-8")) if flow_path.is_file() else {}
-    flow = flow or {}
+    pg_conn = None
     try:
-        manifest = load_manifest(root)
-    except _mf.ManifestCorrupt as exc:
-        sys.exit(f"! {exc}")
+        flow_path = root / "feishu-flow.yaml"
+        flow = yaml.safe_load(flow_path.read_text(encoding="utf-8")) if flow_path.is_file() else {}
+        flow = flow or {}
+        try:
+            manifest = load_manifest(root)
+        except _mf.ManifestCorrupt as exc:
+            log(f"! {exc}")
+            return 1
 
-    key = _cg.load_key()
-    projects = flow.get("projects") or {}
-    targets = set(args.dataset) or {p.get("dataset") for p in projects.values()}
-    pg_conn = pg_connect(args.pg_dsn)
+        key = _cg.load_key_safe()
+        if not key:
+            log("! 缺少 Cognee API key，跳过对账")
+            return 1
+        projects = flow.get("projects") or {}
+        targets = set(args.dataset) or {p.get("dataset") for p in projects.values()}
+        pg_conn = pg_connect(args.pg_dsn)
 
-    total = {"added": 0, "updated": 0, "deleted": 0, "restored": 0,
-             "feishu_deleted": 0, "purged": 0, "errors": 0}
-    lines = []
-    for project_key, pcfg in projects.items():
-        if pcfg.get("dataset") not in targets:
-            continue
-        log(f"=== {project_key}（{pcfg.get('dataset')}）===")
-        st = reconcile_dataset(root, pcfg, flow, manifest, project_key, key,
-                               args.dry_run, pg_conn, purge=args.purge)
-        for k in total:
-            total[k] += st.get(k, 0)
-        if st["changes"]:
-            lines.append(f"{project_key}：" + "、".join(st["changes"]))
+        total = {"added": 0, "updated": 0, "deleted": 0, "restored": 0,
+                 "feishu_deleted": 0, "purged": 0, "errors": 0}
+        lines = []
+        for project_key, pcfg in projects.items():
+            if pcfg.get("dataset") not in targets:
+                continue
+            log(f"=== {project_key}（{pcfg.get('dataset')}）===")
+            st = reconcile_dataset(root, pcfg, flow, manifest, project_key, key,
+                                   args.dry_run, pg_conn, purge=args.purge)
+            for k in total:
+                total[k] += st.get(k, 0)
+            if st["changes"]:
+                lines.append(f"{project_key}：" + "、".join(st["changes"]))
 
-    # dry-run 只报计划，不落盘；真跑也要先合并并发写入的新条目再落盘
-    if not args.dry_run:
-        path = Path(root) / MANIFEST_REL
-        with _mf.lock(path):
-            fresh = _mf.load(path)
-            _merge_manifest(fresh, manifest)
-            _mf.save(path, fresh)
-    if pg_conn is not None:
-        pg_conn.close()
-    log(f"\n完成：+{total['added']} ~{total['updated']} -{total['deleted']}"
-        f" 恢复 {total['restored']} 飞书删除 {total['feishu_deleted']}"
-        + (f" 原件清除 {total['purged']}" if total["purged"] else "")
-        + (f" 失败 {total['errors']}" if total["errors"] else ""))
-    if lines and not args.no_notify and not args.dry_run:
-        notify_send("社工知识库对账：\n" + "\n".join(lines), root)
-    os.close(lock_fd)
-    return 0
+        # dry-run 只报计划，不落盘；真跑也要先合并并发写入的新条目再落盘
+        if not args.dry_run:
+            path = Path(root) / MANIFEST_REL
+            with _mf.lock(path):
+                fresh = _mf.load(path)
+                _merge_manifest(fresh, manifest)
+                _mf.save(path, fresh)
+        log(f"\n完成：+{total['added']} ~{total['updated']} -{total['deleted']}"
+            f" 恢复 {total['restored']} 飞书删除 {total['feishu_deleted']}"
+            + (f" 原件清除 {total['purged']}" if total["purged"] else "")
+            + (f" 失败 {total['errors']}" if total["errors"] else ""))
+        if lines and not args.no_notify and not args.dry_run:
+            notify_send("社工知识库对账：\n" + "\n".join(lines), root)
+        return 0
+    finally:
+        if pg_conn is not None:
+            pg_conn.close()
+        os.close(lock_fd)
 
 
 if __name__ == "__main__":

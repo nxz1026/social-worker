@@ -247,7 +247,10 @@ def _delete_cognee(flow, project, stem):
     key = None
     if dataset:
         try:
-            key = _cg.load_key()
+            key = _cg.load_key_safe()
+            if not key:
+                print("  ! 未配置 Cognee API key，跳过 Cognee 条目删除")
+                return dataset, None
             n = _cg.delete_by_name(dataset, stem, key, log=log)
             print(f"  Cognee 条目已删：{n}")
         except Exception as exc:  # noqa: BLE001 - 外部服务不可用不应阻断删除

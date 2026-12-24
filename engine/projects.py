@@ -15,8 +15,18 @@ import yaml
 
 from .activities import _safe_dirname
 
-# 部署根目录；测试 / 本地可用 SOCIAL_WORK_PROJECTS 指向别处
-PROJECTS_ROOT = Path(os.environ.get("SOCIAL_WORK_PROJECTS") or "/srv/social-work/projects")
+# 部署根目录；测试 / 本地可用 SOCIAL_WORK_PROJECTS 或 SOCIAL_WORK_ROOT 指向别处
+def _default_projects_root() -> Path:
+    explicit = os.environ.get("SOCIAL_WORK_PROJECTS")
+    if explicit:
+        return Path(explicit)
+    root = os.environ.get("SOCIAL_WORK_ROOT")
+    if root:
+        return Path(root) / "projects"
+    return Path("/srv/social-work/projects")
+
+
+PROJECTS_ROOT = _default_projects_root()
 
 
 def _safe_name(name: str) -> str:

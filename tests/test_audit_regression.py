@@ -70,9 +70,14 @@ def test_admin_session_still_passes():
     ensure_write(admin, PROJECT)          # 不抛即通过
 
 
-def test_sw_activity_dir_uses_ensure_write(monkeypatch):
+def test_sw_activity_dir_uses_ensure_write(monkeypatch, tmp_path):
     """_sw_activity_dir(write=True) 必须拦住只读 Key（不是只查角色）。"""
-    monkeypatch.setattr(agent, "_sw_project_meta", lambda name: {"name": name})
+    from api.shared import agent_ops
+    from engine import projects as _proj
+
+    (tmp_path / PROJECT / "活动").mkdir(parents=True)
+    monkeypatch.setattr(_proj, "PROJECTS_ROOT", tmp_path)
+    monkeypatch.setattr(agent_ops, "_sw_project_meta", lambda name: {"name": name})
     with pytest.raises(ApiError) as exc:
         agent._sw_activity_dir(PROJECT, "01-任意活动", _key(["readonly"]), write=True)
     assert exc.value.code == "READONLY"

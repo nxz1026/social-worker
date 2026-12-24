@@ -108,3 +108,27 @@ def test_delete_doc_calls_engine_directly(monkeypatch):
     resp = docs_routes.delete_doc("tok1", req, user={"id": 1, "role": "admin"}, conn=None, purge=False)
     assert resp["ok"] is True
     assert calls == [("tok1", "trash", True)]
+
+
+def test_delete_cognee_skips_cleanly_without_key(monkeypatch):
+    """回归：缺 .cognee-key 时绝不能抛 SystemExit 穿透 _delete_cognee 中断台账标记。"""
+    monkeypatch.setattr(cognee_client, "load_key_safe", lambda: None)
+    ds, key = delete_ops._delete_cognee(
+        {"projects": {"huimin": {"dataset": "huimin"}}}, "huimin", "doc"
+    )
+    assert ds == "huimin" and key is None
+
+
+def test_reconcile_releases_lock_fd_when_key_missing(monkeypatch, tmp_path):
+    """回归：缺 .cognee-key 时必须释放 flock，不能导致后续调用永久拿不到锁。"""
+    (tmp_path / "state").mkdir(parents=True)
+    (tmp_path / "state" / "manifest.yaml").write_text("files: {}\n", encoding="utf-8")
+    monkeypatch.setattr(
+        reconcile_ops, "load_config", lambda p=None: SimpleNamespace(root=tmp_path)
+    )
+    monkeypatch.setattr(cognee_client, "load_key_safe", lambda: None)
+
+    rc1, out1 = reconcile_ops.run_reconcile(None, no_notify=True)
+    rc2, out2 = reconcile_ops.run_reconcile(None, no_notify=True)
+    assert rc1 == 1 and "缺少 Cognee API key" in out1
+    assert rc2 == 1 and "缺少 Cognee API key" in out2

@@ -461,9 +461,13 @@ def test_cognee_index_schedules_background(projects_root, monkeypatch):
     assert called == [""]
 
 
-def test_cognee_datasets_with_stats(monkeypatch):
+def test_cognee_datasets_with_stats(monkeypatch, tmp_path):
     # 2026-12-04 审计 P2：数据集列表按项目权限过滤，测试名要能在
-    # projects/<name>/ 下真实存在（这里用真实的「惠民社区保障资金项目」）。
+    # projects/<name>/ 下存在（隔离到 tmp_path，不依赖生产目录）。
+    from engine import projects as _proj
+
+    (tmp_path / "惠民社区保障资金项目").mkdir()
+    monkeypatch.setattr(_proj, "PROJECTS_ROOT", tmp_path)
     monkeypatch.setattr(app._cognee_index, "list_datasets",
                         lambda root: [{"id": "d1", "name": "惠民社区保障资金项目",
                                        "createdAt": "2026-11-18"}])
@@ -477,8 +481,13 @@ def test_cognee_datasets_with_stats(monkeypatch):
                                "nodes": 278, "created_at": "2026-11-18"}
 
 
-def test_cognee_datasets_filtered_by_project_scope(monkeypatch):
+def test_cognee_datasets_filtered_by_project_scope(monkeypatch, tmp_path):
     """审计 P2：零项目账号看不到任何数据集；只有 huimin 的只看得到 huimin。"""
+    from engine import projects as _proj
+
+    (tmp_path / "惠民社区保障资金项目").mkdir()
+    (tmp_path / "花都社区保障资金项目").mkdir()
+    monkeypatch.setattr(_proj, "PROJECTS_ROOT", tmp_path)
     monkeypatch.setattr(app._cognee_index, "list_datasets",
                         lambda root: [{"id": "d1", "name": "惠民社区保障资金项目"},
                                       {"id": "d2", "name": "花都社区保障资金项目"}])
