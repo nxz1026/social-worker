@@ -27,7 +27,7 @@ from api.deps import current_user, db, require_write
 from api.shared import audit as _audit_mod
 from api.shared.domain import (activity_meta_or_404, activity_sub_dir,
                                activity_upload_filename, activity_yaml_data,
-                               project_year, script, template_suite_dir)
+                               project_year, template_suite_dir)
 from api.shared.paths import safe_rel_path
 from api.state import TZ, _root
 
@@ -489,8 +489,9 @@ def api_invoice_report(name: str, dirname: str, body: dict,
     require_write(user)
     act_dir, _meta = activity_meta_or_404(name, dirname, user, write=True)
 
+    from engine import invoice_report as report
+
     items = _invoice.scan_invoices(act_dir)
-    report = script("invoice_report")
     out_rel = str(body.get("output")
                   or f"{_invoice.INVOICE_SUBDIR}/{report.DETAIL_NAME}").strip()
     dst = safe_rel_path(act_dir, out_rel)
@@ -553,7 +554,9 @@ def api_sat_list(name: str, dirname: str, user=Depends(require_write)):
     """扫 04-满意度调查表资料/ 下的问卷图片（.jpg/.jpeg/.png/.bmp/.webp），生成/更新 scores.json（保留已录分数）；无图片时返回 400。"""
     require_write(user)
     act_dir, _meta = activity_meta_or_404(name, dirname, user, write=True)
-    entries, _path = script("satisfaction").write_scores(act_dir)
+    from engine import satisfaction as _sat
+
+    entries, _path = _sat.write_scores(act_dir)
     if not entries:
         raise HTTPException(
             400,
@@ -567,7 +570,9 @@ def api_sat_list(name: str, dirname: str, user=Depends(require_write)):
 def api_sat_get(name: str, dirname: str, user=Depends(current_user)):
     """读 scores.json；没有文件返回空列表。"""
     act_dir, _meta = activity_meta_or_404(name, dirname, user)
-    return script("satisfaction").load_scores(act_dir)
+    from engine import satisfaction as _sat
+
+    return _sat.load_scores(act_dir)
 
 
 @router.put("/api/projects/{name}/activities/{dirname}/satisfaction")
@@ -600,7 +605,9 @@ def api_sat_put(name: str, dirname: str, body: dict,
                 entry[opt_key] = item[opt_key]
         entries.append(entry)
 
-    path = script("satisfaction").scores_path(act_dir)
+    from engine import satisfaction as _sat
+
+    path = _sat.scores_path(act_dir)
     path.parent.mkdir(parents=True, exist_ok=True)
     # 原子写：两个社工同时录分数时，直接 write_text 会互相截断出一个半截 json
     from engine import ylock as _ylock
@@ -624,7 +631,8 @@ def api_sat_fill(name: str, dirname: str,
     require_write(user)
     act_dir, _meta = activity_meta_or_404(name, dirname, user, write=True)
 
-    sat = script("satisfaction")
+    from engine import satisfaction as sat
+
     entries = sat.load_scores(act_dir)
     if not entries:
         raise HTTPException(400, "没有 scores.json，先点「扫描问卷」生成清单")
