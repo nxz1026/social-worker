@@ -77,9 +77,9 @@ def _file(name: str, data: bytes = b"test content") -> UploadFile:
 
 
 def _upload(project: str, dirname: str, file: UploadFile, sub: str = "",
-            user=ADMIN, conn=None):
+            create_sub: bool = False, user=ADMIN, conn=None):
     return api_activity_upload(project, dirname, file=file, sub=sub,
-                               user=user, conn=conn)
+                               create_sub=create_sub, user=user, conn=conn)
 
 
 # ---------------- 正常上传 ----------------
@@ -246,6 +246,81 @@ def test_code_prefix_accepts_existing_project_prefix(projects_root):
 
     assert out["path"] == "t.txt"
     assert (act / "t.txt").is_file()
+
+
+# ---------------- 建目录 mkdir & create_sub ----------------
+
+def test_mkdir_creates_and_idempotent(projects_root):
+    from api.routes.assets import MkdirRequest, api_activity_mkdir
+
+    act = _activity(projects_root, "惠民项目", "11-共治行动-第一期")
+
+    first = api_activity_mkdir("惠民项目", "11-共治行动-第一期",
+                               MkdirRequest(sub="13-其他佐证"),
+                               user=ADMIN, conn=None)
+    assert first == {"ok": True, "path": "13-其他佐证", "created": True}
+    assert (act / "13-其他佐证").is_dir()
+
+    second = api_activity_mkdir("惠民项目", "11-共治行动-第一期",
+                                MkdirRequest(sub="13-其他佐证"),
+                                user=ADMIN, conn=None)
+    assert second == {"ok": True, "path": "13-其他佐证", "created": False}
+
+    nested = api_activity_mkdir("惠民项目", "11-共治行动-第一期",
+                                MkdirRequest(sub="13-其他佐证/入户记录"),
+                                user=ADMIN, conn=None)
+    assert nested == {"ok": True, "path": "13-其他佐证/入户记录", "created": True}
+    assert (act / "13-其他佐证" / "入户记录").is_dir()
+
+
+@pytest.mark.parametrize("bad_sub", [
+    "../逃逸",
+    "/etc/passwd",
+    "13-其他佐证\\子目录",
+    ".hidden",
+    "13-其他佐证/.hidden",
+    "a:b",
+])
+def test_mkdir_rejects_invalid_sub_400(projects_root, bad_sub):
+    from api.routes.assets import MkdirRequest, api_activity_mkdir
+
+    _activity(projects_root, "惠民项目", "11-共治行动-第一期")
+    with pytest.raises(app.HTTPException) as exc:
+        api_activity_mkdir("惠民项目", "11-共治行动-第一期",
+                           MkdirRequest(sub=bad_sub),
+                           user=ADMIN, conn=None)
+    assert exc.value.status_code == 400
+
+
+def test_mkdir_rejects_file_collision_400(projects_root):
+    from api.routes.assets import MkdirRequest, api_activity_mkdir
+
+    act = _activity(projects_root, "惠民项目", "11-共治行动-第一期")
+    (act / "13-其他佐证").write_text("not a dir", encoding="utf-8")
+    with pytest.raises(app.HTTPException) as exc:
+        api_activity_mkdir("惠民项目", "11-共治行动-第一期",
+                           MkdirRequest(sub="13-其他佐证"),
+                           user=ADMIN, conn=None)
+    assert exc.value.status_code == 400
+
+
+def test_mkdir_viewer_403(projects_root):
+    from api.routes.assets import MkdirRequest, api_activity_mkdir
+
+    _activity(projects_root, "惠民项目", "11-共治行动-第一期")
+    with pytest.raises(app.HTTPException) as exc:
+        api_activity_mkdir("惠民项目", "11-共治行动-第一期",
+                           MkdirRequest(sub="13-其他佐证"),
+                           user=VIEWER, conn=None)
+    assert exc.value.status_code == 403
+
+
+def test_upload_create_sub_true_creates_dir(projects_root):
+    act = _activity(projects_root, "惠民项目", "11-共治行动-第一期")
+    out = _upload("惠民项目", "11-共治行动-第一期", _file("p1.png", b"png"),
+                  sub="13-其他佐证", create_sub=True)
+    assert out["path"] == "13-其他佐证/p1.png"
+    assert (act / "13-其他佐证" / "p1.png").read_bytes() == b"png"
 
 
 def test_numbering_prefix_warns_when_check_ok(projects_root):

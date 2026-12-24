@@ -328,11 +328,13 @@ def activity_yaml_data(act_dir: Path) -> dict:
         return {}
 
 
-def activity_sub_dir(act_dir: Path, sub: str) -> Path:
-    """把 sub 解析成活动目录内的目标子目录，逐级校验必须已存在。
+def activity_sub_dir(act_dir: Path, sub: str, create: bool = False) -> Path:
+    """把 sub 解析成活动目录内的目标子目录，逐级校验安全边界。
 
     sub 为空表示活动根目录；多级用 `/` 分隔（如 13-其他佐证/知识库规范命名照片）。
-    含 `..`、`.`、空段、反斜杠、绝对路径、空字节一律 400；任一级不存在也 400。
+    含 `..`、`.`、空段、反斜杠、绝对路径、空字节一律 400；
+    create=False（默认）时任一级不存在 → 400；
+    create=True 时逐级校验合法目录名并自动创建（已存在则幂等复用）。
     """
     raw = str(sub or "").strip()
     base = act_dir.resolve()
@@ -349,9 +351,28 @@ def activity_sub_dir(act_dir: Path, sub: str) -> Path:
         raise HTTPException(400, "子目录路径非法（不能包含 ..、. 或空段）")
     cur = act_dir
     for part in parts:
+        if create:
+            if part.startswith("."):
+                raise HTTPException(400, f"不允许创建隐藏目录：{part}")
+            if len(part) > _ACTIVITY_NAME_MAX:
+                raise HTTPException(400, f"子目录名超过 {_ACTIVITY_NAME_MAX} 字符：{part}")
+            if any(ord(ch) < 32 or ord(ch) == 127 for ch in part):
+                raise HTTPException(400, f"子目录名含控制字符：{part}")
+            if any(ch in _ACTIVITY_BAD_NAME_CHARS for ch in part):
+                raise HTTPException(400, '子目录名不能包含 / \\ : * ? " < > |')
         cur = cur / part
+        if cur.exists() and not cur.is_dir():
+            raise HTTPException(400, f"同名文件已存在，无法作为子目录：{part}")
         if not cur.is_dir():
-            raise HTTPException(400, f"子目录不存在：{part}")
+            if not create:
+                raise HTTPException(400, f"子目录不存在：{part}")
+            # 创建前先确认父级解析后仍在活动目录内，防符号链接越界
+            resolved_parent = cur.parent.resolve()
+            try:
+                resolved_parent.relative_to(base)
+            except ValueError:
+                raise HTTPException(400, "子目录越界")
+            cur.mkdir(exist_ok=True)
     path = cur.resolve()
     try:
         path.relative_to(base)

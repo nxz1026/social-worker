@@ -144,25 +144,57 @@ def _activity_numbering_warning(act_dir: Path, filename: str) -> str:
     return f"核对项「{hit}」已齐，再上传 {prefix} 开头的文件会重复"
 
 
+class MkdirRequest(BaseModel):
+    """在活动目录下创建子目录的请求体。"""
+
+    sub: str = Field(..., min_length=1, description="要创建的相对子目录路径，多级用 `/` 分隔")
+
+
+@router.post("/api/projects/{name}/activities/{dirname}/mkdir")
+def api_activity_mkdir(
+    name: str, dirname: str,
+    body: MkdirRequest,
+    user=Depends(require_write),
+    conn=Depends(db),
+):
+    """在活动目录下幂等创建子目录（支持多级 `/` 分隔）。返回 {ok, path, created}。"""
+    require_write(user)
+    act_dir, _meta = activity_meta_or_404(name, dirname, user, write=True)
+    raw = str(body.sub or "").strip()
+    if not raw:
+        raise HTTPException(400, "子目录路径不能为空")
+    # 预先判断是否已存在（仅用于返回 created 布尔值）
+    pre_check = act_dir / raw
+    existed = pre_check.is_dir()
+    target_dir = activity_sub_dir(act_dir, raw, create=True)
+    rel = target_dir.relative_to(act_dir.resolve()).as_posix()
+    created = not existed
+    if created:
+        _audit_mod.audit(conn, user["id"], "create_activity_dir", project=name,
+                         target=rel, detail={"activity": dirname})
+    return {"ok": True, "path": rel, "created": created}
+
+
 @router.post("/api/projects/{name}/activities/{dirname}/upload")
 def api_activity_upload(
     name: str, dirname: str,
     file: UploadFile = File(...),
     sub: str = Form(""),            # 目标子目录（空 = 活动根）
+    create_sub: bool = Form(False), # true 时若 sub 不存在则自动创建
     user=Depends(require_write),
     conn=Depends(db),
 ):
     """往活动目录上传文件。返回 {path, size, sha256}。
 
-    校验链：写权限 → 项目/活动目录存在 → sub 逐级存在 → 文件名规范 →
-    编号归属 → 同名冲突 → 流式落盘并限大小。文件名以 NN- 开头且该核对项
+    校验链：写权限 → 项目/活动目录存在 → sub 逐级存在（create_sub=true 时自动创建）→
+    文件名规范 → 编号归属 → 同名冲突 → 流式落盘并限大小。文件名以 NN- 开头且该核对项
     已齐时，仍返回 200，但附带 warning 提醒会重复。
     """
     from api.settings import SETTINGS
 
     require_write(user)
     act_dir, _meta = activity_meta_or_404(name, dirname, user, write=True)
-    target_dir = activity_sub_dir(act_dir, sub)
+    target_dir = activity_sub_dir(act_dir, sub, create=create_sub)
     filename = activity_upload_filename(file.filename or "")
     _check_activity_code_owner(name, act_dir)
     # 先按上传前的磁盘状态判断是否重复，落盘后该前缀必然已齐
@@ -560,8 +592,13 @@ def api_sat_put(name: str, dirname: str, body: dict,
                                   or not isinstance(score, (int, float))):
             raise HTTPException(400, f"分数必须是数字：{file}")
         flag = item.get("satisfied")
-        entries.append({"file": file, "score": score,
-                        "satisfied": flag if isinstance(flag, bool) else None})
+        entry = {"file": file, "score": score,
+                 "satisfied": flag if isinstance(flag, bool) else None}
+        # 保留可选的主观意见、逐题维度分与收获勾选，避免前端/API 回写时静默丢弃
+        for opt_key in ("opinion", "dims", "gains"):
+            if opt_key in item and item[opt_key] is not None:
+                entry[opt_key] = item[opt_key]
+        entries.append(entry)
 
     path = script("satisfaction").scores_path(act_dir)
     path.parent.mkdir(parents=True, exist_ok=True)

@@ -805,7 +805,8 @@ curl -X POST -H "Authorization: Bearer sk-sw-xxx" -H "Content-Type: application/
 | `POST .../images/fill` | write | 插图落盘：`{"template","picked"?,"materials"?,"captions"?,"data"?,"output"?}` → `{path,filled,missing,images}`。只有 docx 有图位的模板可用，xlsx → 400 |
 | `POST .../readme` | write | 重生成单个活动的索引 md；内容没变返回 `written=false` |
 | `GET .../files?sub=` | 读 | 列目录一级条目（`name/size/mtime/is_dir`） |
-| `POST .../upload` | write | multipart：`file`、`sub`（目标子目录）；返回 `{path,size,sha256}`，重名 409 |
+| `POST .../mkdir` | write | 幂等创建活动子目录（支持多级 `/` 分隔）：`{"sub":"13-其他佐证"}` → `{ok,path,created}`；非法路径/隐藏目录/同名文件冲突返回 `400` |
+| `POST .../upload` | write | multipart：`file`、`sub`（目标子目录）、`create_sub`（可选 bool，默认 `false`；传 `true` 时若 `sub` 不存在则自动创建）；返回 `{path,size,sha256}`，重名 409 |
 | `GET .../download?path=` | 读 | 下载活动内文件；`path` 相对活动目录，越界 → 400 |
 | `GET .../preview?path=` | 读 | 预览；Office 转 PDF，压缩包 415 |
 | `DELETE .../files` | write | 软删到 `.trash/`：`{"path":"..."}`（Web 端点不需要 `confirm`） |
@@ -816,15 +817,14 @@ curl -X POST -H "Authorization: Bearer sk-sw-xxx" -H "Content-Type: application/
 | `GET .../photos?sub=` | 读 | 列照片：文件名/大小/mtime/缩略图/是否默认选中 |
 | `POST .../satisfaction/list` | write | 仅扫描 `04-满意度调查表资料/` 下的图片（`.jpg`/`.jpeg`/`.png`/`.bmp`/`.webp`，不认 PDF、不看 `11-活动照片资料/` 或 `scene`；问卷请用 `POST .../upload` 传 `sub=04-满意度调查表资料`）；生成/更新 `scores.json`（保留已录分数），目录无图片时返回 `400` |
 | `GET .../satisfaction` | 读 | 读 `scores.json` |
-| `PUT .../satisfaction` | write | 写回分数：`{"scores":[{"file","score","satisfied"}]}` |
-| `POST .../satisfaction/fill` | write | 把分数统计填进汇总表模板；返回 `明细`（按分前 4 份）与 `missing`（应为空列表） |
+| `PUT .../satisfaction` | write | 写回分数：`{"scores":[{"file","score","satisfied","opinion"?,"dims"?,"gains"?}]}`（保留可选主观意见、逐题维度分与收获勾选） |
+| `POST .../satisfaction/fill` | write | 把分数统计填进汇总表模板；返回 `明细`（按分前 4 份）、`意见条数`/`意见摘要` 与 `missing`（应为空列表） |
 | `GET .../trash` | 读 | 列回收站：`{trash,original,deleted_at,size,mtime}` |
 | `POST .../trash/restore` | write | 恢复：`{"trash":".trash/20261121-120000/01-计划书.docx"}`；同名 409 |
 
-> **满意度测评汇总表（2026-12-10 改版）**：PowerBI 风格 A4 单页，白底深字、无深色底块、无机构 LOGO，黑白打印可读。
-> 版式：标题区 → 元信息 → 4 张 KPI 卡 → 4 张图卡（分数段 / 等第 / 5 维得分率 / 收获勾选率）→ 分数明细 + 测评概览 → 结论条。
-> 占位符全自动（`charts=4`、`missing=[]`），含 `明细1..4`（文件 / 得分 / 等第 / 差值 / 短板，最多 4 行）、
-> `收获份数`、`口径`；问卷只录总分时「题项最低」显示 `—`。模板源文件：`scripts/build_sat_summary_template.py`。
+> **满意度测评汇总表（2026-12-24 改版）**：纯黑白 A4 单页表格版，无饼图/彩图/机构 LOGO，确保黑白打印复印清晰锐利。
+> 版式：标题区 → 一、基本信息 → **二、主观意见与建议摘要（统计表前置摘要）** → 三、核心测评指标 → 四、分数段与评定等第分布统计（全数值表，含份数/占比/累计占比） → 五、评价维度与活动收获统计 → 六、问卷分数明细（按得分降序最多 8 份，含主观意见摘录） → 七、测评结论与归档签字栏（底部保留隐藏取数表供 `06 总结报告` 解析）。
+> 占位符全自动（`charts=0`、`missing=[]`）；支持从 `scores.json` 自动汇总 `opinion`/`comment`/`suggestion`/`feedback`/`意见`/`建议` 字段。模板源文件：`scripts/build_sat_summary_template.py`。
 
 `POST .../fill` 的补充约定：
 
@@ -1832,7 +1832,8 @@ POST /api/projects/{name}/activities/{dirname}/trash/restore  # 恢复（Web 端
 | POST | `images/fill` | 写 | 插图落盘（docx） | `{template,picked?,materials?,captions?,data?,output?}` |
 | POST | `readme` | 写 | 重生成活动索引 | — |
 | GET | `files` | 登录 | 列目录条目 | `sub?` |
-| POST | `upload` | 写 | 上传活动文件 | multipart `file`,`sub?` |
+| POST | `mkdir` | 写 | 创建活动子目录（幂等） | `{sub}` |
+| POST | `upload` | 写 | 上传活动文件 | multipart `file`,`sub?`,`create_sub?` |
 | GET | `download` | 登录 | 下载文件 | `path` |
 | GET | `export` | 登录 | 整活动打包 ZIP 流式下载 | — |
 | GET | `preview` | 登录 | 预览（Office 转 PDF） | `path` |

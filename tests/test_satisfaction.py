@@ -308,14 +308,16 @@ def _table_texts(table) -> list[str]:
 
 
 def test_fill_renders_new_template(tmp_path: Path):
-    """用真实版面模板生成：4 张图、无缺失、无残留占位符、明细值落表。"""
+    """用新版黑白 A4 单页模板生成：无图表、无缺失、无残留占位符、主观意见摘要前置、明细值落表。"""
     from scripts import build_sat_summary_template as tpl
 
     tpl_path = tpl.build(tmp_path / "tpl.docx")
     entries = [
-        {"file": "p1.jpg", "score": 94, "gains": ["放松心情，开心快乐"]},
+        {"file": "p1.jpg", "score": 94, "gains": ["放松心情，开心快乐"],
+         "opinion": "活动组织得很好，希望每月都能办一次"},
         {"file": "p2.jpg", "score": 92, "gains": []},
-        {"file": "p3.jpg", "score": 90, "gains": ["学知识/长技能"]},
+        {"file": "p3.jpg", "score": 90, "gains": ["学知识/长技能"],
+         "opinion": "讲解时间可以再长一点"},
     ]
     stats = satisfaction.summarize(entries)
     facts = {"项目名称": "惠民社区保障资金项目", "活动名称": "共治行动（第一期）",
@@ -326,12 +328,37 @@ def test_fill_renders_new_template(tmp_path: Path):
     result = satisfaction.render_summary(stats, facts, out,
                                          template=tpl_path, entries=entries)
 
-    assert result["charts"] == 4
+    assert result["charts"] == 0
     assert result["missing"] == []
-    assert "{{" not in _xml_text(out)
+    xml = _xml_text(out)
+    assert "{{" not in xml
+    # 主观意见摘要必须出现在统计表（分数段分布）之前
+    opinion_pos = xml.index("活动组织得很好，希望每月都能办一次")
+    dist_pos = xml.index("分数段与评定等第分布统计")
+    assert opinion_pos < dist_pos
 
     texts = []
     for table in Document(str(out)).tables:
         texts.extend(_table_texts(table))
     assert any("94" in text for text in texts)
+    assert any("共收集有效主观意见 2 条" in text for text in texts)
+
+
+def test_opinion_summary_empty_and_grouped():
+    """无主观意见时给出明确说明；相同意见去重并标注提及份数。"""
+    empty_stats = satisfaction.summarize([
+        {"file": "p1.jpg", "score": 95},
+        {"file": "p2.jpg", "score": 90, "opinion": "无"},
+    ])
+    assert empty_stats["意见条数"] == 0
+    assert "未填写主观意见" in empty_stats["意见摘要"]
+
+    grouped_stats = satisfaction.summarize([
+        {"file": "p1.jpg", "score": 95, "opinion": "希望增加频次"},
+        {"file": "p2.jpg", "score": 92, "opinion": "希望增加频次"},
+        {"file": "p3.jpg", "score": 88, "opinion": "场地偏小"},
+    ])
+    assert grouped_stats["意见条数"] == 3
+    assert "2 份提及" in grouped_stats["意见摘要"]
+    assert "场地偏小" in grouped_stats["意见摘要"]
 

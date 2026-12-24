@@ -172,10 +172,88 @@ def _weakest_dim(dims) -> str:
     return min(pairs, key=lambda item: item[1])[0]
 
 
-def detail_rows(entries: list[dict], limit: int = 4) -> list[dict]:
-    """分数明细 4 行：有有效分数的条目按得分从高到低取前 limit 条。
+def _opinion_of(entry: dict) -> str:
+    """提取一条问卷的主观意见/建议文本（兼容常见字段名）。"""
+    for key in ("opinion", "opinions", "comment", "comments",
+                "suggestion", "suggestions", "feedback", "意见", "建议"):
+        raw = entry.get(key)
+        if raw is None:
+            continue
+        if isinstance(raw, list):
+            parts = [str(item).strip() for item in raw if str(item).strip()]
+            text = "；".join(parts)
+        else:
+            text = str(raw).strip()
+        if text and text not in ("无", "暂无", "没有", "—", "-"):
+            return " ".join(text.split())
+    return ""
 
-    返回 [{"文件","得分","等第","差值","短板"}, ...]；差值 = 该份得分 −
+
+def _short_opinion(text: str, limit: int = 18) -> str:
+    """明细表里的意见摘录：过长截断加省略号，避免撑高行高。"""
+    if not text:
+        return "—"
+    return text if len(text) <= limit else f"{text[:limit]}…"
+
+
+def _summarize_opinions(entries: list[dict], total_valid: int = 0,
+                        max_items: int = 5) -> tuple[int, str]:
+    """汇总主观意见/建议，生成置于统计表上方的简洁摘要文本。"""
+    found: list[tuple[str, str]] = []
+    for entry in entries:
+        text = _opinion_of(entry)
+        if text:
+            found.append((_short_file(entry.get("file")), text))
+    count = len(found)
+    if not count:
+        return 0, "本次回收问卷均未填写主观意见或建议。"
+
+    grouped: dict[str, list[str]] = {}
+    for src, text in found:
+        grouped.setdefault(text, []).append(src)
+
+    denom = max(total_valid, count, 1)
+    pct = round(count / denom * 100)
+    lines = [f"共收集有效主观意见 {count} 条（占回收问卷 {pct}%）："]
+    items = list(grouped.items())
+    for idx, (text, srcs) in enumerate(items[:max_items], start=1):
+        if len(srcs) > 1:
+            tag = f"{len(srcs)} 份提及"
+        else:
+            tag = srcs[0]
+        lines.append(f"{idx}. {text}（{tag}）")
+    if len(items) > max_items:
+        rest = len(items) - max_items
+        lines.append(f"……其余 {rest} 类意见详见原始问卷及 scores.json。")
+    return count, "\n".join(lines)
+
+
+def _dim_averages(valid: list[tuple[dict, float]]) -> tuple[list[float] | None, str]:
+    """汇总 5 个评价维度的逐题平均分；未录逐题分时返回 None 并注明等比分摊。"""
+    buckets: list[list[float]] = [[] for _ in DIMENSIONS]
+    for entry, _ in valid:
+        dims = entry.get("dims")
+        if isinstance(dims, dict):
+            for idx, name in enumerate(DIMENSIONS):
+                val = dims.get(name)
+                if isinstance(val, (int, float)) and not isinstance(val, bool):
+                    buckets[idx].append(float(val))
+        elif isinstance(dims, (list, tuple)):
+            for idx, val in enumerate(dims[:len(DIMENSIONS)]):
+                if isinstance(val, (int, float)) and not isinstance(val, bool):
+                    buckets[idx].append(float(val))
+    if all(buckets):
+        return [round(sum(b) / len(b), 2) for b in buckets], "逐题统计"
+    if any(buckets):
+        return ([round(sum(b) / len(b), 2) if b else 0.0 for b in buckets],
+                "部分逐题")
+    return None, "总分等比分摊"
+
+
+def detail_rows(entries: list[dict], limit: int = 4) -> list[dict]:
+    """分数明细：有有效分数的条目按得分从高到低取前 limit 条。
+
+    返回 [{"文件","得分","等第","差值","短板","意见"}, ...]；差值 = 该份得分 −
     本批平均分，带正负号保留两位；本批没有平均分（理论上不会走到）写「—」。
     """
     valid = [(entry, _score_of(entry)) for entry in entries]
@@ -191,6 +269,7 @@ def detail_rows(entries: list[dict], limit: int = 4) -> list[dict]:
             "等第": grade(score),
             "差值": f"{score - average:+.2f}" if average is not None else "—",
             "短板": _weakest_dim(entry.get("dims")),
+            "意见": _short_opinion(_opinion_of(entry)),
         })
     return rows
 
@@ -218,13 +297,16 @@ def summarize(entries: list[dict]) -> dict:
     if skipped:
         issues.append(f"{skipped} 条未录分数，已跳过")
     if not valid:
+        opinion_count, opinion_summary = _summarize_opinions(entries, 0)
         return {"份数": 0, "总得分": None, "平均分": None,
                 "满意率": "", "评定等级": "", "issues": issues or ["没有可统计的分数"],
                 "分数段": _score_bands([]), "定级": _grade_counts([]),
                 "最高分": None, "最低分": None, "中位数": None,
                 "标准差": None, "极差": None, "未录分数": skipped, "口径": "",
                 "收获": [[label, 0.0, 0] for label in SURVEY_GAINS],
-                "收获份数": 0}
+                "收获份数": 0,
+                "维度": None, "维度口径": "—",
+                "意见条数": opinion_count, "意见摘要": opinion_summary}
 
     total = round(sum(score for _, score in valid), 2)
     count = len(valid)
@@ -232,6 +314,8 @@ def summarize(entries: list[dict]) -> dict:
     hit = sum(1 for entry, score in valid if _satisfied(entry, score))
     rate = f"{hit / count * 100:.0f}%（{hit}/{count}）"
     gains = _gain_counts(valid)
+    dim_avgs, dim_note = _dim_averages(valid)
+    opinion_count, opinion_summary = _summarize_opinions(entries, count)
 
     return {
         "份数": count,
@@ -251,7 +335,11 @@ def summarize(entries: list[dict]) -> dict:
         "未录分数": skipped,
         "口径": _satisfied_basis(valid),
         "收获": gains,
-        "收获份数": sum(1 for _, _, n in gains if n),
+        "收获份数": sum(1 for entry, _ in valid if entry.get("gains")),
+        "维度": dim_avgs,
+        "维度口径": dim_note,
+        "意见条数": opinion_count,
+        "意见摘要": opinion_summary,
     }
 
 
@@ -427,13 +515,72 @@ def summary_data(stats: dict, facts: dict,
         "收获率": f"{stats.get('收获份数') or 0}/{stats['份数']}",
         "收获条数": str(len(SURVEY_GAINS)),
         "收获份数": str(stats.get("收获份数") or 0),
+        # 主观意见摘要（置于统计表上方）
+        "意见条数": str(stats.get("意见条数") or 0),
+        "意见摘要": stats.get("意见摘要") or "本次回收问卷均未填写主观意见或建议。",
     }
-    # 分数明细 4 行：模板行数固定，不足的行用「—」补齐（不能删行）。
-    rows = detail_rows(entries or [])
-    for index in range(1, 5):
+    # 分数段分布表（纯黑白表格，不用饼图）
+    cum_band = 0.0
+    bands = stats.get("分数段") or _score_bands([])
+    for idx in range(len(SCORE_BANDS)):
+        b = bands[idx] if idx < len(bands) else {"份数": 0, "占比": 0.0}
+        n = int(b.get("份数") or 0)
+        pct = float(b.get("占比") or 0.0)
+        cum_band += pct
+        data[f"分数段_{idx}_份数"] = str(n)
+        data[f"分数段_{idx}_占比"] = f"{pct * 100:.1f}%"
+        data[f"分数段_{idx}_累计"] = f"{min(cum_band * 100, 100.0):.1f}%"
+
+    # 评定等第分布表
+    cum_grade = 0.0
+    grades = stats.get("定级") or _grade_counts([])
+    for idx in range(len(GRADE_BANDS)):
+        g = grades[idx] if idx < len(grades) else {"份数": 0, "占比": 0.0}
+        n = int(g.get("份数") or 0)
+        pct = float(g.get("占比") or 0.0)
+        cum_grade += pct
+        data[f"等第_{idx}_份数"] = str(n)
+        data[f"等第_{idx}_占比"] = f"{pct * 100:.1f}%"
+        data[f"等第_{idx}_累计"] = f"{min(cum_grade * 100, 100.0):.1f}%"
+
+    # 5 项评价维度统计表
+    dims = stats.get("维度")
+    dim_note = stats.get("维度口径") or "总分等比分摊"
+    avg = stats.get("平均分")
+    for idx in range(len(DIMENSIONS)):
+        if dims and idx < len(dims):
+            val = float(dims[idx])
+        elif avg is not None:
+            val = round(float(avg) / 100.0 * DIMENSION_FULL, 2)
+        else:
+            val = None
+        if val is None:
+            data[f"维度_{idx}_均分"] = empty
+            data[f"维度_{idx}_得分率"] = empty
+        else:
+            data[f"维度_{idx}_均分"] = f"{val:.2f}"
+            data[f"维度_{idx}_得分率"] = f"{val / DIMENSION_FULL * 100:.1f}%"
+        data[f"维度_{idx}_备注"] = dim_note if val is not None else empty
+
+    # 活动收获统计表（多选）
+    gains = stats.get("收获") or [[label, 0.0, 0] for label in SURVEY_GAINS]
+    for idx in range(len(SURVEY_GAINS)):
+        row = gains[idx] if idx < len(gains) else [SURVEY_GAINS[idx], 0.0, 0]
+        data[f"收获_{idx}_份数"] = str(int(row[2]))
+        data[f"收获_{idx}_占比"] = f"{float(row[1]):.1f}%"
+
+    # 分数明细 8 行：模板行数固定，不足的行用「—」补齐（不能删行）。
+    rows = detail_rows(entries or [], limit=8)
+    for index in range(1, 9):
         row = rows[index - 1] if index <= len(rows) else {}
-        for field in ("文件", "得分", "等第", "差值", "短板"):
+        for field in ("文件", "得分", "等第", "差值", "短板", "意见"):
             data[f"明细{index}{field}"] = row.get(field) or empty
+    valid_count = int(stats.get("份数") or 0)
+    data["明细提示"] = (
+        f"注：共 {valid_count} 份有效问卷，此处按得分降序展示前 8 份，完整数据见 scores.json。"
+        if valid_count > 8 else
+        f"注：共 {valid_count} 份有效问卷，已按得分从高到低全部列出。"
+    )
     return data
 
 
