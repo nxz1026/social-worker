@@ -21,10 +21,7 @@ from ..deps import project_access, project_short, require_project_write
 from ..state import (REPO_ROOT, ROOT, SCRIPTS, TZ, _API_OCR_EXTS,
                      _SCRIPT_CACHE, _root)
 
-# scripts/ 不在包里；name_parse 按裸模块名加载，与 app.py 共用同一份。
-if str(SCRIPTS) not in sys.path:
-    sys.path.insert(0, str(SCRIPTS))
-import name_parse as _np  # noqa: E402
+from engine import name_parse as _np  # noqa: E402
 
 # engine 是仓库根下的包；这里按需延迟导入，避免与 api.app 互相 import。
 

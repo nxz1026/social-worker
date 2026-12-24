@@ -1,4 +1,4 @@
-"""飞书/Lark Bot 统一在线告警模块（复用 scripts/notify.py）。
+"""飞书/Lark Bot 统一在线告警模块（复用 engine/notify.py）。
 
 特性：
 1. 异步非阻塞：守护线程发送，绝不拖慢 API 主请求；
@@ -8,12 +8,13 @@
 """
 from __future__ import annotations
 
-import importlib.util
 import logging
 import os
 import threading
 import time
 from pathlib import Path
+
+from engine import notify as _notify
 
 _log = logging.getLogger("social-work.alert")
 _LOCK = threading.Lock()
@@ -37,19 +38,8 @@ def _enabled() -> bool:
 
 
 def _notify_send(text: str, root: Path) -> bool:
-    script = root / "scripts" / "notify.py"
-    if not script.is_file():
-        script = Path(__file__).resolve().parents[1] / "scripts" / "notify.py"
-    if not script.is_file():
-        _log.warning("alert: 找不到 scripts/notify.py，跳过发送")
-        return False
     try:
-        spec = importlib.util.spec_from_file_location("_sw_notify_mod", script)
-        if spec is None or spec.loader is None:
-            return False
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        return bool(mod.send(text, root, as_identity="bot", timeout=20))
+        return bool(_notify.send(text, root, as_identity="bot", timeout=20))
     except Exception as exc:
         _log.warning("alert: 发送飞书告警异常：%s", exc)
         return False

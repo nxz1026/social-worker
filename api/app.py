@@ -52,12 +52,10 @@ from api.shared.domain import (  # noqa: E402,F401
 from api.state import (  # noqa: E402
     PG_DSN, REPO_ROOT, ROOT, SCRIPTS, _API_OCR_EXTS)
 
-if str(SCRIPTS) not in sys.path:
-    sys.path.insert(0, str(SCRIPTS))
 # engine 是仓库根下的包，不在 scripts 里
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
-import name_parse as _np  # noqa: E402
+from engine import name_parse as _np  # noqa: E402
 from engine import activity as _activity  # noqa: E402
 from engine import caption as _caption  # noqa: E402
 from engine import projects as _projects  # noqa: E402

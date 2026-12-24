@@ -11,9 +11,9 @@ from pathlib import Path
 
 # 配置本身仍由 settings.py 负责加载，这里只做派生，不新增配置读取逻辑。
 from .settings import SETTINGS
-from scripts.config import MAX_EXTRACT_BYTES as _MAX_EXTRACT_BYTES
-from scripts.config import MAX_EXTRACT_ENTRIES as _MAX_EXTRACT_ENTRIES
-from scripts.config import MAX_UPLOAD_BYTES as _MAX_UPLOAD_BYTES
+from engine.limits import MAX_EXTRACT_BYTES as _MAX_EXTRACT_BYTES
+from engine.limits import MAX_EXTRACT_ENTRIES as _MAX_EXTRACT_ENTRIES
+from engine.limits import MAX_UPLOAD_BYTES as _MAX_UPLOAD_BYTES
 
 # 测试会用 monkeypatch.setattr("api.state.ROOT", tmp) 造隔离根目录；
 # 绑定到本模块的函数在调用时才读 ROOT，才跟得上替换。

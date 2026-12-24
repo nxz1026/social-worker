@@ -76,16 +76,17 @@ def find_config_path(path: str | Path | None = None) -> Path | None:
     return None
 
 
-# 单个上传文件的字节上限。API（api/state.py）与命令行（archive.py）
-# 必须用同一个数，否则界面上传被拒、命令行却放行，审计 P2 就是这么吵起来的。
-# 2026-12-05 审计 P2：原 500MB 与 API 的 upload.max_mb=20、nginx 的 100M 三处漂移，
-# 统一以 API 的 20MB 为准（config/api.yaml upload.max_mb）。
-MAX_UPLOAD_BYTES = 20 * 1024 * 1024
+import sys
 
-# 压缩包解压后的累计字节上限。500MB 的包解成 2GB 会打满内存/磁盘，
-# 逐项流式写入时按这个数累计拒绝（2026-12-05 审计 P2）。
-MAX_EXTRACT_BYTES = 500 * 1024 * 1024
-MAX_EXTRACT_ENTRIES = 2000
+_REPO_ROOT_STR = str(REPO_ROOT)
+if _REPO_ROOT_STR not in sys.path:
+    sys.path.insert(0, _REPO_ROOT_STR)
+
+from engine.limits import (  # noqa: E402,F401
+    MAX_EXTRACT_BYTES,
+    MAX_EXTRACT_ENTRIES,
+    MAX_UPLOAD_BYTES,
+)
 
 
 def load_config(path: str | Path | None = None) -> Config:
