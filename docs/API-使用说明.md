@@ -1244,7 +1244,19 @@ POST /api/projects/{name}/activities/{dirname}/tidy   # 执行 {"actions":[...]}
 
 补齐后全仓 45 个活动的待整理动作数为 **0**——文件原本就在合理位置。
 
-实测：`11-活动照片资料/签到表.pdf` → `03-签到表.pdf`（`.md` 一并搬）。
+**散落图片语义归类与目录复用（2026-12-24 升级）**：
+
+- 优先复用活动内已有的同前缀子目录（如已有 `10-物资照片资料/`、`11-活动照片资料/`、`12-发票照片/`、`13-其他佐证/` 时直接归入，不重复新建同名目录）；
+- `checks_scan._match` 对 `kind == "file"` 优先命中 `.docx`/`.pdf`/`.doc`/`.xlsx`/`.xls`，防止 `02-活动通知-截图1.jpg` 抢占 `02-活动通知.docx`；
+- 根目录散落图片统一交给 `engine.tidy._classify_loose_images()` 按语义归类（不再被目录类项的宽松关键词先抢改成根目录 `11-活动照片.jpg`）：
+  - 发票/票据/收据/电子票/付款截图/转账截图/支付凭证 → **`12-发票照片/`**
+  - 物资/物料/横幅/背心/手套/礼品/奖品/采购/提示卡/宣传单/易拉宝/展板/条幅/实物 → **`10-物资照片资料/`**（或 `10-物资照片/`）
+  - `02-` 通知截图（当存在通知文档或含截图/宣传词时）、通知/截图/微信/群/海报/宣传/招募/公告/佐证/证明/资质/名册/报名/电话记录/朋友圈/推文/kt板 → **`13-其他佐证/`**
+  - 其余不带 `01-`..`09-` 业务主件前缀的根目录图片 → **`11-活动照片资料/`**（或 `11-活动照片/`）
+- **保护规则（原地保留）**：带补充编号 `21-`~`27-` 的图片、`03-`/`04-`/`09-` 或含「签到/满意度/问卷/监督」的签字主件图片、无通知文档且不含截图/宣传词的唯一 `02-` 图片；目标重名自动追加 `-2`/`-3` 不覆盖。
+- 响应体 `TidyActionItem.item` 兼容 `int | str | None`（修复清单整数编号 `12`/`13` 触发 `ResponseValidationError` 的 500 报错）。
+
+实测：`02-活动通知-截图1~3.jpg`、`通知图片.jpg` → `13-其他佐证/`；`6.jpg`、`七彩花郡1~2.jpg` → `11-活动照片资料/`。
 
 #### 5.5.12 LLM 冷化（项目级隔离）
 
@@ -1302,26 +1314,21 @@ Office 预览走 `GET .../preview`：服务端用 LibreOffice 转 PDF，浏览�
 
 #### 5.5.15 活动文件列表的显示规则
 
-活动页的文件列表（`GET .../files` 的渲染）会过滤下列条目（Obsidian 退役后 md 骨架那条已去掉）：
+前后端已统一收口（后端 `api/services/activity_files.py::is_user_visible_entry` + 前端 `web/modules/activity.js::renderFileRows`），对活动详情（`GET .../activities/{dirname}`）、目录列表（`GET .../files`）、子目录文件计数及 Copilot `check_activity_gaps` 一致过滤下列条目，避免向终端使用者暴露内部或摘要文件：
 
-| 过滤 | 依据 | 原因 |
+| 过滤类型 | 规则 | 原因 |
 |---|---|---|
-| 内部元数据 | `activity.yaml` / `_photos.json` / `scores.json` | 不是给用户看的 |
-| 生成的索引 | `_X-资料索引.md` / `_X-项目资料索引.md` | 自动生成的目录清单，只有文件名和核对状态 |
-| 目录清单 | `活动目录.docx` / `项目管理目录.docx` | 同上 |
-| 财务凭据 | 文件名含「支出证明」 | 纯金额与单位名，进图谱只制造噪音 |
-| 隐藏目录 | `.trash/` `.preview/` 等 `.` 开头路径 | 回收站与预览缓存，含同名副本 |
+| 点开头隐藏项 | `.` 开头的文件/目录（`.trash/` `.preview/` `.activity.lock` 等） | 回收站、并发锁与预览缓存 |
+| 下划线内部项 | `_` 开头的文件/目录（`_llm/`、`_photos.json`、`_X-资料索引.md` 等） | AI 缓存、内部索引与元数据 |
+| 摘要与临时文件 | `.md` / `.markdown` / `.tmp` / `.bak` / `*.bak-*` / `*.bak.*` / `~$*` | 摘要镜像、备份与 Office 锁文件 |
+| 系统与配置杂项 | `activity.yaml`、`scores.json`、`Thumbs.db`、`desktop.ini`、`__pycache__/` | 非业务展示文件 |
 
-判定收敛在 `engine/readme.py::is_generated_nav()` **一处**，
-索引脚本引用它——新增生成物只改那边，不必维护第二份规则。
-`tests/test_index_exclusion.py` 有一条
-`test_readme_filename_still_matches_marker`，改命名规则时会失败提醒同步。
+**覆盖上传防膨胀备份策略（2026-12-24 起）**：`POST .../upload` 传入 `overwrite=true` 时，统一调用 `backup_file_before_overwrite()`：
+1. **相同内容去重**：与当前文件 `sha256` 一致时不新建备份；
+2. **10 分钟冷却合并**：同文件 10 分钟内连续保存复用本轮编辑会话前的第一份快照（返回 `backup_reused: true`，仍支持一键撤回旧版）；
+3. **数量上限裁剪**：同文件上传覆盖最多保留最近 **3** 份（AI/Copilot 覆盖 `cooldown=0`，最多保留 **5** 份），超出的自动清理最早的覆盖备份，且不碰用户手动软删除的 `.trash/<时间戳>/<原路径>` 子目录。
 
-**`.md` 去重**：同目录有同名 `.docx/.doc/.xlsx/.pdf` 时跳过 `.md`
-（旧版 Obsidian 骨架，2026-12-04 起不再生成、历史件已清理）；只有 `.md` 没有原件时才索引。
-
-**`mirror` 字段与 `↗ md` 徽标已移除**（2026-12-04，随 Obsidian 退役）：
-后端不再输出 `mirror`，前端不再按它隐藏 md，也不再显示徽标。
+索引脚本生成物判定仍收敛在 `engine/readme.py::is_generated_nav()` **一处**；`mirror` 字段与 `↗ md` 徽标已随 Obsidian 退役（2026-12-04）移除。
 
 #### 5.5.16 侧边栏导航（菜单-子菜单）
 
@@ -1784,10 +1791,10 @@ POST /api/projects/{name}/activities/{dirname}/trash/restore  # 恢复（Web 端
 | 以为编号能手工指定任意值 | `POST /activities` 可传 `code`，但全项目必须唯一；不给则自动分配 |
 | 以为目录名可随意起 | 必须 `两位序号-活动名-期次或小区`，服务端 400 拒绝（§5.5.8） |
 
-## 14. 完整端点清单（2026-12-14 v3.2 与线上 openapi.json 对账）
+## 14. 完整端点清单（2026-12-24 与线上 openapi.json 对账）
 
 > 本节按 `api/routes/*.py`、`api/auth.py`、`api/admin.py` 里的 `@router` 装饰器逐条列出，
-> 共 **112 个路径 / 136 个操作**（2026-12-14 v3.2 与线上 `openapi.json` 对账）。鉴权列含义：
+> 共 **157 个路径 / 188 个操作**（2026-12-24 与 `app.openapi()` 对账）。鉴权列含义：
 >
 > - **公开**：无需认证；
 > - **登录**：已认证（`x-token` 或 API Key 均可）；项目级读写仍按各端点要求校验；
@@ -1827,9 +1834,12 @@ POST /api/projects/{name}/activities/{dirname}/trash/restore  # 恢复（Web 端
 | GET | `/api/admin/users/{uid}/credentials` | 读用户凭据（脱敏） | — |
 | PUT | `/api/admin/users/{uid}/credentials` | 改用户凭据 | `{llm?,decision_llm?,embedding?,ima?,feishu?}` |
 | DELETE | `/api/admin/users/{uid}/credentials/{provider}` | 清空用户凭据 | — |
-| GET | `/api/me/credentials` | 读当前用户自己的凭据（脱敏，含 `sources`: `user`/`admin`/`env`/`empty`，未在 DB 覆盖时自动脱敏回显服务端 `.env`/`config/api.yaml` 默认值） | — |
+| GET | `/api/me/credentials` | 读当前用户自己的凭据（脱敏，含 `sources`: `user`/`admin`/`env`/`empty`；`get_system_default_creds()` 统一探测 `os.environ`、`config/api.yaml`、`kb-vector/.env` 与 `~/.config/ima/`） | — |
 | PUT | `/api/me/credentials` | 改当前用户自己的凭据（**仅 Web 会话**，拒绝 API Key / `feishu_bridge`） | `{llm?,decision_llm?,embedding?,ima?,feishu?}` |
 | DELETE | `/api/me/credentials/{provider}` | 清空当前用户自己的凭据（**仅 Web 会话**，回退 admin） | — |
+| GET | `/api/admin/users/{uid}/copilot-skill` | 读取指定用户隔离的 Copilot Skill 画像与进化事件 | `limit?`（默认 30） |
+| POST | `/api/admin/users/{uid}/copilot-skill/reset` | 清空并重置指定用户的 Copilot Skill 画像（记审计日志） | — |
+| PUT | `/api/admin/users/{uid}/copilot-skill/evolution` | 开关指定用户的 Copilot Skill 自动自进化（记审计日志） | `{enabled: bool}` |
 | GET | `/api/admin/audit` | 审计日志 | `limit` 1–500 |
 
 ### 14.3 项目
@@ -1875,12 +1885,12 @@ POST /api/projects/{name}/activities/{dirname}/trash/restore  # 恢复（Web 端
 | POST | `readme` | 写 | 重生成活动索引 | — |
 | GET | `files` | 登录 | 列目录条目 | `sub?` |
 | POST | `mkdir` | 写 | 创建活动子目录（幂等） | `{sub}` |
-| POST | `upload` | 写 | 上传活动文件 | multipart `file`,`sub?`,`create_sub?` |
+| POST | `upload` | 写 | 上传活动文件（`overwrite=true` 防膨胀自动备份至 `.trash/`：相同内容去重 + 10 分钟冷却合并 + 单文件最多保留 3 份，返回 `backup_path` / `backup_reused?`） | multipart `file`,`sub?`,`create_sub?`,`overwrite?` |
 | GET | `download` | 登录 | 下载文件 | `path` |
 | GET | `export` | 登录 | 整活动打包 ZIP 流式下载 | — |
 | GET | `preview` | 登录 | 预览（Office 转 PDF） | `path` |
 | DELETE | `files` | 写 | 软删到回收站 | `{path}`（Web 端不需 confirm） |
-| GET | `tidy` | 登录 | 整理方案 | — |
+| GET | `tidy` | 登录 | 整理方案（含散落图片语义归类与目录复用；`item` 支持 `int \| str`） | — |
 | POST | `tidy` | 写 | 执行整理 | `{actions?}` |
 | POST | `invoice/scan` | 写 | 三表校验 | — |
 | POST | `invoice/report` | 写 | 生成发票明细表 | `{output?}` |
@@ -1889,6 +1899,12 @@ POST /api/projects/{name}/activities/{dirname}/trash/restore  # 恢复（Web 端
 | GET | `satisfaction` | 登录 | 读分数 | — |
 | PUT | `satisfaction` | 写 | 写回分数 | `{scores:[{file,score,satisfied}]}` |
 | POST | `satisfaction/fill` | 写 | 填满意度汇总表 | — |
+| GET | `satisfaction/export-xlsx` | 登录 | 导出满意度评分为 `.xlsx`（供 WPS 表格编辑） | — |
+| POST | `satisfaction/import-xlsx` | 写 | 导入编辑后的 `.xlsx` 回写满意度评分 | multipart `file` |
+| GET | `people/export-xlsx` | 登录 | 导出活动参与人员 `.xlsx` | — |
+| POST | `people/import-xlsx` | 写 | 导入 `.xlsx` 同步活动参与人员 | multipart `file` |
+| POST | `send-feishu` | 登录 | 发送活动文件至绑定的飞书（或指定 `open_id`）；`99992361` 提示应用与绑定账号跨应用不匹配 | `{path,open_id?}` |
+| POST | `field-notes/import-minutes` | 写 | 导入飞书妙记/会议纪要入现场速记（自动拦截证件号并掩码手机号） | `{title?,content,url?}` |
 | GET | `trash` | 登录 | 列回收站（Web 结构） | — |
 | POST | `trash/restore` | 写 | 从回收站恢复 | `{trash}` |
 
@@ -1900,12 +1916,15 @@ POST /api/projects/{name}/activities/{dirname}/trash/restore  # 恢复（Web 端
 | 方法 | 路径 | 鉴权 | 用途 |
 |---|---|---|---|
 | GET | `/api/public/api-doc.md` | 免鉴权 | 返回本文档 Markdown 原文（即本文件，`text/markdown`） |
+| GET | `/api/public/skill.md` | 免鉴权 | 返回官方参考 Skill（`docs/SKILL.md`，别名 `/api/sw/skill`） |
 
 ### 14.6 Agent（`/api/sw/*`）
 
 | 方法 | 路径 | 鉴权 | 用途 | 请求体 / 参数 |
 |---|---|---|---|---|
-| GET | `/api/sw/capabilities` | **公开** | 能力自述（含 `git_sha`、`started_at`、`llm.styles` 文风清单与 `llm.tasks`） | — |
+| GET | `/api/sw/capabilities` | **公开** | 能力自述（含 `git_sha`、`started_at`、`llm.styles` 文风清单、`llm.tasks` 与 `docs`） | — |
+| GET | `/api/sw/skill` | **公开** | 返回官方参考 Skill（`docs/SKILL.md`） | — |
+| GET | `/api/sw/activities` | 登录 | 跨项目一步检索活动（免逐个遍历项目） | `q?,project?,code?,status?,include_planned?,limit?` |
 | GET | `/api/sw/projects` | 登录 | 列可见项目 + `access` | — |
 | GET | `/api/sw/projects/{p}/activities` | 登录 | 列活动 | — |
 | GET | `/api/sw/projects/{p}/activities/{a}` | 登录 | 活动详情 + 核对 | — |
@@ -1932,6 +1951,7 @@ POST /api/projects/{name}/activities/{dirname}/trash/restore  # 恢复（Web 端
 | GET | `/api/kb/public/search` | 登录 | 语义检索 | `q,limit?`（≤50） |
 | POST | `/api/kb/public/ingest` | 共享写 | 按 URL 入库 | `{url,category?}` |
 | POST | `/api/kb/public/text-ingest` | 共享写 | 文本入库 | `{title,content,source_url?,account?,publish_date?,category?}` |
+| POST | `/api/kb/public/upload` | 共享写 | 直接上传文档归档入公共知识库（共享参考资料） | multipart `file,category?` |
 | GET | `/api/wx/status` | 登录 | 抓取状态 | — |
 | GET | `/api/wx/settings` | 登录 | 运行参数 | — |
 | PUT | `/api/wx/settings` | **admin（仅 Web）** | 改运行参数 | `{categories?,push_feishu?,cognee_now?,schedule?}` |
@@ -2003,7 +2023,8 @@ POST /api/projects/{name}/activities/{dirname}/trash/restore  # 恢复（Web 端
 
 > `/api/sw/run` 同步新增质量防护参数与字段：纯模板填充叙事类模板缺核心正文时返回 `incomplete_content: true` 与 `warnings`，传 `strict_content: true` 则返回 `400 INCOMPLETE_CONTENT` 拒落盘；活动编号机构前缀或立项月与项目规则不一致时自动写入 `warnings`；写作类任务自动附带轻量 `ai_tone` 检测提示。  
 > `/api/sw/run` 支持可选参数 `extra_instructions`（社工口语补充要求，透传至 LLM Prompt）与 `auto_backup: true`（覆盖前自动备份旧版至活动 `.trash/` 并返回 `backup_path`，配合 `POST /api/copilot/undo` 一键恢复）。  
-> `POST /api/projects/{name}/activities/{dirname}/upload` 支持可选表单参数 `overwrite=true`（同名文件覆盖前自动备份旧版至 `.trash/` 并返回 `backup_path`，供桌面端 WPS/Word 修改后一键回传同步）。  
+> `POST /api/projects/{name}/activities/{dirname}/upload` 支持可选表单参数 `overwrite=true`（同名文件覆盖前按「相同内容去重 + 10 分钟冷却合并 + 单文件最多保留 3 份」策略自动备份至 `.trash/`，返回 `backup_path` 与可选 `backup_reused: true`，供桌面端 WPS/Word 修改后静默回传与一键撤回）。  
+> `engine/feishu_client.py::resolve_app_credentials()` 按 **环境变量 > 管理员 Web 凭据（`user_credentials`） > `config/api.yaml`** 顺序解析直连飞书 OpenAPI 凭据；若遇到 `code=99992361 (open_id cross app)`，服务端会返回明确中文排查提示（请使用与绑定 `open_id` 所属机器人 `sw-bridge` 一致的 App ID / App Secret）。  
 > 受信桥接（如 `sw-bridge`）持 `admin` API Key 携带 `X-Feishu-Open-Id: ou_xxx` 时，自动按 `user_feishu_bindings` 切换为对应飞书社工的真实身份与项目权限（未绑定返回 403），`auth_type` 记为 `feishu_bridge`；所有 `require_web_session` / `require_admin` 接口均按 `auth_type == "session"` 白名单校验，统一拒绝 `api_key` 与 `feishu_bridge`。  
 > `/api/ai-tone/detect` 与 `/api/materials/ai-tone/detect` 支持 `use_decision: true` 开启决策模型二次过滤规范政务表述误报。
 
@@ -2042,7 +2063,8 @@ POST /api/projects/{name}/activities/{dirname}/trash/restore  # 恢复（Web 端
 | GET | `/api/copilot/sessions/{session_id}` | 登录（仅本人/admin） | 获取会话详情与历史消息 | — |
 | DELETE | `/api/copilot/sessions/{session_id}` | 登录（仅本人/admin） | 删除会话 | — |
 | GET | `/api/copilot/suggestions` | 登录 | 基于用户真实待办动态返回最多 3 条开场快捷气泡 | — |
-| POST | `/api/copilot/chat` | 登录 | 对话主入口（`stream: true` 默认 SSE，事件：`session`/`status`/`tool_start`/`tool_done`/`card`/`delta`/`done`/`error`；`stream: false` 返回 JSON） | `{message,session_id?,active_project?,active_activity?,stream?}` |
+| GET | `/api/copilot/my-skill` | 登录 | **只读**查看本人隔离的 Copilot Skill 画像、版本与进化记录（固定 `editable: false`，暂不开放普通用户修改；仅管理员可通过 `/api/admin/users/{uid}/copilot-skill/*` 重置或开关进化） | `limit?`（默认 20） |
+| POST | `/api/copilot/chat` | 登录 | 对话主入口（内置三层护栏与正常轮次双轨自进化；`stream: true` 默认 SSE，事件：`session`/`status`/`tool_start`/`tool_done`/`card`/`delta`/`done`/`error`；`stream: false` 返回 JSON） | `{message,session_id?,active_project?,active_activity?,stream?}` |
 | POST | `/api/copilot/actions/{action_id}/confirm` | 登录（仅本人/admin） | 确认或取消高风险操作（`submit_review`/`create_activity`/`delete_file`；已处理返回 409） | `{decision:"confirm"|"cancel"}` |
 | POST | `/api/copilot/undo` | 写 | 从活动 `.trash/` 备份原子恢复覆盖前旧版 | `{project,activity,backup_path,target_path}` |
 
@@ -2056,6 +2078,7 @@ POST /api/projects/{name}/activities/{dirname}/trash/restore  # 恢复（Web 端
 | POST | `/api/client/debug/report/{command_id}` | 登录 | 回传诊断指令执行结果 | `{status:"done"|"failed",result}` |
 | POST | `/api/sw/client-debug/dispatch` | **admin** | 下发白名单指令（仅 `dump_logs`/`health_check`/`reload_ui`/`check_update`） | `{client_id,command,payload?}` |
 | GET | `/api/sw/client-debug/commands` | **admin** | 查看近期诊断指令与在线客户端心跳 | `client_id?,limit?` |
+| GET | `/api/client/events/poll` | 登录 | 桌面客户端轮询实时业务提醒（飞书速记、督导驳回、审批通过、待审卡片）并消费已读 | `limit?`（默认 10） |
 | GET | `/api/public/desktop/latest.json` | 公开 | Tauri 2 Updater 更新清单（无更新返回 204） | — |
 | GET | `/api/public/desktop/download/{filename}` | 公开 | 下载已签名安装包或 `.sig`（严格防目录穿越） | — |
 

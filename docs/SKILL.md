@@ -26,8 +26,13 @@ description: 调用社工工作台（social-worker）API 完成活动一步定�
 | 活动详情/缺件 | `GET /api/sw/projects/{p}/activities/{a}` | 看 `check.effective_ok_count`、`workflow`、`files` |
 | 一步生成文件 | `POST /api/sw/run` | `project`,`activity` + `task`（`plan`/`notice`/`brief`/`summary`/`supervision`）**或** `template`；可传 `style`（`党建`/`务实`/`平实`/`轻松活泼`）、`dry_run:true`、`async:true` |
 | 异步任务轮询 | `GET /api/sw/tasks/{task_id}` | 状态：`pending` / `running` / `done` / `failed` |
-| 现场速记 | `POST /api/projects/{p}/activities/{a}/field-notes` | `{text,source?,tag?}`，自动反哺后续写作 |
+| 现场速记 | `POST /api/projects/{p}/activities/{a}/field-notes` | `{text,source?,tag?}`，自动反哺后续写作并推送桌面事件 |
+| 导入飞书妙记 | `POST /api/projects/{p}/activities/{a}/field-notes/import-minutes` | `{title?,content,url?}`，自动拦截证件号/掩码手机号 |
+| 发文件到飞书 | `POST /api/projects/{p}/activities/{a}/send-feishu` | `{path,open_id?}`；`99992361` 表示应用凭据与绑定 `open_id` 所属机器人不一致 |
+| 表格双向同步 | `GET/POST .../satisfaction/{export,import}-xlsx`、`.../people/{export,import}-xlsx` | `.xlsx` 导出/回传同步（`openpyxl`） |
 | 照片预检/上传 | `POST /api/sw/photos/precheck` → `upload` | 单/多图走 `upload`；ZIP 包（仅限 `.zip`）走 `POST /api/sw/photos/upload-archive` |
+| 活动覆盖上传 | `POST /api/projects/{p}/activities/{a}/upload` | `overwrite=true` 自动备份（同内容去重 + 10 分钟冷却合并 + 最多 3 份） |
+| Copilot 个人 Skill | `GET /api/copilot/my-skill` | 只读查看本人隔离的习惯画像与进化记录（`editable: false`） |
 | 批量操作 | `POST /api/sw/batch` | `{action:"check\|generate\|readme\|backfill_code\|tidy\|upload",project?,activities?,params?}` |
 | 知识库问答/检索 | `POST /api/sw/ask` / `GET /api/sw/search` | `ask`: `{question,project?,max_chars?,top_k?}`；`search`: `q`（必填）、`project`、`limit` |
 | 人员通讯录 | `GET /api/people` | `q`,`category`,`tag`,`status`,`project`,`building`,`overdue`,`follow_due`,`mine`,`sort`,`limit`,`offset`（默认脱敏） |

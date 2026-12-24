@@ -2,19 +2,19 @@
   <img src="landing/_shots/desktop-fold.png" alt="社工工作台" width="880">
 </p>
 
-<h1 align="center">social-worker · 社工工作台（v3）</h1>
+<h1 align="center">social-worker · 社工工作台（v5）</h1>
 
 <p align="center">
-  一线社工的<b>全流程活动材料生产线</b>、<b>机构管理驾驶舱</b>与 <b>Agent-First 业务后端</b>：<br>
-  项目书进，现场采集反哺写作，督导在线审阅，整项目验收包一键出。
+  一线社工的<b>全流程活动材料生产线</b>、<b>机构管理驾驶舱</b>、<b>垂直业务 AI 副驾（Copilot）</b>与 <b>Agent-First 业务后端</b>：<br>
+  项目书进，现场采集反哺写作，WPS/飞书深度融合，督导在线审阅，整项目验收包一键出。
 </p>
 
 <p align="center">
   <img alt="Python" src="https://img.shields.io/badge/Python-3.14-3776AB?logo=python&logoColor=white">
   <img alt="FastAPI" src="https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white">
   <img alt="PostgreSQL" src="https://img.shields.io/badge/PostgreSQL-18%20%2F%20pgvector-4169E1?logo=postgresql&logoColor=white">
-  <img alt="endpoints" src="https://img.shields.io/badge/API-112%20%E4%B8%AA%E8%B7%AF%E5%BE%84%20%2F%20136%20%E4%B8%AA%E6%93%8D%E4%BD%9C-blue">
-  <img alt="architecture" src="https://img.shields.io/badge/version-v3.2%20%E7%B3%BB%E7%BB%9F%E6%80%A7%E9%87%8D%E6%9E%84-1d6f5e">
+  <img alt="endpoints" src="https://img.shields.io/badge/API-157%20%E4%B8%AA%E8%B7%AF%E5%BE%84%20%2F%20188%20%E4%B8%AA%E6%93%8D%E4%BD%9C-blue">
+  <img alt="architecture" src="https://img.shields.io/badge/version-v5%20%E5%B7%A5%E4%BD%9C%E5%8F%B0%E4%B8%8E%20AI%20%E5%89%AF%E9%A9%BE-1d6f5e">
 </p>
 
 ---
@@ -41,16 +41,13 @@
 
 ## 二、核心能力全景
 
-| **管理驾驶舱与整项目验收包** | `GET /api/dashboard` 聚合项目进度、预算总额、结项倒计时与督导通过数，自动产出三类预警（结项临期履约预警、活动开展超 7 天滞后预警、待督导审阅提醒）；`GET /api/projects/{name}/export-pack` 流式打包整项目验收包 ZIP，并自动生成《`00-项目材料完备度自评报告.md`》 |
-| **声明式模板套（`suite.yaml`）** | [`engine/suites.py`](engine/suites.py) 实现双层加载（`<templates_library>/<套名>/suite.yaml` 覆盖 `config/suites/<套名>.yaml`），将机构全称、动态编码前缀、逻辑名映射、表格扩展行数从代码彻底解耦——**新增机构零 Python 代码接入**；提供 `GET /api/template-suites/{suite}/schema` 自助校验接口 |
-| **防空壳与数据质量防护** | `/api/sw/run` 对叙事类模板（计划书/简报/总结/监督记录）自动校验核心正文字段，缺失时返回 `incomplete_content: true` + `warnings`，支持 `strict_content: true` 拒落盘；`engine/fill.py` 写盘后自动执行 OOXML 完整性自愈（还原 `ns1`/`ns2` 前缀、补齐 `mc:Ignorable` 声明、按 ECMA-376 规范重排 `<w:pPr>`/`<w:rPr>`/`<w:tcBorders>`）并保护页眉独立 `<w:tab/>`；自动校验活动编号机构前缀与立项月是否串号、`项目社工人数` 精确推导数字；满意度类表单自动取纯活动日期、计划书自动按 `project.yaml` 指标折算单期预算上限并注入项目申报书冷化材料 |
-| **多文风写作与骨架覆盖** | [`engine/llm_prompts.py`](engine/llm_prompts.py) 的 `TASKS` 注册表配合 [`config/llm_style.yaml`](config/llm_style.yaml) 提供 4 种文风（`务实` 默认 / `平实` / `党建` / `轻松活泼`），每种挂 `engine/llm_styles/<文风>/` 下真实样例做 few-shot；文风可用 `schema` / `rules` 按 task 改写骨架（`轻松活泼` 把简报换成「先给画面 → 过程顺叙 → 意象收束」并放宽到 700 字）；`GET /api/sw/capabilities` 的 `llm.styles` 与 Web 端下拉自动同步 |
-| **4 阶段引导、Bento 工作台与督导审阅闭环** | Web 前端升级为 5 区 Bento 工作台（今日工作台 / 项目空间 / 知识中心 / 模板与自动化 / 个人中心 + AI 看板与审计），顶栏支持 `/` 快捷键**双模式 Spotlight 检索**（`项目活动检索` 查进度/目录/预警 + `知识库检索`）；活动详情页采用 4 阶段进度条 + 渐进式工具栏（5 个高频操作 + `更多工具` 折叠菜单），生成弹窗按项目套件自动路由模板、支持 `llm.styles` 文风下拉与 `/api/sw/run` 异步队列进度轮询；普通社工个人中心隐藏底层模型/密钥配置卡与运维菜单，仅管理员可见 |
-| **现场采集与飞书集成** | [`engine/field_notes.py`](engine/field_notes.py) 并发安全存储现场速记并作为最高优先级一手事实注入 Prompt；[`engine/feishu_client.py`](engine/feishu_client.py) 封装飞书图片/语音下载与自带 `speech_to_text` 语音识别；提供 `/api/feishu/*` 回调与绑定接口，同时可与独立长连接桥接 `sw-bridge` 无缝对接 |
-| **飞书日历同步** | [`api/shared/calendar_sync.py`](api/shared/calendar_sync.py) 实现 Google + 飞书双写模式：飞书同步独立于 Google backend，支持幂等更新（`+update` 而非重复 `+create`）；全天事件自动处理时区格式；可通过 `SW_FEISHU_CAL_SYNC` 环境变量单独控制开关；状态持久化至 `.calendar_sync.json` |
-| **Agent 接口与 PG 异步队列** | `/api/sw/*` 提供能力自述（含 `git_sha` / `started_at`）、一步生成配图、批量执行（`POST /api/sw/batch` 支持 `check` / `generate` / `readme` / `backfill_code` / `tidy` / `upload` 6 动作与 `dry_run` 预演）；[`api/shared/sw_tasks.py`](api/shared/sw_tasks.py) 生产环境持久化至 PostgreSQL `sw_tasks` 表，支持 `stage`/`percent` 进度、启动孤儿任务自动回收与超时收敛 |
-| **模型兜底、自研去 AI 味与质量账本** | `decision_llm` 3 层兜底（接入 15 项不适用判定、督导提交 AI 预审门禁与去 AI 味误报过滤）、[`engine/kb_backend.py`](engine/kb_backend.py) 3 层兜底（`pgvector` 连接池 / `kb-vector`（Cognee HTTP 兼容，New API `bge-m3` 主向量 + 本地 ONNX `bge-small-zh-v1.5` 兜底，[`scripts/cognee.py`](scripts/cognee.py) 全链路纯 HTTP、无 `docker exec` 与图谱建图依赖）/ 关键词检索）、100% 自主可控去 AI 味规则库（[`config/ai_tone_rules.yaml`](config/ai_tone_rules.yaml) + `ai_tone_feedback` 受控进化）；[`engine/llm_metrics.py`](engine/llm_metrics.py) + `GET /api/admin/llm-metrics`；[`engine/alert.py`](engine/alert.py) 7 节点飞书告警 |
-| **高可用工程底座与安全加固** | [`api/db.py`](api/db.py) 提供零额外依赖的线程安全 PostgreSQL 连接池与带咨询锁的编号 SQL 迁移（`migrations/001`–`005`）；全站落盘统一采用 [`engine/common.py`](engine/common.py) 同目录原子写（`atomic_write_text/bytes`）消除 `.tmp` 并发竞态；Web 会话守卫采用 `auth_type == "session"` 白名单拦截 `api_key`/`feishu_bridge` 越权，飞书回调默认 fail-closed 且防抢绑；[`deploy.sh`](deploy.sh) 内置部署前资产门禁、代码快照备份、静态目录递归权限修复与健康检查失败自动回滚；[`Dockerfile.tenant`](Dockerfile.tenant) 内置 LibreOffice 与完整运行配置 |
+| **UI v5 工作台与统计口径对齐** | 全新扁平导航与 Jade Studio 设计系统（亮/暗双主题），统一 **3-Tab 项目空间** 与 **3-Tab 活动工作台**（材料清单/现场速记/参与人员），SVG 进度环统一按真实 `activity_complete/activity_total` 口径计算（空活动标「未开始（空活动）」，未签字 `partial` 不计入 `effective_ok_count`）；前后端双重过滤隐藏 `_llm/`、`_*`、`.md`、`activity.yaml`、`scores.json`、`~$*`、`*.bak*` 等内部与摘要文件 |
+| **垂直业务 Copilot、三层护栏与用户隔离自进化 Skill** | 宽屏右侧常驻可收起 AI 助手侧边栏 + `#/copilot` 全屏页（SSE 流式 Tool Calling）；**三层约束治理**（代码护栏 [`engine/llm_guardrails.py`](engine/llm_guardrails.py) 0-LLM 拦截高敏 PII/注入/越界 + Prompt 边界隔离 + 运行时业务 Skill [`config/copilot_skills.yaml`](config/copilot_skills.yaml)）；**按 `user_id` 严格隔离的双轨自进化 Skill**（[`engine/copilot/user_skills.py`](engine/copilot/user_skills.py) + `migrations/010`，实时 0-LLM 规则学习 + 每 5 轮异步 LLM 反思，普通用户仅只读 `editable: false`，仅管理员可重置或开关） |
+| **M2 Office/WPS + 飞书深度融合** | 配合 Windows 桌面端 `v0.3.0`：WPS/Word 本地打开与保存静默自动回传、`WPS 编辑中` 实时占用徽标、一键转换并打印 PDF、拖拽上传、满意度与参与人员 `.xlsx` 双向同步（`openpyxl`）、**发到飞书**（自动回退管理员 Web 凭据并翻译 `99992361` 跨应用报错）、**导入飞书妙记**（自动脱敏手机号/拦截证件号）、`desktop_events` 事件总线（飞书速记/督导驳回/审批通过桌面通知） |
+| **覆盖备份防膨胀与智能整理** | [`api/services/activity_files.py`](api/services/activity_files.py) 统一覆盖备份策略：**相同内容 `sha256` 去重 + 10 分钟编辑会话冷却合并（返回 `backup_reused: true`）+ 单文件最多保留最近 3 份自动裁剪**（AI 覆盖最多 5 份，不碰手动软删子目录）；[`engine/tidy.py`](engine/tidy.py) 升级散落图片语义归类（发票 `12-` / 物资 `10-` / 通知截图与海报 `13-` / 现场照片 `11-`）并优先复用已有同前缀编号目录 |
+| **客户端运维闭环与凭据源统一** | 内置桌面端自动脱敏日志上报（`client_logs`）、白名单安全远程诊断指令（`dump_logs`/`health_check`/`reload_ui`/`check_update`）与 Ed25519 自动更新源（`/api/public/desktop/*`）；[`api/user_creds.py`](api/user_creds.py) 统一探测 `os.environ`、`config/api.yaml`、`kb-vector/.env` 与 `~/.config/ima/`，个人中心如实展示生效状态 |
+| **管理驾驶舱与整项目验收包** | `GET /api/dashboard` 聚合项目进度、预算总额、结项倒计时与督导通过数，自动产出三类预警；`GET /api/projects/{name}/export-pack` 流式打包整项目验收包 ZIP，并自动生成《`00-项目材料完备度自评报告.md`》 |
+| **高可用工程底座与安全加固** | [`api/db.py`](api/db.py) 提供零额外依赖的线程安全 PostgreSQL 连接池与带咨询锁的编号 SQL 迁移（`migrations/001`–`010`）；全站落盘统一采用 [`engine/common.py`](engine/common.py) 同目录原子写（`atomic_write_text/bytes`）；Web 会话守卫按 `auth_type == "session"` 白名单拦截 `api_key`/`feishu_bridge` 越权；[`deploy.sh`](deploy.sh) 内置部署前资产门禁、快照备份、静态目录递归权限修复与失败自动回滚；[`Dockerfile.tenant`](Dockerfile.tenant) 内置 LibreOffice 与完整运行配置 |
 
 ---
 
@@ -58,27 +55,32 @@
 
 ```text
 social-worker/
-├── .github/workflows/   # CI 门禁（ruff + pytest + scripts/stats.py）
-├── migrations/          # 编号 SQL 迁移（001–005：api_key / sw_tasks / feishu / llm_metrics / ai_tone_feedback）
+├── .github/workflows/   # CI 门禁（Node 24 actions/v7 + ruff + pytest + scripts/stats.py）
+├── migrations/          # 编号 SQL 迁移（001–010：api_key / sw_tasks / feishu / llm_metrics /
+│                        # ai_tone_feedback / people / copilot / client_telemetry / desktop_events / user_copilot_skills）
 ├── api/                 # FastAPI 应用（唯一写入仲裁）
 │   ├── app.py           # 应用装配、CORS/中间件、lifespan（自动迁移 + 孤儿回收 + 释放连接池）
 │   ├── db.py            # 线程安全 PG 连接池与咨询锁 SQL 迁移器
 │   ├── auth.py / apikey.py / admin.py / user_creds.py
-│   ├── routes/          # projects / activities / materials / assets / agent / feishu_field /
-│   │                    # ai_tone / docs / kb / backup / queue / wx / misc
+│   ├── services/        # activity_files（统一可见性过滤 + 覆盖备份防膨胀）
+│   ├── routes/          # projects / activities / materials / assets / agent / copilot / client_ops /
+│   │                    # feishu_field / ai_tone / people / docs / kb / backup / queue / wx / misc
 │   └── shared/          # domain / agent_ops / sw_tasks / feishu_field / bg_jobs / photos / paths / audit
 ├── engine/              # 纯业务引擎
+│   ├── copilot/         # agent / skills / user_skills（用户隔离双轨自进化）/ tools / resolver / store
+│   ├── llm_guardrails.py# 三层护栏（PII 检测脱敏、提示词注入拦截、0-LLM 越界门禁）
 │   ├── suites.py        # 声明式 suite.yaml 模板套加载与校验
 │   ├── field_notes.py   # 活动现场速记存储（ylock）与 Prompt 格式化
-│   ├── feishu_client.py # 飞书 Open API 客户端（含 speech_to_text 语音转文字）
+│   ├── feishu_client.py # 飞书 Open API 客户端（语音转文字 / 文件上传发送 / 审阅卡片 / 99992361 中文提示）
 │   ├── llm_metrics.py   # LLM 调用质量与耗时账本
-│   └── ...              # activity / fill / llm / caption / checks / invoice / kb_backend / ai_tone / alert / office_convert
-├── web/                 # 零构建 ESM Bento 工作台前端
-│   └── modules/         # activity / activity-stage / activity-tools / workbench-ext / projects /
-│                        # project-wizard / credentials / docs / kb / admin / templates-sync / shell / events
+│   └── ...              # activity / fill / tidy / llm / caption / checks / invoice / kb_backend / ai_tone / alert / office_convert
+├── web/                 # 零构建 ESM 工作台前端（UI v5，Web 与 Tauri 2 桌面端共用）
+│   └── modules/         # copilot / activity / activity-stage / activity-modals / people-activity /
+│                        # projects / credentials / docs / kb / admin / shell / ui / events
 ├── config/
 │   ├── suites/          # 内置模板套契约（益嘉仁.yaml / 昱辰.yaml / 分水自主实施.yaml）
-│   └── ...              # api.yaml / tenant.yaml.sample / llm_style.yaml / 分类词典
+│   ├── copilot_skills.yaml # 侧边栏运行时业务 Skill 与服务范围红线
+│   └── ...              # api.yaml / tenant.yaml.sample / llm_style.yaml / ai_tone_rules.yaml / 分类词典
 ├── landing/             # 公开官网（shegong.me，中英文双语 + Nginx 按 IP 自动切换）
 ├── scripts/             # CLI、飞书通知、巡检、备份、同步、资产验收、长连接 Worker
 ├── deploy/              # Nginx 配置与 systemd service/timer 清单
@@ -144,7 +146,9 @@ curl -L -H "Authorization: Bearer sk-sw-xxx" \
 ./deploy.sh --dry-run  # 预演同步清单，不触生产
 ```
 
-服务启动时自动执行 `migrations/001`–`006`（带 PG 咨询锁幂等执行）并回收重启前遗留的孤儿异步任务。详见 [`docs/服务器部署.md`](docs/服务器部署.md)。
+服务启动时自动执行 `migrations/001`–`010`（带 PG 咨询锁幂等执行）并回收重启前遗留的孤儿异步任务。详见 [`docs/服务器部署.md`](docs/服务器部署.md)。
+
+> **与 Windows 桌面端（`social-worker-desktop`）的发布分工**：后端 API、数据库、LLM/Skill 与 `web/` 全部界面改动，只需在本仓 `commit + push + ./deploy.sh`，桌面端刷新即刻生效；只有修改 Rust 原生层（`src-tauri/`）、ACL 权限、托盘/右键菜单或自动更新器时，才需要在桌面端仓打 `v*` tag 触发 GitHub Actions 重编 `.exe`。
 
 ### 2. 多租户 Docker 部署（对外交付）
 
@@ -164,15 +168,20 @@ curl -L -H "Authorization: Bearer sk-sw-xxx" \
 
 全部文档统一在 [`docs/README.md`](docs/README.md) 索引：
 
-- **[API 使用说明](docs/API-使用说明.md)** — 全站唯一 API 文档（认证、错误码、112 个路径清单、典型工作流）
+- **[API 使用说明](docs/API-使用说明.md)** — 全站唯一 API 文档（认证、错误码、157 个路径 / 188 个操作清单、典型工作流）
 - **[人员通讯录使用说明](docs/人员通讯录使用说明.md)** — 人员档案、RBAC 与脱敏、活动联动、每日跟进提醒与飞书指令
-- **[v3 系统性重构方案](docs/v3-系统性重构方案.md)** — Stage 0–4 五阶段架构与产品升级总方案
-- **[v3 重构实施记录](docs/v3-重构实施记录.md)** — Stage 0–4 逐步实施日志、生产端到端实测记录与修订留痕
+- **[UI v5 重设计方案](docs/ui-v5-重设计方案.md)** / **[实施记录](docs/ui-v5-实施记录.md)** — 扁平导航、统一项目/活动 3-Tab 工作台与设计系统
+- **[Copilot 服务端改造方案](docs/copilot-服务端改造方案.md)** / **[实施记录](docs/copilot-实施记录.md)** — 右侧 AI 助手侧边栏、Tool Calling 与确认卡片
+- **[LLM 三层约束治理方案](docs/llm-三层约束治理方案.md)** / **[实施记录](docs/llm-三层约束实施记录.md)** — 代码护栏、Prompt 隔离与运行时 Skill 路由
+- **[Copilot 用户隔离 Skill 与自进化方案](docs/copilot-用户隔离skill与自进化方案.md)** — 按 `user_id` 隔离画像、双轨自进化与只读保护
+- **[M2 Office/WPS + 飞书深度融合方案](docs/m2-office-feishu-融合方案.md)** / **[实施记录](docs/m2-office-feishu-实施记录.md)** — 静默回传、Excel 双向同步、发到飞书、妙记导入与事件总线
+- **[v4 架构瘦身与体验升级方案](docs/v4-架构瘦身与体验升级方案.md)** / **[实施记录](docs/v4-重构实施记录.md)**
+- **[v3 系统性重构方案](docs/v3-系统性重构方案.md)** / **[实施记录](docs/v3-重构实施记录.md)**
 - **[架构设计 v2](docs/架构设计-v2.md)** — 数据模型、权限矩阵、模块边界与设计取舍
 - **[服务器部署](docs/服务器部署.md)** — 服务清单、`deploy.sh` 门禁与自动回滚、数据库与排障手册
 - **[实施记录（历史）](docs/实施记录.md)** — v1/v2 版本演进里程碑与 P0–P4 审计销项
 - **[照片上传协议](docs/照片上传协议.md)** — 批量/归档上传约定、三层防重与压缩规格
-- **[Agent Skill](skill/SKILL.md)** — 让外部 Agent 快速接入本系统
+- **[官方参考 Skill（在线）](docs/SKILL.md)** / **[Agent Skill](skill/SKILL.md)** — 让外部 Agent 快速接入本系统
 
 ---
 

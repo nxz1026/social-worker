@@ -72,3 +72,5 @@ HTTP 409 `DUPLICATE`；非公众号链接返回 400 `INVALID_URL`。完整字段
 - token 失效（401）→ 让用户重新登录 `${SOCIALWORK_WEB:-https://<host>/app/}` 并更新 `.token`
 - **不要**调 `/api/admin/*` 或 `/api/sw/keys`：API Key 访问这些端点一律 403，这是设计而非故障
 - 运行时三层约束已收口至 `engine/llm_guardrails.py`（代码护栏）、`config/copilot_skills.yaml`（侧边栏业务 Skill 与范围红线）及 `config/llm_style.yaml`（文风与禁用词自检）
+- 侧边栏 Copilot 已启用按 `user_id` 严格隔离的双轨自进化 Skill（`engine/copilot/user_skills.py`）；普通用户通过 `GET /api/copilot/my-skill` 只读查看（`editable: false`），被护栏拦截的对话绝不参与进化
+- 客户端文件列表默认隐藏 `_llm/`、`_*`、`.md`/`.markdown`、`activity.yaml`、`scores.json`、`~$*`、`*.bak*` 等内部与摘要文件；覆盖上传（`overwrite=true`）内置相同内容去重 + 10 分钟冷却合并 + 单文件最多保留 3 份防膨胀策略

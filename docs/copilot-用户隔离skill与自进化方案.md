@@ -1,6 +1,6 @@
 # Copilot 用户隔离 Skill 与自动自进化方案
 
-> 状态：实施中（完工后回写「实施与验证记录」）  
+> 状态：**已上线**（Commit `caacb8f`，已部署至 `/srv/social-work` 并完成线上 PG 迁移校验）  
 > 适用仓库：`social-worker`（服务端，无需重编 Windows 客户端）
 
 ## 一、背景与目标
@@ -69,4 +69,4 @@ Layer 1（按 user_id 严格隔离的个人 Skill 画像，自动自进化）
   - 接口路由：`api/routes/copilot.py`（新增 1 条普通用户只读接口 + 3 条管理员运维接口）
 - **单测验证**：`tests/test_user_copilot_skills.py` 5 条用例覆盖用户隔离、规则进化与投毒拦截、LLM 反思过滤、只读权限/管理员重置与开关、飞书 `99992361` 错误翻译。全量 `./scripts/run_tests.sh` 通过 **`1510 passed, 90 skipped`**。
 - **修复记录**：`llm_guardrails.mask_phones()` 返回 `(masked_text, count)` 元组，已在 `user_skills.py` 两处解包。
-- **待部署校验**：随本次提交执行 `./deploy.sh` 并幂等应用 `010_user_copilot_skills.sql` 至线上 PostgreSQL。
+- **部署与线上校验**：已提交推送 `caacb8f`，`./deploy.sh` 资产验收 `121 passed, 0 failed, 0 skipped`；`social-work-api.service` 状态 `active`；路由数 `157`（原 153 + 新增 4）；线上 PostgreSQL 已幂等执行 `migrations/010_user_copilot_skills.sql`，确认 `user_copilot_skills` 与 `user_copilot_skill_events` 表均已就绪。
