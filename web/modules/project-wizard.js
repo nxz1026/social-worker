@@ -1,6 +1,7 @@
 // 社工管理界面 · 拆分模块 project-wizard.js（原生 ES Module）
 import { pageActivity } from './activity.js';
 import { pageAudit, pageUsers } from './admin.js';
+import { pageCopilot } from './copilot.js';
 import { pageCredentials } from './credentials.js';
 import { pageDoc, pageSearch } from './docs.js';
 import { pageKb } from './kb.js';
@@ -245,6 +246,7 @@ export async function route() {
       await pageDashboard();
       return;
     }
+    if (parts[0] === 'copilot') { await pageCopilot(); return; }
     if (parts[0] === 'dashboard') { await pageDashboard(); return; }
     if (parts[0] === 'project' && parts[1] && parts[2] === 'activities') {
       await pageActivities(parts[1], params); return;

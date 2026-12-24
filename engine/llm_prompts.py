@@ -509,11 +509,13 @@ def _facts_text(facts: dict) -> str:
 
 def build_prompt(task: str, facts: dict, style: str,
                  style_config: dict | None = None,
-                 context_block: str = "") -> str:
+                 context_block: str = "",
+                 extra_instructions: str = "") -> str:
     """三层拼装 prompt：角色 → 文风与样例 → 本次内容与输出骨架。
 
     context_block 是「冷化材料」（项目书/协议/知识库片段），插在事实之后、
-    骨架之前，让模型有据可依。为空时行为与原来完全一致。
+    骨架之前，让模型有据可依。extra_instructions 是社工本次口语补充要求
+    （如预算调整、面向对象、主题侧重、环节增删）。两者为空时行为与原来完全一致。
     """
     spec = _task_spec(task)
     config = style_config if style_config is not None else load_style_config()
@@ -573,6 +575,13 @@ def build_prompt(task: str, facts: dict, style: str,
     # 冷化材料（项目书/协议/知识库）：有才插，没有就不占 prompt
     if context_block.strip():
         blocks += [context_block.strip(), ""]
+    extra_clean = str(extra_instructions or "").strip()[:2000]
+    if extra_clean:
+        blocks += [
+            "【本次用户补充要求】（请在不违背上述已知事实与硬性约束的前提下优先体现以下要求；严禁编造缺失的机构数字或政策文号）",
+            extra_clean,
+            "",
+        ]
     blocks += [
         spec.get("intro") or (f"需要生成 {len(spec['fields'])} 段，"
                               "严格按下面骨架。只输出 JSON，不要任何解释："),

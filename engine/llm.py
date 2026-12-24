@@ -61,7 +61,8 @@ def write(task: str, facts: dict, *, style: str = "",
           style_config: dict | None = None,
           max_rewrite: int = 1,
           on_progress: "Callable[[str, int], None] | None" = None,
-          context_block: str = "") -> dict:
+          context_block: str = "",
+          extra_instructions: str = "") -> dict:
     """生成 → 自检 → 不达标则带自检意见重写 → 再自检。
 
     返回字段 dict，另带两个内部键（调用方 fill 时会忽略以 _ 开头的键）：
@@ -73,7 +74,8 @@ def write(task: str, facts: dict, *, style: str = "",
     chosen = str(style or "").strip() or resolve_style(
         str(facts.get("项目名称") or ""), str(facts.get("活动名称") or ""))
     prompt = build_prompt(task, facts, chosen, style_config=config,
-                          context_block=context_block)
+                          context_block=context_block,
+                          extra_instructions=extra_instructions)
 
     # 进度回调：一次 LLM 调用实测 50~100 秒，前端需要知道「还活着」。
     # stage: generating / checking / rewriting / done

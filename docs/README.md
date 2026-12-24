@@ -32,6 +32,8 @@ API 文档有两个免维护副本入口，都直接读 `docs/API-使用说明.m
 | [v3-重构实施记录](v3-重构实施记录.md) | v3 重构逐步实施日志、验证结果与方案修订留痕 |
 | [v4-架构瘦身与体验升级方案](v4-架构瘦身与体验升级方案.md) | v4 五阶段联合方案（`scripts/` 下沉、Service 收口、飞书与 Web 顺手度升级） |
 | [v4-重构实施记录](v4-重构实施记录.md) | v4 逐步实施日志、行数变化、测试输出、Commit 与阶段发布校验 |
+| [copilot-服务端改造方案](copilot-服务端改造方案.md) | 垂直业务 Copilot（Chat-First）：零依赖纯 Python Agent Loop、7+1 工具、API 契约与 `SW_HOST` 成品卡 |
+| [copilot-实施记录](copilot-实施记录.md) | Copilot M1 实施清单、变更记录与验证输出 |
 | [日历双写同步（飞书）](calendar_sync/README.md) | 计划书 → Google 日历 + 飞书日历双写：需求、设计、实现、配置与测试 |
 | [README](../README.md) | 项目定位、代码结构、快速开始 |
 

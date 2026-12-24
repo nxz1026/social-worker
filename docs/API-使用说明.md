@@ -2002,6 +2002,7 @@ POST /api/projects/{name}/activities/{dirname}/trash/restore  # 恢复（Web 端
 > 飞书事件订阅与互动卡片回调的长连接已统一归口至独立服务 `sw-bridge`，本服务不再提供 `/api/feishu/events` 与 `/api/feishu/card` 回调端点。
 
 > `/api/sw/run` 同步新增质量防护参数与字段：纯模板填充叙事类模板缺核心正文时返回 `incomplete_content: true` 与 `warnings`，传 `strict_content: true` 则返回 `400 INCOMPLETE_CONTENT` 拒落盘；活动编号机构前缀或立项月与项目规则不一致时自动写入 `warnings`；写作类任务自动附带轻量 `ai_tone` 检测提示。  
+> `/api/sw/run` 支持可选参数 `extra_instructions`（社工口语补充要求，透传至 LLM Prompt）与 `auto_backup: true`（覆盖前自动备份旧版至活动 `.trash/` 并返回 `backup_path`，配合 `POST /api/copilot/undo` 一键恢复）。  
 > 受信桥接（如 `sw-bridge`）持 `admin` API Key 携带 `X-Feishu-Open-Id: ou_xxx` 时，自动按 `user_feishu_bindings` 切换为对应飞书社工的真实身份与项目权限（未绑定返回 403），`auth_type` 记为 `feishu_bridge`；所有 `require_web_session` / `require_admin` 接口均按 `auth_type == "session"` 白名单校验，统一拒绝 `api_key` 与 `feishu_bridge`。  
 > `/api/ai-tone/detect` 与 `/api/materials/ai-tone/detect` 支持 `use_decision: true` 开启决策模型二次过滤规范政务表述误报。
 
@@ -2028,6 +2029,21 @@ POST /api/projects/{name}/activities/{dirname}/trash/restore  # 恢复（Web 端
 | PATCH | `/api/people/{person_id}/notes/{note_id}` | 写（仅本人或 admin） | 修改互动记录 | `{content}` |
 | POST | `/api/people/{person_id}/activities` | 写（项目内 `write`） | 关联活动 | `{project,activity_dir,role?}` |
 | DELETE | `/api/people/{person_id}/activities` | 写（项目内 `write`） | 取消活动关联 | `project,activity_dir` |
+
+### 14.11 垂直业务 Copilot（`/api/copilot/*`）
+
+面向非技术一线社工的对话即入口（Chat-First）后端：零新增第三方依赖纯 Python Tool-Calling Agent Loop，直接复用用户级 LLM 凭据、RBAC 权限与 `llm_metrics`。详见 [`copilot-服务端改造方案.md`](copilot-服务端改造方案.md)。
+
+| 方法 | 路径 | 鉴权 | 用途 | 请求体 / 参数 |
+|---|---|---|---|---|
+| GET | `/api/copilot/sessions` | 登录 | 查询当前用户的 Copilot 对话会话列表 | `limit?`（默认 30） |
+| POST | `/api/copilot/sessions` | 登录 | 新建会话 | `{title?,active_project?,active_activity?}` |
+| GET | `/api/copilot/sessions/{session_id}` | 登录（仅本人/admin） | 获取会话详情与历史消息 | — |
+| DELETE | `/api/copilot/sessions/{session_id}` | 登录（仅本人/admin） | 删除会话 | — |
+| GET | `/api/copilot/suggestions` | 登录 | 基于用户真实待办动态返回最多 3 条开场快捷气泡 | — |
+| POST | `/api/copilot/chat` | 登录 | 对话主入口（`stream: true` 默认 SSE，事件：`session`/`status`/`tool_start`/`tool_done`/`card`/`delta`/`done`/`error`；`stream: false` 返回 JSON） | `{message,session_id?,active_project?,active_activity?,stream?}` |
+| POST | `/api/copilot/actions/{action_id}/confirm` | 登录（仅本人/admin） | 确认或取消高风险操作（`submit_review`/`create_activity`/`delete_file`；已处理返回 409） | `{decision:"confirm"|"cancel"}` |
+| POST | `/api/copilot/undo` | 写 | 从活动 `.trash/` 备份原子恢复覆盖前旧版 | `{project,activity,backup_path,target_path}` |
 
 ---
 

@@ -101,6 +101,7 @@ function icon(name) {
     audit: '<path d="M8 6h13M8 12h13M8 18h13"/><circle cx="3.5" cy="6" r="1"/><circle cx="3.5" cy="12" r="1"/><circle cx="3.5" cy="18" r="1"/>',
     docs: '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>',
     key: '<circle cx="7.5" cy="15.5" r="4.5"/><path d="M21 2l-9.6 9.6"/><path d="M15.5 7.5l3 3L22 7l-3-3"/>',
+    spark: '<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/>',
   };
   return `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${paths[name] || ''}</svg>`;
 }
@@ -194,6 +195,7 @@ export async function renderSidebar() {
   };
 
   $('sidebarNav').innerHTML = `
+    <a class="nav-link" data-nav="copilot" href="#/copilot">${icon('spark')}<span>AI 助手</span></a>
     <a class="nav-link" data-nav="dashboard" href="#/dashboard">${icon('dashboard')}<span>今日工作台</span></a>
     ${group('projects', 'project', '项目空间', projectNav)}
     <a class="nav-link" data-nav="people" href="#/people">${icon('users')}<span>人员通讯录</span></a>
@@ -218,7 +220,8 @@ export async function renderSidebar() {
 
 export function updateActiveNav(parts) {
   let key = 'dashboard';
-  if (parts[0] === 'project' && parts[1]) {
+  if (parts[0] === 'copilot') key = 'copilot';
+  else if (parts[0] === 'project' && parts[1]) {
     const name = parts[1];
     key = parts[2] === 'activities' ? `activities:${name}` : `project:${name}`;
   } else if (parts[0] === 'people') key = 'people';

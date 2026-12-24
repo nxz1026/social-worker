@@ -195,6 +195,8 @@ def _sw_run_impl(body: dict, request: Request | None, conn, user,
     if not isinstance(extra, dict):
         raise ApiError(400, "VALIDATION", "data 必须是对象")
     style = str(body.get("style") or "")
+    extra_instructions = str(body.get("extra_instructions") or "").strip()
+    auto_backup = bool(body.get("auto_backup", False))
 
     # 生成材料的前置条件：活动必须有编号
     try:
@@ -213,9 +215,11 @@ def _sw_run_impl(body: dict, request: Request | None, conn, user,
         tpl = _sw_template(tpl_name, suite=suite)
     else:
         tpl = _sw_template(template, suite=suite)
-    # dry_run 写到临时目录、不碰原文件，因此不参与覆盖检查
+    # dry_run 写到临时目录、不碰原文件，因此不参与覆盖检查；
+    # auto_backup 开启时允许覆盖，并在落盘前将旧版备份至 .trash/
     dry_run = bool(body.get("dry_run", False))
-    dst_rel = fill_output(act_dir, body, tpl, check_overwrite=not dry_run)
+    dst_rel = fill_output(act_dir, body, tpl, check_overwrite=(not dry_run and not auto_backup))
+    backup_rel = ""
     generated: dict = {}
     self_check = None
 
@@ -236,8 +240,10 @@ def _sw_run_impl(body: dict, request: Request | None, conn, user,
             )
             context_block = _grounding.render_prompt_block(ctx)
             try:
-                generated = _llm.write(task, facts, style=style,
-                                       context_block=context_block)
+                write_kwargs: dict = {"style": style, "context_block": context_block}
+                if extra_instructions:
+                    write_kwargs["extra_instructions"] = extra_instructions
+                generated = _llm.write(task, facts, **write_kwargs)
                 self_check = (generated or {}).get("_check")
                 _llm_metrics.record_llm_metric(
                     task=task,
@@ -330,8 +336,8 @@ def _sw_run_impl(body: dict, request: Request | None, conn, user,
 
     tmpdir: Path | None = None
     target = dst_rel
-    if dry_run or strict_content:
-        # 预演或严格内容校验：先渲染到临时文件，检查通过后再落盘
+    if dry_run or strict_content or (auto_backup and dst_rel.is_file()):
+        # 预演、严格内容校验或自动备份：先渲染到临时文件，检查通过且旧版备份完成后再落盘
         tmpdir = Path(tempfile.mkdtemp())
         target = tmpdir / dst_rel.name
     try:
@@ -355,7 +361,18 @@ def _sw_run_impl(body: dict, request: Request | None, conn, user,
 
         preview = _sw_preview(target)
         if not dry_run:
-            if strict_content and target != dst_rel:
+            if target != dst_rel:
+                if auto_backup and dst_rel.is_file():
+                    stamp = datetime.now(TZ).strftime("%Y%m%d-%H%M%S")
+                    trash_dir = act_dir / ".trash"
+                    trash_dir.mkdir(parents=True, exist_ok=True)
+                    backup_dst = trash_dir / f"{stamp}_{dst_rel.name}"
+                    n = 1
+                    while backup_dst.exists():
+                        backup_dst = trash_dir / f"{stamp}-{n}_{dst_rel.name}"
+                        n += 1
+                    shutil.copy2(dst_rel, backup_dst)
+                    backup_rel = backup_dst.relative_to(act_dir).as_posix()
                 dst_rel.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(target, dst_rel)
             save_fill_cache(act_dir, dst_rel, merged)
@@ -369,6 +386,8 @@ def _sw_run_impl(body: dict, request: Request | None, conn, user,
         detail["template"] = tpl.stem
     if task:
         detail["task"] = task
+    if backup_rel:
+        detail["backup_path"] = backup_rel
     ip = client_ip or _audit_mod.client_ip(request)
     if conn is not None:
         _audit_mod.audit(conn, user["id"], "sw_run", project=meta["name"], target=rel,
@@ -384,6 +403,8 @@ def _sw_run_impl(body: dict, request: Request | None, conn, user,
         "preview": preview,
         "dry_run": dry_run,
     }
+    if backup_rel:
+        out["backup_path"] = backup_rel
     from . import calendar_sync as _calendar_sync
     if not dry_run and _calendar_sync.is_plan_template(tpl.stem):
         raw_time = (extra.get("活动时间")
@@ -834,3 +855,83 @@ def list_activity_trash(p: str, a: str, user: dict) -> dict:
         for e in list_trash_entries(act_dir)
     ]
     return {"total": len(items), "items": items}
+
+
+def restore_activity_backup(
+    project: str,
+    activity: str,
+    backup_rel: str,
+    target_rel: str,
+    user: dict,
+    conn,
+    *,
+    client_ip: str = "",
+) -> dict:
+    """从活动 `.trash/` 备份原子恢复指定目标文件（供 Copilot 一键撤销使用）。"""
+    from api.shared.dashboard_svc import invalidate_dashboard_cache
+
+    act_dir, meta = _sw_activity_dir(project, activity, user, write=True)
+    backup_in = str(backup_rel or "").strip().lstrip("/")
+    target_in = str(target_rel or "").strip().lstrip("/")
+    if not backup_in or not target_in:
+        raise ApiError(400, "VALIDATION", "backup_path 与 target_path 必填")
+
+    # 允许传 活动/<dirname>/<rel> 形式，自动剥离前缀
+    prefix = f"活动/{act_dir.name}/"
+    if target_in.startswith(prefix):
+        target_in = target_in[len(prefix):]
+
+    try:
+        backup_path = safe_rel_path(act_dir, backup_in)
+        target_path = safe_rel_path(act_dir, target_in)
+    except HTTPException as exc:
+        raise ApiError(400, "VALIDATION", str(exc.detail))
+
+    act_resolved = act_dir.resolve()
+    backup_parts = backup_path.relative_to(act_resolved).parts
+    if not backup_parts or backup_parts[0] != ".trash":
+        raise ApiError(400, "VALIDATION", "backup_path 必须位于活动 .trash/ 目录内")
+    target_parts = target_path.relative_to(act_resolved).parts
+    if not target_parts or target_parts[0] == ".trash":
+        raise ApiError(400, "VALIDATION", "target_path 不能指向 .trash/ 目录")
+    if not backup_path.is_file():
+        raise ApiError(404, "BACKUP_NOT_FOUND", f"备份文件不存在：{backup_in}")
+
+    swapped_backup_rel = ""
+    if target_path.is_file():
+        stamp = datetime.now(TZ).strftime("%Y%m%d-%H%M%S")
+        swap_dst = act_dir / ".trash" / f"{stamp}_before_undo_{target_path.name}"
+        swap_dst.parent.mkdir(parents=True, exist_ok=True)
+        n = 1
+        while swap_dst.exists():
+            swap_dst = act_dir / ".trash" / f"{stamp}-{n}_before_undo_{target_path.name}"
+            n += 1
+        shutil.copy2(target_path, swap_dst)
+        swapped_backup_rel = swap_dst.relative_to(act_dir).as_posix()
+
+    target_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = target_path.with_name(f".{target_path.name}.{os.getpid()}.restore.tmp")
+    shutil.copy2(backup_path, tmp_path)
+    os.replace(tmp_path, target_path)
+    invalidate_dashboard_cache()
+
+    rel_target = target_path.relative_to(act_resolved).as_posix()
+    if conn is not None:
+        _audit_mod.audit(
+            conn,
+            user["id"],
+            "copilot_undo",
+            project=meta["name"],
+            target=f"活动/{act_dir.name}/{rel_target}",
+            detail={"activity": act_dir.name, "backup_path": backup_in,
+                    "replaced_backup": swapped_backup_rel},
+            ip=client_ip or "api",
+        )
+    return {
+        "ok": True,
+        "project": meta["name"],
+        "activity": act_dir.name,
+        "restored_path": rel_target,
+        "from_backup": backup_in,
+        "replaced_backup": swapped_backup_rel,
+    }
