@@ -86,7 +86,8 @@ def test_ai_tone_api_endpoints(monkeypatch):
     assert r4["adopted"] == "rewritten"
 
 
-def test_ai_tone_feedback_summary_flags_false_positives():
+def test_ai_tone_feedback_summary_flags_false_positives(monkeypatch):
+    monkeypatch.setattr(ai_tone, "_pg_dsn", lambda: None)
     ai_tone._MEM_FEEDBACK.clear()
     ai_tone.record_feedback(doc_type="brief", choice="original", rules=["套话衔接"], issue_count=1)
     ai_tone.record_feedback(doc_type="brief", choice="original", rules=["套话衔接"], issue_count=1)

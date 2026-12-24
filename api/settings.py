@@ -34,7 +34,7 @@ DEFAULTS = {
         "cors_origins": ["*"],
         "timezone_offset_hours": 8,
     },
-    "auth": {"token_ttl_hours": 12},
+    "auth": {"token_ttl_hours": 168},
     "db": {"dsn": ""},
     "projects": ["惠民社区保障资金项目", "花都社区保障资金项目", "花都社区激励资金项目"],
     "llm": {

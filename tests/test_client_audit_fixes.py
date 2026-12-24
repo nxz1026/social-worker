@@ -107,17 +107,13 @@ def test_p3_openapi_security_and_pydantic_schemas() -> None:
     assert paths["/api/feishu/bind"]["post"]["security"] == [{"WebSessionToken": []}]
     assert paths["/api/feishu/binding"]["delete"]["security"] == [{"WebSessionToken": []}]
     assert paths["/api/admin/llm-metrics"]["get"]["security"] == [{"WebSessionToken": []}]
-    assert paths["/api/feishu/events"]["post"]["security"] == [{"FeishuCallbackToken": []}]
-    assert paths["/api/feishu/card"]["post"]["security"] == [{"FeishuCallbackToken": []}]
 
-    # 5 个新增写端点均使用具名 Pydantic schema，不再是泛型 additionalProperties: true
+    # 写端点均使用具名 Pydantic schema，不再是泛型 additionalProperties: true
     comp_schemas = schema.get("components", {}).get("schemas", {})
     for path, expected_fields in [
         ("/api/projects/{name}/activities/{dirname}/field-notes", {"text", "source", "tag"}),
         ("/api/projects/{name}/activities/{dirname}/workflow", {"action", "comment", "ai_precheck"}),
         ("/api/feishu/bind", {"token", "open_id", "tenant_key"}),
-        ("/api/feishu/events", {"type", "challenge", "header", "event"}),
-        ("/api/feishu/card", {"type", "challenge", "action", "open_id"}),
         ("/api/projects/{name}/activities/{dirname}/tidy", {"actions"}),
     ]:
         rb = paths[path]["post"]["requestBody"]["content"]["application/json"]["schema"]

@@ -285,8 +285,8 @@ def test_run_template_dry_run_does_not_write(env):
 def test_run_task_uses_llm_and_default_template(env, monkeypatch):
     monkeypatch.setattr(
         app._llm, "write",
-        lambda task, facts, style="": {"自定义": "AI 生成内容",
-                                       "_check": {"ok": True, "score": 100}})
+        lambda task, facts, style="", context_block="": {
+            "自定义": "AI 生成内容", "_check": {"ok": True, "score": 100}})
     out = agent_routes.api_sw_run(
         {"project": "惠民项目", "activity": ACT, "task": "brief", "style": "务实"},
         Req(), None, ADMIN)

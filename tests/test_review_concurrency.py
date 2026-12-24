@@ -217,6 +217,8 @@ def test_dashboard_counts_signed_as_complete(tmp_path, monkeypatch):
     monkeypatch.setattr(_misc._projects, "PROJECTS_ROOT", tmp_path)
     monkeypatch.setattr(_misc._projects, "list_projects",
                         lambda: [{"name": "测试项目", "short": "测试"}])
+    monkeypatch.setattr(_misc._projects, "load_project",
+                        lambda _name: {"project": {"name": _name, "short": "测试"}})
     user = {"id": 1, "username": "admin", "role": "admin",
             "projects": {"测试项目": "write"}}
 

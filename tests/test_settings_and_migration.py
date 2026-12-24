@@ -116,7 +116,7 @@ def test_defaults_when_config_missing_sections(tmp_path, env):
     assert s.server["host"] == "127.0.0.1"
     assert s.server["port"] == 8001
     assert s.timezone_offset_hours == 8
-    assert s.token_ttl_hours == 12
+    assert s.token_ttl_hours == 168
     assert s.upload["max_mb"] == 50
     assert s.tasks == {"archive_timeout_seconds": 300,
                        "reconcile_timeout_seconds": 180,

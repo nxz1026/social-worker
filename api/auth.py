@@ -53,8 +53,25 @@ def get_user(conn, token: str):
         row = cur.fetchone()
     if not row or not row[3]:
         return None
-    if row[4] < datetime.now(TZ):
+    now = datetime.now(TZ)
+    exp = row[4]
+    if exp < now:
         return None
+    ttl_hours = int(getattr(_state, "TOKEN_TTL_HOURS", TOKEN_TTL_HOURS) or TOKEN_TTL_HOURS)
+    if ttl_hours > 0 and (exp - now) < timedelta(hours=ttl_hours / 2):
+        new_exp = now + timedelta(hours=ttl_hours)
+        try:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "UPDATE sessions SET expires_at = %s WHERE token = %s",
+                    (new_exp, token),
+                )
+            conn.commit()
+        except Exception:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
     return {"id": row[0], "username": row[1], "role": row[2],
             "real_name": row[5] or ""}
 
