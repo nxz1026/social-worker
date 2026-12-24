@@ -30,10 +30,15 @@ class _FakeCursor:
         self.conn.executed.append((s, params))
         if "SELECT version FROM schema_migrations" in s:
             self._rows = [(v,) for v in sorted(self.conn.applied)]
+        elif s == "SELECT 1":
+            self._rows = [(1,)]
         elif "INSERT INTO schema_migrations" in s and params:
             self.conn.applied.add(params[0])
         else:
             self._rows = []
+
+    def fetchone(self):
+        return self._rows[0] if self._rows else None
 
     def fetchall(self):
         return list(self._rows)

@@ -54,6 +54,17 @@ def _is_healthy(conn) -> bool:
     return True
 
 
+def _conn_ping_ok(conn) -> bool:
+    """探测连接是否真正可用；数据库重启后残留的死连接会被剔除。"""
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT 1")
+            cur.fetchone()
+        return True
+    except Exception:
+        return False
+
+
 def _clean_for_reuse(conn) -> bool:
     """归还连接前清理未提交事务；若连接已损坏返回 False。"""
     if not _is_healthy(conn):
@@ -88,7 +99,7 @@ def checkout_conn(dsn: str):
             conn = pool.get_nowait()
         except queue.Empty:
             break
-        if _is_healthy(conn):
+        if _is_healthy(conn) and _conn_ping_ok(conn):
             return conn
         try:
             conn.close()
