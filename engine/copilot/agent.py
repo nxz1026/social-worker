@@ -16,6 +16,7 @@ from typing import Any, Callable
 from engine import llm_client as _llm_client
 from engine import llm_guardrails as _guardrails
 from . import skills as _skills
+from . import user_skills as _user_skills
 from .tools import TOOL_SCHEMAS, CopilotToolbox, tool_status_label
 
 log = logging.getLogger("social-work.copilot")
@@ -172,6 +173,7 @@ def run_copilot_turn(
             "active_project": toolbox.active_project,
             "active_activity": toolbox.active_activity,
             "context_dirty": False,
+            "blocked": True,
         }
         _emit("done", {
             "session_id": session["id"],
@@ -209,9 +211,22 @@ def run_copilot_turn(
     if not scope["allowed"]:
         return _finish_blocked(scope["reply"], f"scope:{scope['category']}")
 
+    user_id_int = int(user["id"]) if user.get("id") is not None else None
+    user_profile: dict[str, Any] = {}
+    if user_id_int is not None:
+        try:
+            user_profile = _user_skills.get_user_skill(user_id_int).get("profile") or {}
+        except Exception as exc:
+            log.warning("读取用户 Skill 画像失败（uid=%s）: %s", user_id_int, exc)
+
     call_fn = chat_fn or call_chat_completions
     messages: list[dict[str, Any]] = [
-        {"role": "system", "content": _skills.build_copilot_system_prompt(user, session, clean_msg, config=skills_cfg)},
+        {
+            "role": "system",
+            "content": _skills.build_copilot_system_prompt(
+                user, session, clean_msg, config=skills_cfg, user_profile=user_profile
+            ),
+        },
         *_history_to_messages(list(history or [])),
         {"role": "user", "content": clean_msg},
     ]
@@ -290,6 +305,25 @@ def run_copilot_turn(
         )
     except Exception:
         pass
+
+    if status_for_metric == "ok" and user_id_int is not None:
+        try:
+            llm_cfg = _llm_client._llm_settings()
+        except Exception:
+            llm_cfg = None
+        try:
+            _user_skills.evolve_user_skill_after_turn(
+                user_id_int,
+                message=clean_msg,
+                reply=reply,
+                tool_calls=executed_tools,
+                active_project=toolbox.active_project,
+                history=history,
+                allow_async_llm=True,
+                llm_cfg=llm_cfg,
+            )
+        except Exception as exc:
+            log.warning("用户 Skill 自进化失败（uid=%s）: %s", user_id_int, exc)
 
     result_out = {
         "reply": reply,

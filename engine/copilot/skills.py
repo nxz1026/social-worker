@@ -117,8 +117,11 @@ def build_copilot_system_prompt(
     message: str = "",
     *,
     config: dict[str, Any] | None = None,
+    user_profile: dict[str, Any] | None = None,
 ) -> str:
-    """动态拼装 Copilot System Prompt（身份 + 上下文 + 业务红线 + 硬约束 + 本轮命中 Skill）。"""
+    """动态拼装 Copilot System Prompt（身份 + 上下文 + 业务红线 + 硬约束 + 本轮命中 Skill + 用户隔离习惯画像）。"""
+    from . import user_skills as _user_skills
+
     cfg = config if config is not None else load_skills_config()
     policy = cfg.get("scope_policy") or {}
     allowed = [str(x).strip() for x in (policy.get("allowed_domains") or []) if str(x).strip()]
@@ -163,13 +166,23 @@ def build_copilot_system_prompt(
     if selected:
         lines.append("【本轮已激活业务 Skill 手册】")
         for sk in selected:
-            title = str(sk.get("title") or sk.get("id") or "业务指引").strip()
+            sid = str(sk.get("id") or "").strip()
+            title = str(sk.get("title") or sid or "业务指引").strip()
             inst = str(sk.get("instructions") or "").strip()
             lines.append(f"### {title}")
             if inst:
                 lines.append(inst)
+            hints = _user_skills.get_skill_hints(user_profile, sid)
+            if hints:
+                lines.append("（该用户专属习惯微调，仅在不违背红线前提下参考：）")
+                lines.extend(f"- {h}" for h in hints)
         lines.append("")
     else:
         lines.append("【常规指引】若用户需求不明确，简短列出你可帮忙的 3–4 项社工工作台业务；若属无关话题，直接礼貌拒答。")
+
+    personal_block = _user_skills.format_user_skill_for_prompt(user_profile)
+    if personal_block:
+        lines.append("")
+        lines.append(personal_block)
 
     return "\n".join(lines).strip()

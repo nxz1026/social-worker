@@ -431,12 +431,31 @@ class CopilotToolbox:
             return {"ok": False, "code": "PII_BLOCKED", "error": san["message"]}
         extra_warnings = list(san["warnings"] or [])
 
+        # 轻量化应用当前用户隔离的写作习惯与偏好（绝不覆盖本轮显式要求）
+        extra_text = san["text"]
+        req_style = str(args.get("style") or "").strip()
+        try:
+            from . import user_skills as _user_skills
+            u_prof = _user_skills.get_user_skill(int(self.user["id"])).get("profile") or {}
+            habit_bits: list[str] = []
+            if not req_style and u_prof.get("preferred_style"):
+                habit_bits.append(f"优先文风：{u_prof['preferred_style']}")
+            if u_prof.get("writing_habits"):
+                habit_bits.append(f"个人写作习惯：{'；'.join(u_prof['writing_habits'])}")
+            if u_prof.get("avoid_phrases"):
+                habit_bits.append(f"避免表达：{'；'.join(u_prof['avoid_phrases'])}")
+            if habit_bits:
+                habit_note = "（用户个人习惯参考：" + "，".join(habit_bits) + "）"
+                extra_text = f"{extra_text}\n{habit_note}".strip() if extra_text else habit_note
+        except Exception:
+            pass
+
         body = {
             "project": project,
             "activity": activity,
             "task": task,
-            "style": str(args.get("style") or "").strip(),
-            "extra_instructions": san["text"],
+            "style": req_style,
+            "extra_instructions": extra_text,
             "with_images": bool(args.get("with_images", False)),
             "auto_backup": True,
         }

@@ -61,6 +61,25 @@ def resolve_app_credentials() -> tuple[str, str]:
     return app_id, app_secret
 
 
+def _format_feishu_business_error(code: Any, msg: Any, fallback: str) -> str:
+    """将常见飞书业务错误码转为可直接操作的中文排查提示。"""
+    try:
+        code_int = int(code)
+    except (TypeError, ValueError):
+        code_int = None
+    msg_str = str(msg or "")
+    if code_int == 99992361 or "open_id cross app" in msg_str.lower():
+        return (
+            "飞书应用与绑定账号不匹配（code=99992361, open_id cross app）："
+            "当前「飞书应用凭据」的 App ID 与该用户绑定 open_id 所属的飞书机器人应用不一致，"
+            "请将「个人中心 → 飞书应用凭据」改为与飞书机器人（sw-bridge）相同的 App ID 与 App Secret，"
+            "或改绑当前应用下的 open_id。"
+        )
+    if code_int is not None:
+        return f"飞书业务错误 code={code_int}: {msg_str}"
+    return fallback
+
+
 def _http_json(
     method: str,
     url: str,
@@ -79,6 +98,18 @@ def _http_json(
             raw = resp.read().decode("utf-8", errors="replace")
     except urllib.error.HTTPError as exc:
         body = exc.read().decode("utf-8", errors="replace")[:400]
+        try:
+            err_json = json.loads(body)
+        except Exception:
+            err_json = None
+        if isinstance(err_json, dict) and err_json.get("code") is not None:
+            raise FeishuAPIError(
+                _format_feishu_business_error(
+                    err_json.get("code"),
+                    err_json.get("msg"),
+                    f"HTTP {exc.code} {url}: {body}",
+                )
+            ) from exc
         raise FeishuAPIError(f"HTTP {exc.code} {url}: {body}") from exc
     except Exception as exc:
         raise FeishuAPIError(f"请求飞书失败 {url}: {exc}") from exc
@@ -87,7 +118,13 @@ def _http_json(
     except Exception as exc:
         raise FeishuAPIError(f"飞书返回非 JSON: {raw[:200]}") from exc
     if isinstance(parsed, dict) and parsed.get("code", 0) != 0:
-        raise FeishuAPIError(f"飞书业务错误 code={parsed.get('code')}: {parsed.get('msg')}")
+        raise FeishuAPIError(
+            _format_feishu_business_error(
+                parsed.get("code"),
+                parsed.get("msg"),
+                f"飞书业务错误 code={parsed.get('code')}: {parsed.get('msg')}",
+            )
+        )
     return parsed if isinstance(parsed, dict) else {}
 
 
