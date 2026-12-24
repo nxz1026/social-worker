@@ -1149,6 +1149,10 @@ body {
   width: 100%;
   text-align: left;
 }
+@media (max-width: 720px) {
+  .act-wb-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  .more-tools-menu { left: auto; right: 0; max-width: calc(100vw - 40px); }
+}
 
 /* ---------- 人员通讯录 ---------- */
 .pp-bar { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; padding: 12px 14px; margin-bottom: 10px; }

@@ -1,8 +1,9 @@
 // 社工管理界面 · 拆分模块 activity.js（原生 ES Module）
-import { renderFieldNotesCardHtml, renderStageGuideHtml } from './activity-stage.js';
+import { computeActivityStage, renderFieldNotesCardHtml, renderStageGuideHtml } from './activity-stage.js';
 import { mountActivityPeople } from './people-activity.js';
 import { route } from './project-wizard.js';
 import { canWrite, closeModal, ensureProjects, ensureTemplates, errorState, openModal, setTitle } from './shell.js';
+import { collapsibleMenu } from './ui.js';
 /* ============================================================
  * 4. 活动详情（核心页）
  * ============================================================ */
@@ -60,31 +61,40 @@ export async function pageActivity(name, dirname, params) {
 
       ${renderStageGuideHtml(check, fieldNotes, detail.workflow, canWrite(), isAdmin())}
 
-      <div class="act-workbench">
+      ${(() => {
+        const write = canWrite();
+        const dis = write ? '' : 'disabled title="需 editor/admin"';
+        const { stageActions } = computeActivityStage(check, fieldNotes, detail.workflow);
+        const primaryActs = new Set(stageActions.map(a => a.act));
+        const primaryHtml = stageActions.map(a =>
+          `<button class="btn ${a.primary ? 'primary ' : ''}sm" data-act="${esc(a.act)}" ${a.writeOnly && !write ? 'disabled title="需 editor/admin"' : ''}>${esc(a.label)}</button>`
+        ).join('');
+        const allTools = [
+          { act: 'open-photo-upload', html: `<button class="btn sm" data-act="open-photo-upload" ${dis}>📷 上传照片</button>` },
+          { act: 'act-upload', html: `<button class="btn sm" data-act="act-upload" ${dis}>上传文件</button>` },
+          { act: 'open-fill', html: `<button class="btn sm" data-act="open-fill" ${dis}>✨ 生成材料</button>` },
+          { act: 'open-invoice', html: `<button class="btn sm" data-act="open-invoice" ${dis}>报销校验</button>` },
+          { act: 'do-check', html: '<button class="btn sm" data-act="do-check">重新核对</button>' },
+          { act: 'open-photo-zip', html: `<button class="btn sm" data-act="open-photo-zip" ${dis}>📦 ZIP 批量传图</button>` },
+          { act: 'open-tidy', html: `<button class="btn sm" data-act="open-tidy" ${dis}>自动整理</button>` },
+          { act: 'open-trash', html: '<button class="btn ghost sm" data-act="open-trash">回收站</button>' },
+          { act: 'open-ai-tone', html: `<button class="btn sm" data-act="open-ai-tone" ${dis}>🧹 一键去 AI 味</button>` },
+          { act: 'open-caption', html: `<button class="btn sm" data-act="open-caption" ${dis}>生成图注</button>` },
+          { act: 'do-images-fill', html: `<button class="btn sm" data-act="do-images-fill" ${dis}>🖼 照片自动插表</button>` },
+          { act: 'open-sat', html: `<button class="btn sm" data-act="open-sat" ${dis}>满意度统计</button>` },
+        ];
+        if (isAdmin()) allTools.push({ act: 'sync-feishu', html: '<button class="btn ghost sm" data-act="sync-feishu">同步飞书</button>' });
+        const extraHtml = allTools.filter(t => !primaryActs.has(t.act)).map(t => t.html).join('');
+        return `<div class="act-workbench">
         <div class="act-wb-card">
-          <h4>常用操作</h4>
+          <h4>当前阶段操作</h4>
           <div class="act-wb-actions">
-            <button class="btn sm" data-act="open-photo-upload" ${canWrite() ? '' : 'disabled title="需 editor/admin"'}>📷 上传照片</button>
-            <button class="btn sm" data-act="act-upload" ${canWrite() ? '' : 'disabled title="需 editor/admin"'}>上传文件</button>
-            <button class="btn primary sm" data-act="open-fill" ${canWrite() ? '' : 'disabled title="需 editor/admin"'}>✨ 生成材料</button>
-            <button class="btn sm" data-act="open-invoice" ${canWrite() ? '' : 'disabled title="需 editor/admin"'}>报销校验</button>
-            <button class="btn sm" data-act="do-check">重新核对</button>
-            <details class="more-tools">
-              <summary class="btn ghost sm">更多工具 ▾</summary>
-              <div class="more-tools-menu">
-                <button class="btn sm" data-act="open-photo-zip" ${canWrite() ? '' : 'disabled title="需 editor/admin"'}>📦 ZIP 批量传图</button>
-                <button class="btn sm" data-act="open-tidy" ${canWrite() ? '' : 'disabled title="需 editor/admin"'}>自动整理</button>
-                <button class="btn ghost sm" data-act="open-trash">回收站</button>
-                <button class="btn sm" data-act="open-ai-tone" ${canWrite() ? '' : 'disabled title="需 editor/admin"'}>🧹 一键去 AI 味</button>
-                <button class="btn sm" data-act="open-caption" ${canWrite() ? '' : 'disabled title="需 editor/admin"'}>生成图注</button>
-                <button class="btn sm" data-act="do-images-fill" ${canWrite() ? '' : 'disabled title="需 editor/admin"'}>🖼 照片自动插表</button>
-                <button class="btn sm" data-act="open-sat" ${canWrite() ? '' : 'disabled title="需 editor/admin"'}>满意度统计</button>
-                ${isAdmin() ? '<button class="btn ghost sm" data-act="sync-feishu">同步飞书</button>' : ''}
-              </div>
-            </details>
+            ${primaryHtml}
+            ${collapsibleMenu('更多工具', extraHtml)}
           </div>
         </div>
-      </div>
+      </div>`;
+      })()}
     </div>
     ${renderFieldNotesCardHtml(fieldNotes, canWrite())}
     <div id="actPeople"></div>

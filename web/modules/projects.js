@@ -2,6 +2,7 @@
 import { renderChecklistHtml } from './activity.js';
 import { parseHash } from './project-wizard.js';
 import { canWrite, openModal, pageHead, setTitle } from './shell.js';
+import { badge, emptyBox } from './ui.js';
 /* ============================================================
  * 1. 仪表盘
  * ============================================================ */
@@ -47,17 +48,17 @@ export async function pageDashboard() {
   const todos = (d.todos || []).slice(0, 8);
   const todosHtml = todos.length
     ? `<div class="card alert-card" style="margin-bottom:16px">
-        <div class="card-head"><h3>今日待办</h3><span class="badge warn">${d.todos.length} 条</span></div>
+        <div class="card-head"><h3>今日待办</h3>${badge(`${d.todos.length} 条`, 'warn')}</div>
         <div class="alert-list">${todos.map(t => {
           const href = t.href || (t.activity
             ? `#/project/${enc(t.project)}/activity/${enc(t.activity)}`
             : (t.project ? `#/project/${enc(t.project)}` : '#/people'));
           const cls = t.priority === 'high' ? 'err' : (t.priority === 'medium' ? 'warn' : 'muted');
           const tag = t.priority === 'high' ? '紧急' : (t.priority === 'medium' ? '待办' : '提醒');
-          return `<a class="alert-row" href="${href}"><span class="badge ${cls}">${tag}</span><span>${esc(t.title)}</span></a>`;
+          return `<a class="alert-row" href="${href}">${badge(tag, cls)}<span>${esc(t.title)}</span></a>`;
         }).join('')}</div>
       </div>`
-    : `<div class="card" style="margin-bottom:16px"><div class="card-head"><h3>今日待办</h3><span class="badge ok">已清空</span></div><div class="muted" style="font-size:13px">今天暂无紧急待办，继续保持！</div></div>`;
+    : `<div class="card" style="margin-bottom:16px"><div class="card-head"><h3>今日待办</h3>${badge('已清空', 'ok')}</div><div class="muted" style="font-size:13px">今天暂无紧急待办，继续保持！</div></div>`;
 
   const recent = (d.recent || []).slice(0, 8).map(r => `<a class="recent-item" href="#/project/${enc(r.project)}/activity/${enc(r.activity)}">
       <div class="t"><b>${esc(r.activity)}</b><span>${esc(projectShort(ps.find(p => p.name === r.project) || { name: r.project }))}</span></div>
@@ -95,13 +96,13 @@ export async function pageDashboard() {
           <h3>活跃项目与进度</h3>
           <span class="muted">点击项目进入活动材料工作台</span>
         </div>
-        ${cards ? `<div class="proj-grid-v2">${cards}</div>` : empty('还没有项目')}
+        ${cards ? `<div class="proj-grid-v2">${cards}</div>` : emptyBox('还没有项目')}
       </div>
 
       <div class="dash-side">
         <div class="card">
           <div class="card-head"><h3>最近活动动态</h3><span class="muted">最新修改</span></div>
-          ${recent ? `<div class="recent-list">${recent}</div>` : empty('暂无改动记录')}
+          ${recent ? `<div class="recent-list">${recent}</div>` : emptyBox('暂无改动记录')}
         </div>
       </div>
     </div>`;

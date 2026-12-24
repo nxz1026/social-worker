@@ -33,6 +33,27 @@ export function computeActivityStage(check, fieldNotes, workflow) {
     { key: 'archive', no: 4, title: '报账与督导审阅', sub: '三表核对 · 审阅归档', done: s4Done, active: s1Done && s2Done && s3Done && !s4Done },
   ];
 
+  const activeKey = !s1Done ? 'pre' : !s2Done ? 'field' : !s3Done ? 'post' : 'archive';
+  const stageActionMap = {
+    pre: [
+      { label: '✨ 生成计划书/通知', act: 'open-fill', primary: true, writeOnly: true },
+      { label: '上传文件', act: 'act-upload', primary: false, writeOnly: true },
+    ],
+    field: [
+      { label: '📷 上传照片', act: 'open-photo-upload', primary: true, writeOnly: true },
+      { label: '📦 ZIP 批量传图', act: 'open-photo-zip', primary: false, writeOnly: true },
+    ],
+    post: [
+      { label: '✨ 生成简报/总结', act: 'open-fill', primary: true, writeOnly: true },
+      { label: '🖼 照片自动插表', act: 'do-images-fill', primary: false, writeOnly: true },
+    ],
+    archive: [
+      { label: '🧾 报销校验', act: 'open-invoice', primary: true, writeOnly: true },
+      { label: '重新核对', act: 'do-check', primary: false, writeOnly: false },
+    ],
+  };
+  const stageActions = stageActionMap[activeKey];
+
   // 计算唯一推荐下一步（Next Best Action）
   let nextAction;
   if (wfStage === 'changes_requested') {
@@ -88,7 +109,7 @@ export function computeActivityStage(check, fieldNotes, workflow) {
     };
   }
 
-  return { stages, nextAction };
+  return { stages, nextAction, activeKey, stageActions };
 }
 
 const WF_LABELS = {

@@ -4,6 +4,7 @@
 // 权限与脱敏全部由后端决定：这里只负责按后端返回的字段是否存在来展示，
 // 不在前端做任何"藏起来"式的权限判断（viewer 拿不到的字段后端根本不会返回）。
 import { canWrite, closeModal, errorState, openModal, pageHead, setTitle } from './shell.js';
+import { debounce } from './ui.js';
 
 const PAGE = 30;
 const CATS = [['', '全部类别'], ['resident', '居民'], ['staff', '工作人员'],
@@ -426,15 +427,14 @@ async function mergeSearch() {
 }
 
 /* ---------------- 事件 ---------------- */
-let qTimer = null;
+const debouncedList = debounce(() => loadList(true), 250);
+const debouncedMergeSearch = debounce(mergeSearch, 250);
 document.addEventListener('input', e => {
   if (e.target.id === 'ppQ') {
     st.q = e.target.value.trim();
-    clearTimeout(qTimer);
-    qTimer = setTimeout(() => loadList(true), 250);
+    debouncedList();
   } else if (e.target.id === 'pmQ') {
-    clearTimeout(qTimer);
-    qTimer = setTimeout(mergeSearch, 250);
+    debouncedMergeSearch();
   }
 });
 document.addEventListener('change', e => {
