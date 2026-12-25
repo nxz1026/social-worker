@@ -1,3 +1,4 @@
+version: 2
 name: 益嘉仁
 org:
   full_name: 成都市益嘉仁社会工作服务中心
@@ -6,3 +7,62 @@ org:
   code_prefix: CDYJR
 aliases: {}
 extended_plan_rows: {}
+reimburse_consumable_whitelist:
+  - 打印
+  - 复印
+  - 装订
+  - 签字笔
+  - 中性笔
+  - 胶带
+  - 双面胶
+  - 电池
+  - 垃圾袋
+  - 纸杯
+  - 餐巾纸
+project_deliverables:
+  - {key: proj_agreement, seq: 1, name: 项目协议, export_dir: 协议, keywords: [协议], required: true}
+  - {key: proj_plan, seq: 2, name: 项目方案书, export_dir: 方案, keywords: [方案书, 申报书], required: true}
+  - {key: proj_labor_contract, seq: 3, name: 项目人员劳动合同, export_dir: 协议, keywords: [劳动合同], required: true}
+  - {key: proj_rules, seq: 4, name: 项目管理制度, export_dir: 方案, keywords: [管理制度], required: true}
+  - {key: proj_notice, seq: 5, name: 项目立项通知, export_dir: 方案, keywords: [立项通知], required: true}
+  - {key: proj_change, seq: 6, name: 项目变更申请表, export_dir: 其他, keywords: [变更申请], required: true}
+  - {key: proj_progress, seq: 7, name: 项目进度管理表, export_dir: 其他, keywords: [进度管理], required: true}
+  - {key: proj_resource_db, seq: 8, name: 项目资源信息库, export_dir: 其他, keywords: [资源信息库], required: true}
+  - {key: proj_client_db, seq: 9, name: 项目服务对象数据库, export_dir: 其他, keywords: [服务对象数据库], required: true}
+  - {key: proj_supervision, seq: 10, name: 督导记录表, export_dir: 报告, keywords: [督导记录], required: true}
+  - {key: proj_comm, seq: 11, name: 项目沟通记录表, export_dir: 报告, keywords: [沟通记录], required: true}
+  - {key: proj_procurement, seq: 12, name: 活动物资采购协议书, export_dir: 协议, keywords: [采购协议], required: true}
+  - {key: proj_eval, seq: 13, name: 项目服务相关方评价表, export_dir: 报告, keywords: [相关方评价], required: true}
+  - {key: proj_media, seq: 14, name: 媒体宣传信息清单, export_dir: 报告, keywords: [媒体宣传, 宣传清单], required: true}
+  - {key: proj_exchange, seq: 15, name: 项目交流台账, export_dir: 其他, keywords: [交流台账], required: true}
+  - {key: proj_cases, seq: 16, name: 项目案例, export_dir: 报告, keywords: [案例], required: true}
+  - {key: proj_self_eval, seq: 17, name: 项目中期（结项）自评报告, export_dir: 报告, keywords: [自评报告, 中期质效评估, 中期评估, 质效评估, 中期检查, 结项自评], required: true}
+  - {key: proj_quarterly, seq: 18, name: 保障资金项目季度汇报, export_dir: 报告, keywords: [季度汇报], required: true}
+  - {key: proj_closing, seq: 19, name: 项目结项申请, export_dir: 报告, keywords: [结项申请], required: true}
+unit_profiles:
+  activity:
+    packs:
+      pre_pack: [plan, notice, signin_blank, satisfaction_blank]
+      post_pack: [brief, supervision, summary]
+      finance_pack: [settlement, invoice_detail]
+    deliverables:
+      - {key: plan, seq: 1, prefix: "01-", name: 活动计划, kind: generated_doc, template: 活动计划书.docx, llm_task: plan, export_pattern: "01-活动计划书.docx"}
+      - {key: notice, seq: 2, prefix: "02-", name: 活动通知, kind: generated_doc, template: 活动通知.docx, llm_task: notice, export_pattern: "02-活动通知.docx"}
+      - {key: signin, seq: 3, prefix: "03-", name: 签到表, kind: signed_scan, blank_template: 签到表.docx, export_pattern: "03-签到表{ext}"}
+      - {key: satisfaction_raw, seq: 14, prefix: "04-", name: 满意度测评表, kind: signed_scan, blank_template: 服务对象满意度调查表.docx, export_pattern: "04-满意度测评表{ext}"}
+      - {key: satisfaction_summary, seq: 4, prefix: "05-", name: 满意度测评汇总表, kind: numeric_sheet, template: 满意度测评汇总表.docx, export_pattern: "05-满意度测评汇总表.docx"}
+      - {key: summary, seq: 5, prefix: "06-", name: 总结报告, kind: generated_doc, template: 总结报告.docx, llm_task: summary, export_pattern: "06-总结报告.docx"}
+      - {key: brief, seq: 6, prefix: "07-", name: 简报, kind: generated_doc, template: 简报.docx, llm_task: brief, with_images: true, export_pattern: "07-简报.docx"}
+      - {key: settlement, seq: 7, prefix: "08-", name: 决算表, kind: numeric_sheet, template: 决算表.docx, export_pattern: "08-决算表.docx"}
+      - {key: supervision, seq: 8, prefix: "09-", name: 监督记录表, kind: signed_scan, draft_template: 监督记录表.docx, llm_task: supervision, with_images: true, export_pattern: "09-监督记录表{ext}"}
+      - {key: reimbursement, seq: 9, prefix: "21-", name: 报销单, kind: numeric_sheet, template: 报销单.xlsx, export_pattern: "21-报销单.xlsx"}
+      - {key: photos_material, seq: 10, prefix: "10-", name: 物资照片, kind: asset_collection, export_dir: "10-物资照片资料"}
+      - {key: photos_activity, seq: 11, prefix: "11-", name: 活动照片, kind: asset_collection, export_dir: "11-活动照片资料"}
+      - {key: invoices, seq: 12, prefix: "12-", name: 发票照片, kind: asset_collection, export_dir: "12-发票"}
+      - {key: extra_evidence, seq: 13, prefix: "13-", name: 其他佐证, kind: asset_collection, export_dir: "13-其他佐证"}
+  group:
+    deliverables: [plan, settlement, reimbursement, invoices, summary]
+  group_session:
+    deliverables: [signin, photos_activity, brief]
+  case:
+    deliverables: [case_intake, case_plan, case_records, case_closing]
