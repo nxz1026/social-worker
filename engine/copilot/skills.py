@@ -118,6 +118,7 @@ def build_copilot_system_prompt(
     *,
     config: dict[str, Any] | None = None,
     user_profile: dict[str, Any] | None = None,
+    client_capabilities: list[str] | None = None,
 ) -> str:
     """动态拼装 Copilot System Prompt（身份 + 上下文 + 业务红线 + 硬约束 + 本轮命中 Skill + 用户隔离习惯画像）。"""
     from . import user_skills as _user_skills
@@ -179,6 +180,16 @@ def build_copilot_system_prompt(
         lines.append("")
     else:
         lines.append("【常规指引】若用户需求不明确，简短列出你可帮忙的 3–4 项社工工作台业务；若属无关话题，直接礼貌拒答。")
+
+    if client_capabilities and "local_fs" in client_capabilities:
+        lines.append("")
+        lines.append("【桌面端本地磁盘协作能力（已开启）】")
+        lines.append("当前用户正在使用 Windows 桌面客户端，已具备受控本地磁盘能力（白名单目录自动执行，超出白名单由桌面端弹窗确认，硬拦截系统敏感目录）。")
+        lines.append("你拥有以下 3 个桌面本地动作工具，遇到用户要求「拉到本机/保存到 D:\\...」「看看我电脑这个目录」「把本地文件传到工作台」时，绝不要拒绝说无法访问本机，而应直接调用工具：")
+        lines.append("- local_save_workbench_file：将工作台活动里的文件下载保存到用户本机指定目录（dest_dir 支持 \"desktop\"、\"downloads\" 或具体 Windows 路径如 D:\\\\...）。")
+        lines.append("- local_list_dir：只读列出用户本机指定目录下的文件，方便核对本地是否已有材料或一键上传。")
+        lines.append("- local_upload_to_activity：将用户本机指定路径的文件上传到工作台活动。")
+        lines.append("遇到「拉过来/拉到我本机」这类方向指令时：先用 resolve_activity 定位活动，再用 local_save_workbench_file 直接下发保存动作；如果工作台里没有该文件，再调用 local_list_dir 查看本地目录或询问是否立即生成。")
 
     personal_block = _user_skills.format_user_skill_for_prompt(user_profile)
     if personal_block:

@@ -47,8 +47,160 @@ function _activeRoot() {
   return $('copilotDock');
 }
 
+function _hasLocalFs() {
+  return Boolean(window.SW_HOST && typeof window.SW_HOST.saveFileToLocal === 'function');
+}
+
+function _renderLocalFsCard(card) {
+  const cid = esc(card.card_id || '');
+  const st = card.status || 'pending';
+  const action = card.action || '';
+  if (st === 'running') {
+    return `<div class="cp-card cp-card-localfs">
+      <div class="cp-card-title">正在处理本地磁盘操作…</div>
+      <div class="cp-card-summary">${esc(card.filename || card.dest_dir || '')}</div>
+    </div>`;
+  }
+  if (st === 'needs_auth') {
+    const dir = card.suggested_dir || card.dest_dir || '';
+    return `<div class="cp-card cp-card-confirm">
+      <div class="cp-card-title">需要授权本机文件夹</div>
+      <div class="cp-card-summary">目录 <code>${esc(dir)}</code> 不在默认白名单（桌面/下载）中。授权后将记住该目录，下次自动执行。</div>
+      <div class="cp-card-actions">
+        <button type="button" class="btn primary sm" data-cp-lfs-auth="${cid}" data-dir="${esc(dir)}">授权并执行</button>
+        <button type="button" class="btn sm" data-cp-lfs-once="${cid}">仅本次执行</button>
+        <button type="button" class="btn ghost sm" data-cp-lfs-cancel="${cid}">取消</button>
+      </div>
+    </div>`;
+  }
+  if (st === 'error') {
+    return `<div class="cp-card cp-card-confirm">
+      <div class="cp-card-title">本地操作未完成</div>
+      <div class="cp-card-summary">${esc(card.error || '操作失败')}</div>
+      <div class="cp-card-actions">
+        <button type="button" class="btn sm" data-cp-lfs-once="${cid}">重试</button>
+      </div>
+    </div>`;
+  }
+  if (st === 'cancelled') {
+    return `<div class="cp-card cp-card-localfs"><div class="muted">已取消本地操作（${esc(card.dest_dir || card.filename || '')}）</div></div>`;
+  }
+  if (st === 'done') {
+    if (action === 'save_file') {
+      return `<div class="cp-card cp-card-artifact">
+        <div class="cp-card-head"><span class="badge ok">已保存到本机</span></div>
+        <div class="cp-card-file">${esc(card.saved_filename || card.filename || '')}</div>
+        <div class="cp-card-summary" style="word-break:break-all">${esc(card.saved_path || '')}</div>
+        <div class="cp-card-actions">
+          <button type="button" class="btn primary sm" data-cp-lfs-open="${esc(card.saved_path || '')}" data-mode="file">用 WPS/Word 打开</button>
+          <button type="button" class="btn sm" data-cp-lfs-open="${esc(card.saved_path || '')}" data-mode="folder">打开所在文件夹</button>
+        </div>
+      </div>`;
+    }
+    if (action === 'list_dir') {
+      const entries = Array.isArray(card.entries) ? card.entries : [];
+      const rows = entries.slice(0, 12).map(it => {
+        const upBtn = (!it.isDir && card.project && card.activity)
+          ? `<button type="button" class="btn ghost sm" data-cp-lfs-up="${esc(it.fullPath || '')}" data-project="${esc(card.project)}" data-activity="${esc(card.activity)}">上传</button>`
+          : '';
+        return `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 0;border-bottom:1px dashed var(--line)">
+          <span style="font-size:12px;word-break:break-all">${it.isDir ? '📁' : '📄'} ${esc(it.name || '')}</span>${upBtn}
+        </div>`;
+      }).join('') || '<div class="muted">该目录为空</div>';
+      return `<div class="cp-card cp-card-artifact">
+        <div class="cp-card-head"><span class="badge ok">本机目录</span><span class="cp-card-meta">${entries.length} 项</span></div>
+        <div class="cp-card-summary" style="word-break:break-all">${esc(card.resolved_dir || card.dest_dir || '')}</div>
+        <div style="margin:6px 0">${rows}</div>
+        <div class="cp-card-actions">
+          <button type="button" class="btn sm" data-cp-lfs-open="${esc(card.resolved_dir || card.dest_dir || '')}" data-mode="folder">打开文件夹</button>
+        </div>
+      </div>`;
+    }
+    if (action === 'upload_file') {
+      return `<div class="cp-card cp-card-artifact">
+        <div class="cp-card-head"><span class="badge ok">已上传到工作台</span></div>
+        <div class="cp-card-summary">${esc(card.filename || '')} → ${esc(card.project || '')} / ${esc(card.activity || '')}</div>
+      </div>`;
+    }
+  }
+  return `<div class="cp-card cp-card-localfs"><div class="muted">待执行本地操作：${esc(card.filename || card.dest_dir || '')}</div></div>`;
+}
+
+function _findLocalFsCard(cardId) {
+  for (let i = cpState.messages.length - 1; i >= 0; i--) {
+    const cards = cpState.messages[i].cards || [];
+    const hit = cards.find(c => c && c.type === 'local_fs' && c.card_id === cardId);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+async function _runLocalFsCard(card, opts = {}) {
+  if (!card || !_hasLocalFs()) return;
+  const force = Boolean(opts.force);
+  const skipConfirm = Boolean(opts.skipConfirm);
+  card.status = 'running';
+  _rerender();
+  try {
+    let res = null;
+    if (card.action === 'save_file') {
+      res = await window.SW_HOST.saveFileToLocal({
+        downloadUrl: card.download_url || '',
+        destDir: card.dest_dir || 'desktop',
+        filename: card.filename || 'file',
+        force,
+      });
+    } else if (card.action === 'list_dir') {
+      res = await window.SW_HOST.listLocalDir({
+        dirPath: card.dest_dir || 'desktop',
+        force,
+      });
+    } else if (card.action === 'upload_file') {
+      res = await window.SW_HOST.uploadLocalFile({
+        project: card.project || '',
+        activity: card.activity || '',
+        localPath: card.local_path || '',
+        sub: card.sub || undefined,
+      });
+    }
+    if (res && res.needsAuth) {
+      const sugDir = res.suggestedDir || card.dest_dir || '';
+      card.suggested_dir = sugDir;
+      card.status = 'needs_auth';
+      _rerender();
+      if (!skipConfirm && window.confirm(`是否允许社工工作台访问并记住此本机文件夹？\n\n${sugDir}\n\n（点「取消」后仍可在卡片上选择「仅本次执行」或「授权并执行」）`)) {
+        await window.SW_HOST.authorizeLocalDir(sugDir);
+        await _runLocalFsCard(card, { force: true, skipConfirm: true });
+      }
+      return;
+    }
+    if (res && res.ok !== false) {
+      card.status = 'done';
+      if (card.action === 'save_file') {
+        card.saved_path = res.savedPath || '';
+        card.saved_filename = res.filename || card.filename || '';
+        toast(`已保存到本机：${card.saved_filename}`, 'ok');
+      } else if (card.action === 'list_dir') {
+        card.resolved_dir = res.dir || card.dest_dir || '';
+        card.entries = res.entries || [];
+      } else if (card.action === 'upload_file') {
+        toast(`已上传：${card.filename || ''}`, 'ok');
+      }
+    } else {
+      card.status = 'error';
+      card.error = (res && res.error) || '本地操作失败';
+    }
+  } catch (e) {
+    card.status = 'error';
+    card.error = (e && e.message) || '本地操作失败';
+    toast(card.error, 'err');
+  }
+  _rerender();
+}
+
 function _renderCard(card) {
   if (!card || typeof card !== 'object') return '';
+  if (card.type === 'local_fs') return _renderLocalFsCard(card);
   if (card.type === 'disambiguation') {
     const btns = (card.candidates || []).map(c => {
       const tag = c.exists ? '' : '<span class="badge warn">未建目录</span>';
@@ -302,6 +454,7 @@ async function _sendMessage(text) {
         active_project: cpState.activeProject || null,
         active_activity: cpState.activeActivity || null,
         stream: true,
+        client_capabilities: _hasLocalFs() ? ['local_fs'] : [],
       }),
     });
     if (res.status === 401) {
@@ -362,6 +515,10 @@ function _handleSseEvent(ev, payload, draftMsg) {
   } else if (ev === 'card') {
     draftMsg.cards = draftMsg.cards || [];
     draftMsg.cards.push(payload);
+    if (payload && payload.type === 'local_fs' && _hasLocalFs()) {
+      // 默认 B：白名单内自动执行；超出白名单则弹窗 + 保留待授权卡片
+      setTimeout(() => { _runLocalFsCard(payload, { force: false }); }, 0);
+    }
   } else if (ev === 'delta') {
     draftMsg.content = (draftMsg.content || '') + (payload.text || '');
   } else if (ev === 'error') {
@@ -510,6 +667,54 @@ function _bindEvents(root, compact) {
       }
     };
   });
+  root.querySelectorAll('[data-cp-lfs-auth]').forEach(btn => {
+    btn.onclick = async () => {
+      const card = _findLocalFsCard(btn.dataset.cpLfsAuth);
+      const dir = btn.dataset.dir || '';
+      if (!card || !_hasLocalFs()) return;
+      try {
+        if (dir) await window.SW_HOST.authorizeLocalDir(dir);
+        await _runLocalFsCard(card, { force: true, skipConfirm: true });
+      } catch (e) { toast(`授权失败：${e.message}`, 'err'); }
+    };
+  });
+  root.querySelectorAll('[data-cp-lfs-once]').forEach(btn => {
+    btn.onclick = () => {
+      const card = _findLocalFsCard(btn.dataset.cpLfsOnce);
+      if (card) _runLocalFsCard(card, { force: true, skipConfirm: true });
+    };
+  });
+  root.querySelectorAll('[data-cp-lfs-cancel]').forEach(btn => {
+    btn.onclick = () => {
+      const card = _findLocalFsCard(btn.dataset.cpLfsCancel);
+      if (card) { card.status = 'cancelled'; _rerender(); }
+    };
+  });
+  root.querySelectorAll('[data-cp-lfs-open]').forEach(btn => {
+    btn.onclick = async () => {
+      if (!_hasLocalFs() || typeof window.SW_HOST.revealInExplorer !== 'function') return;
+      try {
+        await window.SW_HOST.revealInExplorer({
+          path: btn.dataset.cpLfsOpen || '',
+          openFile: btn.dataset.mode === 'file',
+        });
+      } catch (e) { toast(`打开失败：${e.message}`, 'err'); }
+    };
+  });
+  root.querySelectorAll('[data-cp-lfs-up]').forEach(btn => {
+    btn.onclick = async () => {
+      if (!_hasLocalFs()) return;
+      try {
+        await window.SW_HOST.uploadLocalFile({
+          project: btn.dataset.project || '',
+          activity: btn.dataset.activity || '',
+          localPath: btn.dataset.cpLfsUp || '',
+        });
+        toast('已上传到当前活动', 'ok');
+      } catch (e) { toast(`上传失败：${e.message}`, 'err'); }
+    };
+  });
+
   root.querySelectorAll('[data-cp-confirm]').forEach(btn => {
     btn.onclick = async () => {
       const actionId = btn.dataset.cpConfirm || '';

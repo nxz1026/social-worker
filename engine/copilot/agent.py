@@ -17,7 +17,7 @@ from engine import llm_client as _llm_client
 from engine import llm_guardrails as _guardrails
 from . import skills as _skills
 from . import user_skills as _user_skills
-from .tools import TOOL_SCHEMAS, CopilotToolbox, tool_status_label
+from .tools import LOCAL_FS_TOOL_SCHEMAS, TOOL_SCHEMAS, CopilotToolbox, tool_status_label
 
 log = logging.getLogger("social-work.copilot")
 
@@ -132,6 +132,7 @@ def run_copilot_turn(
     client_ip: str = "",
     on_event: Callable[[str, dict[str, Any]], None] | None = None,
     chat_fn: Callable[..., dict[str, Any]] | None = None,
+    client_capabilities: list[str] | None = None,
 ) -> dict[str, Any]:
     """执行一轮 Copilot 对话并返回 `{reply, cards, tool_calls, active_project, active_activity, context_dirty}`。"""
     def _emit(event: str, payload: dict[str, Any]) -> None:
@@ -219,12 +220,18 @@ def run_copilot_turn(
         except Exception as exc:
             log.warning("读取用户 Skill 画像失败（uid=%s）: %s", user_id_int, exc)
 
+    caps = {str(c).strip() for c in (client_capabilities or []) if str(c).strip()}
+    active_tools = (TOOL_SCHEMAS + LOCAL_FS_TOOL_SCHEMAS) if "local_fs" in caps else TOOL_SCHEMAS
+
     call_fn = chat_fn or call_chat_completions
     messages: list[dict[str, Any]] = [
         {
             "role": "system",
             "content": _skills.build_copilot_system_prompt(
-                user, session, clean_msg, config=skills_cfg, user_profile=user_profile
+                user, session, clean_msg,
+                config=skills_cfg,
+                user_profile=user_profile,
+                client_capabilities=list(caps),
             ),
         },
         *_history_to_messages(list(history or [])),
@@ -239,7 +246,7 @@ def run_copilot_turn(
     try:
         for _round in range(_MAX_ROUNDS):
             _emit("status", {"text": "正在思考…"})
-            resp = call_fn(messages, tools=TOOL_SCHEMAS)
+            resp = call_fn(messages, tools=active_tools)
             tcs = list(resp.get("tool_calls") or [])
             content = str(resp.get("content") or "")
 

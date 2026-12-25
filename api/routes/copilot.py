@@ -65,6 +65,7 @@ class ChatBody(BaseModel):
     active_project: str | None = None
     active_activity: str | None = None
     stream: bool = True
+    client_capabilities: list[str] = Field(default_factory=list)
 
 
 class ConfirmBody(BaseModel):
@@ -214,6 +215,7 @@ def api_copilot_chat(
                 session=sess,
                 history=history,
                 client_ip=client_ip,
+                client_capabilities=body.client_capabilities,
             )
         if res["context_dirty"]:
             update_session_context(
@@ -256,6 +258,7 @@ def api_copilot_chat(
                     session=sess,
                     history=history,
                     client_ip=client_ip,
+                    client_capabilities=body.client_capabilities,
                     on_event=lambda ev, payload: ev_q.put((ev, payload)),
                 )
             if res["context_dirty"]:

@@ -6,6 +6,7 @@
 > 租户镜像（`Dockerfile.tenant` 的 `COPY docs ./docs`）也打包这一份；不另维护副本，改文档只改这里，跑 `./deploy.sh` 即对外生效。
 > **2026-12-11 同步**：重构后按 `openapi.json` 重新对账（**101 个路径 / 122 个方法**）；§14 就是完整清单，
 > 原先重复的「补充端点全量对齐」已并入 §14 删除。同日新增「动态项目归档」（§11.1.3）：
+> **2026-12-25 v6.2 桌面端受控本地磁盘协作**：`POST /api/copilot/chat` 新增可选 `client_capabilities: ["local_fs"]`。仅当桌面客户端声明该能力时，Copilot 会开放 3 个本机动作工具（`local_save_workbench_file` / `local_list_dir` / `local_upload_to_activity`）并下发 `type="local_fs"` 动作卡由桌面端 Rust `window.SW_HOST` 执行（默认白名单含桌面/下载，超出白名单弹窗+卡片确认，永久硬拦截系统敏感目录）。
 > **2026-12-24 v6.1 鸿蒙端补齐**：当前服务共 **144 个 OpenAPI 路径**。新增 `POST /api/sw/transcribe`（音频上传转中文文本，复用本机 `faster-whisper` 作为鸿蒙端 Core Speech Kit 兜底）；`POST /api/login` 新增可选 `client_type`（`harmony` / `mobile` 签发 **30 天滑动续期会话**，`web` 保持默认 TTL）与 `device_id`。
 > **2026-12-24 v6 实测同步**：已下线历史遗留与重复入口：`/api/docs*`、`/api/wx*`、`/api/queue*`、`/api/cognee/*`、`/api/kb/public/ingest`、`/api/kb/public/text-ingest` 及重复的 `/api/ai-tone/{detect,rewrite}`（统一使用 `/api/materials/ai-tone/*`）；新增 `POST /api/materials/ai-tone/rewrite-docx` 与 `POST /api/templates/inspect`。详见 `docs/v6-三仓瘦身与文书引擎增强实施方案.md`。
 > `require_admin` 接口显式拒绝 `api_key` 通道（返回 403），仅允许 Web 登录会话（`x-token`）。

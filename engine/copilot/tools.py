@@ -171,6 +171,57 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
     },
 ]
 
+LOCAL_FS_TOOL_SCHEMAS: list[dict[str, Any]] = [
+    {
+        "type": "function",
+        "function": {
+            "name": "local_save_workbench_file",
+            "description": "（仅桌面端）将工作台某活动里的材料文件（如计划书、简报、总结）下载保存到用户本机指定目录。白名单目录会自动保存，超出白名单由桌面端弹窗让用户授权。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "project": {"type": "string", "description": "项目完整名称"},
+                    "activity": {"type": "string", "description": "活动目录名"},
+                    "filename_hint": {"type": "string", "description": "要保存的文件关键词或文件名，例如「计划书」「简报」「总结」"},
+                    "dest_dir": {"type": "string", "description": "目标本机目录，支持 \"desktop\"、\"downloads\" 或具体 Windows 路径（如 D:\\\\项目\\\\23-活动），默认 desktop"},
+                },
+                "required": ["project", "activity", "filename_hint"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "local_list_dir",
+            "description": "（仅桌面端）只读列出用户本机某个目录下的文件列表（不读文件内容、不删除），方便查看本地已有材料并支持一键上传。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "dest_dir": {"type": "string", "description": "本机目录路径，支持 \"desktop\"、\"downloads\" 或具体 Windows 路径"},
+                },
+                "required": ["dest_dir"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "local_upload_to_activity",
+            "description": "（仅桌面端）将用户本机指定路径的文件上传归档到工作台对应活动目录。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "project": {"type": "string", "description": "项目完整名称"},
+                    "activity": {"type": "string", "description": "活动目录名"},
+                    "local_path": {"type": "string", "description": "用户本机文件完整路径"},
+                    "sub": {"type": "string", "description": "可选，目标子目录名"},
+                },
+                "required": ["project", "activity", "local_path"],
+            },
+        },
+    },
+]
+
 _TOOL_STATUS_LABEL = {
     "resolve_activity": "正在定位项目与活动…",
     "get_my_todos": "正在整理你的待办与预警…",
@@ -180,6 +231,9 @@ _TOOL_STATUS_LABEL = {
     "search_kb": "正在检索知识库与项目资料…",
     "query_people": "正在查询人员通讯录…",
     "propose_confirm_action": "正在准备确认卡片…",
+    "local_save_workbench_file": "正在定位工作台文件并下发保存到本机…",
+    "local_list_dir": "正在请求桌面端列出本机目录…",
+    "local_upload_to_activity": "正在请求桌面端上传本机文件…",
 }
 
 
@@ -587,6 +641,138 @@ class CopilotToolbox:
         }
         self._add_card(card)
         return {"ok": True, "action_id": action["id"], "status": "pending", "summary": summary}
+
+    def _tool_local_save_workbench_file(self, args: dict[str, Any]) -> dict[str, Any]:
+        from api.services.activity_files import is_user_visible_entry
+        from api.shared.domain import activity_meta_or_404
+
+        project = str(args.get("project") or self.active_project or "").strip()
+        activity = str(args.get("activity") or self.active_activity or "").strip()
+        hint = str(args.get("filename_hint") or "").strip()
+        dest_dir = str(args.get("dest_dir") or "desktop").strip() or "desktop"
+        if not project or not activity:
+            return {"ok": False, "error": "请先明确项目与活动名称"}
+        if not hint:
+            return {"ok": False, "error": "请提供要保存的文件关键词或名称"}
+
+        act_dir, _meta = activity_meta_or_404(project, activity, self.user, write=False)
+        self._set_active(project, activity)
+
+        candidates: list[tuple[int, float, Path, str]] = []
+        hint_low = hint.lower()
+        for f in act_dir.rglob("*"):
+            if not f.is_file():
+                continue
+            if not is_user_visible_entry(f):
+                continue
+            rel = f.relative_to(act_dir).as_posix()
+            # 跳过隐藏/内部父目录
+            if any(part.startswith((".", "_")) for part in Path(rel).parts[:-1]):
+                continue
+            name_low = f.name.lower()
+            score = 0
+            if name_low == hint_low:
+                score = 100
+            elif hint_low in name_low:
+                score = 80
+            elif hint_low in rel.lower():
+                score = 50
+            if score > 0:
+                if f.suffix.lower() in (".docx", ".xlsx", ".pdf"):
+                    score += 10
+                candidates.append((score, f.stat().st_mtime, f, rel))
+
+        if not candidates:
+            available = [
+                f.relative_to(act_dir).as_posix()
+                for f in sorted(act_dir.rglob("*"))
+                if f.is_file() and is_user_visible_entry(f)
+                and not any(p.startswith((".", "_")) for p in f.relative_to(act_dir).parts[:-1])
+            ][:15]
+            return {
+                "ok": False,
+                "error": f"活动「{activity}」中未找到匹配「{hint}」的文件",
+                "available_files": available,
+            }
+
+        candidates.sort(key=lambda x: (x[0], x[1]), reverse=True)
+        _score, _mt, chosen, rel_path = candidates[0]
+        dl_url, _preview_url = _file_urls(project, activity, rel_path)
+        card = {
+            "type": "local_fs",
+            "card_id": f"lfs_{_store.uuid.uuid4().hex[:10]}" if hasattr(_store, "uuid") else f"lfs_{hash((project, activity, rel_path, dest_dir)) & 0xffffffff:x}",
+            "action": "save_file",
+            "project": project,
+            "activity": activity,
+            "filename": chosen.name,
+            "rel_path": rel_path,
+            "download_url": dl_url,
+            "dest_dir": dest_dir,
+            "status": "pending",
+        }
+        self._add_card(card)
+        return {
+            "ok": True,
+            "action": "save_file",
+            "dispatched_to_desktop": True,
+            "filename": chosen.name,
+            "rel_path": rel_path,
+            "dest_dir": dest_dir,
+            "note": "已向桌面客户端下发本地保存动作卡（白名单目录自动保存，非白名单会弹窗并展示授权卡片）。",
+        }
+
+    def _tool_local_list_dir(self, args: dict[str, Any]) -> dict[str, Any]:
+        dest_dir = str(args.get("dest_dir") or "desktop").strip() or "desktop"
+        card = {
+            "type": "local_fs",
+            "card_id": f"lfs_list_{hash((dest_dir, self.session.get('id'))) & 0xffffffff:x}",
+            "action": "list_dir",
+            "project": self.active_project,
+            "activity": self.active_activity,
+            "dest_dir": dest_dir,
+            "status": "pending",
+        }
+        self._add_card(card)
+        return {
+            "ok": True,
+            "action": "list_dir",
+            "dispatched_to_desktop": True,
+            "dest_dir": dest_dir,
+            "note": "已向桌面客户端下发列目录动作卡（白名单内自动显示文件列表，非白名单会弹窗请求授权）。",
+        }
+
+    def _tool_local_upload_to_activity(self, args: dict[str, Any]) -> dict[str, Any]:
+        from api.shared.domain import activity_meta_or_404
+
+        project = str(args.get("project") or self.active_project or "").strip()
+        activity = str(args.get("activity") or self.active_activity or "").strip()
+        local_path = str(args.get("local_path") or "").strip()
+        sub = str(args.get("sub") or "").strip()
+        if not project or not activity or not local_path:
+            return {"ok": False, "error": "缺少 project / activity / local_path"}
+        activity_meta_or_404(project, activity, self.user, write=True)
+        self._set_active(project, activity)
+        card = {
+            "type": "local_fs",
+            "card_id": f"lfs_up_{hash((project, activity, local_path)) & 0xffffffff:x}",
+            "action": "upload_file",
+            "project": project,
+            "activity": activity,
+            "local_path": local_path,
+            "filename": Path(local_path.replace("\\", "/")).name,
+            "sub": sub,
+            "status": "pending",
+        }
+        self._add_card(card)
+        return {
+            "ok": True,
+            "action": "upload_file",
+            "dispatched_to_desktop": True,
+            "project": project,
+            "activity": activity,
+            "local_path": local_path,
+            "note": "已向桌面客户端下发上传动作卡。",
+        }
 
 
 def execute_confirmed_action(
