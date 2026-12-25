@@ -42,6 +42,10 @@ ASSET_TESTS = [
     "tests/test_engine_p1.py",          # 两个项目资料目录
     "tests/test_engine_p2.py",          # 两个项目资料目录
     "tests/test_engine_ingest.py",      # 真实活动目录的编号读取
+    "tests/test_v7_phase1_foundation.py",
+    "tests/test_v7_phase2_inbox_and_packs.py",
+    "tests/test_v7_phase3_audit_and_matching.py",
+    "tests/test_v7_phase4_api_and_copilot.py",
 ]
 
 
@@ -128,6 +132,8 @@ def run_tests() -> tuple[int, int, int, list[str]]:
     env = dict(os.environ)
     env["SOCIAL_WORK_TEMPLATES"] = str(TEMPLATES)
     env["SOCIAL_WORK_PROJECTS"] = str(PROJECTS)
+    env.setdefault("SOCIALWORK_DB_DSN", "sqlite:///:memory:")
+    env.setdefault("SOCIALWORK_TASKS_DB", ":memory:")
     # 生产配置里的真实项目名要喂给测试常量（占位名在开发仓里默认），
     # 否则指向真实资产的用例会按占位名找目录而 skip，验收假绿。
     export_real_project_names(env)

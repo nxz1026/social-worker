@@ -28,7 +28,14 @@ Web 界面是 `/app/`（2026-12 起由 `/sw/` 更名），API 前缀仍是 `/sw-
 
 项目参数省略时，先调 `GET /api/projects` 获取可用项目列表再选择。
 
-## 核心工作流接口
+## 核心工作流接口（推荐 v7）
+
+- `GET /api/v7/projects` / `GET /api/v7/projects/{project_id}/units` — 列出不可变 ID 的项目与服务单元（活动 / 小组 / 个案）
+- `GET /api/v7/units/{unit_id}` — 首屏聚合读取事实卡、速记、支出、配图槽位、交付物与红黄灯体检
+- `POST /api/v7/units/{unit_id}/inbox` — 混合投喂照片、PDF 发票、文档或文本速记（本地 OCR 与自动分拣）
+- `POST /api/v7/units/{unit_id}/packs/{pack_kind}` — 触发三脉冲打包生成（`pre_pack` / `post_pack` / `finance_pack` / `case_pack`）
+
+## 核心工作流接口（兼容旧版）
 
 ### 能力与任务
 

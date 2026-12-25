@@ -623,8 +623,19 @@ def migrate_v6_to_v7(
                     warnings.append(f"读取 field_notes 失败 {pdir.name}/{adir.name}：{exc}")
                 existing_note_keys: set[tuple[str, str]] = set()
                 if not dry_run and conn is not None and unit_rec is not None:
+                    def _norm_ts(val: Any) -> str:
+                        if val is None or val == "":
+                            return ""
+                        if hasattr(val, "isoformat"):
+                            return str(val.isoformat())[:19]
+                        return str(val).strip().replace(" ", "T")[:19]
+
                     existing_note_keys = {
-                        (str(n.get("content") or ""), str(n.get("created_at") or ""))
+                        (str(n.get("content") or "").strip(), _norm_ts(n.get("created_at")))
+                        for n in _repo.list_unit_notes(conn, unit_rec["id"])
+                    }
+                    existing_note_contents = {
+                        str(n.get("content") or "").strip()
                         for n in _repo.list_unit_notes(conn, unit_rec["id"])
                     }
                 for note in notes_list:
@@ -635,7 +646,8 @@ def migrate_v6_to_v7(
                     stats["notes_imported"] += 1
                     p_stat["notes"] += 1
                     if not dry_run and conn is not None and unit_rec is not None:
-                        if (content, ts) not in existing_note_keys:
+                        nts = ts.replace(" ", "T")[:19] if ts else ""
+                        if (content, nts) not in existing_note_keys and content not in existing_note_contents:
                             _repo.add_unit_note(
                                 conn,
                                 unit_rec["id"],
@@ -645,7 +657,8 @@ def migrate_v6_to_v7(
                                 created_at=ts or None,
                                 commit=False,
                             )
-                            existing_note_keys.add((content, ts))
+                            existing_note_keys.add((content, nts))
+                            existing_note_contents.add(content)
 
                 # 发票解析 → v7_unit_expenses（dry-run 只做轻量文件名解析防拖慢）
                 inv_items: list[dict[str, Any]] = []

@@ -92,8 +92,8 @@ def test_web_esm_modules_syntax_valid():
     if not node:
         pytest.skip("node not available")
     repo = Path(__file__).resolve().parent.parent
-    modules = sorted((repo / "web" / "modules").glob("*.js"))
-    assert any(p.name == "activity-stage.js" for p in modules)
-    for mod in modules:
-        r = subprocess.run([node, "--check", str(mod)], capture_output=True, text=True)
-        assert r.returncode == 0, f"{mod.name} syntax error: {r.stderr}"
+    assets = sorted((repo / "web" / "assets").glob("*.js"))
+    assert assets, "web/assets/*.js missing (run pnpm --dir web-src build)"
+    for asset in assets:
+        r = subprocess.run([node, "--check", str(asset)], capture_output=True, text=True)
+        assert r.returncode == 0, f"{asset.name} syntax error: {r.stderr}"

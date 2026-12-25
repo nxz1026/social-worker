@@ -103,10 +103,36 @@ fi
 RETIRED_FILES=(
     "engine/doc_mirror.py"
     "engine/people.py"
+    "engine/dynamic_projects.py"
     "tests/test_engine_doc_mirror.py"
     "landing/style.css"
     "landing/main.js"
     "landing/favicon.svg"
+    "web/admin-projects.js"
+    "web/admin-user-creds.js"
+    "web/app.css"
+    "web/app.js"
+    "web/core.js"
+    "web/feishu-bind.js"
+    "web/util.js"
+    "web/modules/activity-modals.js"
+    "web/modules/activity-stage.js"
+    "web/modules/activity-tools.js"
+    "web/modules/activity.js"
+    "web/modules/admin.js"
+    "web/modules/copilot.js"
+    "web/modules/credentials.js"
+    "web/modules/docs.js"
+    "web/modules/events.js"
+    "web/modules/kb.js"
+    "web/modules/people-activity.js"
+    "web/modules/people.js"
+    "web/modules/project-wizard.js"
+    "web/modules/projects.js"
+    "web/modules/shell.js"
+    "web/modules/templates-sync.js"
+    "web/modules/ui.js"
+    "web/modules/workbench-ext.js"
 )
 for f in "${RETIRED_FILES[@]}"; do
     if [ -f "$PROD/$f" ]; then
@@ -117,6 +143,10 @@ for f in "${RETIRED_FILES[@]}"; do
         fi
     fi
 done
+if [ -z "$DRY" ] && [ -d "$PROD/web/modules" ]; then
+    # 移除已清空的旧前端目录（忽略仍含备份文件的非空情况）
+    rmdir "$PROD/web/modules" 2>/dev/null || true
+fi
 
 if [ -n "$DRY" ]; then
     echo "== dry-run，未重启服务 =="
