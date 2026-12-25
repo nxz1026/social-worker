@@ -4,6 +4,10 @@ export function hasSwHost(): boolean {
   return typeof window !== 'undefined' && Boolean(window.SW_HOST);
 }
 
+export function swHostVersion(): string {
+  return typeof window !== 'undefined' && window.SW_HOST?.version ? String(window.SW_HOST.version) : '';
+}
+
 export function swHostCapabilities(): string[] {
   return Array.isArray(window.SW_HOST?.capabilities) ? window.SW_HOST!.capabilities! : [];
 }
@@ -38,6 +42,9 @@ export async function openDeliverableInWps(opts: {
       expectedSha256: opts.expectedSha256 || '',
     });
   }
+  if (host) {
+    throw new Error(`桌面客户端版本过旧（当前 v${host.version || '未知'}），请在系统托盘右键点击「检查更新」升级至最新版本`);
+  }
   throw new Error('当前为浏览器模式，请点击「下载」或「预览」');
 }
 
@@ -46,6 +53,9 @@ export async function exportUnitToLocal(unitId: string, destDir = 'desktop'): Pr
   const zipUrl = absApiUrl(`/v7/units/${encodeURIComponent(unitId)}/export-zip`);
   if (host?.exportUnitToLocalDir) {
     return host.exportUnitToLocalDir({ unitId, zipUrl, destDir });
+  }
+  if (host) {
+    throw new Error(`桌面客户端版本过旧（当前 v${host.version || '未知'}），请在系统托盘右键点击「检查更新」升级至最新版本`);
   }
   throw new Error('桌面端未就绪，请直接使用「导出活动包 (.zip)」');
 }
@@ -63,6 +73,9 @@ export async function uploadLocalPathsToInbox(opts: {
       localPaths: opts.localPaths,
       inboxUrl: absApiUrl(`/v7/units/${encodeURIComponent(opts.unitId)}/inbox`),
     });
+  }
+  if (host) {
+    throw new Error(`桌面客户端版本过旧（当前 v${host.version || '未知'}），请在系统托盘右键点击「检查更新」升级至最新版本`);
   }
   throw new Error('桌面端上传接口不可用');
 }
