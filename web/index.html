@@ -2,140 +2,20 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>社工工作台 · 项目材料协作</title>
-<link rel="stylesheet" href="app.css?v=20261224k">
-</head>
-<body>
-<!-- 登录 -->
-<div id="loginCard" class="login-wrap">
-  <div class="login-theme-bar">
-    <button class="theme-toggle" type="button" data-theme-toggle title="切换亮/暗色主题">🌙 暗色</button>
-  </div>
-  <form class="login-card" id="loginForm" method="post" action="javascript:void(0)" autocomplete="on">
-    <div class="login-head">
-      <div class="login-brand"><span class="brand-mark">社</span></div>
-      <h1>社工工作台</h1>
-      <p class="muted">项目进度 · 活动执行 · 材料归档 · AI 助手</p>
-    </div>
-    <label class="field">
-      <span>账号</span>
-      <input id="loginUser" name="username" placeholder="请输入用户名" autocomplete="username" required>
-    </label>
-    <label class="field">
-      <span>密码</span>
-      <input id="loginPass" name="password" type="password" placeholder="请输入密码" autocomplete="current-password" required>
-    </label>
-    <div class="err" id="loginErr"></div>
-    <button id="btnLogin" class="btn primary block lg" type="submit">登录工作台</button>
-  </form>
-</div>
-
-<!-- 主界面 -->
-<div id="appShell" class="app hidden">
-  <aside class="sidebar" id="sidebar" aria-label="主导航">
-    <div class="brand">
-      <a class="brand-home" href="#/dashboard">
-        <span class="brand-mark">社</span>
-        <span class="brand-meta">
-          <span class="brand-text">社工工作台</span>
-          <span class="brand-sub">项目与材料协同</span>
-        </span>
-      </a>
-    </div>
-    <nav id="sidebarNav" class="nav"></nav>
-    <div class="sidebar-foot">
-      <a class="who-link" href="#/settings/credentials" title="个人中心 · 飞书绑定 / 凭据 / API Key">
-        <span class="who-avatar" id="meAvatar">社</span>
-        <span class="who" id="me"></span>
-      </a>
-      <button id="btnLogout" class="btn ghost sm" type="button" title="退出登录">退出</button>
-    </div>
-  </aside>
-
-  <div class="main">
-    <header class="topbar">
-      <div class="topbar-left">
-        <button id="btnToggleSidebar" class="icon-btn" type="button" title="收起 / 展开导航栏" aria-label="收起或展开导航栏">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
-        </button>
-        <div class="topbar-title-wrap">
-          <div id="pageCrumb" class="topbar-crumb hidden"></div>
-          <h1 id="pageTitle">今日工作台</h1>
-        </div>
-      </div>
-
-      <form class="top-spotlight" id="topSearchForm" action="javascript:void(0)">
-        <svg class="spot-ico" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
-        <select id="topSearchScope" class="top-search-scope" aria-label="检索范围">
-          <option value="activity">项目/活动</option>
-          <option value="kb">知识库</option>
-        </select>
-        <input id="topSearchInput" type="search" placeholder="搜活动、编号、项目…" aria-label="检索关键词">
-        <kbd>/</kbd>
-      </form>
-
-      <div class="topbar-right">
-        <button id="btnToggleCopilot" class="btn-copilot-toggle" type="button" title="展开 / 收起 AI 助手侧边栏">
-          <span class="cp-spark">✦</span><span>AI 助手</span>
-        </button>
-        <button class="theme-toggle" type="button" data-theme-toggle title="切换亮/暗色主题">🌙 暗色</button>
-      </div>
-    </header>
-    <div id="swSyncBanner" class="sw-sync-bar hidden" role="status"></div>
-    <main id="view" class="view"></main>
-  </div>
-
-  <aside id="copilotDock" class="cp-dock hidden" aria-label="AI 助手侧边栏"></aside>
-</div>
-
-<!-- 弹窗 -->
-<div id="modal" class="modal hidden" role="dialog" aria-modal="true">
-  <div class="modal-box">
-    <div class="modal-head">
-      <h2 id="modalTitle"></h2>
-      <button class="icon-btn" type="button" data-close-modal aria-label="关闭">×</button>
-    </div>
-    <div id="modalBody" class="modal-body"></div>
-    <div id="modalFoot" class="modal-foot"></div>
-  </div>
-</div>
-
-<!-- 提示 -->
-<div id="toasts" class="toasts" aria-live="polite"></div>
-
-<script src="util.js?v=20261224g" defer></script>
-<script src="core.js?v=20261222a" defer></script>
-<script type="module" src="app.js?v=20261224k"></script>
-<script src="admin-projects.js?v=20261224f" defer></script>
-<script src="admin-user-creds.js?v=20261215b" defer></script>
-<!-- 飞书卡片内嵌落地：首屏处理 ?feishu_bind= token（轮询 sw_token 后发绑定）。普通脚本（非 module/defer）同步执行，时序与内联一致；业务逻辑外链（test_repo 约定：只允许 1 段内联=主题）。 -->
-<script src="feishu-bind.js?v=20261224b"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>社工工作台 · v7</title>
 <script>
 (function () {
-  var key = 'sw_theme';
-  function apply(theme) {
-    if (theme === 'dark') {
-      document.documentElement.setAttribute('data-theme', 'dark');
-    } else {
-      document.documentElement.removeAttribute('data-theme');
-    }
-    var btns = document.querySelectorAll('[data-theme-toggle]');
-    for (var i = 0; i < btns.length; i++) {
-      btns[i].textContent = theme === 'dark' ? '☀️ 亮色' : '🌙 暗色';
-    }
-  }
-  var saved = 'light';
-  try { saved = localStorage.getItem(key) || 'light'; } catch (e) {}
-  apply(saved);
-  document.addEventListener('click', function (e) {
-    var btn = e.target && e.target.closest ? e.target.closest('[data-theme-toggle]') : null;
-    if (!btn) return;
-    var next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
-    try { localStorage.setItem(key, next); } catch (err) {}
-    apply(next);
-  });
+  try {
+    var t = localStorage.getItem('sw_theme');
+    if (t === 'dark') document.documentElement.setAttribute('data-theme', 'dark');
+  } catch (e) {}
 })();
 </script>
+  <script type="module" crossorigin src="./assets/index-C1cIOoNu.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-D4nRdkNp.css">
+</head>
+<body>
+<div id="app"></div>
 </body>
 </html>

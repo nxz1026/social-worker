@@ -1,0 +1,239 @@
+<script setup lang="ts">
+import { nextTick, ref } from 'vue';
+import { API_BASE, apiFetch, getStoredToken } from '@/api/http';
+import { openDeliverableInWps, swHostCapabilities } from '@/api/swHost';
+import { bumpUnitRefresh, session, toast } from '@/stores/session';
+
+interface ChatMsg {
+  role: 'user' | 'assistant';
+  content: string;
+  cards?: Array<Record<string, unknown>>;
+}
+
+const input = ref('');
+const sending = ref(false);
+const statusText = ref('');
+const sessionId = ref('');
+const bodyEl = ref<HTMLElement | null>(null);
+const messages = ref<ChatMsg[]>([]);
+
+function scrollToBottom() {
+  nextTick(() => {
+    if (bodyEl.value) bodyEl.value.scrollTop = bodyEl.value.scrollHeight;
+  });
+}
+
+async function handleCard(card: Record<string, unknown>) {
+  if (card.type === 'ui_refresh' && typeof card.unit_id === 'string') {
+    bumpUnitRefresh(card.unit_id);
+  }
+  if (card.type === 'local_fs' && window.SW_HOST) {
+    try {
+      if (card.action === 'save_file' && window.SW_HOST.saveFileToLocal) {
+        const res = await window.SW_HOST.saveFileToLocal({
+          downloadUrl: card.download_url,
+          destDir: card.dest_dir || 'desktop',
+          filename: card.filename || 'file',
+        });
+        card.result = res;
+      } else if (card.action === 'list_dir' && window.SW_HOST.listLocalDir) {
+        const res = await window.SW_HOST.listLocalDir({ dirPath: card.dest_dir || 'desktop' });
+        card.result = res;
+      }
+    } catch (err) {
+      card.error = err instanceof Error ? err.message : String(err);
+    }
+  }
+}
+
+async function confirmAction(actionId: string, decision: 'confirm' | 'cancel') {
+  try {
+    await apiFetch(`/copilot/actions/${encodeURIComponent(actionId)}/confirm`, {
+      method: 'POST',
+      body: { decision },
+    });
+    toast(decision === 'confirm' ? '已执行确认动作' : '已取消操作', 'ok');
+  } catch (err) {
+    toast(err instanceof Error ? err.message : '操作失败', 'err');
+  }
+}
+
+async function authorizeDir(card: Record<string, unknown>) {
+  const dir = String((card.result as Record<string, unknown>)?.suggestedDir || card.dest_dir || '');
+  if (!dir || !window.SW_HOST?.authorizeLocalDir) return;
+  try {
+    await window.SW_HOST.authorizeLocalDir(dir);
+    toast('已授权目录，正在重试…', 'ok');
+    await handleCard(card);
+  } catch (err) {
+    toast(err instanceof Error ? err.message : '授权失败', 'err');
+  }
+}
+
+async function openCardFile(card: Record<string, unknown>) {
+  try {
+    await openDeliverableInWps({
+      unitId: String(card.unit_id || session.activeUnitId || ''),
+      projectId: String(card.project_id || ''),
+      deliverableKey: String(card.task || card.deliverable_key || 'brief'),
+      assetId: String(card.asset_id || ''),
+      filename: String(card.filename || '文档.docx'),
+    });
+  } catch (err) {
+    toast(err instanceof Error ? err.message : '无法打开本地 WPS', 'warn');
+  }
+}
+
+async function send(preset?: string) {
+  const text = (preset ?? input.value).trim();
+  if (!text || sending.value) return;
+  input.value = '';
+  messages.value.push({ role: 'user', content: text });
+  const aiMsg: ChatMsg = { role: 'assistant', content: '', cards: [] };
+  messages.value.push(aiMsg);
+  sending.value = true;
+  statusText.value = '正在思考…';
+  scrollToBottom();
+
+  try {
+    const tok = getStoredToken();
+    const res = await fetch(`${API_BASE}/copilot/chat`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(tok ? { 'x-token': tok } : {}),
+      },
+      body: JSON.stringify({
+        message: text,
+        session_id: sessionId.value,
+        active_unit_id: session.activeUnitId || undefined,
+        stream: true,
+        client_capabilities: swHostCapabilities(),
+      }),
+    });
+    if (!res.ok || !res.body) {
+      throw new Error(`对话请求失败 (${res.status})`);
+    }
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const blocks = buffer.split('\n\n');
+      buffer = blocks.pop() || '';
+      for (const block of blocks) {
+        const lines = block.split('\n');
+        let ev = 'message';
+        let dataStr = '';
+        for (const ln of lines) {
+          if (ln.startsWith('event:')) ev = ln.slice(6).trim();
+          else if (ln.startsWith('data:')) dataStr += ln.slice(5).trim();
+        }
+        if (!dataStr) continue;
+        try {
+          const payload = JSON.parse(dataStr) as Record<string, unknown>;
+          if (ev === 'session' && typeof payload.session_id === 'string') {
+            sessionId.value = payload.session_id;
+          } else if (ev === 'status' || ev === 'tool_start') {
+            statusText.value = String(payload.message || payload.label || '正在处理…');
+          } else if (ev === 'delta') {
+            aiMsg.content += String(payload.text || payload.delta || '');
+            scrollToBottom();
+          } else if (ev === 'card') {
+            aiMsg.cards = [...(aiMsg.cards || []), payload];
+            await handleCard(payload);
+            scrollToBottom();
+          } else if (ev === 'done') {
+            if (!aiMsg.content && typeof payload.reply === 'string') {
+              aiMsg.content = payload.reply;
+            }
+            statusText.value = '';
+          } else if (ev === 'error') {
+            aiMsg.content += `\n⚠️ ${String(payload.message || '执行出错')}`;
+            statusText.value = '';
+          }
+        } catch {
+          /* ignore malformed frame */
+        }
+      }
+    }
+  } catch (err) {
+    aiMsg.content = err instanceof Error ? err.message : '对话失败';
+  } finally {
+    sending.value = false;
+    statusText.value = '';
+    scrollToBottom();
+  }
+}
+</script>
+
+<template>
+  <aside class="copilot-dock" :class="{ wide: session.copilotWide }">
+    <div class="cp-head">
+      <div class="row" style="gap: 6px;">
+        <strong>✦ AI 业务副驾</strong>
+        <span v-if="session.activeUnitId" class="badge brand">已绑定当前单元</span>
+      </div>
+      <div class="row" style="gap: 4px;">
+        <button class="btn ghost sm" type="button" @click="session.copilotWide = !session.copilotWide">
+          {{ session.copilotWide ? '收窄' : '加宽' }}
+        </button>
+        <button class="btn ghost sm" type="button" @click="session.copilotOpen = false">×</button>
+      </div>
+    </div>
+
+    <div ref="bodyEl" class="cp-body">
+      <div v-if="!messages.length" class="stack" style="gap: 8px; padding-top: 16px;">
+        <div class="muted">直接说人话就能改事实卡、出备料/交差包或查红黄灯：</div>
+        <button class="btn sm" style="justify-content: flex-start;" type="button" @click="send('我今天有哪些红灯或待处理事项？')">
+          查看今日红灯与待办
+        </button>
+        <button v-if="session.activeUnitId" class="btn sm" style="justify-content: flex-start;" type="button" @click="send('帮我检查当前活动的事实卡与红黄灯体检结果')">
+          检查当前事实卡与体检
+        </button>
+        <button v-if="session.activeUnitId" class="btn sm" style="justify-content: flex-start;" type="button" @click="send('帮我出一套活动后交差包')">
+          一键出齐当前活动交差包
+        </button>
+      </div>
+
+      <div v-for="(m, i) in messages" :key="i" class="cp-msg" :class="m.role">
+        <div v-if="m.content">{{ m.content }}</div>
+        <div v-for="(c, ci) in (m.cards || [])" :key="ci" class="cp-card" style="margin-top: 6px;">
+          <template v-if="c.type === 'ui_refresh'">
+            <div class="badge ok">已同步刷新工作台事实卡</div>
+          </template>
+          <template v-else-if="c.type === 'confirm'">
+            <div><b>待确认：</b>{{ c.summary }}</div>
+            <div class="row">
+              <button class="btn primary sm" type="button" @click="confirmAction(String(c.action_id), 'confirm')">确认执行</button>
+              <button class="btn sm" type="button" @click="confirmAction(String(c.action_id), 'cancel')">取消</button>
+            </div>
+          </template>
+          <template v-else-if="c.type === 'artifact'">
+            <div><b>{{ c.title || c.filename }}</b></div>
+            <div class="row">
+              <button class="btn primary sm" type="button" @click="openCardFile(c)">用 WPS 打开</button>
+            </div>
+          </template>
+          <template v-else-if="c.type === 'local_fs'">
+            <div><b>本地协作：</b>{{ c.filename || c.dest_dir }}</div>
+            <div v-if="(c.result as any)?.needsAuth" class="row">
+              <button class="btn primary sm" type="button" @click="authorizeDir(c)">授权此目录并执行</button>
+            </div>
+            <div v-else-if="c.error" style="color: var(--err);">{{ c.error }}</div>
+            <div v-else class="muted">已下发至桌面宿主处理</div>
+          </template>
+        </div>
+      </div>
+
+      <div v-if="statusText" class="muted">{{ statusText }}</div>
+    </div>
+
+    <form class="cp-foot" @submit.prevent="send()">
+      <input v-model="input" :disabled="sending" placeholder="例如：把实到人数改为 32 并记一条速记…" />
+      <button class="btn primary sm" type="submit" :disabled="sending">发送</button>
+    </form>
+  </aside>
+</template>

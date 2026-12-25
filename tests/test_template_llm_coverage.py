@@ -30,8 +30,8 @@ import pytest
 REPO = Path(__file__).resolve().parent.parent
 TEMPLATES = Path(os.environ.get("SOCIAL_WORK_TEMPLATES",
                                 "/srv/social-work/templates/library"))
-# 2026-12-24：v4 Stage 4 拆出 activity-modals.js，LLM 任务映射随填表弹窗迁入该模块
-APP_JS = REPO / "web" / "modules" / "activity-modals.js"
+# v7 Phase 5 迁移至 Vue 3 + TypeScript，LLM 任务映射位于 web-src/src/api/constants.ts
+APP_JS = REPO / "web-src" / "src" / "api" / "constants.ts"
 
 sys.path.insert(0, str(REPO))
 from engine import fill, llm  # noqa: E402

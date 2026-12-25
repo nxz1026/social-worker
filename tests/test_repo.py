@@ -106,29 +106,24 @@ def test_scripts_compile():
 
 
 def test_web_assets_are_split_and_present():
-    """/sw/ 页面必须入仓，且 CSS/JS 外链（不再内联），允许携带 ?v= 缓存版本号。"""
+    """/app/ 页面必须入仓，且 CSS/JS 外链（Vite 构建产物位于 web/assets/）。"""
     html = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
-    assert re.search(r'<link rel="stylesheet" href="app\.css(?:\?v=[^"]+)?">', html)
-    assert re.search(r'<script type="module" src="app\.js(?:\?v=[^"]+)?"></script>', html)
+    assert re.search(r'<link[^>]+rel="stylesheet"[^>]+href="(?:\./)?assets/[^"]+\.css"', html)
+    assert re.search(r'<script[^>]+type="module"[^>]+src="(?:\./)?assets/[^"]+\.js"', html)
     assert "<style>" not in html
     # 只允许一段内联脚本：首屏前套用暗色主题，避免闪烁；业务逻辑一律外链。
     inline = re.findall(r"<script>(.*?)</script>", html, re.S)
     assert len(inline) == 1, "除主题引导外，脚本必须外链"
     assert "sw_theme" in inline[0] and len(inline[0]) < 2000
-    assert (ROOT / "web" / "app.css").is_file()
-    assert (ROOT / "web" / "app.js").is_file()
-    assert list((ROOT / "web" / "modules").glob("*.js")), "ESM 模块目录不能为空"
+    assert list((ROOT / "web" / "assets").glob("*.js")), "Vite JS 产物不能为空"
+    assert list((ROOT / "web" / "assets").glob("*.css")), "Vite CSS 产物不能为空"
+    assert (ROOT / "web-src" / "src" / "main.ts").is_file()
 
 
 def test_login_form_never_uses_get():
-    """登录表单必须 POST。
-
-    2026-12-07 实测：<form> 不写 method 时默认 GET，JS 没接管时一次回车就把
-    name=username/password 拼进地址栏，得到 ?username=...#/dashboard —— 口令
-    进浏览器历史、代理/nginx 日志和 Referer。无 JS 页面复现一致。
-    """
-    html = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
-    m = re.search(r'<form[^>]*id="loginForm"[^>]*>', html)
+    """登录表单必须 POST。"""
+    src = (ROOT / "web-src" / "src" / "views" / "LoginView.vue").read_text(encoding="utf-8")
+    m = re.search(r'<form[^>]*id="loginForm"[^>]*>', src, re.S)
     assert m, "找不到登录表单"
     tag = m.group(0)
     assert 'method="post"' in tag, "登录表单必须显式 POST"
@@ -137,32 +132,27 @@ def test_login_form_never_uses_get():
 
 def test_url_credentials_are_scrubbed():
     """页面启动要把地址栏里残留的口令参数清掉（原生 GET 提交的烂摊子）。"""
-    core = (ROOT / "web" / "core.js").read_text(encoding="utf-8")
-    assert "scrubCredsFromUrl" in core
-    assert "history.replaceState" in core
+    http_ts = (ROOT / "web-src" / "src" / "api" / "http.ts").read_text(encoding="utf-8")
+    assert "scrubCredsFromUrl" in http_ts
+    assert "history.replaceState" in http_ts
     for k in ("'password'", "'username'"):
-        assert k in core
+        assert k in http_ts
 
 
 def test_web_js_syntax():
     node = shutil.which("node")
     if not node:
         return
-    files = [ROOT / "web" / "app.js", *sorted((ROOT / "web" / "modules").glob("*.js"))]
+    files = sorted((ROOT / "web" / "assets").glob("*.js"))
+    assert files, "缺少构建产物 JS"
     for path in files:
         subprocess.run([node, "--check", str(path)], check=True)
 
 
 def test_web_ids_referenced_by_js_exist():
-    """静态 id 引用必须能在 HTML 里找到；渲染后动态插入的 id 豁免。"""
+    """Vue SPA 由 #app 挂载，确认 index.html 存在根挂载节点。"""
     html = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
-    js = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
-    ids = set(re.findall(r'id="([^"]+)"', html))
-    # 这些 id 由 renderSource / renderFeishu / renderIndex 生成后才存在
-    dynamic = {"btnDownload", "btnFeishuUp", "btnFeishuDel", "feishuMsg",
-               "btnReindex", "indexMsg", "btnRelink", "relinkMsg"}
-    refs = set(re.findall(r"\$\('([^']+)'\)", js)) - dynamic
-    assert not (refs - ids), f"JS 引用了不存在的 id：{sorted(refs - ids)}"
+    assert 'id="app"' in html
 
 
 def test_configs_parse():

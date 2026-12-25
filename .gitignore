@@ -54,3 +54,5 @@ pytest-cache-files-*/
 .idea/
 .vscode/
 .privacy-words.txt
+web-src/node_modules/
+web-src/.vite/

@@ -1,0 +1,267 @@
+<script setup lang="ts">
+import { computed, onMounted, ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
+import { apiDownloadUrl } from '@/api/http';
+import { UNIT_KIND_LABELS, WF_LABELS } from '@/api/constants';
+import { v7Api, type BudgetLine, type IndicatorItem, type ProjectLedger, type ProjectSummary, type ServiceUnit } from '@/api/v7';
+import { canWrite, toast } from '@/stores/session';
+
+const route = useRoute();
+const router = useRouter();
+const tab = ref<'units' | 'docs' | 'ledger'>('units');
+const project = ref<ProjectSummary | null>(null);
+const units = ref<ServiceUnit[]>([]);
+const budgetLines = ref<BudgetLine[]>([]);
+const indicators = ref<IndicatorItem[]>([]);
+const projDocs = ref<Array<Record<string, unknown>>>([]);
+const ledger = ref<ProjectLedger | null>(null);
+const expandedGroups = ref<Record<string, boolean>>({});
+
+const showNewUnit = ref(false);
+const nuKind = ref<'activity' | 'group' | 'case'>('activity');
+const nuTitle = ref('');
+const nuSessions = ref(5);
+const nuDate = ref('');
+const nuPseudo = ref('');
+const nuIndicator = ref('');
+
+const topLevelUnits = computed(() => units.value.filter((u) => !u.parent_unit_id));
+const sessionsByParent = computed(() => {
+  const m: Record<string, ServiceUnit[]> = {};
+  for (const u of units.value) {
+    if (u.parent_unit_id) {
+      if (!m[u.parent_unit_id]) m[u.parent_unit_id] = [];
+      m[u.parent_unit_id].push(u);
+    }
+  }
+  return m;
+});
+
+async function load() {
+  const pid = String(route.params.projectId || '');
+  if (!pid) return;
+  try {
+    const res = await v7Api.getProject(pid);
+    project.value = res.project;
+    units.value = res.units || [];
+    budgetLines.value = res.budget_lines || [];
+    indicators.value = res.indicators || [];
+    projDocs.value = res.project_deliverables || [];
+    ledger.value = res.ledger;
+  } catch (err) {
+    toast(err instanceof Error ? err.message : '加载项目失败', 'err');
+  }
+}
+
+async function createUnit() {
+  if (!project.value || !nuTitle.value.trim()) {
+    toast('请输入标题', 'warn');
+    return;
+  }
+  try {
+    const payload: Record<string, unknown> = {
+      title: nuTitle.value.trim(),
+      unit_kind: nuKind.value,
+      indicator_id: nuIndicator.value || null,
+      initial_facts: nuDate.value ? { occurred_date: nuDate.value } : undefined,
+    };
+    if (nuKind.value === 'group') payload.session_count = Number(nuSessions.value || 5);
+    if (nuKind.value === 'case') payload.case_pseudonym = nuPseudo.value.trim() || '案主（化名）';
+    const res = await v7Api.createUnit(project.value.id, payload);
+    showNewUnit.value = false;
+    nuTitle.value = '';
+    nuDate.value = '';
+    nuPseudo.value = '';
+    toast('创建成功', 'ok');
+    await load();
+    const targetId = res.unit?.id || res.group?.id;
+    if (targetId) router.push(`/units/${encodeURIComponent(targetId)}`);
+  } catch (err) {
+    toast(err instanceof Error ? err.message : '创建失败', 'err');
+  }
+}
+
+async function exportPack() {
+  if (!project.value) return;
+  try {
+    await apiDownloadUrl(
+      `/v7/projects/${encodeURIComponent(project.value.id)}/export-pack`,
+      `${project.value.short_name || project.value.slug}-验收包.zip`,
+    );
+    toast('验收包已开始下载', 'ok');
+  } catch (err) {
+    toast(err instanceof Error ? err.message : '导出失败', 'err');
+  }
+}
+
+watch(() => route.params.projectId, load);
+onMounted(load);
+</script>
+
+<template>
+  <div v-if="project" class="stack">
+    <section class="card">
+      <div class="card-head" style="margin-bottom: 6px;">
+        <div>
+          <h2 style="margin: 0; font-size: 20px;">{{ project.short_name || project.name }}</h2>
+          <div class="muted">{{ project.name }} · {{ project.suite_id }} 套系 · {{ project.period_start || '—' }} 至 {{ project.period_end || '—' }}</div>
+        </div>
+        <div class="row">
+          <button v-if="canWrite" class="btn primary sm" type="button" @click="showNewUnit = true">+ 新建服务</button>
+          <button class="btn sm" type="button" @click="exportPack">导出整项目验收包 (.zip)</button>
+        </div>
+      </div>
+
+      <div class="tabs" style="margin-bottom: 0;">
+        <button class="tab-btn" :class="{ active: tab === 'units' }" type="button" @click="tab = 'units'">
+          服务执行清单 ({{ topLevelUnits.length }})
+        </button>
+        <button class="tab-btn" :class="{ active: tab === 'docs' }" type="button" @click="tab = 'docs'">
+          项目级档案 ({{ projDocs.length }})
+        </button>
+        <button class="tab-btn" :class="{ active: tab === 'ledger' }" type="button" @click="tab = 'ledger'">
+          预算与指标活账本
+        </button>
+      </div>
+    </section>
+
+    <section v-if="tab === 'units'" class="card" style="padding: 0; overflow: hidden;">
+      <table class="tbl">
+        <thead>
+          <tr><th>序号</th><th>类型</th><th>标题</th><th>日期</th><th>实到</th><th>决算</th><th>状态</th><th></th></tr>
+        </thead>
+        <tbody>
+          <template v-for="u in topLevelUnits" :key="u.id">
+            <tr>
+              <td class="mono">{{ String(u.seq_no).padStart(2, '0') }}</td>
+              <td><span class="badge brand">{{ UNIT_KIND_LABELS[u.unit_kind] || u.unit_kind }}</span></td>
+              <td>
+                <button
+                  v-if="u.unit_kind === 'group' && (sessionsByParent[u.id] || []).length"
+                  class="btn ghost sm"
+                  type="button"
+                  style="padding: 0 4px;"
+                  @click="expandedGroups[u.id] = !expandedGroups[u.id]"
+                >
+                  {{ expandedGroups[u.id] ? '▾' : '▸' }}
+                </button>
+                <strong>{{ u.title }}</strong>
+                <span v-if="u.code" class="muted mono" style="margin-left: 6px;">{{ u.code }}</span>
+              </td>
+              <td>{{ u.occurred_date || '—' }}</td>
+              <td>{{ u.actual_count ?? '—' }}</td>
+              <td>{{ u.settled_amount != null ? '¥' + Number(u.settled_amount).toFixed(2) : '—' }}</td>
+              <td>
+                <span class="badge" :class="WF_LABELS[u.workflow_stage]?.tone || 'muted'">
+                  {{ WF_LABELS[u.workflow_stage]?.text || u.workflow_stage }}
+                </span>
+              </td>
+              <td><router-link class="btn sm primary" :to="`/units/${encodeURIComponent(u.id)}`">工作台</router-link></td>
+            </tr>
+            <template v-if="u.unit_kind === 'group' && expandedGroups[u.id]">
+              <tr v-for="s in (sessionsByParent[u.id] || [])" :key="s.id" style="background: var(--surface-2);">
+                <td class="mono">↳ S{{ s.session_no }}</td>
+                <td><span class="badge">分节</span></td>
+                <td>{{ s.title }}</td>
+                <td>{{ s.occurred_date || '—' }}</td>
+                <td>{{ s.actual_count ?? '—' }}</td>
+                <td>—</td>
+                <td><span class="badge">{{ WF_LABELS[s.workflow_stage]?.text || s.workflow_stage }}</span></td>
+                <td><router-link class="btn sm" :to="`/units/${encodeURIComponent(s.id)}`">打开</router-link></td>
+              </tr>
+            </template>
+          </template>
+          <tr v-if="!topLevelUnits.length"><td colspan="8" class="muted" style="text-align: center; padding: 24px;">暂无服务单元，点击右上角「+ 新建服务」开始</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section v-if="tab === 'docs'" class="card" style="padding: 0; overflow: hidden;">
+      <table class="tbl">
+        <thead><tr><th>序号</th><th>档案名称</th><th>导出目录</th><th>状态</th></tr></thead>
+        <tbody>
+          <tr v-for="d in projDocs" :key="String(d.key)">
+            <td>{{ d.seq }}</td>
+            <td><strong>{{ d.name }}</strong></td>
+            <td><span class="badge">{{ d.export_dir }}</span></td>
+            <td><span class="badge" :class="d.status === 'ok' ? 'ok' : 'warn'">{{ d.status === 'ok' ? '已归档' : '缺失' }}</span></td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section v-if="tab === 'ledger' && ledger" class="stack">
+      <div class="card">
+        <div class="card-head">
+          <h3 class="card-title">预算科目活账本</h3>
+          <span class="muted">总预算 ¥{{ ledger.total_budget.toFixed(2) }} · 已支出 ¥{{ ledger.total_spent.toFixed(2) }}（{{ ledger.budget_execution_rate }}%）</span>
+        </div>
+        <table class="tbl">
+          <thead><tr><th>科目</th><th>预算</th><th>已支</th><th>剩余</th><th>执行率</th></tr></thead>
+          <tbody>
+            <tr v-for="b in ledger.budget_lines" :key="b.category">
+              <td><strong>{{ b.category }}</strong></td>
+              <td>¥{{ b.planned_amount.toFixed(2) }}</td>
+              <td>¥{{ (b.spent_amount ?? 0).toFixed(2) }}</td>
+              <td :style="{ color: b.over_budget ? 'var(--err)' : '' }">¥{{ (b.remaining_amount ?? 0).toFixed(2) }}</td>
+              <td>{{ b.execution_rate ?? 0 }}%</td>
+            </tr>
+            <tr v-if="!ledger.budget_lines.length"><td colspan="5" class="muted">尚未配置预算科目</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="card">
+        <h3 class="card-title" style="margin-bottom: 10px;">量化指标进度</h3>
+        <table class="tbl">
+          <thead><tr><th>指标名称</th><th>类型</th><th>场次进度</th><th>人次进度</th></tr></thead>
+          <tbody>
+            <tr v-for="ind in ledger.indicators" :key="ind.id || ind.name">
+              <td><strong>{{ ind.name }}</strong></td>
+              <td>{{ UNIT_KIND_LABELS[ind.unit_kind] || ind.unit_kind }}</td>
+              <td>{{ ind.created_units ?? 0 }} / {{ ind.target_units }}（通过 {{ ind.approved_units ?? 0 }}）</td>
+              <td>{{ ind.actual_people ?? 0 }} / {{ ind.target_people }}（{{ ind.people_rate ?? 0 }}%）</td>
+            </tr>
+            <tr v-if="!ledger.indicators.length"><td colspan="4" class="muted">尚未配置量化指标</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <div v-if="showNewUnit" class="modal-mask" @click.self="showNewUnit = false">
+      <div class="modal-box">
+        <div class="card-head" style="margin: 0;">
+          <h3 class="card-title">新建服务单元</h3>
+          <button class="btn ghost sm" type="button" @click="showNewUnit = false">×</button>
+        </div>
+        <div class="form-grid">
+          <label class="field">
+            <span>单元类型</span>
+            <select v-model="nuKind">
+              <option value="activity">单场社区活动</option>
+              <option value="group">连续小组（自动建分节）</option>
+              <option value="case">专业个案（自动脱敏套表）</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>关联指标</span>
+            <select v-model="nuIndicator">
+              <option value="">暂不关联</option>
+              <option v-for="i in indicators" :key="i.id" :value="i.id">{{ i.name }}</option>
+            </select>
+          </label>
+        </div>
+        <label class="field"><span>标题 *</span><input v-model="nuTitle" placeholder="例如：端午香囊手工 / 银龄互助小组" /></label>
+        <div class="form-grid">
+          <label class="field"><span>举办日期</span><input v-model="nuDate" type="date" /></label>
+          <label v-if="nuKind === 'group'" class="field"><span>小组节数</span><input v-model.number="nuSessions" type="number" min="1" max="20" /></label>
+          <label v-if="nuKind === 'case'" class="field"><span>案主化名</span><input v-model="nuPseudo" placeholder="例如：王阿姨（化名）" /></label>
+        </div>
+        <div class="row" style="justify-content: flex-end;">
+          <button class="btn" type="button" @click="showNewUnit = false">取消</button>
+          <button class="btn primary" type="button" @click="createUnit">创建并进入</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</template>

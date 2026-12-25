@@ -62,6 +62,11 @@ rollback_prod() {
     fi
 }
 
+if [ -z "$DRY" ] && [ -f "$REPO/web-src/package.json" ] && [ -d "$REPO/web-src/node_modules" ] && command -v pnpm >/dev/null 2>&1; then
+    echo "== 构建 v7 前端（web-src → web/）=="
+    pnpm --dir "$REPO/web-src" build
+fi
+
 echo "== 同步 $REPO → $PROD =="
 for d in "${DIRS[@]}"; do
     src="$REPO/$d"

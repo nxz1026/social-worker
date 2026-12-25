@@ -1,0 +1,74 @@
+<script setup lang="ts">
+import { ref } from 'vue';
+import { useRouter } from 'vue-router';
+import { authApi } from '@/api/v7';
+import { refreshProjects, session, toggleTheme } from '@/stores/session';
+
+const router = useRouter();
+const username = ref('');
+const password = ref('');
+const submitting = ref(false);
+
+async function onSubmit() {
+  if (!username.value.trim() || !password.value) {
+    session.loginError = '请输入账号和密码';
+    return;
+  }
+  submitting.value = true;
+  session.loginError = '';
+  try {
+    const res = await authApi.login(username.value.trim(), password.value, 'web');
+    session.token = res.token;
+    session.user = res.user;
+    await refreshProjects();
+    const isMobile = window.innerWidth < 768;
+    router.replace(isMobile ? '/m/field' : '/dashboard');
+  } catch (err) {
+    session.loginError = err instanceof Error ? err.message : '登录失败，请检查账号密码';
+  } finally {
+    submitting.value = false;
+  }
+}
+</script>
+
+<template>
+  <div class="login-wrap">
+    <form
+      id="loginForm"
+      class="login-card"
+      method="post"
+      action="javascript:void(0)"
+      autocomplete="on"
+      @submit.prevent="onSubmit"
+    >
+      <div class="row" style="justify-content: space-between;">
+        <div class="row">
+          <span class="brand-mark">社</span>
+          <div>
+            <div class="brand-title" style="font-size: 18px;">社工工作台 v7</div>
+            <div class="brand-sub">单一真相源 · 三脉冲出稿 · AI 副驾</div>
+          </div>
+        </div>
+        <button class="btn ghost sm" type="button" @click="toggleTheme">
+          {{ session.theme === 'dark' ? '☀️' : '🌙' }}
+        </button>
+      </div>
+
+      <label class="field">
+        <span>账号</span>
+        <input id="loginUser" v-model="username" name="username" placeholder="请输入用户名" autocomplete="username" required />
+      </label>
+
+      <label class="field">
+        <span>密码</span>
+        <input id="loginPass" v-model="password" name="password" type="password" placeholder="请输入密码" autocomplete="current-password" required />
+      </label>
+
+      <div class="login-err">{{ session.loginError }}</div>
+
+      <button id="btnLogin" class="btn primary block lg" type="submit" :disabled="submitting">
+        {{ submitting ? '登录中…' : '登录工作台' }}
+      </button>
+    </form>
+  </div>
+</template>
