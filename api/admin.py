@@ -153,6 +153,14 @@ def admin_update_user(uid: int, body: dict, request: Request, conn=Depends(db),
         cur.execute("SELECT id FROM users WHERE id = %s", (uid,))
         if not cur.fetchone():
             raise HTTPException(404, "用户不存在")
+        if "username" in body:
+            new_username = str(body["username"] or "").strip()
+            if not new_username:
+                raise HTTPException(400, "用户名不能为空")
+            cur.execute("SELECT id FROM users WHERE username = %s AND id != %s", (new_username, uid))
+            if cur.fetchone():
+                raise HTTPException(409, "用户名已存在")
+            cur.execute("UPDATE users SET username=%s WHERE id=%s", (new_username, uid))
         if "real_name" in body:
             cur.execute("UPDATE users SET real_name=%s WHERE id=%s",
                         (str(body["real_name"] or "").strip(), uid))

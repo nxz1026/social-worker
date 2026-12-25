@@ -1,5 +1,5 @@
 import { createRouter, createWebHashHistory } from 'vue-router';
-import { session } from '@/stores/session';
+import { session, toast } from '@/stores/session';
 import AppLayout from '@/components/AppLayout.vue';
 import MobileLayout from '@/components/MobileLayout.vue';
 import LoginView from '@/views/LoginView.vue';
@@ -33,7 +33,7 @@ const router = createRouter({
         { path: 'kb', component: KbView, meta: { title: '知识中心' } },
         { path: 'templates', component: TemplatesView, meta: { title: '模板与套系' } },
         { path: 'settings', component: SettingsView, meta: { title: '个人中心' } },
-        { path: 'admin', component: AdminView, meta: { title: '系统管理' } },
+        { path: 'admin', component: AdminView, meta: { title: '系统管理', requiresAdmin: true } },
       ],
     },
     {
@@ -59,6 +59,10 @@ router.beforeEach((to) => {
   }
   if (!session.user) {
     return '/login';
+  }
+  if (to.meta.requiresAdmin && session.user.role !== 'admin') {
+    toast('仅管理员可访问系统管理', 'warn');
+    return '/dashboard';
   }
   return true;
 });

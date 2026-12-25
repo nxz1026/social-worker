@@ -1,6 +1,16 @@
 <script setup lang="ts">
+import { onMounted, onUnmounted, ref } from 'vue';
 import { hasSwHost, swHostVersion } from '@/api/swHost';
 import { session, toggleTheme } from '@/stores/session';
+
+const isNarrowViewport = ref(typeof window !== 'undefined' ? window.innerWidth <= 768 : false);
+
+function onResize() {
+  isNarrowViewport.value = window.innerWidth <= 768;
+}
+
+onMounted(() => window.addEventListener('resize', onResize));
+onUnmounted(() => window.removeEventListener('resize', onResize));
 </script>
 
 <template>
@@ -12,7 +22,7 @@ import { session, toggleTheme } from '@/stores/session';
       <div class="row">
         <span class="muted">界面主题：</span>
         <button class="btn sm" type="button" @click="toggleTheme">切换为{{ session.theme === 'dark' ? '亮色' : '暗色' }}</button>
-        <router-link class="btn sm" to="/m/field">体验飞书移动外勤视图</router-link>
+        <router-link v-if="!hasSwHost() && isNarrowViewport" class="btn sm" to="/m/field">体验飞书移动外勤视图</router-link>
       </div>
     </div>
   </div>

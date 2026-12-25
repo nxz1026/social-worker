@@ -163,7 +163,16 @@ onMounted(load);
     <section v-if="tab === 'units'" class="card" style="padding: 0; overflow: hidden;">
       <table class="tbl">
         <thead>
-          <tr><th>序号</th><th>类型</th><th>标题</th><th>日期</th><th>实到</th><th>决算</th><th>状态</th><th></th></tr>
+          <tr>
+            <th>序号</th>
+            <th>类型</th>
+            <th>标题</th>
+            <th title="服务实际开展日期（来自服务单元事实卡 occurred_date，留空显示 —）">日期</th>
+            <th title="实际参与人数（来自事实卡 actual_count，或按签到表出勤人数汇总）">实到</th>
+            <th title="实际决算金额（来自事实卡 settled_amount，或按支出明细汇总）">决算</th>
+            <th title="服务单元审阅流转状态（草稿中 / 待督导审阅 / 已通过 / 需修改 / 已归档）">状态</th>
+            <th></th>
+          </tr>
         </thead>
         <tbody>
           <template v-for="u in topLevelUnits" :key="u.id">

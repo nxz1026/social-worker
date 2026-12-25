@@ -386,18 +386,49 @@ export const miscApi = {
       `/kb/public/search?q=${encodeURIComponent(q)}`,
     );
   },
-  listTemplates() {
-    return apiFetch<Array<Record<string, unknown>> | { items?: Array<Record<string, unknown>>; suites?: Record<string, unknown> }>('/templates');
+  listTemplates(suite?: string) {
+    const qs = suite ? `?suite=${encodeURIComponent(suite)}` : '';
+    return apiFetch<Array<Record<string, unknown>> | { items?: Array<Record<string, unknown>>; suites?: Record<string, unknown> }>(`/templates${qs}`);
   },
   listTemplateSuites() {
-    return apiFetch<{ items?: Array<Record<string, unknown>>; suites?: Record<string, unknown> }>('/template-suites').catch(
-      () => ({} as { items?: Array<Record<string, unknown>>; suites?: Record<string, unknown> }),
+    return apiFetch<{ suites?: string[]; default?: string }>('/template-suites').catch(
+      () => ({} as { suites?: string[]; default?: string }),
     );
   },
   adminUsers() {
     return apiFetch<{ items?: Array<Record<string, unknown>>; users?: Array<Record<string, unknown>> }>('/admin/users');
   },
-  adminAudit() {
-    return apiFetch<{ items?: Array<Record<string, unknown>> }>('/admin/audit?limit=40');
+  adminCreateUser(body: { username: string; password: string; real_name?: string; role: 'admin' | 'editor' | 'viewer' }) {
+    return apiFetch<{ ok: boolean; id: number }>('/admin/users', { method: 'POST', body });
+  },
+  adminUpdateUser(
+    uid: number,
+    body: { username?: string; real_name?: string; role?: 'admin' | 'editor' | 'viewer'; enabled?: boolean; password?: string },
+  ) {
+    return apiFetch<{ ok: boolean }>(`/admin/users/${uid}`, { method: 'PATCH', body });
+  },
+  adminDeleteUser(uid: number) {
+    return apiFetch<{ ok: boolean; id: number; removed: boolean }>(`/admin/users/${uid}`, { method: 'DELETE' });
+  },
+  adminRevokeSessions(uid: number) {
+    return apiFetch<{ ok: boolean; removed: number }>(`/admin/users/${uid}/sessions`, { method: 'DELETE' });
+  },
+  listKeys() {
+    return apiFetch<{ total?: number; items?: Array<Record<string, unknown>> }>('/sw/keys');
+  },
+  createKey(body: { user: string; name: string; expires_days?: number | null; scopes?: string[] | null }) {
+    return apiFetch<{ key: string; id: number; name: string; prefix: string; user: string; expires_at?: string | null }>(
+      '/sw/keys',
+      { method: 'POST', body },
+    );
+  },
+  revealKey(keyId: number) {
+    return apiFetch<{ id: number; key: string; prefix: string }>(`/sw/keys/${keyId}/reveal`, { method: 'POST' });
+  },
+  revokeKey(keyId: number) {
+    return apiFetch<{ ok: boolean; id: number; revoked: boolean }>(`/sw/keys/${keyId}`, { method: 'DELETE' });
+  },
+  adminAudit(limit = 100) {
+    return apiFetch<{ items?: Array<Record<string, unknown>> }>(`/admin/audit?limit=${limit}`);
   },
 };

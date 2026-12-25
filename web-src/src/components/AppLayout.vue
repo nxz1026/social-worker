@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { authApi, v7Api } from '@/api/v7';
+import { authApi, miscApi, v7Api } from '@/api/v7';
 import { hasSwHost } from '@/api/swHost';
 import { canWrite, clearSession, isAdmin, refreshProjects, session, toast, toggleTheme } from '@/stores/session';
 import CopilotDock from './CopilotDock.vue';
@@ -15,9 +15,30 @@ const newProjFile = ref<File | null>(null);
 const newProjName = ref('');
 const newProjShort = ref('');
 const newProjSuite = ref('益嘉仁');
+const suiteOptions = ref<string[]>(['益嘉仁']);
 const newProjBudget = ref(0);
 const creatingProj = ref(false);
 const pendingFiles = ref<string[]>([]);
+const isNarrowViewport = ref(typeof window !== 'undefined' ? window.innerWidth <= 768 : false);
+const showMobileEntry = computed(() => !hasSwHost() && isNarrowViewport.value);
+
+function onResize() {
+  isNarrowViewport.value = window.innerWidth <= 768;
+}
+
+async function loadSuites() {
+  try {
+    const res = await miscApi.listTemplateSuites();
+    if (Array.isArray(res?.suites) && res.suites.length) {
+      suiteOptions.value = res.suites;
+      if (!suiteOptions.value.includes(newProjSuite.value)) {
+        newProjSuite.value = String(res.default || suiteOptions.value[0]);
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+}
 
 const pageTitle = computed(() => String(route.meta.title || '社工工作台'));
 
@@ -115,10 +136,13 @@ async function clearPending() {
 
 onMounted(() => {
   refreshPending();
+  loadSuites();
   window.addEventListener('sw-host:external-files', onExternalFiles);
+  window.addEventListener('resize', onResize);
 });
 onUnmounted(() => {
   window.removeEventListener('sw-host:external-files', onExternalFiles);
+  window.removeEventListener('resize', onResize);
 });
 </script>
 
@@ -166,7 +190,7 @@ onUnmounted(() => {
       <router-link class="nav-item" :class="{ active: route.path === '/templates' }" to="/templates">
         <span>🧩</span><span>模板与套系</span>
       </router-link>
-      <router-link class="nav-item" to="/m/field">
+      <router-link v-if="showMobileEntry" class="nav-item" to="/m/field">
         <span>📱</span><span>移动外勤模式</span>
       </router-link>
 
@@ -237,7 +261,12 @@ onUnmounted(() => {
 
         <template v-if="newProjMode === 'docx'">
           <div class="muted" style="font-size: 12px;">上传项目申报书（.docx / .doc / .pdf / .md），自动识别项目周期、预算、量化指标并拆分活动清单。</div>
-          <label class="field"><span>模板套系</span><input v-model="newProjSuite" placeholder="默认套系名" /></label>
+          <label class="field">
+            <span>模板套系</span>
+            <select v-model="newProjSuite">
+              <option v-for="s in suiteOptions" :key="s" :value="s">{{ s }}</option>
+            </select>
+          </label>
           <label class="field">
             <span>选择项目书 *</span>
             <input type="file" accept=".docx,.doc,.pdf,.md" @change="onProposalPick" />
@@ -250,7 +279,12 @@ onUnmounted(() => {
           <label class="field"><span>项目全称 *</span><input v-model="newProjName" placeholder="例如：A社区保障资金项目" /></label>
           <div class="form-grid">
             <label class="field"><span>侧栏简称</span><input v-model="newProjShort" placeholder="例如：A社区" /></label>
-            <label class="field"><span>模板套系</span><input v-model="newProjSuite" placeholder="默认套系名" /></label>
+            <label class="field">
+              <span>模板套系</span>
+              <select v-model="newProjSuite">
+                <option v-for="s in suiteOptions" :key="s" :value="s">{{ s }}</option>
+              </select>
+            </label>
             <label class="field"><span>总预算（元）</span><input v-model.number="newProjBudget" type="number" min="0" /></label>
           </div>
         </template>
