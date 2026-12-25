@@ -39,6 +39,14 @@ async function handleCard(card: Record<string, unknown>) {
       } else if (card.action === 'list_dir' && window.SW_HOST.listLocalDir) {
         const res = await window.SW_HOST.listLocalDir({ dirPath: card.dest_dir || 'desktop' });
         card.result = res;
+      } else if (card.action === 'upload_file' && window.SW_HOST.uploadLocalFile) {
+        const res = await window.SW_HOST.uploadLocalFile({
+          project: card.project || '',
+          activity: card.activity || '',
+          localPath: card.local_path || card.filename || '',
+          sub: card.sub,
+        });
+        card.result = res;
       }
     } catch (err) {
       card.error = err instanceof Error ? err.message : String(err);
@@ -72,13 +80,28 @@ async function authorizeDir(card: Record<string, unknown>) {
 
 async function openCardFile(card: Record<string, unknown>) {
   try {
-    await openDeliverableInWps({
-      unitId: String(card.unit_id || session.activeUnitId || ''),
-      projectId: String(card.project_id || ''),
-      deliverableKey: String(card.task || card.deliverable_key || 'brief'),
-      assetId: String(card.asset_id || ''),
-      filename: String(card.filename || '文档.docx'),
-    });
+    if (card.asset_id) {
+      await openDeliverableInWps({
+        unitId: String(card.unit_id || session.activeUnitId || ''),
+        projectId: String(card.project_id || ''),
+        deliverableKey: String(card.task || card.deliverable_key || 'brief'),
+        assetId: String(card.asset_id),
+        filename: String(card.filename || '文档.docx'),
+      });
+      return;
+    }
+    if (window.SW_HOST?.openFile && card.download_url) {
+      await window.SW_HOST.openFile({
+        url: String(card.download_url),
+        filename: String(card.filename || '文档.docx'),
+        project: String(card.project || ''),
+        activity: String(card.activity || ''),
+        relPath: String(card.rel_path || ''),
+        watchForSync: true,
+      });
+      return;
+    }
+    throw new Error('缺少文件标识或桌面宿主未就绪');
   } catch (err) {
     toast(err instanceof Error ? err.message : '无法打开本地 WPS', 'warn');
   }
@@ -142,12 +165,17 @@ async function send(preset?: string) {
             aiMsg.content += String(payload.text || payload.delta || '');
             scrollToBottom();
           } else if (ev === 'card') {
+            const idx = (aiMsg.cards || []).length;
             aiMsg.cards = [...(aiMsg.cards || []), payload];
-            await handleCard(payload);
+            const reactiveCard = aiMsg.cards[idx];
+            await handleCard(reactiveCard);
             scrollToBottom();
           } else if (ev === 'done') {
             if (!aiMsg.content && typeof payload.reply === 'string') {
               aiMsg.content = payload.reply;
+            }
+            if (typeof payload.active_unit_id === 'string' && payload.active_unit_id) {
+              session.activeUnitId = payload.active_unit_id;
             }
             statusText.value = '';
           } else if (ev === 'error') {

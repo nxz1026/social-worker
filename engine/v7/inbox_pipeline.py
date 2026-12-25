@@ -248,6 +248,29 @@ def _match_office_deliverable_key(
     return None
 
 
+_ID_CARD_RE = re.compile(
+    r"(?<![A-Za-z0-9])([1-9]\d{5})((?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{3})([\dXx])(?![A-Za-z0-9])"
+)
+_BANK_CARD_RE = re.compile(r"(?<!\d)(\d{4})\d{8,11}(\d{4})(?!\d)")
+
+
+def mask_high_risk_pii(text: str) -> str:
+    """脱敏手机号（含连字符/空格）、18 位身份证号与银行卡号，防止明文高敏信息落库。"""
+    s = str(text or "")
+    s = re.sub(r"(?<!\d)(1[3-9]\d)[-\s]?(\d{4})[-\s]?(\d{4})(?!\d)", r"\1****\3", s)
+    s, _ = _guardrails.mask_phones(s)
+    s = _ID_CARD_RE.sub(lambda m: f"{m.group(1)}********{m.group(3)}", s)
+    s = _BANK_CARD_RE.sub(lambda m: f"{m.group(1)}********{m.group(2)}", s)
+    return s
+
+
+def _mask_and_check_pii(text: str, warnings: list[str]) -> str:
+    pii = _guardrails.detect_pii(text)
+    if pii.get("has_high_risk"):
+        warnings.append("检测到高敏证件号/银行卡号，已自动脱敏处理")
+    return mask_high_risk_pii(text)
+
+
 def _create_inbox_row(
     conn: Any,
     *,
@@ -588,11 +611,7 @@ def ingest_inbox_item(
         detected_kind = "voice_note"
         confidence = 0.88
         if stored_text:
-            pii = _guardrails.detect_pii(stored_text)
-            if pii.get("has_high_risk"):
-                warnings.append("检测到高敏证件号/银行卡号，请脱敏后再入账")
-            masked, _ = _guardrails.mask_phones(stored_text)
-            stored_text = masked
+            stored_text = _mask_and_check_pii(stored_text, warnings)
             fpatch, _ = _parse_text_fact_patch(stored_text)
             proposed = {
                 "note": {"content": stored_text, "source": "web"},
@@ -657,11 +676,22 @@ def resolve_inbox_item(
 
     dec = str(decision or "apply").strip().lower()
     if dec in ("dismiss", "ignore", "cancel"):
-        _db.execute(
+        _db.execute_write(
             conn,
             "UPDATE v7_inbox_items SET status = 'dismissed', resolved_at = %s WHERE id = %s",
             (_now_iso(), inbox_id),
         )
+        # 若该废片未被任何正式交付物引用，解绑 unit_id 以防持续触发跨活动重图/重票红灯死锁
+        aid = row.get("asset_id")
+        if aid:
+            ref = _db.fetchone_dict(
+                conn,
+                "SELECT id FROM v7_deliverables WHERE current_asset_id = %s OR signed_asset_id = %s LIMIT 1",
+                (aid, aid),
+            )
+            if ref is None:
+                _db.execute_write(conn, "UPDATE v7_assets SET unit_id = NULL WHERE id = %s", (aid,))
+                _db.execute_write(conn, "DELETE FROM v7_unit_photo_slots WHERE asset_id = %s", (aid,))
         conn.commit()
         return _hydrate_inbox_row(
             _db.fetchone_dict(conn, "SELECT * FROM v7_inbox_items WHERE id = %s", (inbox_id,))
@@ -674,9 +704,15 @@ def resolve_inbox_item(
     pid = row["project_id"]
     uid = row.get("unit_id")
 
+    def _assert_asset_in_project(asset_id: str) -> None:
+        a = _blobs.get_asset(conn, asset_id)
+        if a is None or str(a.get("project_id") or "") != str(pid):
+            raise PermissionError(f"资产 {asset_id} 不属于当前项目，拒绝跨项目绑定")
+
     # 1. 绑定主交付物
     bind_dlv = action.get("bind_deliverable")
     if isinstance(bind_dlv, dict) and bind_dlv.get("deliverable_key") and bind_dlv.get("asset_id"):
+        _assert_asset_in_project(str(bind_dlv["asset_id"]))
         _repo.upsert_deliverable(
             conn,
             project_id=pid,
@@ -690,6 +726,7 @@ def resolve_inbox_item(
     # 2. 绑定签字扫描件
     bind_sig = action.get("bind_signed")
     if isinstance(bind_sig, dict) and bind_sig.get("deliverable_key") and bind_sig.get("asset_id"):
+        _assert_asset_in_project(str(bind_sig["asset_id"]))
         _repo.upsert_deliverable(
             conn,
             project_id=pid,

@@ -76,6 +76,22 @@ def execute(conn: Any, sql: str, params: Iterable[Any] = ()) -> Any:
     return cur
 
 
+def execute_write(conn: Any, sql: str, params: Iterable[Any] = ()) -> int:
+    """执行写 SQL 并自动关闭游标，返回受影响行数（避免 psycopg 游标泄漏）。"""
+    sqlite = is_sqlite(conn)
+    adapted = adapt_sql(sql, sqlite)
+    p = tuple(params) if not isinstance(params, tuple) else params
+    cur = conn.cursor()
+    try:
+        cur.execute(adapted, p)
+        return int(getattr(cur, "rowcount", 0) or 0)
+    finally:
+        try:
+            cur.close()
+        except Exception:
+            pass
+
+
 def fetchone_dict(conn: Any, sql: str, params: Iterable[Any] = ()) -> dict[str, Any] | None:
     """执行查询并以 dict 返回首行，无结果返回 None。"""
     cur = execute(conn, sql, params)

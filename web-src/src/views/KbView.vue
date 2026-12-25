@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
+import { onMounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { miscApi } from '@/api/v7';
 import { toast } from '@/stores/session';
@@ -22,6 +22,16 @@ async function search() {
   }
 }
 
+watch(
+  () => route.query.q,
+  (nextQ) => {
+    const val = String(nextQ || '');
+    if (val !== q.value) {
+      q.value = val;
+      if (val.trim()) search();
+    }
+  },
+);
 onMounted(() => {
   if (q.value) search();
 });

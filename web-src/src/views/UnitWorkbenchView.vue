@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
-import { API_BASE, apiDownloadUrl, getStoredToken } from '@/api/http';
+import { apiDownloadUrl } from '@/api/http';
+import { fetchAuthenticatedPreviewUrl, revokeAllPreviewUrls } from '@/api/blobPreview';
 import { BUDGET_CATEGORIES, PULSE_PACKS, UNIT_KIND_LABELS, WF_LABELS } from '@/api/constants';
 import { exportUnitToLocal, hasSwHost, openDeliverableInWps } from '@/api/swHost';
 import { v7Api, type AssetItem, type DeliverableItem, type UnitExpense, type UnitWorkspace } from '@/api/v7';
@@ -18,6 +19,39 @@ const titleDraft = ref('');
 const noteInput = ref('');
 const fileInput = ref<HTMLInputElement | null>(null);
 const previewAsset = ref<AssetItem | null>(null);
+const previewUrls = ref<Record<string, string>>({});
+
+async function ensurePreviewUrl(aid: string) {
+  if (!aid || previewUrls.value[aid]) return;
+  try {
+    const url = await fetchAuthenticatedPreviewUrl(aid);
+    if (url) previewUrls.value = { ...previewUrls.value, [aid]: url };
+  } catch {
+    /* ignore */
+  }
+}
+
+async function deleteAsset(aid: string) {
+  if (!ws.value) return;
+  try {
+    await v7Api.deleteUnitAsset(ws.value.unit.id, aid);
+    if (previewAsset.value?.id === aid) previewAsset.value = null;
+    toast('已移除/解绑该资产并刷新体检', 'ok');
+    await load();
+  } catch (err) {
+    toast(err instanceof Error ? err.message : '移除资产失败', 'err');
+  }
+}
+
+function onHostAutoSynced() {
+  toast('WPS 文档已自动同步回工作台，正在刷新版本…', 'ok');
+  load();
+}
+
+function onHostDeliverableConflict(ev: Event) {
+  const detail = (ev as CustomEvent<{ filename?: string; message?: string }>).detail;
+  toast(`《${detail?.filename || '文档'}》存在远端冲突：${detail?.message || '已暂停自动回传'}`, 'err');
+}
 
 const factsForm = ref({
   occurred_date: '',
@@ -88,6 +122,9 @@ async function load() {
     ws.value = data;
     session.activeUnitId = data.unit.id;
     syncFormsFromWs(data);
+    for (const a of data.assets || []) {
+      if (a.media_kind === 'photo') ensurePreviewUrl(a.id);
+    }
   } catch (err) {
     toast(err instanceof Error ? err.message : '加载工作台失败', 'err');
   } finally {
@@ -320,9 +357,12 @@ async function exportLocal() {
 }
 
 function previewUrlOf(aid: string): string {
-  const tok = getStoredToken();
-  return `${API_BASE}/v7/assets/${encodeURIComponent(aid)}/preview${tok ? `?token=${encodeURIComponent(tok)}` : ''}`;
+  return previewUrls.value[aid] || '';
 }
+
+watch(previewAsset, (a) => {
+  if (a?.id) ensurePreviewUrl(a.id);
+});
 
 function isOutOfSync(dlv: DeliverableItem | undefined): boolean {
   if (!dlv || !ws.value || dlv.based_on_facts_rev == null) return false;
@@ -336,9 +376,17 @@ watch(
     if (session.unitRefreshTarget === unitId.value) load();
   },
 );
-onMounted(load);
+onMounted(() => {
+  load();
+  window.addEventListener('sw-host:file-auto-synced', onHostAutoSynced);
+  window.addEventListener('sw-host:deliverable-conflict', onHostDeliverableConflict);
+});
 onUnmounted(() => {
   if (session.activeUnitId === unitId.value) session.activeUnitId = '';
+  window.removeEventListener('sw-host:file-auto-synced', onHostAutoSynced);
+  window.removeEventListener('sw-host:deliverable-conflict', onHostDeliverableConflict);
+  revokeAllPreviewUrls();
+  previewUrls.value = {};
 });
 </script>
 
@@ -540,7 +588,10 @@ onUnmounted(() => {
             <div v-for="ph in photos" :key="ph.id" class="photo-tile">
               <img :src="previewUrlOf(ph.id)" :alt="ph.orig_filename" @click="previewAsset = ph" />
               <div class="photo-tile-body">
-                <div class="nav-ellipsis" style="font-size: 11px;" :title="ph.orig_filename">{{ ph.orig_filename }}</div>
+                <div class="row" style="justify-content: space-between; gap: 4px;">
+                  <div class="nav-ellipsis" style="font-size: 11px; flex: 1;" :title="ph.orig_filename">{{ ph.orig_filename }}</div>
+                  <button v-if="canWrite" class="btn ghost sm" style="padding: 0 4px; font-size: 11px;" type="button" title="从本活动移除" @click="deleteAsset(ph.id)">×</button>
+                </div>
                 <div class="row" style="gap: 3px;">
                   <button
                     v-for="tag in nonConsumableNames"
@@ -660,8 +711,9 @@ onUnmounted(() => {
           <h3 class="card-title">{{ previewAsset.orig_filename }}</h3>
           <button class="btn ghost sm" type="button" @click="previewAsset = null">×</button>
         </div>
-        <img v-if="previewAsset.media_kind === 'photo'" :src="previewUrlOf(previewAsset.id)" style="max-width: 100%; border-radius: 8px;" />
-        <iframe v-else :src="previewUrlOf(previewAsset.id)" style="width: 100%; height: 65vh; border: 1px solid var(--border); border-radius: 8px;" />
+        <img v-if="previewAsset.media_kind === 'photo' && previewUrlOf(previewAsset.id)" :src="previewUrlOf(previewAsset.id)" style="max-width: 100%; border-radius: 8px;" />
+        <iframe v-else-if="previewUrlOf(previewAsset.id)" :src="previewUrlOf(previewAsset.id)" style="width: 100%; height: 65vh; border: 1px solid var(--border); border-radius: 8px;" />
+        <div v-else class="muted" style="padding: 24px; text-align: center;">正在加载受鉴权预览…</div>
       </div>
     </div>
   </div>

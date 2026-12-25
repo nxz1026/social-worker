@@ -385,6 +385,19 @@ def _render_and_store(
         out_path.unlink(missing_ok=True)
 
 
+def default_llm_writer(task: str, facts: dict[str, Any], *, context_block: str = "") -> dict[str, Any]:
+    """生产默认 LLM 写作适配器；未配置 API Key 时安全降级为空字典，绝不中断出稿。"""
+    try:
+        data = dict(facts or {})
+        if context_block:
+            data["__context_block"] = context_block
+        res = _llm.write(task, data)
+        return res if isinstance(res, dict) else {}
+    except Exception as exc:
+        log.warning("v7 LLM 写作跳过 (%s): %s", task, exc)
+        return {}
+
+
 def _call_llm_if_provided(
     llm_fn: Callable[..., dict[str, Any]] | None,
     task: str,
@@ -457,7 +470,16 @@ def generate_pre_pack(
 
         fill_data = dict(base_data)
         if llm_task:
-            fill_data.update(_call_llm_if_provided(llm_fn, llm_task, fill_data, context_block=ctx_block, de_ai=de_ai))
+            gen_fields = _call_llm_if_provided(llm_fn, llm_task, fill_data, context_block=ctx_block, de_ai=de_ai)
+            if gen_fields:
+                fill_data.update(gen_fields)
+                if llm_task == "plan":
+                    try:
+                        from engine import activity as _activity
+
+                        _activity.expand_plan_rows(fill_data, gen_fields)
+                    except Exception as exc:
+                        log.debug("展开计划书动态行跳过: %s", exc)
         export_name = str(spec.get("export_pattern") or f"{dkey}.docx").replace("{ext}", tpl_path.suffix.lower())
         res = _render_and_store(
             conn,

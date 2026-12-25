@@ -171,16 +171,22 @@ def anonymize_case_text(
     phone: str = "",
     address: str = "",
 ) -> str:
-    """对个案文本进行全量匿名化：真名→化名、电话/身份证脱敏、详细住址隐去。"""
+    """对个案文本进行全量匿名化：真名→化名（占位符防二次替换）、电话（含分隔符）/身份证脱敏、详细住址隐去。"""
     out = str(text or "")
     pseudo = str(pseudonym or "案主（化名）").strip() or "案主（化名）"
     rname = str(real_name or "").strip()
+    token = "\u0000CASE_PSEUDO\u0000"
     if rname:
-        out = out.replace(rname, pseudo)
+        out = out.replace(rname, token)
     if phone and len(str(phone).strip()) >= 7:
+        pclean = re.sub(r"[-\s]+", "", str(phone).strip())
         out = out.replace(str(phone).strip(), "***")
+        if pclean != str(phone).strip():
+            out = out.replace(pclean, "***")
     if address and len(str(address).strip()) >= 4:
         out = out.replace(str(address).strip(), "本辖区")
+    # 屏蔽带连字符或空格的 11 位手机号（如 138-0000-1234 / 138 0000 1234）
+    out = re.sub(r"(?<!\d)1[3-9]\d[-\s]?\d{4}[-\s]?\d{4}(?!\d)", "***", out)
     out, _ = _guardrails.mask_phones(out)
     # 屏蔽 18 位身份证号
     out = re.sub(
@@ -188,42 +194,41 @@ def anonymize_case_text(
         "（证件号已脱敏）",
         out,
     )
+    if rname:
+        out = out.replace(token, pseudo)
     return out
 
 
+def _table_exists(conn: Any, table_name: str) -> bool:
+    if _db.is_sqlite(conn):
+        chk = _db.fetchone_dict(
+            conn, "SELECT name FROM sqlite_master WHERE type='table' AND name=%s", (table_name,)
+        )
+        return bool(chk)
+    chk = _db.fetchone_dict(conn, "SELECT to_regclass(%s) AS tbl", (f"public.{table_name}",))
+    return bool(chk and chk.get("tbl"))
+
+
 def _load_person_context(conn: Any, person_id: int | None) -> tuple[str, str, str, list[dict[str, Any]]]:
-    """若库内存在 `people` / `person_notes` 表且关联了案主，读取姓名/电话/住址与历史互动记录。"""
+    """若库内存在 `people` / `person_notes` 表且关联了案主，读取姓名/电话/住址与历史互动记录（PG 用 to_regclass 避免事务中断）。"""
     if not person_id:
         return "", "", "", []
     real_name = ""
     phone = ""
     address = ""
     notes: list[dict[str, Any]] = []
-    try:
+    if _table_exists(conn, "people"):
         cols_row = _db.fetchone_dict(conn, "SELECT * FROM people WHERE id = %s", (int(person_id),))
         if cols_row:
             real_name = str(cols_row.get("name") or "")
             phone = str(cols_row.get("phone") or "")
             address = str(cols_row.get("address_detail") or "")
-    except Exception:
-        pass
-    try:
-        if _db.is_sqlite(conn):
-            chk = _db.fetchone_dict(
-                conn, "SELECT name FROM sqlite_master WHERE type='table' AND name='person_notes'"
-            )
-            has_pn = bool(chk)
-        else:
-            chk = _db.fetchone_dict(conn, "SELECT to_regclass('public.person_notes') AS tbl")
-            has_pn = bool(chk and chk.get("tbl"))
-        if has_pn:
-            notes = _db.fetchall_dict(
-                conn,
-                "SELECT noted_at, content FROM person_notes WHERE person_id = %s ORDER BY noted_at, id",
-                (int(person_id),),
-            )
-    except Exception:
-        pass
+    if _table_exists(conn, "person_notes"):
+        notes = _db.fetchall_dict(
+            conn,
+            "SELECT noted_at, content FROM person_notes WHERE person_id = %s ORDER BY noted_at, id",
+            (int(person_id),),
+        )
     return real_name, phone, address, notes
 
 

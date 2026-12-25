@@ -7,9 +7,24 @@ const suitesObj = ref<Record<string, unknown>>({});
 
 onMounted(async () => {
   try {
-    const res = await miscApi.listTemplates();
-    items.value = res.items || [];
-    suitesObj.value = res.suites || {};
+    const [res, sres] = await Promise.all([miscApi.listTemplates(), miscApi.listTemplateSuites()]);
+    if (Array.isArray(res)) {
+      items.value = res;
+    } else {
+      items.value = res.items || [];
+      suitesObj.value = res.suites || {};
+    }
+    if (sres && !Array.isArray(sres)) {
+      if (sres.suites) suitesObj.value = sres.suites;
+      else if (Array.isArray(sres.items)) {
+        const mapped: Record<string, unknown> = {};
+        for (const it of sres.items) {
+          const k = String(it.name || it.id || '');
+          if (k) mapped[k] = it;
+        }
+        if (Object.keys(mapped).length) suitesObj.value = mapped;
+      }
+    }
   } catch {
     /* ignore */
   }

@@ -103,10 +103,28 @@ def verify_migration(root: Path | str, conn: Any, *, blobs_root: Path | str | No
             if size_mismatch <= 5:
                 mismatches.append(f"Blob 字节数不一致：{a['id']} db={exp_size} disk={actual_size}")
 
-    # 统计独立 blob 数量与总速记数
-    distinct_sha = int((_db.fetchone_dict(conn, "SELECT COUNT(DISTINCT sha256) AS c FROM v7_assets") or {}).get("c") or 0)
-    total_notes = int((_db.fetchone_dict(conn, "SELECT COUNT(*) AS c FROM v7_unit_notes") or {}).get("c") or 0)
-    total_expenses = int((_db.fetchone_dict(conn, "SELECT COUNT(*) AS c FROM v7_unit_expenses") or {}).get("c") or 0)
+    # 统计迁移项目范围内的独立 blob / 速记 / 支出数（避免线上新增 v7 项目/数据误报）
+    migrated_pids = [db_projs[p["slug"]]["id"] for p in disk["per_project"] if p["slug"] in db_projs]
+    distinct_sha = 0
+    total_notes = 0
+    total_expenses = 0
+    if migrated_pids:
+        placeholders = ",".join(["%s"] * len(migrated_pids))
+        distinct_sha = int((_db.fetchone_dict(
+            conn,
+            f"SELECT COUNT(DISTINCT sha256) AS c FROM v7_assets WHERE project_id IN ({placeholders})",
+            tuple(migrated_pids),
+        ) or {}).get("c") or 0)
+        total_notes = int((_db.fetchone_dict(
+            conn,
+            f"SELECT COUNT(*) AS c FROM v7_unit_notes n JOIN v7_service_units u ON u.id = n.unit_id WHERE u.project_id IN ({placeholders})",
+            tuple(migrated_pids),
+        ) or {}).get("c") or 0)
+        total_expenses = int((_db.fetchone_dict(
+            conn,
+            f"SELECT COUNT(*) AS c FROM v7_unit_expenses e JOIN v7_service_units u ON u.id = e.unit_id WHERE u.project_id IN ({placeholders})",
+            tuple(migrated_pids),
+        ) or {}).get("c") or 0)
     print(
         f"总计：units={total_db_units}/{disk['units']} | facts={total_db_facts}/{total_db_units} | "
         f"assets={total_db_assets}/{disk['total_files']} | distinct_sha={distinct_sha}/{disk['unique_blobs']} | "

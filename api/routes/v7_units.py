@@ -27,6 +27,13 @@ def _now_iso() -> str:
 def _safe_push_event(fn, *args, **kwargs) -> None:
     try:
         fn(*args, **kwargs)
+    except Exception as exc:
+        log.warning("推送桌面通知失败 (%s): %s", getattr(fn, "__name__", fn), exc, exc_info=True)
+
+
+def _safe_audit(conn, user, action: str, project: str = "", target: str = "", detail: dict | None = None) -> None:
+    try:
+        _audit_mod.audit(conn, user.get("id"), action, project=project, target=target, detail=detail or {})
     except Exception:
         pass
 
@@ -166,15 +173,24 @@ def api_v7_update_unit_facts(
     user=Depends(current_user),
     conn=Depends(db),
 ):
-    """局部更新事实卡（仅实质变化递增 `facts_rev`），可选同步更新费用明细与配图槽位。"""
-    unit, _proj = require_v7_unit(conn, user, unit_id, write=True)
+    """局部更新事实卡（仅实质变化递增 `facts_rev`），可选同步更新费用明细与配图槽位（单事务原子提交）。"""
+    unit, proj = require_v7_unit(conn, user, unit_id, write=True)
     username = str(user.get("username") or "")
-    res = repo.update_unit_facts(conn, unit_id, body, updated_by=username)
 
-    if isinstance(body.get("expenses"), list):
-        repo.replace_unit_expenses(conn, unit_id, body["expenses"])
-    if isinstance(body.get("photo_slots"), list):
-        for slt in body["photo_slots"]:
+    # 预先校验所有 photo_slots[*].asset_id 归属本项目，杜绝跨项目 IDOR
+    slot_items = body.get("photo_slots") if isinstance(body.get("photo_slots"), list) else []
+    for slt in slot_items:
+        if not isinstance(slt, dict) or not slt.get("asset_id"):
+            continue
+        asset = blob_store.get_asset(conn, str(slt["asset_id"]))
+        if asset is None or str(asset.get("project_id") or "") != str(proj["id"]):
+            raise HTTPException(403, f"配图资产 {slt['asset_id']} 不属于当前项目")
+
+    try:
+        res = repo.update_unit_facts(conn, unit_id, body, updated_by=username, commit=False)
+        if isinstance(body.get("expenses"), list):
+            repo.replace_unit_expenses(conn, unit_id, body["expenses"], commit=False)
+        for slt in slot_items:
             if not isinstance(slt, dict) or not slt.get("asset_id"):
                 continue
             repo.set_photo_slot(
@@ -186,8 +202,24 @@ def api_v7_update_unit_facts(
                 slot_role=str(slt.get("slot_role") or "activity"),
                 caption=str(slt.get("caption") or ""),
                 matched_items=slt.get("matched_items") if isinstance(slt.get("matched_items"), list) else [],
+                commit=False,
             )
+        conn.commit()
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        raise
 
+    _safe_audit(
+        conn,
+        user,
+        "v7_update_unit_facts",
+        project=proj["slug"],
+        target=unit_id,
+        detail={"changed_fields": res.get("changed_fields") or []},
+    )
     aud = audit_engine.run_unit_audit(conn, unit_id, blobs_root=v7_blobs_root())
     return {
         **res,
@@ -197,6 +229,28 @@ def api_v7_update_unit_facts(
     }
 
 
+@router.delete("/units/{unit_id}/assets/{asset_id}")
+def api_v7_unbind_unit_asset(
+    unit_id: str,
+    asset_id: str,
+    user=Depends(current_user),
+    conn=Depends(db),
+):
+    """解绑活动下的错误/重复资产（不删底层共享 Blob，解除红灯死锁并清理图位引用）。"""
+    unit, proj = require_v7_unit(conn, user, unit_id, write=True)
+    asset = blob_store.get_asset(conn, asset_id)
+    if asset is None or str(asset.get("unit_id") or "") != str(unit_id):
+        raise HTTPException(404, "该服务单元下未找到指定资产")
+    _db.execute_write(conn, "UPDATE v7_assets SET unit_id = NULL WHERE id = %s", (asset_id,))
+    _db.execute_write(conn, "DELETE FROM v7_unit_photo_slots WHERE unit_id = %s AND asset_id = %s", (unit_id, asset_id))
+    _db.execute_write(conn, "UPDATE v7_deliverables SET current_asset_id = NULL WHERE unit_id = %s AND current_asset_id = %s", (unit_id, asset_id))
+    _db.execute_write(conn, "UPDATE v7_deliverables SET signed_asset_id = NULL WHERE unit_id = %s AND signed_asset_id = %s", (unit_id, asset_id))
+    conn.commit()
+    _safe_audit(conn, user, "v7_unbind_unit_asset", project=proj["slug"], target=unit_id, detail={"asset_id": asset_id})
+    aud = audit_engine.run_unit_audit(conn, unit_id, blobs_root=v7_blobs_root())
+    return {"ok": True, "asset_id": asset_id, "audit": aud}
+
+
 @router.post("/units/{unit_id}/notes")
 def api_v7_add_unit_note(
     unit_id: str,
@@ -204,10 +258,11 @@ def api_v7_add_unit_note(
     user=Depends(current_user),
     conn=Depends(db),
 ):
-    require_v7_unit(conn, user, unit_id, write=True)
+    _unit, proj = require_v7_unit(conn, user, unit_id, write=True)
     content = str(body.get("content") or body.get("text") or "").strip()
     if not content:
         raise HTTPException(400, "速记内容不能为空")
+    content = inbox_pipeline.mask_high_risk_pii(content)
     note = repo.add_unit_note(
         conn,
         unit_id,
@@ -215,6 +270,7 @@ def api_v7_add_unit_note(
         source=str(body.get("source") or "web"),
         author=str(user.get("username") or ""),
     )
+    _safe_audit(conn, user, "v7_add_unit_note", project=proj["slug"], target=unit_id)
     return note
 
 
@@ -280,11 +336,13 @@ def api_v7_workflow_transition(
         )
         _safe_push_event(
             _client_ops.push_desktop_event_to_admins,
-            "review_submitted",
-            f"待督导审阅：{unit['title']}",
-            f"项目：{proj.get('short_name') or proj['slug']}（{username} 已提交）",
+            conn,
+            kind="review_submitted",
+            title=f"待督导审阅：{unit['title']}",
+            body=f"项目：{proj.get('short_name') or proj['slug']}（{username} 已提交）",
             route=f"#/units/{unit_id}",
         )
+        _safe_audit(conn, user, "v7_workflow_submit", project=proj["slug"], target=unit_id, detail={"comment": comment})
         return {"unit": updated, "audit": aud}
 
     if action in ("approve", "reject"):
@@ -298,12 +356,14 @@ def api_v7_workflow_transition(
         )
         _safe_push_event(
             _client_ops.push_desktop_event_to_project_writers,
+            conn,
             proj["slug"],
-            "review_approved" if action == "approve" else "review_rejected",
-            f"督导{'已通过' if action == 'approve' else '已驳回'}：{unit['title']}",
-            comment or f"审阅人：{username}",
+            kind="review_approved" if action == "approve" else "review_rejected",
+            title=f"督导{'已通过' if action == 'approve' else '已驳回'}：{unit['title']}",
+            body=comment or f"审阅人：{username}",
             route=f"#/units/{unit_id}",
         )
+        _safe_audit(conn, user, f"v7_workflow_{action}", project=proj["slug"], target=unit_id, detail={"comment": comment})
         return {"unit": updated}
 
     if action == "reopen":

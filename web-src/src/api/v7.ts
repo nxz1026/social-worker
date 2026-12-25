@@ -17,6 +17,8 @@ export interface ProjectSummary {
   period_end: string;
   total_budget: number;
   status: string;
+  has_proposal_doc?: boolean;
+  proposal_warning?: string;
   unit_count?: number;
   approved_count?: number;
   red_count?: number;
@@ -201,7 +203,14 @@ export interface UnitWorkspace {
 
 export const authApi = {
   async login(username: string, password: string, clientType = 'web') {
-    const res = await apiFetch<{ token: string; user: UserInfo }>('/login', {
+    const res = await apiFetch<{
+      token: string;
+      username: string;
+      role: string;
+      client_type?: string;
+      ttl_hours?: number;
+      user?: UserInfo;
+    }>('/login', {
       method: 'POST',
       body: { username, password, client_type: clientType },
       noAuthRedirect: true,
@@ -235,9 +244,30 @@ export const v7Api = {
   createProjectFromDocx(file: File, suiteId = '') {
     const fd = new FormData();
     fd.append('file', file);
-    return apiFetch<{ project: ProjectSummary; warnings: string[] }>(
+    return apiFetch<{
+      project: ProjectSummary;
+      indicators?: IndicatorItem[];
+      created_units?: ServiceUnit[];
+      warnings: string[];
+    }>(
       `/v7/projects/from-docx${suiteId ? `?suite_id=${encodeURIComponent(suiteId)}` : ''}`,
       { method: 'POST', body: fd },
+    );
+  },
+  uploadProjectProposal(projectId: string, file: File) {
+    const fd = new FormData();
+    fd.append('file', file);
+    return apiFetch<{
+      project: ProjectSummary;
+      indicators?: IndicatorItem[];
+      created_units?: ServiceUnit[];
+      warnings: string[];
+    }>(`/v7/projects/${encodeURIComponent(projectId)}/proposal`, { method: 'POST', body: fd });
+  },
+  deleteUnitAsset(unitId: string, assetId: string) {
+    return apiFetch<{ ok: boolean; asset_id: string; audit: AuditReport }>(
+      `/v7/units/${encodeURIComponent(unitId)}/assets/${encodeURIComponent(assetId)}`,
+      { method: 'DELETE' },
     );
   },
   getProject(id: string) {
@@ -339,7 +369,9 @@ export const miscApi = {
   peopleList(q = '', filter = '') {
     const p = new URLSearchParams();
     if (q) p.set('q', q);
-    if (filter) p.set('filter', filter);
+    if (filter === 'due') p.set('follow_due', 'true');
+    else if (filter === 'overdue') p.set('overdue', '30');
+    else if (filter) p.set('status', filter);
     p.set('limit', '50');
     return apiFetch<{ items: Array<Record<string, unknown>>; total?: number }>(`/people?${p.toString()}`);
   },
@@ -355,7 +387,12 @@ export const miscApi = {
     );
   },
   listTemplates() {
-    return apiFetch<{ items?: Array<Record<string, unknown>>; suites?: Record<string, unknown> }>('/templates');
+    return apiFetch<Array<Record<string, unknown>> | { items?: Array<Record<string, unknown>>; suites?: Record<string, unknown> }>('/templates');
+  },
+  listTemplateSuites() {
+    return apiFetch<{ items?: Array<Record<string, unknown>>; suites?: Record<string, unknown> }>('/template-suites').catch(
+      () => ({} as { items?: Array<Record<string, unknown>>; suites?: Record<string, unknown> }),
+    );
   },
   adminUsers() {
     return apiFetch<{ items?: Array<Record<string, unknown>>; users?: Array<Record<string, unknown>> }>('/admin/users');

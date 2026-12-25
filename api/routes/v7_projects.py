@@ -9,10 +9,12 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
 
 from api.deps import current_user, db
 from api.shared import audit as _audit_mod
+from engine import activities as _activities
 from engine import markdown as _markdown
 from engine import project_docx as _proj_docx
 from engine import project_fields as _proj_fields
@@ -21,7 +23,10 @@ from engine.v7 import audit_engine, blob_store, db as _db, exporter, ledger, rep
 from .v7_common import (
     allowed_project_keys,
     can_global_write,
+    client_ip_of,
     content_disposition,
+    is_admin,
+    read_upload_bounded,
     require_v7_project,
     v7_blobs_root,
 )
@@ -30,11 +35,219 @@ log = logging.getLogger("social-work.v7.projects")
 router = APIRouter(prefix="/api/v7", tags=["v7-projects"])
 
 
-def _safe_audit(conn, user, action: str, project: str = "", target: str = "", detail: dict | None = None) -> None:
+def _safe_audit(
+    conn,
+    user,
+    action: str,
+    project: str = "",
+    target: str = "",
+    detail: dict | None = None,
+    *,
+    request: Request | None = None,
+) -> None:
     try:
-        _audit_mod.audit(conn, user.get("id"), action, project=project, target=target, detail=detail or {})
+        _audit_mod.audit(
+            conn,
+            user.get("id"),
+            action,
+            project=project,
+            target=target,
+            detail=detail or {},
+            ip=client_ip_of(request),
+        )
     except Exception:
         pass
+
+
+def _project_has_proposal(conn: Any, project_id: str) -> bool:
+    row = _db.fetchone_dict(
+        conn,
+        """
+        SELECT current_asset_id FROM v7_deliverables
+        WHERE project_id = %s AND unit_id IS NULL AND deliverable_key = 'proj_plan'
+        LIMIT 1
+        """,
+        (project_id,),
+    )
+    return bool(row and row.get("current_asset_id"))
+
+
+def _grant_creator_write(conn: Any, user: dict[str, Any], slug: str) -> None:
+    """非管理员创建项目时赋予 write 权限；PG 下先探表防 InFailedSqlTransaction。"""
+    if str(user.get("role") or "") == "admin" or user.get("id") is None:
+        return
+    if _db.is_sqlite(conn):
+        chk = _db.fetchone_dict(conn, "SELECT name FROM sqlite_master WHERE type='table' AND name='user_projects'")
+        if not chk:
+            return
+        _db.execute_write(
+            conn,
+            "INSERT OR REPLACE INTO user_projects (user_id, project, access) VALUES (%s, %s, 'write')",
+            (int(user["id"]), slug),
+        )
+    else:
+        chk = _db.fetchone_dict(conn, "SELECT to_regclass('public.user_projects') AS tbl")
+        if not chk or not chk.get("tbl"):
+            return
+        _db.execute_write(
+            conn,
+            "INSERT INTO user_projects (user_id, project, access) VALUES (%s, %s, 'write') "
+            "ON CONFLICT (user_id, project) DO UPDATE SET access = 'write'",
+            (int(user["id"]), slug),
+        )
+    conn.commit()
+
+
+def _parse_proposal_bytes(raw: bytes, filename: str) -> tuple[dict[str, Any], list[str]]:
+    suffix = Path(filename).suffix.lower() or ".docx"
+    fd, tmp_name = tempfile.mkstemp(prefix="sw-v7-proj-", suffix=suffix)
+    os.close(fd)
+    tmp_path = Path(tmp_name)
+    try:
+        tmp_path.write_bytes(raw)
+        if suffix == ".md":
+            md_text = raw.decode("utf-8", "ignore")
+        elif suffix == ".docx":
+            md_text = _markdown.docx_to_md(tmp_path)
+        elif suffix == ".doc":
+            md_text = _markdown.doc_to_md(tmp_path)
+        else:
+            md_text = _proj_docx.convert(tmp_path, lambda p: "")
+        res = _proj_fields.markdown_to_project(md_text)
+        if isinstance(res, tuple) and len(res) == 2:
+            return res[0] if isinstance(res[0], dict) else {}, list(res[1] or [])
+        if isinstance(res, dict):
+            return res, list(res.get("warnings") or [])
+        return {}, []
+    finally:
+        tmp_path.unlink(missing_ok=True)
+
+
+def _apply_proposal_to_project(
+    conn: Any,
+    proj: dict[str, Any],
+    raw: bytes,
+    filename: str,
+    *,
+    parsed: dict[str, Any],
+    warnings: list[str],
+    uploaded_by: str,
+    overwrite_meta: bool = False,
+) -> dict[str, Any]:
+    """将解析后的项目书写入交付物 `proj_plan`、同步量化指标并自动拆分为活动单元（幂等不重拆）。"""
+    pid = proj["id"]
+    proj_sec = parsed.get("project") if isinstance(parsed.get("project"), dict) else {}
+    period = proj_sec.get("period") if isinstance(proj_sec.get("period"), dict) else {}
+    parties = parsed.get("parties") if isinstance(parsed.get("parties"), dict) else {}
+    funder_sec = parties.get("funder") if isinstance(parties.get("funder"), dict) else {}
+    staff = parsed.get("staff") if isinstance(parsed.get("staff"), dict) else {}
+    leader_sec = staff.get("leader") if isinstance(staff.get("leader"), dict) else {}
+    budget_sec = parsed.get("budget") if isinstance(parsed.get("budget"), dict) else {}
+
+    meta_patch: dict[str, Any] = {}
+    if (overwrite_meta or not proj.get("name")) and proj_sec.get("name"):
+        meta_patch["name"] = str(proj_sec["name"]).strip()
+    if (overwrite_meta or not proj.get("period_start")) and period.get("start"):
+        meta_patch["period_start"] = str(period["start"]).strip()
+    if (overwrite_meta or not proj.get("period_end")) and period.get("end"):
+        meta_patch["period_end"] = str(period["end"]).strip()
+    if (overwrite_meta or not proj.get("funder")) and funder_sec.get("name"):
+        meta_patch["funder"] = str(funder_sec["name"]).strip()
+    if (overwrite_meta or not proj.get("leader_name")) and leader_sec.get("name"):
+        meta_patch["leader_name"] = str(leader_sec["name"]).strip()
+    if (overwrite_meta or not float(proj.get("total_budget") or 0)) and budget_sec.get("total"):
+        try:
+            meta_patch["total_budget"] = float(budget_sec["total"])
+        except (TypeError, ValueError):
+            pass
+    if warnings:
+        extra = dict(proj.get("extra_meta") or {})
+        extra["parsed_warnings"] = warnings
+        meta_patch["extra_meta"] = extra
+    if meta_patch:
+        proj = repo.update_project(conn, pid, meta_patch) or proj
+
+    # 替换量化指标并按指标自动拆分活动单元
+    inds_raw = parsed.get("indicators") if isinstance(parsed.get("indicators"), list) else []
+    saved_inds: list[dict[str, Any]] = []
+    if inds_raw:
+        saved_inds = repo.replace_indicators(
+            conn,
+            pid,
+            [
+                {
+                    "name": str(it.get("name") or "").strip(),
+                    "unit_kind": "activity",
+                    "target_units": int(it.get("count") or 1) if str(it.get("count") or "").isdigit() else 1,
+                    "target_people": int(it.get("people") or 0) if str(it.get("people") or "").isdigit() else 0,
+                    "planned_budget": float(it.get("budget") or 0.0) if it.get("budget") not in (None, "") else 0.0,
+                    "sort_order": idx,
+                }
+                for idx, it in enumerate(inds_raw)
+                if isinstance(it, dict) and str(it.get("name") or "").strip()
+            ],
+        )
+    ind_id_by_name = {str(i["name"]).strip(): i["id"] for i in saved_inds if i.get("name")}
+
+    existing_units = repo.list_units(conn, pid)
+    existing_keys = {
+        str(u.get("legacy_dirname") or "").strip() for u in existing_units if u.get("legacy_dirname")
+    } | {
+        str(u.get("title") or "").strip() for u in existing_units if u.get("title")
+    }
+    next_seq = max((int(u.get("seq_no") or 0) for u in existing_units), default=0) + 1
+    planned_acts = _activities.plan_activities({"indicators": inds_raw}) if inds_raw else []
+    created_units: list[dict[str, Any]] = []
+    for act in planned_acts:
+        ind_name = str(act.get("indicator_name") or "").strip()
+        dirname = str(act.get("dirname") or "").strip()
+        title = ind_name or dirname
+        if not title:
+            continue
+        if dirname in existing_keys or title in existing_keys:
+            continue
+        act_budget = float(act.get("activity_budget") or 0.0)
+        unit = repo.create_unit(
+            conn,
+            project_id=pid,
+            title=title,
+            unit_kind="activity",
+            indicator_id=ind_id_by_name.get(ind_name),
+            seq_no=int(act.get("seq") or next_seq),
+            legacy_dirname=dirname,
+            initial_facts={"planned_budget": act_budget} if act_budget > 0 else None,
+        )
+        created_units.append(unit)
+        existing_keys.add(dirname)
+        existing_keys.add(title)
+        next_seq = max(next_seq, int(unit.get("seq_no") or 0) + 1)
+
+    asset = blob_store.put_blob(
+        conn,
+        raw,
+        orig_filename=filename,
+        project_id=pid,
+        unit_id=None,
+        uploaded_by=uploaded_by,
+        extracted_meta={"export_dir": "方案", "deliverable_key": "proj_plan"},
+        blobs_root=v7_blobs_root(),
+    )
+    repo.upsert_deliverable(
+        conn,
+        project_id=pid,
+        unit_id=None,
+        deliverable_key="proj_plan",
+        current_asset_id=asset["id"],
+        source="uploaded",
+    )
+    return {
+        "project": proj,
+        "indicators": saved_inds,
+        "created_units": created_units,
+        "plan_asset_id": asset["id"],
+        "warnings": warnings,
+        "has_proposal_doc": True,
+    }
 
 
 @router.get("/dashboard")
@@ -43,6 +256,8 @@ def api_v7_dashboard(user=Depends(current_user), conn=Depends(db)):
     allowed = allowed_project_keys(user)
     projects = repo.list_projects(conn, allowed_projects=allowed, status="active")
     broot = v7_blobs_root()
+    # 预加载全库轻量照片查重索引 + 驾驶舱关闭 docx 解压解析（消除 O(N^2) 与重 IO 风暴）
+    photo_index = blob_store.load_photo_index(conn)
 
     proj_cards: list[dict[str, Any]] = []
     todos: list[dict[str, Any]] = []
@@ -52,6 +267,17 @@ def api_v7_dashboard(user=Depends(current_user), conn=Depends(db)):
         pid = proj["id"]
         led = ledger.project_ledger(conn, pid)
         units = repo.list_units(conn, pid)
+        has_proposal = _project_has_proposal(conn, pid)
+        if not has_proposal:
+            todos.append({
+                "priority": "high",
+                "kind": "missing_proposal",
+                "project_id": pid,
+                "project_name": proj.get("short_name") or proj["name"],
+                "unit_id": "",
+                "title": f"缺少项目书：{proj.get('short_name') or proj['name']}",
+                "detail": "请上传项目申报书（.docx/.pdf/.md），系统将自动解析指标并拆分活动清单。",
+            })
         red_total = 0
         amber_total = 0
         approved_cnt = 0
@@ -81,7 +307,13 @@ def api_v7_dashboard(user=Depends(current_user), conn=Depends(db)):
                 })
 
             try:
-                aud = audit_engine.run_unit_audit(conn, u["id"], blobs_root=broot)
+                aud = audit_engine.run_unit_audit(
+                    conn,
+                    u["id"],
+                    blobs_root=broot,
+                    include_docx_scan=False,
+                    preloaded_photos=photo_index,
+                )
                 rc = aud["summary"]["red_count"]
                 ac = aud["summary"]["amber_count"]
                 red_total += rc
@@ -130,6 +362,8 @@ def api_v7_dashboard(user=Depends(current_user), conn=Depends(db)):
 
         proj_cards.append({
             **proj,
+            "has_proposal_doc": has_proposal,
+            "proposal_warning": "" if has_proposal else "尚未上传项目书，请尽快上传以自动解析指标并拆分活动",
             "unit_count": len(units),
             "approved_count": approved_cnt,
             "red_count": red_total,
@@ -171,8 +405,11 @@ def api_v7_list_projects(
     for p in items:
         units = repo.list_units(conn, p["id"])
         led = ledger.project_ledger(conn, p["id"])
+        has_proposal = _project_has_proposal(conn, p["id"])
         out.append({
             **p,
+            "has_proposal_doc": has_proposal,
+            "proposal_warning": "" if has_proposal else "尚未上传项目书，请尽快上传以自动解析指标并拆分活动",
             "unit_count": len(units),
             "approved_count": sum(1 for u in units if u.get("workflow_stage") == "approved"),
             "budget_execution_rate": led["budget_execution_rate"],
@@ -218,29 +455,12 @@ def api_v7_create_project(
     if isinstance(body.get("indicators"), list):
         repo.replace_indicators(conn, proj["id"], body["indicators"])
 
-    # 非管理员建项目时自动赋予本人 write 权限（仅在 user_projects 表存在时）
-    if str(user.get("role") or "") != "admin" and user.get("id") is not None:
-        try:
-            if _db.is_sqlite(conn):
-                _db.execute(
-                    conn,
-                    "INSERT OR REPLACE INTO user_projects (user_id, project, access) VALUES (%s, %s, 'write')",
-                    (int(user["id"]), proj["slug"]),
-                )
-            else:
-                _db.execute(
-                    conn,
-                    "INSERT INTO user_projects (user_id, project, access) VALUES (%s, %s, 'write') "
-                    "ON CONFLICT (user_id, project) DO UPDATE SET access = 'write'",
-                    (int(user["id"]), proj["slug"]),
-                )
-            conn.commit()
-        except Exception:
-            pass
-
+    _grant_creator_write(conn, user, proj["slug"])
     _safe_audit(conn, user, "v7_create_project", project=proj["slug"], target=proj["id"])
     return {
         **proj,
+        "has_proposal_doc": False,
+        "proposal_warning": "尚未上传项目书，请尽快上传以自动解析指标并拆分活动",
         "budget_lines": repo.list_budget_lines(conn, proj["id"]),
         "indicators": repo.list_indicators(conn, proj["id"]),
     }
@@ -248,40 +468,36 @@ def api_v7_create_project(
 
 @router.post("/projects/from-docx")
 async def api_v7_create_project_from_docx(
+    request: Request,
     file: UploadFile = File(...),
     suite_id: str = "",
     user=Depends(current_user),
     conn=Depends(db),
 ):
-    """上传项目书 (.docx/.pdf/.md) 自动解析并初始化项目、指标与项目方案书交付物。"""
+    """上传项目书 (.docx/.doc/.pdf/.md) 自动解析并初始化项目、指标、项目书交付物与拆分后的活动单元。"""
     if not can_global_write(user):
         raise HTTPException(403, "无写权限（需 editor/admin 且非只读 Key）")
-    raw = await file.read()
+    raw = await read_upload_bounded(file)
+    if not raw:
+        raise HTTPException(400, "项目书文件为空")
     filename = Path(str(file.filename or "project.docx")).name
     suffix = Path(filename).suffix.lower() or ".docx"
     if suffix not in (".docx", ".doc", ".pdf", ".md"):
         raise HTTPException(400, f"不支持的项目书格式：{suffix}")
 
-    fd, tmp_name = tempfile.mkstemp(prefix="sw-v7-proj-", suffix=suffix)
-    os.close(fd)
-    tmp_path = Path(tmp_name)
     try:
-        tmp_path.write_bytes(raw)
-        if suffix == ".md":
-            md_text = raw.decode("utf-8", "ignore")
-        elif suffix == ".docx":
-            md_text = _markdown.docx_to_md(tmp_path)
-        elif suffix == ".doc":
-            md_text = _markdown.doc_to_md(tmp_path)
-        else:
-            md_text = _proj_docx.convert(tmp_path, lambda p: "")
-        parsed = _proj_fields.markdown_to_project(md_text)
+        parsed, parse_warnings = await run_in_threadpool(_parse_proposal_bytes, raw, filename)
     except Exception as exc:
         raise HTTPException(400, f"解析项目书失败：{exc}") from None
-    finally:
-        tmp_path.unlink(missing_ok=True)
 
     proj_sec = parsed.get("project") if isinstance(parsed.get("project"), dict) else {}
+    period = proj_sec.get("period") if isinstance(proj_sec.get("period"), dict) else {}
+    parties = parsed.get("parties") if isinstance(parsed.get("parties"), dict) else {}
+    funder_sec = parties.get("funder") if isinstance(parties.get("funder"), dict) else {}
+    staff = parsed.get("staff") if isinstance(parsed.get("staff"), dict) else {}
+    leader_sec = staff.get("leader") if isinstance(staff.get("leader"), dict) else {}
+    budget_sec = parsed.get("budget") if isinstance(parsed.get("budget"), dict) else {}
+
     name = str(proj_sec.get("name") or Path(filename).stem).strip()
     slug = str(proj_sec.get("short") or name).strip()
     if repo.get_project(conn, slug) is not None:
@@ -293,54 +509,111 @@ async def api_v7_create_project_from_docx(
         name=name,
         short_name=str(proj_sec.get("short") or name[:12]).strip(),
         suite_id=str(suite_id or suites.DEFAULT_SUITE_NAME).strip(),
-        leader_name=str(((parsed.get("staff") or {}).get("leader") or {}).get("name") or ""),
-        total_budget=float((parsed.get("budget") or {}).get("total") or 0.0) if isinstance(parsed.get("budget"), dict) else 0.0,
-        extra_meta={"parsed_warnings": parsed.get("warnings") or []},
+        funder=str(funder_sec.get("name") or "").strip(),
+        leader_name=str(leader_sec.get("name") or "").strip(),
+        period_start=str(period.get("start") or "").strip(),
+        period_end=str(period.get("end") or "").strip(),
+        total_budget=float(budget_sec.get("total") or 0.0) if budget_sec.get("total") not in (None, "") else 0.0,
+        extra_meta={"parsed_warnings": parse_warnings},
     )
-    inds_raw = parsed.get("indicators") if isinstance(parsed.get("indicators"), list) else []
-    if inds_raw:
-        repo.replace_indicators(
-            conn,
-            proj["id"],
-            [
-                {
-                    "name": str(it.get("name") or "").strip(),
-                    "unit_kind": "activity",
-                    "target_units": int(it.get("count") or 1),
-                    "target_people": int(it.get("people") or 0),
-                    "planned_budget": float(it.get("budget") or 0.0),
-                    "sort_order": idx,
-                }
-                for idx, it in enumerate(inds_raw)
-                if isinstance(it, dict) and str(it.get("name") or "").strip()
-            ],
-        )
-
-    asset = blob_store.put_blob(
+    _grant_creator_write(conn, user, proj["slug"])
+    applied = await run_in_threadpool(
+        _apply_proposal_to_project,
         conn,
+        proj,
         raw,
-        orig_filename=filename,
-        project_id=proj["id"],
-        unit_id=None,
+        filename,
+        parsed=parsed,
+        warnings=parse_warnings,
         uploaded_by=str(user.get("username") or ""),
-        extracted_meta={"export_dir": "方案"},
-        blobs_root=v7_blobs_root(),
+        overwrite_meta=False,
     )
-    repo.upsert_deliverable(
+    _safe_audit(
         conn,
-        project_id=proj["id"],
-        unit_id=None,
-        deliverable_key="proj_plan",
-        current_asset_id=asset["id"],
-        source="uploaded",
+        user,
+        "v7_create_project_from_docx",
+        project=proj["slug"],
+        target=proj["id"],
+        detail={"units_created": len(applied["created_units"]), "indicators": len(applied["indicators"])},
+        request=request,
     )
-    _safe_audit(conn, user, "v7_create_project_from_docx", project=proj["slug"], target=proj["id"])
     return {
-        "project": proj,
-        "indicators": repo.list_indicators(conn, proj["id"]),
-        "plan_asset_id": asset["id"],
-        "warnings": parsed.get("warnings") or [],
+        "project": {**applied["project"], "has_proposal_doc": True, "proposal_warning": ""},
+        "indicators": applied["indicators"],
+        "created_units": applied["created_units"],
+        "plan_asset_id": applied["plan_asset_id"],
+        "warnings": applied["warnings"],
     }
+
+
+@router.post("/projects/{project_id}/proposal")
+async def api_v7_upload_project_proposal(
+    project_id: str,
+    request: Request,
+    file: UploadFile = File(...),
+    user=Depends(current_user),
+    conn=Depends(db),
+):
+    """为已有项目补传项目书（.docx/.doc/.pdf/.md），自动解析指标并拆分活动单元。"""
+    proj = require_v7_project(conn, user, project_id, write=True)
+    raw = await read_upload_bounded(file)
+    if not raw:
+        raise HTTPException(400, "项目书文件为空")
+    filename = Path(str(file.filename or "project.docx")).name
+    suffix = Path(filename).suffix.lower() or ".docx"
+    if suffix not in (".docx", ".doc", ".pdf", ".md"):
+        raise HTTPException(400, f"不支持的项目书格式：{suffix}")
+
+    try:
+        parsed, parse_warnings = await run_in_threadpool(_parse_proposal_bytes, raw, filename)
+    except Exception as exc:
+        raise HTTPException(400, f"解析项目书失败：{exc}") from None
+
+    applied = await run_in_threadpool(
+        _apply_proposal_to_project,
+        conn,
+        proj,
+        raw,
+        filename,
+        parsed=parsed,
+        warnings=parse_warnings,
+        uploaded_by=str(user.get("username") or ""),
+        overwrite_meta=False,
+    )
+    _safe_audit(
+        conn,
+        user,
+        "v7_upload_project_proposal",
+        project=proj["slug"],
+        target=proj["id"],
+        detail={"units_created": len(applied["created_units"]), "indicators": len(applied["indicators"])},
+        request=request,
+    )
+    return {
+        "project": {**applied["project"], "has_proposal_doc": True, "proposal_warning": ""},
+        "indicators": applied["indicators"],
+        "created_units": applied["created_units"],
+        "plan_asset_id": applied["plan_asset_id"],
+        "warnings": applied["warnings"],
+    }
+
+
+@router.delete("/projects/{project_id}")
+def api_v7_delete_project(
+    project_id: str,
+    request: Request,
+    user=Depends(current_user),
+    conn=Depends(db),
+):
+    """管理员删除项目及其级联 v7 数据（含资产元数据行）。"""
+    proj = require_v7_project(conn, user, project_id, write=True)
+    if not is_admin(user):
+        raise HTTPException(403, "仅管理员可删除项目")
+    pid = proj["id"]
+    slug = proj["slug"]
+    repo.delete_project(conn, pid)
+    _safe_audit(conn, user, "v7_delete_project", project=slug, target=pid, request=request)
+    return {"ok": True, "deleted_id": pid, "slug": slug}
 
 
 @router.get("/projects/{project_id}")
@@ -363,8 +636,13 @@ def api_v7_get_project(project_id: str, user=Depends(current_user), conn=Depends
             "status": "ok" if asset else ("na" if (d and d.get("review_status") == "na") else "missing"),
         })
 
+    has_proposal = _project_has_proposal(conn, pid)
     return {
-        "project": proj,
+        "project": {
+            **proj,
+            "has_proposal_doc": has_proposal,
+            "proposal_warning": "" if has_proposal else "尚未上传项目书，请尽快上传以自动解析指标并拆分活动",
+        },
         "budget_lines": repo.list_budget_lines(conn, pid),
         "indicators": repo.list_indicators(conn, pid),
         "project_deliverables": checklist,

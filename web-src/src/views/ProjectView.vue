@@ -18,6 +18,8 @@ const ledger = ref<ProjectLedger | null>(null);
 const expandedGroups = ref<Record<string, boolean>>({});
 
 const showNewUnit = ref(false);
+const proposalInput = ref<HTMLInputElement | null>(null);
+const uploadingProposal = ref(false);
 const nuKind = ref<'activity' | 'group' | 'case'>('activity');
 const nuTitle = ref('');
 const nuSessions = ref(5);
@@ -94,6 +96,24 @@ async function exportPack() {
   }
 }
 
+async function onUploadProposal(ev: Event) {
+  const inp = ev.target as HTMLInputElement;
+  const f = inp.files?.[0];
+  inp.value = '';
+  if (!f || !project.value) return;
+  uploadingProposal.value = true;
+  try {
+    const res = await v7Api.uploadProjectProposal(project.value.id, f);
+    const cnt = (res.created_units || []).length;
+    toast(`项目书已上传，自动拆分 ${cnt} 项活动`, 'ok');
+    await load();
+  } catch (err) {
+    toast(err instanceof Error ? err.message : '上传项目书失败', 'err');
+  } finally {
+    uploadingProposal.value = false;
+  }
+}
+
 watch(() => route.params.projectId, load);
 onMounted(load);
 </script>
@@ -107,9 +127,24 @@ onMounted(load);
           <div class="muted">{{ project.name }} · {{ project.suite_id }} 套系 · {{ project.period_start || '—' }} 至 {{ project.period_end || '—' }}</div>
         </div>
         <div class="row">
+          <input ref="proposalInput" type="file" accept=".docx,.doc,.pdf,.md" hidden @change="onUploadProposal" />
+          <button v-if="canWrite && !project.has_proposal_doc" class="btn sm" type="button" :disabled="uploadingProposal" @click="proposalInput?.click()">
+            {{ uploadingProposal ? '解析拆分中…' : '上传项目书并拆活动' }}
+          </button>
           <button v-if="canWrite" class="btn primary sm" type="button" @click="showNewUnit = true">+ 新建服务</button>
           <button class="btn sm" type="button" @click="exportPack">导出整项目验收包 (.zip)</button>
         </div>
+      </div>
+
+      <div
+        v-if="!project.has_proposal_doc"
+        style="margin: 8px 0; padding: 8px 12px; background: var(--warn-bg); border: 1px solid var(--border); border-radius: 8px;"
+        class="row"
+      >
+        <span style="flex: 1;">⚠️ {{ project.proposal_warning || '该项目尚未上传项目书，请尽快上传以自动解析指标并拆分活动清单。' }}</span>
+        <button v-if="canWrite" class="btn primary sm" type="button" :disabled="uploadingProposal" @click="proposalInput?.click()">
+          立即上传项目书
+        </button>
       </div>
 
       <div class="tabs" style="margin-bottom: 0;">

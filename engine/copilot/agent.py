@@ -338,6 +338,7 @@ def run_copilot_turn(
         "tool_calls": executed_tools,
         "active_project": toolbox.active_project,
         "active_activity": toolbox.active_activity,
+        "active_unit_id": toolbox.active_unit_id,
         "context_dirty": toolbox.context_dirty,
     }
     _emit("done", {
@@ -346,5 +347,6 @@ def run_copilot_turn(
         "cards": toolbox.cards,
         "active_project": toolbox.active_project,
         "active_activity": toolbox.active_activity,
+        "active_unit_id": toolbox.active_unit_id,
     })
     return result_out

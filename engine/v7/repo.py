@@ -215,7 +215,21 @@ def create_project(
     )
     if commit:
         conn.commit()
-    return get_project(conn, pid) or {}
+    return get_project(conn, pid)
+
+
+def delete_project(conn: Any, project_id: str, *, commit: bool = True) -> bool:
+    """删除项目及其级联单元/事实/交付物/指标/预算行，并清理本项目归属的 `v7_assets` 元数据行。"""
+    proj = get_project(conn, project_id)
+    if proj is None:
+        return False
+    pid = proj["id"]
+    _db.execute_write(conn, "DELETE FROM v7_inbox_items WHERE project_id = %s", (pid,))
+    _db.execute_write(conn, "DELETE FROM v7_assets WHERE project_id = %s", (pid,))
+    _db.execute_write(conn, "DELETE FROM v7_projects WHERE id = %s", (pid,))
+    if commit:
+        conn.commit()
+    return True or {}
 
 
 def get_project(conn: Any, identifier: str) -> dict[str, Any] | None:
@@ -339,6 +353,20 @@ def update_project(
     if commit:
         conn.commit()
     return get_project(conn, pid)
+
+
+def delete_project(conn: Any, project_id: str, *, commit: bool = True) -> bool:
+    """删除项目及其级联单元/事实/交付物/指标/预算行，并清理本项目归属的 `v7_assets` 元数据行。"""
+    proj = get_project(conn, project_id)
+    if proj is None:
+        return False
+    pid = proj["id"]
+    _db.execute_write(conn, "DELETE FROM v7_inbox_items WHERE project_id = %s", (pid,))
+    _db.execute_write(conn, "DELETE FROM v7_assets WHERE project_id = %s", (pid,))
+    _db.execute_write(conn, "DELETE FROM v7_projects WHERE id = %s", (pid,))
+    if commit:
+        conn.commit()
+    return True
 
 
 def replace_budget_lines(
@@ -648,7 +676,12 @@ def update_unit_facts(
 
     返回 `{"facts": <最新事实 dict>, "changed": bool, "changed_fields": [...]}`。
     """
-    cur = ensure_unit_facts(conn, unit_id, commit=False)
+    ensure_unit_facts(conn, unit_id, commit=False)
+    if not _db.is_sqlite(conn):
+        locked = _db.fetchone_dict(conn, "SELECT * FROM v7_unit_facts WHERE unit_id = %s FOR UPDATE", (unit_id,))
+        cur = _hydrate_facts(locked) or {"unit_id": unit_id, "facts_rev": 1}
+    else:
+        cur = get_unit_facts(conn, unit_id) or {"unit_id": unit_id, "facts_rev": 1}
     changed_fields: list[str] = []
     sets: list[str] = []
     params: list[Any] = []
@@ -673,8 +706,7 @@ def update_unit_facts(
         return {"facts": cur, "changed": False, "changed_fields": []}
 
     if bump_rev:
-        sets.append("facts_rev = %s")
-        params.append(int(cur.get("facts_rev") or 1) + 1)
+        sets.append("facts_rev = facts_rev + 1")
     if updated_by:
         sets.append("updated_by = %s")
         params.append(str(updated_by).strip())
@@ -682,7 +714,7 @@ def update_unit_facts(
     params.append(_now_iso())
     params.append(unit_id)
 
-    _db.execute(conn, f"UPDATE v7_unit_facts SET {', '.join(sets)} WHERE unit_id = %s", tuple(params))
+    _db.execute_write(conn, f"UPDATE v7_unit_facts SET {', '.join(sets)} WHERE unit_id = %s", tuple(params))
     if commit:
         conn.commit()
     return {
@@ -966,32 +998,70 @@ def upsert_deliverable(
 
     if existing is None:
         did = _db.new_id("dlv")
-        _db.execute(
-            conn,
-            """
-            INSERT INTO v7_deliverables (
-                id, project_id, unit_id, deliverable_key, current_asset_id,
-                signed_asset_id, source, based_on_facts_rev, facts_snapshot,
-                history_asset_ids, review_status, reviewed_by, reviewed_at, updated_at
-            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-            """,
-            (
-                did,
-                project_id,
-                unit_id,
-                deliverable_key,
-                current_asset_id,
-                signed_asset_id,
-                source or "generated",
-                based_on_facts_rev,
-                _db.json_dumps(dict(facts_snapshot or {})),
-                _db.json_dumps([]),
-                review_status or "pending",
-                str(reviewed_by or ""),
-                reviewed_at,
-                now,
-            ),
-        )
+        if _db.is_sqlite(conn):
+            _db.execute_write(
+                conn,
+                """
+                INSERT INTO v7_deliverables (
+                    id, project_id, unit_id, deliverable_key, current_asset_id,
+                    signed_asset_id, source, based_on_facts_rev, facts_snapshot,
+                    history_asset_ids, review_status, reviewed_by, reviewed_at, updated_at
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                """,
+                (
+                    did,
+                    project_id,
+                    unit_id,
+                    deliverable_key,
+                    current_asset_id,
+                    signed_asset_id,
+                    source or "generated",
+                    based_on_facts_rev,
+                    _db.json_dumps(dict(facts_snapshot or {})),
+                    _db.json_dumps([]),
+                    review_status or "pending",
+                    str(reviewed_by or ""),
+                    reviewed_at,
+                    now,
+                ),
+            )
+        else:
+            _db.execute_write(
+                conn,
+                """
+                INSERT INTO v7_deliverables (
+                    id, project_id, unit_id, deliverable_key, current_asset_id,
+                    signed_asset_id, source, based_on_facts_rev, facts_snapshot,
+                    history_asset_ids, review_status, reviewed_by, reviewed_at, updated_at
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                ON CONFLICT (project_id, COALESCE(unit_id, ''), deliverable_key) DO UPDATE SET
+                    current_asset_id = COALESCE(EXCLUDED.current_asset_id, v7_deliverables.current_asset_id),
+                    signed_asset_id = COALESCE(EXCLUDED.signed_asset_id, v7_deliverables.signed_asset_id),
+                    source = COALESCE(EXCLUDED.source, v7_deliverables.source),
+                    based_on_facts_rev = COALESCE(EXCLUDED.based_on_facts_rev, v7_deliverables.based_on_facts_rev),
+                    facts_snapshot = CASE WHEN EXCLUDED.facts_snapshot = '{}'::jsonb THEN v7_deliverables.facts_snapshot ELSE EXCLUDED.facts_snapshot END,
+                    review_status = COALESCE(EXCLUDED.review_status, v7_deliverables.review_status),
+                    reviewed_by = CASE WHEN EXCLUDED.reviewed_by = '' THEN v7_deliverables.reviewed_by ELSE EXCLUDED.reviewed_by END,
+                    reviewed_at = COALESCE(EXCLUDED.reviewed_at, v7_deliverables.reviewed_at),
+                    updated_at = EXCLUDED.updated_at
+                """,
+                (
+                    did,
+                    project_id,
+                    unit_id,
+                    deliverable_key,
+                    current_asset_id,
+                    signed_asset_id,
+                    source or "generated",
+                    based_on_facts_rev,
+                    _db.json_dumps(dict(facts_snapshot or {})),
+                    _db.json_dumps([]),
+                    review_status or "pending",
+                    str(reviewed_by or ""),
+                    reviewed_at,
+                    now,
+                ),
+            )
     else:
         did = existing["id"]
         history = list(existing.get("history_asset_ids") or [])

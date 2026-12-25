@@ -154,10 +154,28 @@ def build_unit_export_plan(
         if spec.get("kind") == "asset_collection" and spec.get("key"):
             collection_dirs[str(spec["key"])] = str(spec.get("export_dir") or f"{spec.get('prefix', '')}{spec.get('name', spec['key'])}")
 
+    # 排除历史旧版交付物、已忽略/待确认收件箱废片（防止旧稿污染正式迎检 ZIP）
+    excluded_asset_ids: set[str] = set()
+    for d in deliverables:
+        for hid in (d.get("history_asset_ids") or []):
+            if hid:
+                excluded_asset_ids.add(str(hid))
+    inbox_rows = _db.fetchall_dict(
+        conn,
+        "SELECT asset_id FROM v7_inbox_items WHERE unit_id = %s AND asset_id IS NOT NULL AND status IN ('pending', 'dismissed')",
+        (unit_id,),
+    )
+    for ir in inbox_rows:
+        if ir.get("asset_id"):
+            excluded_asset_ids.add(str(ir["asset_id"]))
+
     for asset in assets_by_id.values():
-        if asset["id"] in used_asset_ids:
+        if asset["id"] in used_asset_ids or asset["id"] in excluded_asset_ids:
             continue
         meta = asset.get("extracted_meta") or {}
+        # 非当前绑定的交付物/签字件历史残留不兜底塞进 13-其他佐证/
+        if meta.get("deliverable_key") or meta.get("signed_for"):
+            continue
         ckey = str(meta.get("collection_key") or "").strip()
         if not ckey:
             # 兜底规则：发票号非空进 invoices；普通照片进 photos_activity；其余进 extra_evidence

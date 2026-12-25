@@ -62,11 +62,18 @@ rollback_prod() {
     fi
 }
 
-if [ -z "$DRY" ] && [ -f "$REPO/web-src/package.json" ] && [ -d "$REPO/web-src/node_modules" ] && command -v pnpm >/dev/null 2>&1; then
+if [ -z "$DRY" ] && [ -f "$REPO/web-src/package.json" ]; then
+    if ! command -v pnpm >/dev/null 2>&1 || [ ! -d "$REPO/web-src/node_modules" ]; then
+        echo "  ! 检测到 web-src/package.json，但缺少 pnpm 或 node_modules，已中止部署（生产未改动）"
+        exit 1
+    fi
     echo "== 构建 v7 前端（web-src → web/）=="
     pnpm --dir "$REPO/web-src" build
 fi
 
+if [ -z "$DRY" ] && [ -d "$PROD/web/assets" ]; then
+    rm -f "$PROD/web/assets/"*.js "$PROD/web/assets/"*.css
+fi
 echo "== 同步 $REPO → $PROD =="
 for d in "${DIRS[@]}"; do
     src="$REPO/$d"
@@ -134,18 +141,24 @@ RETIRED_FILES=(
     "web/modules/ui.js"
     "web/modules/workbench-ext.js"
 )
+RETIRED_BACKUP_DIR="$BACKUP_DIR/retired-$STAMP"
 for f in "${RETIRED_FILES[@]}"; do
     if [ -f "$PROD/$f" ]; then
         echo "-- 退役文件 $f"
         if [ -z "$DRY" ]; then
-            cp -p "$PROD/$f" "$PROD/$f.bak-$STAMP"
-            rm -f "$PROD/$f"
+            mkdir -p "$RETIRED_BACKUP_DIR/$(dirname "$f")"
+            mv "$PROD/$f" "$RETIRED_BACKUP_DIR/$f"
         fi
     fi
 done
-if [ -z "$DRY" ] && [ -d "$PROD/web/modules" ]; then
-    # 移除已清空的旧前端目录（忽略仍含备份文件的非空情况）
-    rmdir "$PROD/web/modules" 2>/dev/null || true
+if [ -z "$DRY" ]; then
+    # 清理之前遗留在公网 web/ 下的 *.bak-* 旧备份
+    find "$PROD/web" -name '*.bak-*' -type f -exec sh -c '
+        mkdir -p "$1/legacy-web-bak" && mv "$2" "$1/legacy-web-bak/"
+    ' _ "$RETIRED_BACKUP_DIR" {} \;
+    if [ -d "$PROD/web/modules" ]; then
+        rmdir "$PROD/web/modules" 2>/dev/null || true
+    fi
 fi
 
 if [ -n "$DRY" ]; then

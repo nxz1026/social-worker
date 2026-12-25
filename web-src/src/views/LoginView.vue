@@ -2,7 +2,7 @@
 import { ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { authApi } from '@/api/v7';
-import { refreshProjects, session, toggleTheme } from '@/stores/session';
+import { hydrateSession, session, toggleTheme } from '@/stores/session';
 
 const router = useRouter();
 const username = ref('');
@@ -19,8 +19,10 @@ async function onSubmit() {
   try {
     const res = await authApi.login(username.value.trim(), password.value, 'web');
     session.token = res.token;
-    session.user = res.user;
-    await refreshProjects();
+    await hydrateSession();
+    if (!session.user) {
+      throw new Error('登录状态校验失败，请重试');
+    }
     const isMobile = window.innerWidth < 768;
     router.replace(isMobile ? '/m/field' : '/dashboard');
   } catch (err) {

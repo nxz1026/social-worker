@@ -17,9 +17,9 @@ interface SwHostBridge {
   uploadLocalFile?: (opts: Record<string, unknown>) => Promise<unknown>;
   uploadToInbox?: (opts: Record<string, unknown>) => Promise<unknown>;
   exportUnitToLocalDir?: (opts: Record<string, unknown>) => Promise<unknown>;
-  peekPendingFiles?: () => Promise<Array<Record<string, unknown>>>;
+  peekPendingFiles?: () => Promise<{ ok: boolean; paths: string[] }>;
   clearPendingFiles?: () => Promise<unknown>;
-  pickFiles?: (opts?: Record<string, unknown>) => Promise<string[]>;
+  pickFiles?: (opts?: Record<string, unknown>) => Promise<{ ok: boolean; files: Array<{ name: string; size: number; path: string }> }>;
   listLocalDir?: (opts: Record<string, unknown>) => Promise<Record<string, unknown>>;
   saveFileToLocal?: (opts: Record<string, unknown>) => Promise<Record<string, unknown>>;
   authorizeLocalDir?: (dirPath: string) => Promise<Record<string, unknown>>;

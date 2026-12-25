@@ -244,6 +244,19 @@ def put_blob(
     }
 
 
+def load_photo_index(conn: Any) -> list[dict[str, Any]]:
+    """一次性轻量读取全库照片查重索引（仅拉必要列，避免 SELECT * 全量拉取）。"""
+    return _db.fetchall_dict(
+        conn,
+        """
+        SELECT id, project_id, unit_id, orig_filename, sha256, phash
+        FROM v7_assets
+        WHERE media_kind = 'photo'
+          AND (phash <> '' OR sha256 <> '')
+        """,
+    )
+
+
 def find_duplicate_photos(
     conn: Any,
     phash: str,
@@ -251,6 +264,7 @@ def find_duplicate_photos(
     sha256: str = "",
     exclude_unit_id: str | None = None,
     max_hamming: int = 4,
+    preloaded_photos: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """跨活动查找内容完全相同（sha256）或感知哈希相似（汉明距离 <= max_hamming）的照片。"""
     norm_hash = str(phash or "").strip().lower()
@@ -258,11 +272,17 @@ def find_duplicate_photos(
     if not norm_hash and not norm_sha:
         return []
 
-    if exclude_unit_id is not None:
+    if preloaded_photos is not None:
+        rows = [
+            r for r in preloaded_photos
+            if (exclude_unit_id is None or r.get("unit_id") != exclude_unit_id)
+        ]
+    elif exclude_unit_id is not None:
         rows = _db.fetchall_dict(
             conn,
             """
-            SELECT * FROM v7_assets
+            SELECT id, project_id, unit_id, orig_filename, sha256, phash
+            FROM v7_assets
             WHERE media_kind = 'photo'
               AND (unit_id IS NULL OR unit_id <> %s)
               AND (phash <> '' OR sha256 = %s)
@@ -273,7 +293,8 @@ def find_duplicate_photos(
         rows = _db.fetchall_dict(
             conn,
             """
-            SELECT * FROM v7_assets
+            SELECT id, project_id, unit_id, orig_filename, sha256, phash
+            FROM v7_assets
             WHERE media_kind = 'photo'
               AND (phash <> '' OR sha256 = %s)
             """,
@@ -285,7 +306,7 @@ def find_duplicate_photos(
         row_sha = str(row.get("sha256") or "").strip().lower()
         row_ph = str(row.get("phash") or "").strip().lower()
         if norm_sha and row_sha == norm_sha:
-            item = _hydrate_asset_row(row) or {}
+            item = dict(row)
             item["match_type"] = "sha256"
             item["distance"] = 0
             hits.append(item)
@@ -293,7 +314,7 @@ def find_duplicate_photos(
         if len(norm_hash) == 16 and len(row_ph) == 16:
             dist = hamming_distance(norm_hash, row_ph)
             if dist <= max_hamming:
-                item = _hydrate_asset_row(row) or {}
+                item = dict(row)
                 item["match_type"] = "dhash"
                 item["distance"] = dist
                 hits.append(item)

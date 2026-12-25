@@ -5,12 +5,46 @@ import urllib.parse
 from pathlib import Path
 from typing import Any
 
-from fastapi import HTTPException
+from fastapi import HTTPException, Request, UploadFile
 
 from api import state as api_state
 from api.apikey import is_readonly_key
+from api.settings import SETTINGS
 from engine.v7 import db as _db
 from engine.v7 import repo as _repo
+
+
+def default_max_upload_bytes() -> int:
+    try:
+        mb = int((SETTINGS.upload or {}).get("max_mb") or 50)
+    except Exception:
+        mb = 50
+    return max(1, mb) * 1024 * 1024
+
+
+async def read_upload_bounded(uf: UploadFile, max_bytes: int | None = None) -> bytes:
+    """分块读取上传文件并严格限制最大字节数，避免 OOM（超限返回 HTTP 413）。"""
+    limit = int(max_bytes) if max_bytes is not None else default_max_upload_bytes()
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        chunk = await uf.read(1024 * 1024)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > limit:
+            raise HTTPException(413, f"文件过大，超过上限 {limit // (1024 * 1024)} MB")
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def client_ip_of(request: Request | None) -> str:
+    if request is None:
+        return ""
+    xff = str(request.headers.get("x-forwarded-for") or "").strip()
+    if xff:
+        return xff.split(",")[0].strip()
+    return str(getattr(getattr(request, "client", None), "host", "") or "")
 
 
 def v7_blobs_root() -> Path:

@@ -12,9 +12,10 @@ from fastapi.responses import FileResponse, Response
 
 from api import state as api_state
 from api.deps import current_user, db
+from api.shared import audit as _audit_mod
 from engine import office_convert as _office_convert
 from engine.v7 import blob_store, db as _db
-from .v7_common import content_disposition, require_v7_project, v7_blobs_root
+from .v7_common import content_disposition, is_admin, require_v7_project, v7_blobs_root
 
 log = logging.getLogger("social-work.v7.assets")
 router = APIRouter(prefix="/api/v7", tags=["v7-assets"])
@@ -27,8 +28,8 @@ def _require_asset(conn: Any, user: dict[str, Any], asset_id: str, *, write: boo
     pid = asset.get("project_id")
     if pid:
         require_v7_project(conn, user, str(pid), write=write)
-    elif write and str(user.get("role") or "") != "admin":
-        raise HTTPException(403, "无权修改未归属资产")
+    elif not is_admin(user):
+        raise HTTPException(403, "仅管理员可访问或修改未归属资产")
     return asset
 
 
@@ -89,7 +90,7 @@ def api_v7_preview_asset(asset_id: str, user=Depends(current_user), conn=Depends
             tmp_src.write_bytes(src_path.read_bytes())
             pdf_path = _office_convert.to_pdf(tmp_src, cache_dir)
             if pdf_path.is_file() and pdf_path != cached_file:
-                cached_file.write_bytes(pdf_path.read_bytes())
+                os.replace(pdf_path, cached_file)
             return FileResponse(
                 str(cached_file),
                 media_type="application/pdf",
@@ -100,6 +101,8 @@ def api_v7_preview_asset(asset_id: str, user=Depends(current_user), conn=Depends
             raise HTTPException(500, f"文档预览转换失败：{exc}") from None
         finally:
             tmp_src.unlink(missing_ok=True)
+            if "pdf_path" in locals() and pdf_path is not None and pdf_path != cached_file:
+                Path(pdf_path).unlink(missing_ok=True)
 
     return Response(
         content=src_path.read_bytes(),
@@ -122,10 +125,14 @@ def api_v7_update_asset_tags(
         meta["matched_items"] = [str(x).strip() for x in body["matched_items"] if str(x).strip()]
     if "collection_key" in body and str(body["collection_key"] or "").strip():
         meta["collection_key"] = str(body["collection_key"]).strip()
-    _db.execute(
+    _db.execute_write(
         conn,
         "UPDATE v7_assets SET extracted_meta = %s WHERE id = %s",
         (_db.json_dumps(meta), asset_id),
     )
     conn.commit()
+    try:
+        _audit_mod.audit(conn, user.get("id"), "v7_update_asset_tags", target=asset_id, detail=meta)
+    except Exception:
+        pass
     return blob_store.get_asset(conn, asset_id)

@@ -638,15 +638,19 @@ def migrate_v6_to_v7(
                         str(n.get("content") or "").strip()
                         for n in _repo.list_unit_notes(conn, unit_rec["id"])
                     }
+                seen_dry_note_keys: set[tuple[str, str]] = set()
                 for note in notes_list:
                     content = str(note.get("text") or "").strip()
                     if not content:
                         continue
                     ts = str(note.get("ts") or "").strip()
+                    nts = ts.replace(" ", "T")[:19] if ts else ""
+                    if (content, nts) in seen_dry_note_keys:
+                        continue
+                    seen_dry_note_keys.add((content, nts))
                     stats["notes_imported"] += 1
                     p_stat["notes"] += 1
                     if not dry_run and conn is not None and unit_rec is not None:
-                        nts = ts.replace(" ", "T")[:19] if ts else ""
                         if (content, nts) not in existing_note_keys and content not in existing_note_contents:
                             _repo.add_unit_note(
                                 conn,

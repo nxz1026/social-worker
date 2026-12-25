@@ -6,8 +6,12 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi.concurrency import run_in_threadpool
 
+from api import user_creds as _user_creds
 from api.deps import current_user, db
+from api.shared import audit as _audit_mod
+from engine import llm_client as _llm_client
 from engine.v7 import (
     audit_engine,
     blob_store,
@@ -18,7 +22,7 @@ from engine.v7 import (
     repo,
     series_and_case,
 )
-from .v7_common import require_v7_unit, v7_blobs_root
+from .v7_common import read_upload_bounded, require_v7_project, require_v7_unit, v7_blobs_root
 
 log = logging.getLogger("social-work.v7.inbox_packs")
 router = APIRouter(prefix="/api/v7", tags=["v7-inbox-packs"])
@@ -59,12 +63,13 @@ async def api_v7_ingest_inbox(
         for uf in uploads:
             if not hasattr(uf, "read"):
                 continue
-            data = await uf.read()
+            data = await read_upload_bounded(uf)
             fname = Path(str(getattr(uf, "filename", "") or "upload.bin")).name
             if not data:
                 continue
             created.append(
-                inbox_pipeline.ingest_inbox_item(
+                await run_in_threadpool(
+                    inbox_pipeline.ingest_inbox_item,
                     conn,
                     project_id=pid,
                     unit_id=unit_id,
@@ -78,7 +83,8 @@ async def api_v7_ingest_inbox(
             )
         if raw_text:
             created.append(
-                inbox_pipeline.ingest_inbox_item(
+                await run_in_threadpool(
+                    inbox_pipeline.ingest_inbox_item,
                     conn,
                     project_id=pid,
                     unit_id=unit_id,
@@ -95,7 +101,8 @@ async def api_v7_ingest_inbox(
         if not raw_text:
             raise HTTPException(400, "请提供上传文件或 raw_text")
         created.append(
-            inbox_pipeline.ingest_inbox_item(
+            await run_in_threadpool(
+                inbox_pipeline.ingest_inbox_item,
                 conn,
                 project_id=pid,
                 unit_id=unit_id,
@@ -123,16 +130,25 @@ def api_v7_resolve_inbox(
     if row is None:
         raise HTTPException(404, f"收件箱条目不存在：{inbox_id}")
     if row.get("unit_id"):
-        require_v7_unit(conn, user, str(row["unit_id"]), write=True)
+        _unit, proj = require_v7_unit(conn, user, str(row["unit_id"]), write=True)
+    else:
+        proj = require_v7_project(conn, user, str(row["project_id"]), write=True)
     decision = str(body.get("decision") or "apply").strip().lower()
     override = body.get("override_action") if isinstance(body.get("override_action"), dict) else None
-    item = inbox_pipeline.resolve_inbox_item(
-        conn,
-        inbox_id,
-        decision=decision,
-        override_action=override,
-        resolved_by=str(user.get("username") or ""),
-    )
+    try:
+        item = inbox_pipeline.resolve_inbox_item(
+            conn,
+            inbox_id,
+            decision=decision,
+            override_action=override,
+            resolved_by=str(user.get("username") or ""),
+        )
+    except PermissionError as exc:
+        raise HTTPException(403, str(exc)) from None
+    try:
+        _audit_mod.audit(conn, user.get("id"), "v7_resolve_inbox", project=proj["slug"], target=inbox_id, detail={"decision": decision})
+    except Exception:
+        pass
     aud = audit_engine.run_unit_audit(conn, str(row["unit_id"]), blobs_root=v7_blobs_root()) if row.get("unit_id") else None
     return {"item": item, "audit": aud}
 
@@ -145,33 +161,47 @@ def api_v7_run_pack(
     user=Depends(current_user),
     conn=Depends(db),
 ):
-    """触发三脉冲打包生成（pre_pack / post_pack / finance_pack / case_pack）。"""
-    require_v7_unit(conn, user, unit_id, write=True)
+    """触发三脉冲打包生成（pre_pack / post_pack / finance_pack / case_pack），默认启用用户级 LLM 写作。"""
+    _unit, proj = require_v7_unit(conn, user, unit_id, write=True)
     b = body or {}
     forced = set(b.get("force_overwrite_keys") or [])
     de_ai = bool(b.get("de_ai", True))
+    use_llm = bool(b.get("use_llm", True))
     broot = v7_blobs_root()
     username = str(user.get("username") or "")
     pk = str(pack_kind or "").strip().lower()
 
-    if pk == "pre_pack":
-        res = pack_generator.generate_pre_pack(
-            conn, unit_id, force_overwrite_keys=forced, de_ai=de_ai, blobs_root=broot, uploaded_by=username
-        )
-    elif pk == "post_pack":
-        res = pack_generator.generate_post_pack(
-            conn, unit_id, force_overwrite_keys=forced, de_ai=de_ai, blobs_root=broot, uploaded_by=username
-        )
-    elif pk == "finance_pack":
-        res = pack_generator.generate_finance_pack(
-            conn, unit_id, force_overwrite_keys=forced, blobs_root=broot, uploaded_by=username
-        )
-    elif pk == "case_pack":
-        keys = b.get("keys") if isinstance(b.get("keys"), list) else None
-        res = series_and_case.generate_case_deliverables(conn, unit_id, keys=keys, blobs_root=broot)
-    else:
-        raise HTTPException(400, f"不支持的打包类型：{pack_kind}")
+    llm_fn = pack_generator.default_llm_writer if use_llm else None
+    llm_ov = None
+    if use_llm and user.get("id") is not None:
+        try:
+            llm_ov = _user_creds.resolve_for_user(int(user["id"]), "llm", conn=conn)
+        except Exception:
+            llm_ov = None
 
+    with _llm_client.llm_override_ctx(llm_ov):
+        if pk == "pre_pack":
+            res = pack_generator.generate_pre_pack(
+                conn, unit_id, force_overwrite_keys=forced, llm_fn=llm_fn, de_ai=de_ai, blobs_root=broot, uploaded_by=username
+            )
+        elif pk == "post_pack":
+            res = pack_generator.generate_post_pack(
+                conn, unit_id, force_overwrite_keys=forced, llm_fn=llm_fn, de_ai=de_ai, blobs_root=broot, uploaded_by=username
+            )
+        elif pk == "finance_pack":
+            res = pack_generator.generate_finance_pack(
+                conn, unit_id, force_overwrite_keys=forced, blobs_root=broot, uploaded_by=username
+            )
+        elif pk == "case_pack":
+            keys = b.get("keys") if isinstance(b.get("keys"), list) else None
+            res = series_and_case.generate_case_deliverables(conn, unit_id, keys=keys, blobs_root=broot)
+        else:
+            raise HTTPException(400, f"不支持的打包类型：{pack_kind}")
+
+    try:
+        _audit_mod.audit(conn, user.get("id"), "v7_run_pack", project=proj["slug"], target=unit_id, detail={"pack_kind": pk})
+    except Exception:
+        pass
     aud = audit_engine.run_unit_audit(conn, unit_id, blobs_root=broot)
     return {"result": res, "audit": aud}
 
@@ -224,7 +254,7 @@ async def api_v7_wps_sync_deliverable(
                 },
             )
 
-    raw = await file.read()
+    raw = await read_upload_bounded(file)
     if not raw:
         raise HTTPException(400, "上传文件内容为空")
     fname = Path(str(file.filename or f"{key}.docx")).name
@@ -264,6 +294,10 @@ async def api_v7_wps_sync_deliverable(
         repo.update_unit_facts(conn, unit_id, detected_fact_updates, updated_by=str(user.get("username") or ""))
         facts_synced = True
 
+    try:
+        _audit_mod.audit(conn, user.get("id"), "v7_wps_sync", project=proj["slug"], target=unit_id, detail={"key": key, "asset_id": asset["id"]})
+    except Exception:
+        pass
     aud = audit_engine.run_unit_audit(conn, unit_id, blobs_root=broot)
     return {
         "deliverable": dlv,

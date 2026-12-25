@@ -193,18 +193,20 @@ def api_copilot_chat(
             context={"active_unit_id": body.active_unit_id} if body.active_unit_id else {},
         )
 
-    # 支持前端手动清空或切换当前活跃活动 / v7 服务单元上下文
+    # 支持前端手动清空或切换当前活跃活动 / v7 服务单元上下文（避免覆盖 active_unit_id）
+    cur_ctx = dict(sess.get("context") or {})
+    ctx_changed = False
     if body.active_unit_id is not None:
-        cur_ctx = dict(sess.get("context") or {})
         cur_ctx["active_unit_id"] = str(body.active_unit_id or "").strip()
-        sess = {**sess, "context": cur_ctx}
-    if body.active_project is not None or body.active_activity is not None:
+        ctx_changed = True
+    if body.active_project is not None or body.active_activity is not None or ctx_changed:
         sess = update_session_context(
             sess["id"],
             uid,
             is_admin=admin,
-            active_project="" if body.active_project is None else body.active_project,
-            active_activity="" if body.active_activity is None else body.active_activity,
+            active_project=None if body.active_project is None else body.active_project,
+            active_activity=None if body.active_activity is None else body.active_activity,
+            context=cur_ctx if ctx_changed else None,
         )
     elif not sess.get("title"):
         sess = update_session_context(sess["id"], uid, is_admin=admin, title=msg_text[:28])
@@ -226,12 +228,16 @@ def api_copilot_chat(
                 client_capabilities=body.client_capabilities,
             )
         if res["context_dirty"]:
+            next_ctx = dict(sess.get("context") or {})
+            if res.get("active_unit_id"):
+                next_ctx["active_unit_id"] = res["active_unit_id"]
             update_session_context(
                 sess["id"],
                 uid,
                 is_admin=admin,
                 active_project=res["active_project"],
                 active_activity=res["active_activity"],
+                context=next_ctx,
             )
         append_message(
             sess["id"],
@@ -247,6 +253,7 @@ def api_copilot_chat(
             "tool_calls": res["tool_calls"],
             "active_project": res["active_project"],
             "active_activity": res["active_activity"],
+            "active_unit_id": res.get("active_unit_id") or "",
         }
 
     # SSE 流式模式：后台线程使用独立 PG 连接，避免与请求生命周期竞争
@@ -270,12 +277,16 @@ def api_copilot_chat(
                     on_event=lambda ev, payload: ev_q.put((ev, payload)),
                 )
             if res["context_dirty"]:
+                next_ctx = dict(sess.get("context") or {})
+                if res.get("active_unit_id"):
+                    next_ctx["active_unit_id"] = res["active_unit_id"]
                 update_session_context(
                     sess["id"],
                     uid,
                     is_admin=admin,
                     active_project=res["active_project"],
                     active_activity=res["active_activity"],
+                    context=next_ctx,
                 )
             append_message(
                 sess["id"],
@@ -299,6 +310,7 @@ def api_copilot_chat(
             "title": sess.get("title") or msg_text[:28],
             "active_project": sess.get("active_project") or "",
             "active_activity": sess.get("active_activity") or "",
+            "active_unit_id": (sess.get("context") or {}).get("active_unit_id") or "",
         })
         while True:
             item = ev_q.get()

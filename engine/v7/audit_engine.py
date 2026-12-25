@@ -15,7 +15,6 @@ from pathlib import Path
 from typing import Any
 
 from engine import calc as _calc
-from engine import invoice as _invoice
 from engine import suites
 from . import blob_store as _blobs
 from . import db as _db
@@ -229,8 +228,10 @@ def run_unit_audit(
     unit_id: str,
     *,
     blobs_root: Path | str | None = None,
+    include_docx_scan: bool = True,
+    preloaded_photos: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """执行单场服务单元全量红黄灯迎检与报账体检。"""
+    """执行单场服务单元全量红黄灯迎检与报账体检（驾驶舱可设 `include_docx_scan=False` + `preloaded_photos` 消除 O(N^2) 与重 IO）。"""
     unit = _repo.get_unit(conn, unit_id)
     if unit is None:
         raise FileNotFoundError(f"服务单元不存在：{unit_id}")
@@ -250,6 +251,8 @@ def run_unit_audit(
     amber_raw: list[dict[str, Any]] = []
 
     def _read_dlv_bytes(key: str) -> bytes:
+        if not include_docx_scan:
+            return b""
         d = dlv_map.get(key)
         if not d or not d.get("current_asset_id"):
             return b""
@@ -329,6 +332,7 @@ def run_unit_audit(
     # ------------------------------------------------------------------
     # 🔴 红灯 3：跨活动重复或高度相似照片（sha256 / dHash 汉明距离 <= 4）
     # ------------------------------------------------------------------
+    photo_index = preloaded_photos if preloaded_photos is not None else _blobs.load_photo_index(conn)
     seen_dup_pairs: set[str] = set()
     for a in unit_assets:
         if a.get("media_kind") != "photo":
@@ -342,6 +346,7 @@ def run_unit_audit(
             sha256=str(a.get("sha256") or ""),
             exclude_unit_id=unit_id,
             max_hamming=4,
+            preloaded_photos=photo_index,
         )
         if dups:
             other = dups[0]

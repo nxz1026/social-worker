@@ -4,6 +4,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Any
 
+from . import db as _db
 from . import repo as _repo
 
 
@@ -33,26 +34,48 @@ def project_ledger(
     indicators = _repo.list_indicators(conn, pid)
     units = _repo.list_units(conn, pid)
 
-    # 聚合全部单元的支出与实到人次
+    # 批量聚合支出与实到人次（消除逐单元 N+1 查询）
     spent_by_cat: dict[str, float] = {}
     total_spent = 0.0
     units_by_ind: dict[str, list[dict[str, Any]]] = {}
     people_by_ind: dict[str, int] = {}
 
     for u in units:
-        uid = u["id"]
         ind_id = str(u.get("indicator_id") or "")
-        if ind_id:
-            # group_session 不重复计入指标目标组数，仅计活动/小组父容器/个案
-            if u.get("unit_kind") != "group_session":
-                units_by_ind.setdefault(ind_id, []).append(u)
-        facts = _repo.get_unit_facts(conn, uid) or {}
-        if ind_id and facts.get("actual_count") is not None:
-            people_by_ind[ind_id] = people_by_ind.get(ind_id, 0) + int(facts["actual_count"])
+        if ind_id and u.get("unit_kind") != "group_session":
+            units_by_ind.setdefault(ind_id, []).append(u)
 
-        for exp in _repo.list_unit_expenses(conn, uid):
-            cat = str(exp.get("budget_category") or "活动物资费").strip()
-            amt = float(exp.get("amount") or 0.0)
+    if units:
+        ppl_rows = _db.fetchall_dict(
+            conn,
+            """
+            SELECT u.indicator_id, SUM(COALESCE(f.actual_count, 0)) AS total_people
+            FROM v7_service_units u
+            JOIN v7_unit_facts f ON f.unit_id = u.id
+            WHERE u.project_id = %s
+              AND u.indicator_id IS NOT NULL
+              AND u.indicator_id <> ''
+            GROUP BY u.indicator_id
+            """,
+            (pid,),
+        )
+        for r in ppl_rows:
+            people_by_ind[str(r["indicator_id"])] = int(r.get("total_people") or 0)
+
+        exp_rows = _db.fetchall_dict(
+            conn,
+            """
+            SELECT e.budget_category, SUM(COALESCE(e.amount, 0)) AS total_amount
+            FROM v7_unit_expenses e
+            JOIN v7_service_units u ON u.id = e.unit_id
+            WHERE u.project_id = %s
+            GROUP BY e.budget_category
+            """,
+            (pid,),
+        )
+        for r in exp_rows:
+            cat = str(r.get("budget_category") or "活动物资费").strip()
+            amt = round(float(r.get("total_amount") or 0.0), 2)
             spent_by_cat[cat] = round(spent_by_cat.get(cat, 0.0) + amt, 2)
             total_spent += amt
 

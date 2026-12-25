@@ -945,7 +945,9 @@ class CopilotToolbox:
         res = _v7_repo.update_unit_facts(self.conn, uid, patch, updated_by=username)
         note_obj = None
         if note_text:
-            note_obj = _v7_repo.add_unit_note(self.conn, uid, note_text, source="copilot", author=username)
+            from engine.v7 import inbox_pipeline as _v7_inb
+
+            note_obj = _v7_repo.add_unit_note(self.conn, uid, _v7_inb.mask_high_risk_pii(note_text), source="copilot", author=username)
         aud = _v7_audit.run_unit_audit(self.conn, uid, blobs_root=v7_blobs_root())
 
         self.active_unit_id = uid
@@ -978,9 +980,23 @@ class CopilotToolbox:
         username = str(self.user.get("username") or "")
 
         if pack_kind == "pre_pack":
-            res = _v7_packs.generate_pre_pack(self.conn, uid, force_overwrite_keys=forced, blobs_root=broot, uploaded_by=username)
+            res = _v7_packs.generate_pre_pack(
+                self.conn,
+                uid,
+                force_overwrite_keys=forced,
+                llm_fn=_v7_packs.default_llm_writer,
+                blobs_root=broot,
+                uploaded_by=username,
+            )
         elif pack_kind == "post_pack":
-            res = _v7_packs.generate_post_pack(self.conn, uid, force_overwrite_keys=forced, blobs_root=broot, uploaded_by=username)
+            res = _v7_packs.generate_post_pack(
+                self.conn,
+                uid,
+                force_overwrite_keys=forced,
+                llm_fn=_v7_packs.default_llm_writer,
+                blobs_root=broot,
+                uploaded_by=username,
+            )
         elif pack_kind == "finance_pack":
             res = _v7_packs.generate_finance_pack(self.conn, uid, force_overwrite_keys=forced, blobs_root=broot, uploaded_by=username)
         elif pack_kind == "case_pack":

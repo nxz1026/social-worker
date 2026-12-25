@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { authApi, v7Api } from '@/api/v7';
 import { hasSwHost } from '@/api/swHost';
@@ -10,11 +10,14 @@ const route = useRoute();
 const router = useRouter();
 const searchText = ref('');
 const showNewProj = ref(false);
+const newProjMode = ref<'docx' | 'blank'>('docx');
+const newProjFile = ref<File | null>(null);
 const newProjName = ref('');
 const newProjShort = ref('');
 const newProjSuite = ref('益嘉仁');
 const newProjBudget = ref(0);
-const pendingFiles = ref<Array<Record<string, unknown>>>([]);
+const creatingProj = ref(false);
+const pendingFiles = ref<string[]>([]);
 
 const pageTitle = computed(() => String(route.meta.title || '社工工作台'));
 
@@ -30,12 +33,34 @@ async function logout() {
   router.replace('/login');
 }
 
+function onProposalPick(ev: Event) {
+  const inp = ev.target as HTMLInputElement;
+  newProjFile.value = inp.files?.[0] || null;
+}
+
 async function createProject() {
-  if (!newProjName.value.trim()) {
-    toast('请输入项目名称', 'warn');
-    return;
-  }
+  if (creatingProj.value) return;
+  creatingProj.value = true;
   try {
+    if (newProjMode.value === 'docx') {
+      if (!newProjFile.value) {
+        toast('请先选择项目书（.docx / .pdf / .md）', 'warn');
+        return;
+      }
+      const res = await v7Api.createProjectFromDocx(newProjFile.value, newProjSuite.value.trim() || '益嘉仁');
+      showNewProj.value = false;
+      newProjFile.value = null;
+      await refreshProjects();
+      const cnt = (res.created_units || []).length;
+      toast(`已建项目并自动拆分 ${cnt} 项活动`, 'ok');
+      router.push(`/projects/${encodeURIComponent(res.project.id)}`);
+      return;
+    }
+
+    if (!newProjName.value.trim()) {
+      toast('请输入项目名称', 'warn');
+      return;
+    }
     const p = await v7Api.createProject({
       name: newProjName.value.trim(),
       slug: newProjName.value.trim(),
@@ -48,10 +73,34 @@ async function createProject() {
     newProjShort.value = '';
     newProjBudget.value = 0;
     await refreshProjects();
-    toast('项目创建成功', 'ok');
+    toast('已创建空白项目，请尽快补传项目书以拆分活动', 'warn');
     router.push(`/projects/${encodeURIComponent(p.id)}`);
   } catch (err) {
     toast(err instanceof Error ? err.message : '创建项目失败', 'err');
+  } finally {
+    creatingProj.value = false;
+  }
+}
+
+async function refreshPending() {
+  if (hasSwHost() && window.SW_HOST?.peekPendingFiles) {
+    try {
+      const res = await window.SW_HOST.peekPendingFiles();
+      if (Array.isArray(res?.paths)) pendingFiles.value = res.paths;
+      else if (Array.isArray(res)) pendingFiles.value = (res as unknown[]).map(String);
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+function onExternalFiles(ev: Event) {
+  const detail = (ev as CustomEvent<{ paths?: string[] }>).detail;
+  if (Array.isArray(detail?.paths) && detail.paths.length) {
+    pendingFiles.value = Array.from(new Set([...pendingFiles.value, ...detail.paths]));
+    toast(`收到 ${detail.paths.length} 个桌面待归档文件`, 'ok');
+  } else {
+    refreshPending();
   }
 }
 
@@ -64,15 +113,12 @@ async function clearPending() {
   }
 }
 
-onMounted(async () => {
-  if (hasSwHost() && window.SW_HOST?.peekPendingFiles) {
-    try {
-      const list = await window.SW_HOST.peekPendingFiles();
-      if (Array.isArray(list)) pendingFiles.value = list;
-    } catch {
-      /* ignore */
-    }
-  }
+onMounted(() => {
+  refreshPending();
+  window.addEventListener('sw-host:external-files', onExternalFiles);
+});
+onUnmounted(() => {
+  window.removeEventListener('sw-host:external-files', onExternalFiles);
 });
 </script>
 
@@ -180,15 +226,40 @@ onMounted(async () => {
           <h3 class="card-title">新建项目</h3>
           <button class="btn ghost sm" type="button" @click="showNewProj = false">×</button>
         </div>
-        <label class="field"><span>项目全称 *</span><input v-model="newProjName" placeholder="例如：A社区保障资金项目" /></label>
-        <div class="form-grid">
-          <label class="field"><span>侧栏简称</span><input v-model="newProjShort" placeholder="例如：A社区" /></label>
-          <label class="field"><span>模板套系</span><input v-model="newProjSuite" placeholder="默认套系名" /></label>
-          <label class="field"><span>总预算（元）</span><input v-model.number="newProjBudget" type="number" min="0" /></label>
+        <div class="tabs" style="margin-bottom: 4px;">
+          <button class="tab-btn" :class="{ active: newProjMode === 'docx' }" type="button" @click="newProjMode = 'docx'">
+            上传项目书（推荐 · 自动拆活动）
+          </button>
+          <button class="tab-btn" :class="{ active: newProjMode === 'blank' }" type="button" @click="newProjMode = 'blank'">
+            暂缺项目书（空白新建）
+          </button>
         </div>
+
+        <template v-if="newProjMode === 'docx'">
+          <div class="muted" style="font-size: 12px;">上传项目申报书（.docx / .doc / .pdf / .md），自动识别项目周期、预算、量化指标并拆分活动清单。</div>
+          <label class="field"><span>模板套系</span><input v-model="newProjSuite" placeholder="默认套系名" /></label>
+          <label class="field">
+            <span>选择项目书 *</span>
+            <input type="file" accept=".docx,.doc,.pdf,.md" @change="onProposalPick" />
+          </label>
+        </template>
+        <template v-else>
+          <div style="padding: 8px 10px; background: var(--warn-bg); border-radius: 6px; font-size: 12px;">
+            ⚠️ 新建项目应配套项目书；未上传前首页与项目空间将持续提醒补传，补传后可自动拆分活动。
+          </div>
+          <label class="field"><span>项目全称 *</span><input v-model="newProjName" placeholder="例如：A社区保障资金项目" /></label>
+          <div class="form-grid">
+            <label class="field"><span>侧栏简称</span><input v-model="newProjShort" placeholder="例如：A社区" /></label>
+            <label class="field"><span>模板套系</span><input v-model="newProjSuite" placeholder="默认套系名" /></label>
+            <label class="field"><span>总预算（元）</span><input v-model.number="newProjBudget" type="number" min="0" /></label>
+          </div>
+        </template>
+
         <div class="row" style="justify-content: flex-end;">
           <button class="btn" type="button" @click="showNewProj = false">取消</button>
-          <button class="btn primary" type="button" @click="createProject">创建</button>
+          <button class="btn primary" type="button" :disabled="creatingProj" @click="createProject">
+            {{ creatingProj ? '处理中…' : (newProjMode === 'docx' ? '上传并拆分活动' : '创建空白项目') }}
+          </button>
         </div>
       </div>
     </div>
