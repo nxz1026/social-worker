@@ -244,12 +244,33 @@ def put_blob(
     }
 
 
+FORM_DOC_KEYWORDS: tuple[str, ...] = (
+    "签到", "满意度", "调查表", "测评表", "领取表", "发放表",
+    "登记表", "记录表", "排查", "监督记录", "决算", "报销",
+    "证明单", "申请单", "发票", "收据", "回执", "清单",
+    "汇总表", "统计表", "台账", "合同", "协议", "签字", "补贴",
+)
+
+
+def is_form_or_document_image(orig_filename: str, extracted_meta: Any = None) -> bool:
+    """判断图片是否为标准化表单/票据/签字扫描件（版式高度相似，不应做感知哈希 dHash 查重）。"""
+    meta = _db.json_loads(extracted_meta, {})
+    if not isinstance(meta, dict):
+        meta = {}
+    if meta.get("signed_for"):
+        return True
+    if str(meta.get("collection_key") or "") in {"invoices", "extra_evidence", "satisfaction_raw"}:
+        return True
+    hay = f"{orig_filename or ''} {meta.get('legacy_rel') or ''}"
+    return any(kw in hay for kw in FORM_DOC_KEYWORDS)
+
+
 def load_photo_index(conn: Any) -> list[dict[str, Any]]:
     """一次性轻量读取全库照片查重索引（仅拉必要列，避免 SELECT * 全量拉取）。"""
     return _db.fetchall_dict(
         conn,
         """
-        SELECT id, project_id, unit_id, orig_filename, sha256, phash
+        SELECT id, project_id, unit_id, orig_filename, sha256, phash, extracted_meta
         FROM v7_assets
         WHERE media_kind = 'photo'
           AND (phash <> '' OR sha256 <> '')
@@ -264,9 +285,13 @@ def find_duplicate_photos(
     sha256: str = "",
     exclude_unit_id: str | None = None,
     max_hamming: int = 4,
+    exact_only: bool = False,
     preloaded_photos: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
-    """跨活动查找内容完全相同（sha256）或感知哈希相似（汉明距离 <= max_hamming）的照片。"""
+    """跨活动查找内容完全相同（sha256）或感知哈希相似（汉明距离 <= max_hamming）的照片。
+
+    `exact_only=True` 时仅比对 `sha256` 完全一致的文件（用于表单/扫描件，避免统一版式误报）。
+    """
     norm_hash = str(phash or "").strip().lower()
     norm_sha = str(sha256 or "").strip().lower()
     if not norm_hash and not norm_sha:
@@ -281,7 +306,7 @@ def find_duplicate_photos(
         rows = _db.fetchall_dict(
             conn,
             """
-            SELECT id, project_id, unit_id, orig_filename, sha256, phash
+            SELECT id, project_id, unit_id, orig_filename, sha256, phash, extracted_meta
             FROM v7_assets
             WHERE media_kind = 'photo'
               AND (unit_id IS NULL OR unit_id <> %s)
@@ -293,7 +318,7 @@ def find_duplicate_photos(
         rows = _db.fetchall_dict(
             conn,
             """
-            SELECT id, project_id, unit_id, orig_filename, sha256, phash
+            SELECT id, project_id, unit_id, orig_filename, sha256, phash, extracted_meta
             FROM v7_assets
             WHERE media_kind = 'photo'
               AND (phash <> '' OR sha256 = %s)
@@ -310,6 +335,8 @@ def find_duplicate_photos(
             item["match_type"] = "sha256"
             item["distance"] = 0
             hits.append(item)
+            continue
+        if exact_only:
             continue
         if len(norm_hash) == 16 and len(row_ph) == 16:
             dist = hamming_distance(norm_hash, row_ph)

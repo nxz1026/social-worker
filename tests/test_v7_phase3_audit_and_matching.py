@@ -255,3 +255,57 @@ def test_project_live_ledger():
     ind = rep["indicators"][0]
     assert ind["created_units"] == 2 and ind["approved_units"] == 1
     assert ind["actual_people"] == 55 and ind["people_rate"] == 55.0
+
+
+def test_form_scans_skip_dhash_but_keep_exact_sha256_and_scene_dhash(tmp_path: Path):
+    conn = _make_conn()
+    broot = tmp_path / "blobs"
+    proj = repo.create_project(conn, slug="A社区", name="A社区保障资金项目")
+    u1 = repo.create_unit(conn, project_id=proj["id"], title="活动甲", seq_no=1)
+    u2 = repo.create_unit(conn, project_id=proj["id"], title="活动乙", seq_no=2)
+
+    # 同一张基础图案做轻微字节差异，确保 dHash 汉明距离 = 0 但 sha256 不同
+    base_a = _make_img("a")
+    buf_a2 = BytesIO()
+    with Image.open(BytesIO(base_a)) as im:
+        im.save(buf_a2, format="JPEG", quality=82)
+    base_a2 = buf_a2.getvalue()
+    buf_a3 = BytesIO()
+    with Image.open(BytesIO(base_a)) as im:
+        im.save(buf_a3, format="JPEG", quality=75)
+    base_a3 = buf_a3.getvalue()
+    assert len({base_a, base_a2, base_a3}) == 3
+
+    # 1. 表单/扫描件（含 legacy_rel='04-满意度调查表资料/...'）跨活动 dHash 相同但 sha256 不同 -> 不误报红灯
+    blob_store.put_blob(conn, base_a, orig_filename="04-满意度调查表-01.png", project_id=proj["id"], unit_id=u1["id"], blobs_root=broot)
+    blob_store.put_blob(conn, base_a2, orig_filename="03-签到表.jpg", project_id=proj["id"], unit_id=u1["id"], blobs_root=broot)
+    blob_store.put_blob(conn, base_a2, orig_filename="物资领取表.jpg", project_id=proj["id"], unit_id=u1["id"], blobs_root=broot)
+    blob_store.put_blob(
+        conn, base_a3, orig_filename="20261208_010.jpg", project_id=proj["id"], unit_id=u2["id"],
+        extracted_meta={"legacy_rel": "04-满意度调查表资料/20261208_010.jpg", "collection_key": "photos_activity"},
+        blobs_root=broot,
+    )
+    rep_forms = audit_engine.run_unit_audit(conn, u1["id"], blobs_root=broot)
+    dup_reds_forms = [r for r in rep_forms["red_lights"] if r["rule_code"].startswith("DUPLICATE_PHOTO_CROSS_UNIT:")]
+    assert dup_reds_forms == []
+
+    # 2. 完全相同字节（sha256 一致）的表单文件跨活动重复 -> 仍报红灯
+    exact_form = _make_img("b")
+    blob_store.put_blob(conn, exact_form, orig_filename="03-签到表-原件.jpg", project_id=proj["id"], unit_id=u1["id"], blobs_root=broot)
+    blob_store.put_blob(conn, exact_form, orig_filename="03-签到表-重复.jpg", project_id=proj["id"], unit_id=u2["id"], blobs_root=broot)
+    rep_exact = audit_engine.run_unit_audit(conn, u1["id"], blobs_root=broot)
+    dup_reds_exact = [r for r in rep_exact["red_lights"] if r["rule_code"].startswith("DUPLICATE_PHOTO_CROSS_UNIT:")]
+    assert len(dup_reds_exact) == 1
+    assert "sha256" in dup_reds_exact[0]["detail"]
+
+    # 3. 真实活动现场照片跨活动 dHash 相似 -> 仍报红灯
+    scene_a = _make_img("c")
+    buf_s2 = BytesIO()
+    with Image.open(BytesIO(scene_a)) as im:
+        im.save(buf_s2, format="JPEG", quality=82)
+    scene_a2 = buf_s2.getvalue()
+    blob_store.put_blob(conn, scene_a, orig_filename="活动现场-01.jpg", project_id=proj["id"], unit_id=u1["id"], blobs_root=broot)
+    blob_store.put_blob(conn, scene_a2, orig_filename="活动现场-02.jpg", project_id=proj["id"], unit_id=u2["id"], blobs_root=broot)
+    rep_scene = audit_engine.run_unit_audit(conn, u1["id"], blobs_root=broot)
+    dup_reds_scene = [r for r in rep_scene["red_lights"] if r["rule_code"].startswith("DUPLICATE_PHOTO_CROSS_UNIT:")]
+    assert any("活动现场-01.jpg" in r["detail"] for r in dup_reds_scene)

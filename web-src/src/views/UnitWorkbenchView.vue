@@ -653,8 +653,7 @@ onUnmounted(() => {
         <tbody>
           <tr v-for="sp in unitSpecs" :key="String(sp.key)">
             <td>
-              <strong>{{ sp.name }}</strong>
-              <span class="muted mono" style="margin-left: 6px;">{{ sp.prefix || '' }}</span>
+              <span v-if="sp.prefix" class="muted mono">{{ sp.prefix }}</span><strong>{{ sp.name }}</strong>
             </td>
             <td>
               <template v-if="dlvByKey[String(sp.key)]?.current_asset_id">
@@ -662,28 +661,52 @@ onUnmounted(() => {
                 <span v-if="dlvByKey[String(sp.key)].source === 'wps_edited'" class="badge brand" style="margin-left: 4px;">🔒 WPS 精修锁</span>
                 <span v-if="isOutOfSync(dlvByKey[String(sp.key)])" class="badge warn" style="margin-left: 4px;">⚠️ 事实已更新</span>
               </template>
+              <span v-else-if="dlvByKey[String(sp.key)]?.signed_asset_id" class="badge ok">已归档签字件</span>
               <span v-else class="badge">未生成</span>
-              <span v-if="dlvByKey[String(sp.key)]?.signed_asset_id" class="badge ok" style="margin-left: 4px;">已附签字件</span>
+              <span v-if="dlvByKey[String(sp.key)]?.current_asset_id && dlvByKey[String(sp.key)]?.signed_asset_id" class="badge ok" style="margin-left: 4px;">已附签字件</span>
             </td>
             <td>
-              <div v-if="dlvByKey[String(sp.key)]?.current_asset_id" class="row" style="gap: 4px;">
-                <button class="btn sm" type="button" @click="previewAsset = assetById[dlvByKey[String(sp.key)].current_asset_id!]">预览</button>
-                <button class="btn primary sm" type="button" @click="openWps(String(sp.key))">用 WPS 打开</button>
-                <button
-                  class="btn sm"
-                  type="button"
-                  @click="apiDownloadUrl(`/v7/assets/${dlvByKey[String(sp.key)].current_asset_id}/download`, assetById[dlvByKey[String(sp.key)].current_asset_id!]?.orig_filename)"
-                >
-                  下载
-                </button>
-                <button
-                  v-if="(dlvByKey[String(sp.key)].history_asset_ids || []).length && canWrite"
-                  class="btn ghost sm"
-                  type="button"
-                  @click="rollback(String(sp.key))"
-                >
-                  回滚
-                </button>
+              <div
+                v-if="dlvByKey[String(sp.key)]?.current_asset_id || dlvByKey[String(sp.key)]?.signed_asset_id"
+                class="row"
+                style="gap: 4px; flex-wrap: wrap;"
+              >
+                <template v-if="dlvByKey[String(sp.key)]?.current_asset_id">
+                  <button class="btn sm" type="button" @click="previewAsset = assetById[dlvByKey[String(sp.key)].current_asset_id!]">预览</button>
+                  <button class="btn primary sm" type="button" @click="openWps(String(sp.key))">用 WPS 打开</button>
+                  <button
+                    class="btn sm"
+                    type="button"
+                    @click="apiDownloadUrl(`/v7/assets/${dlvByKey[String(sp.key)].current_asset_id}/download`, assetById[dlvByKey[String(sp.key)].current_asset_id!]?.orig_filename)"
+                  >
+                    下载
+                  </button>
+                  <button
+                    v-if="(dlvByKey[String(sp.key)].history_asset_ids || []).length && canWrite"
+                    class="btn ghost sm"
+                    type="button"
+                    @click="rollback(String(sp.key))"
+                  >
+                    回滚
+                  </button>
+                </template>
+                <template v-if="dlvByKey[String(sp.key)]?.signed_asset_id">
+                  <button
+                    class="btn sm"
+                    :class="{ primary: !dlvByKey[String(sp.key)]?.current_asset_id }"
+                    type="button"
+                    @click="previewAsset = assetById[dlvByKey[String(sp.key)].signed_asset_id!]"
+                  >
+                    预览签字件
+                  </button>
+                  <button
+                    class="btn sm"
+                    type="button"
+                    @click="apiDownloadUrl(`/v7/assets/${dlvByKey[String(sp.key)].signed_asset_id}/download`, assetById[dlvByKey[String(sp.key)].signed_asset_id!]?.orig_filename)"
+                  >
+                    下载签字件
+                  </button>
+                </template>
               </div>
               <span v-else class="muted">—</span>
             </td>

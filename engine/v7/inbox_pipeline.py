@@ -615,6 +615,19 @@ def ingest_inbox_item(
                 proposed = {"bind_deliverable": {"deliverable_key": dkey, "asset_id": asset_id, "source": "uploaded"}}
             else:
                 proposed = {"collection_key": "extra_evidence"}
+        elif ext == ".md":
+            # 拒绝将旧版 Obsidian .md 摘要文件作为 Word/Excel 交付物或佐证入库，仅提取正文作速记
+            detected_kind = "voice_note"
+            confidence = 0.72
+            md_body = data.decode("utf-8", errors="ignore").strip()
+            combined = "\n".join(x for x in (stored_text, md_body) if x).strip()[:4000]
+            stored_text = _mask_and_check_pii(combined, warnings) if combined else ""
+            fpatch, _ = _parse_text_fact_patch(stored_text) if stored_text else ({}, [])
+            proposed = {
+                "note": {"content": stored_text, "source": "web"},
+                "facts_patch": fpatch,
+                "warnings": warnings,
+            }
         else:
             detected_kind = "doc"
             confidence = 0.60

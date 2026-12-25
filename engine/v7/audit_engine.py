@@ -331,8 +331,13 @@ def run_unit_audit(
 
     # ------------------------------------------------------------------
     # 🔴 红灯 3：跨活动重复或高度相似照片（sha256 / dHash 汉明距离 <= 4）
+    # 表单/签字扫描件版式天然雷同，仅比对 sha256 原图字节，不做感知哈希 dHash。
     # ------------------------------------------------------------------
     photo_index = preloaded_photos if preloaded_photos is not None else _blobs.load_photo_index(conn)
+    non_form_photo_index = [
+        p for p in photo_index
+        if not _blobs.is_form_or_document_image(str(p.get("orig_filename") or ""), p.get("extracted_meta"))
+    ]
     seen_dup_pairs: set[str] = set()
     for a in unit_assets:
         if a.get("media_kind") != "photo":
@@ -340,13 +345,15 @@ def run_unit_audit(
         meta = _db.json_loads(a.get("extracted_meta"), {})
         if meta.get("collection_key") == "invoices" or meta.get("signed_for"):
             continue
+        is_form = _blobs.is_form_or_document_image(str(a.get("orig_filename") or ""), meta)
         dups = _blobs.find_duplicate_photos(
             conn,
             str(a.get("phash") or ""),
             sha256=str(a.get("sha256") or ""),
             exclude_unit_id=unit_id,
             max_hamming=4,
-            preloaded_photos=photo_index,
+            exact_only=is_form,
+            preloaded_photos=photo_index if is_form else non_form_photo_index,
         )
         if dups:
             other = dups[0]
