@@ -1,0 +1,131 @@
+"""v7 资产下载、预览缓存与报销品名胶囊标签路由（/api/v7/assets/*）。"""
+from __future__ import annotations
+
+import logging
+import os
+import tempfile
+from pathlib import Path
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import FileResponse, Response
+
+from api import state as api_state
+from api.deps import current_user, db
+from engine import office_convert as _office_convert
+from engine.v7 import blob_store, db as _db
+from .v7_common import content_disposition, require_v7_project, v7_blobs_root
+
+log = logging.getLogger("social-work.v7.assets")
+router = APIRouter(prefix="/api/v7", tags=["v7-assets"])
+
+
+def _require_asset(conn: Any, user: dict[str, Any], asset_id: str, *, write: bool = False) -> dict[str, Any]:
+    asset = blob_store.get_asset(conn, asset_id)
+    if asset is None:
+        raise HTTPException(404, f"资产不存在：{asset_id}")
+    pid = asset.get("project_id")
+    if pid:
+        require_v7_project(conn, user, str(pid), write=write)
+    elif write and str(user.get("role") or "") != "admin":
+        raise HTTPException(403, "无权修改未归属资产")
+    return asset
+
+
+@router.get("/assets/{asset_id}/download")
+def api_v7_download_asset(asset_id: str, user=Depends(current_user), conn=Depends(db)):
+    asset = _require_asset(conn, user, asset_id, write=False)
+    try:
+        path = blob_store.blob_abs_path(asset["blob_rel_path"], blobs_root=v7_blobs_root())
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+    if not path.is_file():
+        raise HTTPException(404, "资产物理文件缺失")
+    headers = {
+        "Content-Disposition": content_disposition(str(asset.get("orig_filename") or asset["id"])),
+        "ETag": f"\"{asset['sha256']}\"",
+    }
+    return FileResponse(str(path), media_type=asset.get("mime_type") or "application/octet-stream", headers=headers)
+
+
+@router.get("/assets/{asset_id}/preview")
+def api_v7_preview_asset(asset_id: str, user=Depends(current_user), conn=Depends(db)):
+    """图片与 PDF 直接内联返回；Office 文件通过 LibreOffice 转 PDF 按 sha256 缓存。"""
+    asset = _require_asset(conn, user, asset_id, write=False)
+    try:
+        src_path = blob_store.blob_abs_path(asset["blob_rel_path"], blobs_root=v7_blobs_root())
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+    if not src_path.is_file():
+        raise HTTPException(404, "资产物理文件缺失")
+
+    ext = Path(str(asset.get("orig_filename") or src_path.name)).suffix.lower()
+    if ext in (".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".pdf"):
+        return FileResponse(
+            str(src_path),
+            media_type=asset.get("mime_type") or ("application/pdf" if ext == ".pdf" else "image/jpeg"),
+            headers={
+                "Content-Disposition": content_disposition(str(asset.get("orig_filename") or asset["id"]), inline=True),
+                "ETag": f"\"{asset['sha256']}\"",
+            },
+        )
+
+    if ext in (".docx", ".doc", ".xlsx", ".xls", ".pptx", ".ppt"):
+        cache_dir = Path(api_state.ROOT) / "var" / "preview_cache"
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        cached_file = cache_dir / f"{asset['sha256']}.pdf"
+        if cached_file.is_file():
+            return FileResponse(
+                str(cached_file),
+                media_type="application/pdf",
+                headers={"Content-Disposition": content_disposition(f"{Path(asset['orig_filename']).stem}.pdf", inline=True)},
+            )
+        if not _office_convert.available():
+            raise HTTPException(503, "服务器未安装 LibreOffice，暂不支持 Office 在线预览")
+        fd, tmp_name = tempfile.mkstemp(prefix="sw-prev-", suffix=ext)
+        os.close(fd)
+        tmp_src = Path(tmp_name)
+        try:
+            tmp_src.write_bytes(src_path.read_bytes())
+            pdf_path = _office_convert.to_pdf(tmp_src, cache_dir)
+            if pdf_path.is_file() and pdf_path != cached_file:
+                cached_file.write_bytes(pdf_path.read_bytes())
+            return FileResponse(
+                str(cached_file),
+                media_type="application/pdf",
+                headers={"Content-Disposition": content_disposition(f"{Path(asset['orig_filename']).stem}.pdf", inline=True)},
+            )
+        except Exception as exc:
+            log.warning("Office 预览转换失败 (%s): %s", asset_id, exc)
+            raise HTTPException(500, f"文档预览转换失败：{exc}") from None
+        finally:
+            tmp_src.unlink(missing_ok=True)
+
+    return Response(
+        content=src_path.read_bytes(),
+        media_type=asset.get("mime_type") or "application/octet-stream",
+        headers={"Content-Disposition": content_disposition(str(asset.get("orig_filename") or asset["id"]), inline=True)},
+    )
+
+
+@router.patch("/assets/{asset_id}/tags")
+def api_v7_update_asset_tags(
+    asset_id: str,
+    body: dict[str, Any],
+    user=Depends(current_user),
+    conn=Depends(db),
+):
+    """更新照片的报销品名胶囊标签（`matched_items`）及可选归类目录（`collection_key`）。"""
+    asset = _require_asset(conn, user, asset_id, write=True)
+    meta = dict(asset.get("extracted_meta") or {})
+    if isinstance(body.get("matched_items"), list):
+        meta["matched_items"] = [str(x).strip() for x in body["matched_items"] if str(x).strip()]
+    if "collection_key" in body and str(body["collection_key"] or "").strip():
+        meta["collection_key"] = str(body["collection_key"]).strip()
+    _db.execute(
+        conn,
+        "UPDATE v7_assets SET extracted_meta = %s WHERE id = %s",
+        (_db.json_dumps(meta), asset_id),
+    )
+    conn.commit()
+    return blob_store.get_asset(conn, asset_id)

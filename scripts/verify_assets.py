@@ -60,6 +60,11 @@ def check_assets() -> list[str]:
         if not list(PROJECTS.glob("*/活动")):
             missing.append(f"项目下没有「活动」目录：{PROJECTS}")
 
+    # 校验 v7 核心 SQL 迁移文件在场
+    for mig in ("011_v7_domain_core.sql", "012_v7_assets_inbox_and_audit.sql"):
+        if not (REPO / "migrations" / mig).is_file():
+            missing.append(f"缺少 v7 数据库迁移文件：migrations/{mig}")
+
     # 校验所有内置及模板库内的 suite.yaml 配置契约
     if str(REPO) not in sys.path:
         sys.path.insert(0, str(REPO))

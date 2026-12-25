@@ -1,0 +1,333 @@
+"""v7 统一收件箱、三脉冲生成包、WPS 精修回传冲突保护与红黄灯体检路由。"""
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+from typing import Any
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+
+from api.deps import current_user, db
+from engine.v7 import (
+    audit_engine,
+    blob_store,
+    contact_sheet_matcher,
+    db as _db,
+    inbox_pipeline,
+    pack_generator,
+    repo,
+    series_and_case,
+)
+from .v7_common import require_v7_unit, v7_blobs_root
+
+log = logging.getLogger("social-work.v7.inbox_packs")
+router = APIRouter(prefix="/api/v7", tags=["v7-inbox-packs"])
+
+
+@router.get("/units/{unit_id}/inbox")
+def api_v7_list_inbox(
+    unit_id: str,
+    status: str | None = None,
+    user=Depends(current_user),
+    conn=Depends(db),
+):
+    require_v7_unit(conn, user, unit_id)
+    items = inbox_pipeline.list_inbox_items(conn, unit_id, status=status)
+    return {"total": len(items), "items": items}
+
+
+@router.post("/units/{unit_id}/inbox")
+async def api_v7_ingest_inbox(
+    unit_id: str,
+    request: Request,
+    user=Depends(current_user),
+    conn=Depends(db),
+):
+    """混合多模态投喂口：同时支持 JSON `{raw_text, auto_apply}` 或 multipart 多文件 `files` + `raw_text`。"""
+    unit, proj = require_v7_unit(conn, user, unit_id, write=True)
+    pid = proj["id"]
+    broot = v7_blobs_root()
+    username = str(user.get("username") or "")
+    content_type = str(request.headers.get("content-type") or "").lower()
+    created: list[dict[str, Any]] = []
+
+    if "multipart/form-data" in content_type:
+        form = await request.form()
+        raw_text = str(form.get("raw_text") or "").strip()
+        auto_apply = str(form.get("auto_apply") or "").strip().lower() in ("1", "true", "yes")
+        uploads = list(form.getlist("files")) + list(form.getlist("file"))
+        for uf in uploads:
+            if not hasattr(uf, "read"):
+                continue
+            data = await uf.read()
+            fname = Path(str(getattr(uf, "filename", "") or "upload.bin")).name
+            if not data:
+                continue
+            created.append(
+                inbox_pipeline.ingest_inbox_item(
+                    conn,
+                    project_id=pid,
+                    unit_id=unit_id,
+                    data=data,
+                    orig_filename=fname,
+                    mime_type=str(getattr(uf, "content_type", "") or ""),
+                    uploaded_by=username,
+                    auto_apply=auto_apply,
+                    blobs_root=broot,
+                )
+            )
+        if raw_text:
+            created.append(
+                inbox_pipeline.ingest_inbox_item(
+                    conn,
+                    project_id=pid,
+                    unit_id=unit_id,
+                    raw_text=raw_text,
+                    uploaded_by=username,
+                    auto_apply=auto_apply,
+                    blobs_root=broot,
+                )
+            )
+    else:
+        body = await request.json()
+        raw_text = str((body or {}).get("raw_text") or "").strip()
+        auto_apply = bool((body or {}).get("auto_apply", False))
+        if not raw_text:
+            raise HTTPException(400, "请提供上传文件或 raw_text")
+        created.append(
+            inbox_pipeline.ingest_inbox_item(
+                conn,
+                project_id=pid,
+                unit_id=unit_id,
+                raw_text=raw_text,
+                uploaded_by=username,
+                auto_apply=auto_apply,
+                blobs_root=broot,
+            )
+        )
+
+    if not created:
+        raise HTTPException(400, "未收到有效文件或文本")
+    aud = audit_engine.run_unit_audit(conn, unit_id, blobs_root=broot)
+    return {"items": created, "audit": aud}
+
+
+@router.post("/inbox/{inbox_id}/resolve")
+def api_v7_resolve_inbox(
+    inbox_id: str,
+    body: dict[str, Any],
+    user=Depends(current_user),
+    conn=Depends(db),
+):
+    row = _db.fetchone_dict(conn, "SELECT * FROM v7_inbox_items WHERE id = %s", (inbox_id,))
+    if row is None:
+        raise HTTPException(404, f"收件箱条目不存在：{inbox_id}")
+    if row.get("unit_id"):
+        require_v7_unit(conn, user, str(row["unit_id"]), write=True)
+    decision = str(body.get("decision") or "apply").strip().lower()
+    override = body.get("override_action") if isinstance(body.get("override_action"), dict) else None
+    item = inbox_pipeline.resolve_inbox_item(
+        conn,
+        inbox_id,
+        decision=decision,
+        override_action=override,
+        resolved_by=str(user.get("username") or ""),
+    )
+    aud = audit_engine.run_unit_audit(conn, str(row["unit_id"]), blobs_root=v7_blobs_root()) if row.get("unit_id") else None
+    return {"item": item, "audit": aud}
+
+
+@router.post("/units/{unit_id}/packs/{pack_kind}")
+def api_v7_run_pack(
+    unit_id: str,
+    pack_kind: str,
+    body: dict[str, Any] | None = None,
+    user=Depends(current_user),
+    conn=Depends(db),
+):
+    """触发三脉冲打包生成（pre_pack / post_pack / finance_pack / case_pack）。"""
+    require_v7_unit(conn, user, unit_id, write=True)
+    b = body or {}
+    forced = set(b.get("force_overwrite_keys") or [])
+    de_ai = bool(b.get("de_ai", True))
+    broot = v7_blobs_root()
+    username = str(user.get("username") or "")
+    pk = str(pack_kind or "").strip().lower()
+
+    if pk == "pre_pack":
+        res = pack_generator.generate_pre_pack(
+            conn, unit_id, force_overwrite_keys=forced, de_ai=de_ai, blobs_root=broot, uploaded_by=username
+        )
+    elif pk == "post_pack":
+        res = pack_generator.generate_post_pack(
+            conn, unit_id, force_overwrite_keys=forced, de_ai=de_ai, blobs_root=broot, uploaded_by=username
+        )
+    elif pk == "finance_pack":
+        res = pack_generator.generate_finance_pack(
+            conn, unit_id, force_overwrite_keys=forced, blobs_root=broot, uploaded_by=username
+        )
+    elif pk == "case_pack":
+        keys = b.get("keys") if isinstance(b.get("keys"), list) else None
+        res = series_and_case.generate_case_deliverables(conn, unit_id, keys=keys, blobs_root=broot)
+    else:
+        raise HTTPException(400, f"不支持的打包类型：{pack_kind}")
+
+    aud = audit_engine.run_unit_audit(conn, unit_id, blobs_root=broot)
+    return {"result": res, "audit": aud}
+
+
+@router.post("/units/{unit_id}/deliverables/{key}/rollback")
+def api_v7_rollback_deliverable(
+    unit_id: str,
+    key: str,
+    user=Depends(current_user),
+    conn=Depends(db),
+):
+    unit, proj = require_v7_unit(conn, user, unit_id, write=True)
+    try:
+        dlv = pack_generator.rollback_deliverable(conn, proj["id"], key, unit_id=unit["id"])
+    except FileNotFoundError as exc:
+        raise HTTPException(404, str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from None
+    return {"deliverable": dlv}
+
+
+@router.post("/units/{unit_id}/deliverables/{key}/wps-sync")
+async def api_v7_wps_sync_deliverable(
+    unit_id: str,
+    key: str,
+    file: UploadFile = File(...),
+    expected_sha256: str = Form(""),
+    auto_sync_facts: bool = Form(False),
+    user=Depends(current_user),
+    conn=Depends(db),
+):
+    """桌面端 WPS/Word/Excel 保存静默回传专用协议（expected_sha256 冲突返回 409 + 精修锁 + 反向金额感知）。"""
+    unit, proj = require_v7_unit(conn, user, unit_id, write=True)
+    pid = proj["id"]
+    broot = v7_blobs_root()
+    existing = repo.get_deliverable(conn, pid, key, unit_id=unit_id)
+
+    exp_sha = str(expected_sha256 or "").strip().lower()
+    if exp_sha and existing and existing.get("current_asset_id"):
+        cur_asset = blob_store.get_asset(conn, existing["current_asset_id"])
+        cur_sha = str((cur_asset or {}).get("sha256") or "").strip().lower()
+        if cur_sha and cur_sha != exp_sha:
+            raise HTTPException(
+                409,
+                {
+                    "code": "SHA256_CONFLICT",
+                    "message": "远端文件已被他人或 AI 更新，为避免覆盖已中止回传",
+                    "current_sha256": cur_sha,
+                    "expected_sha256": exp_sha,
+                },
+            )
+
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(400, "上传文件内容为空")
+    fname = Path(str(file.filename or f"{key}.docx")).name
+    asset = blob_store.put_blob(
+        conn,
+        raw,
+        orig_filename=fname,
+        project_id=pid,
+        unit_id=unit_id,
+        mime_type=str(file.content_type or ""),
+        uploaded_by=str(user.get("username") or ""),
+        extracted_meta={"deliverable_key": key, "wps_synced": True},
+        blobs_root=broot,
+    )
+    dlv = repo.upsert_deliverable(
+        conn,
+        project_id=pid,
+        unit_id=unit_id,
+        deliverable_key=key,
+        current_asset_id=asset["id"],
+        source="wps_edited",
+    )
+
+    # 反向感知：WPS 手改决算表或报销单时检测合计金额变化
+    detected_fact_updates: dict[str, Any] = {}
+    if key == "settlement":
+        total = audit_engine._settlement_docx_total(raw)
+        if total is not None:
+            detected_fact_updates["settled_amount"] = round(total, 2)
+    elif key == "reimbursement":
+        total, _upper = audit_engine._xlsx_reimburse_totals(raw)
+        if total is not None:
+            detected_fact_updates["settled_amount"] = round(total, 2)
+
+    facts_synced = False
+    if auto_sync_facts and detected_fact_updates:
+        repo.update_unit_facts(conn, unit_id, detected_fact_updates, updated_by=str(user.get("username") or ""))
+        facts_synced = True
+
+    aud = audit_engine.run_unit_audit(conn, unit_id, blobs_root=broot)
+    return {
+        "deliverable": dlv,
+        "asset": asset,
+        "detected_fact_updates": detected_fact_updates,
+        "facts_synced": facts_synced,
+        "audit": aud,
+    }
+
+
+@router.get("/units/{unit_id}/audit")
+def api_v7_get_audit(unit_id: str, user=Depends(current_user), conn=Depends(db)):
+    require_v7_unit(conn, user, unit_id)
+    return audit_engine.run_unit_audit(conn, unit_id, blobs_root=v7_blobs_root())
+
+
+@router.post("/units/{unit_id}/audit/dismiss")
+def api_v7_dismiss_audit(
+    unit_id: str,
+    body: dict[str, Any],
+    user=Depends(current_user),
+    conn=Depends(db),
+):
+    require_v7_unit(conn, user, unit_id, write=True)
+    rule_code = str(body.get("rule_code") or "").strip()
+    if not rule_code:
+        raise HTTPException(400, "rule_code 不能为空")
+    rec = audit_engine.dismiss_audit_warning(
+        conn,
+        unit_id,
+        rule_code,
+        fingerprint=str(body.get("fingerprint") or ""),
+        reason=str(body.get("reason") or "已核实无误"),
+        dismissed_by=str(user.get("username") or ""),
+    )
+    aud = audit_engine.run_unit_audit(conn, unit_id, blobs_root=v7_blobs_root())
+    return {"dismissal": rec, "audit": aud}
+
+
+@router.post("/units/{unit_id}/audit/match-photos")
+def api_v7_match_photos(
+    unit_id: str,
+    body: dict[str, Any] | None = None,
+    user=Depends(current_user),
+    conn=Depends(db),
+):
+    """按需触发九宫格编号拼图单次闭卷找图（自动取未匹配的非耗材报销品名）。"""
+    require_v7_unit(conn, user, unit_id, write=True)
+    b = body or {}
+    target_items = b.get("target_items")
+    if not isinstance(target_items, list) or not target_items:
+        aud_before = audit_engine.run_unit_audit(conn, unit_id, blobs_root=v7_blobs_root())
+        target_items = [
+            str(a["item_name"])
+            for a in aud_before["amber_lights"]
+            if str(a.get("rule_code") or "").startswith("EXPENSE_MISSING_IN_BRIEF:") and a.get("item_name")
+        ]
+    apply_tags = bool(b.get("apply_tags", True))
+    res = contact_sheet_matcher.match_expenses_on_contact_sheet(
+        conn,
+        unit_id,
+        [str(x) for x in target_items],
+        blobs_root=v7_blobs_root(),
+        apply_tags=apply_tags,
+    )
+    aud_after = audit_engine.run_unit_audit(conn, unit_id, blobs_root=v7_blobs_root())
+    return {"match": res, "audit": aud_after}

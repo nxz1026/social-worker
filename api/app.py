@@ -139,6 +139,10 @@ from api.routes import feishu_field as _r_feishu_field  # noqa: E402
 from api.routes import people as _r_people  # noqa: E402
 from api.routes import copilot as _r_copilot  # noqa: E402
 from api.routes import client_ops as _r_client_ops  # noqa: E402
+from api.routes import v7_projects as _r_v7_projects  # noqa: E402
+from api.routes import v7_units as _r_v7_units  # noqa: E402
+from api.routes import v7_inbox_and_packs as _r_v7_inbox  # noqa: E402
+from api.routes import v7_assets as _r_v7_assets  # noqa: E402
 # 测试直接按名字调端点函数（tests/test_api_web.py），这里保留同名入口。
 from api.routes.projects import (api_check_project, api_create_project,  # noqa: E402,F401
                                  api_create_project_from_docx,
@@ -158,6 +162,10 @@ app.include_router(_r_feishu_field.router)
 app.include_router(_r_people.router)
 app.include_router(_r_copilot.router)
 app.include_router(_r_client_ops.router)
+app.include_router(_r_v7_projects.router)
+app.include_router(_r_v7_units.router)
+app.include_router(_r_v7_inbox.router)
+app.include_router(_r_v7_assets.router)
 # 测试的 autouse fixture 只 patch app.audit（7 个测试文件都这么做）。routes 里的
 # 端点从 shared.audit 模块全局名取 audit，所以让 shared.audit.audit 与 app.audit
 # 指向同一个对象：patch app.audit 后两处同时变成空操作，审计不会落库。

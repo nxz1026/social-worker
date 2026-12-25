@@ -1,0 +1,121 @@
+"""v7 API 路由公共辅助：Blob 路径解析、项目/单元 RBAC 鉴权与下载响应头。"""
+from __future__ import annotations
+
+import urllib.parse
+from pathlib import Path
+from typing import Any
+
+from fastapi import HTTPException
+
+from api import state as api_state
+from api.apikey import is_readonly_key
+from engine.v7 import db as _db
+from engine.v7 import repo as _repo
+
+
+def v7_blobs_root() -> Path:
+    """动态读取 `api.state.ROOT / 'blobs'`，确保测试 monkeypatch 生效。"""
+    return Path(api_state.ROOT) / "blobs"
+
+
+def is_admin(user: dict[str, Any]) -> bool:
+    return str(user.get("role") or "") == "admin"
+
+
+def can_global_write(user: dict[str, Any]) -> bool:
+    if is_readonly_key(user):
+        return False
+    return str(user.get("role") or "") in ("admin", "editor")
+
+
+def allowed_project_keys(user: dict[str, Any]) -> set[str] | None:
+    """`admin` 返回 `None`（不限制）；其他角色返回授权项目标识集合。"""
+    if is_admin(user):
+        return None
+    raw = user.get("projects")
+    if isinstance(raw, dict):
+        return {str(k).strip() for k in raw.keys() if str(k).strip()}
+    if isinstance(raw, (list, tuple, set)):
+        return {str(k).strip() for k in raw if str(k).strip()}
+    return set()
+
+
+def _project_access_level(conn: Any, user: dict[str, Any], proj: dict[str, Any]) -> str | None:
+    """返回 `'write'` / `'read'` / `None`（无权）。"""
+    if is_admin(user):
+        return "write"
+    raw = user.get("projects")
+    if isinstance(raw, dict):
+        mapping = {str(k).strip(): str(v or "read").strip().lower() for k, v in raw.items()}
+    elif isinstance(raw, (list, tuple, set)):
+        mapping = {str(k).strip(): "write" for k in raw if str(k).strip()}
+    else:
+        return None
+
+    keys = {
+        str(proj.get("id") or "").strip(),
+        str(proj.get("slug") or "").strip(),
+        str(proj.get("name") or "").strip(),
+    }
+    alias_rows = _db.fetchall_dict(
+        conn, "SELECT alias_name FROM v7_project_aliases WHERE project_id = %s", (proj["id"],)
+    )
+    keys.update(str(r.get("alias_name") or "").strip() for r in alias_rows)
+
+    best: str | None = None
+    for k in keys:
+        if not k or k not in mapping:
+            continue
+        lvl = mapping[k]
+        if lvl == "write":
+            best = "write"
+            break
+        best = "read"
+    return best
+
+
+def require_v7_project(
+    conn: Any,
+    user: dict[str, Any],
+    project_id: str,
+    *,
+    write: bool = False,
+) -> dict[str, Any]:
+    """解析项目并校验当前用户读/写权限。"""
+    proj = _repo.get_project(conn, project_id)
+    if proj is None:
+        raise HTTPException(404, f"项目不存在：{project_id}")
+
+    access = _project_access_level(conn, user, proj)
+    if access is None:
+        raise HTTPException(403, "无权访问该项目")
+
+    if write:
+        if not can_global_write(user):
+            raise HTTPException(403, "无写权限（需 editor/admin 且非只读 Key）")
+        if access != "write":
+            raise HTTPException(403, "仅对该项目拥有只读权限")
+    return proj
+
+
+def require_v7_unit(
+    conn: Any,
+    user: dict[str, Any],
+    unit_id: str,
+    *,
+    write: bool = False,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """加载服务单元与所属项目，并执行项目级 RBAC 校验。"""
+    unit = _repo.get_unit(conn, unit_id)
+    if unit is None:
+        raise HTTPException(404, f"服务单元不存在：{unit_id}")
+    proj = require_v7_project(conn, user, unit["project_id"], write=write)
+    return unit, proj
+
+
+def content_disposition(filename: str, *, inline: bool = False) -> str:
+    """RFC 5987 UTF-8 编码下载/内联响应头，安全兼容中文文件名。"""
+    safe = str(filename or "file").replace("\r", "").replace("\n", "").replace('"', "_")
+    mode = "inline" if inline else "attachment"
+    quoted = urllib.parse.quote(safe, safe="")
+    return f"{mode}; filename=\"{safe.encode('ascii', 'ignore').decode('ascii') or 'file'}\"; filename*=UTF-8''{quoted}"

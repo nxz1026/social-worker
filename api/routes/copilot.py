@@ -57,6 +57,7 @@ class SessionCreateBody(BaseModel):
     title: str = ""
     active_project: str = ""
     active_activity: str = ""
+    active_unit_id: str | None = None
 
 
 class ChatBody(BaseModel):
@@ -64,6 +65,7 @@ class ChatBody(BaseModel):
     session_id: str = ""
     active_project: str | None = None
     active_activity: str | None = None
+    active_unit_id: str | None = None
     stream: bool = True
     client_capabilities: list[str] = Field(default_factory=list)
 
@@ -97,6 +99,7 @@ def api_copilot_create_session(body: SessionCreateBody | None = None, user=Depen
         title=b.title,
         active_project=b.active_project,
         active_activity=b.active_activity,
+        context={"active_unit_id": b.active_unit_id} if b.active_unit_id else {},
     )
     return sess
 
@@ -187,9 +190,14 @@ def api_copilot_chat(
             title=msg_text[:28],
             active_project=body.active_project or "",
             active_activity=body.active_activity or "",
+            context={"active_unit_id": body.active_unit_id} if body.active_unit_id else {},
         )
 
-    # 支持前端手动清空或切换当前活跃活动上下文
+    # 支持前端手动清空或切换当前活跃活动 / v7 服务单元上下文
+    if body.active_unit_id is not None:
+        cur_ctx = dict(sess.get("context") or {})
+        cur_ctx["active_unit_id"] = str(body.active_unit_id or "").strip()
+        sess = {**sess, "context": cur_ctx}
     if body.active_project is not None or body.active_activity is not None:
         sess = update_session_context(
             sess["id"],

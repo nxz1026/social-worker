@@ -222,6 +222,77 @@ LOCAL_FS_TOOL_SCHEMAS: list[dict[str, Any]] = [
     },
 ]
 
+V7_TOOL_SCHEMAS: list[dict[str, Any]] = [
+    {
+        "type": "function",
+        "function": {
+            "name": "v7_resolve_unit",
+            "description": "（v7 工作台）在 PG 领域模型中按关键词模糊定位活动/连续小组/专业个案，并绑定当前会话上下文 active_unit_id。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "服务单元关键词或标题简称"},
+                    "project_hint": {"type": "string", "description": "可选，项目名或简称提示"},
+                },
+                "required": ["query"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "v7_inspect_unit",
+            "description": "（v7 工作台）查看指定服务单元的结构化事实卡、交付物状态与红黄灯迎检体检摘要。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "unit_id": {"type": "string", "description": "可选，默认使用当前会话绑定的 active_unit_id"},
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "v7_update_unit_facts",
+            "description": "（v7 工作台）直接修改指定服务单元的结构化事实卡（日期、地点、人数、预算等，自动递增 facts_rev），可选附带一条速记，并推送 ui_refresh 实时刷新前端卡片。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "unit_id": {"type": "string", "description": "可选，默认使用当前会话绑定的 active_unit_id"},
+                    "facts_patch": {"type": "object", "description": "要更新的事实字段字典，如 occurred_date/location/actual_count/volunteer_count/highlights"},
+                    "note": {"type": "string", "description": "可选，同步追加的一手现场速记"},
+                },
+                "required": ["facts_patch"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "v7_run_pulse_pack",
+            "description": "（v7 工作台）一键触发三脉冲或个案打包生成（pre_pack=备料包、post_pack=交差包、finance_pack=报账包、case_pack=个案包）。默认保护 wps_edited 人工精修稿。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "unit_id": {"type": "string", "description": "可选，默认使用当前会话绑定的 active_unit_id"},
+                    "pack_kind": {
+                        "type": "string",
+                        "enum": ["pre_pack", "post_pack", "finance_pack", "case_pack"],
+                    },
+                    "force_overwrite_keys": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "可选，需强制覆盖 wps_edited 的交付物 key 列表",
+                    },
+                },
+                "required": ["pack_kind"],
+            },
+        },
+    },
+]
+TOOL_SCHEMAS.extend(V7_TOOL_SCHEMAS)
+
 _TOOL_STATUS_LABEL = {
     "resolve_activity": "正在定位项目与活动…",
     "get_my_todos": "正在整理你的待办与预警…",
@@ -234,6 +305,10 @@ _TOOL_STATUS_LABEL = {
     "local_save_workbench_file": "正在定位工作台文件并下发保存到本机…",
     "local_list_dir": "正在请求桌面端列出本机目录…",
     "local_upload_to_activity": "正在请求桌面端上传本机文件…",
+    "v7_resolve_unit": "正在定位服务单元…",
+    "v7_inspect_unit": "正在读取事实卡与体检报告…",
+    "v7_update_unit_facts": "正在更新活动事实卡…",
+    "v7_run_pulse_pack": "正在一键生成阶段材料包…",
 }
 
 
@@ -341,6 +416,8 @@ class CopilotToolbox:
         self.cards: list[dict[str, Any]] = []
         self.active_project: str = str(session.get("active_project") or "")
         self.active_activity: str = str(session.get("active_activity") or "")
+        ctx = session.get("context") if isinstance(session.get("context"), dict) else {}
+        self.active_unit_id: str = str(ctx.get("active_unit_id") or "")
         self.context_dirty = False
 
     def _add_card(self, card: dict[str, Any]) -> None:
@@ -773,6 +850,153 @@ class CopilotToolbox:
             "local_path": local_path,
             "note": "已向桌面客户端下发上传动作卡。",
         }
+
+    # ------------------------------------------------------------------
+    # v7 领域模型事实卡与三脉冲打包工具
+    # ------------------------------------------------------------------
+
+    def _v7_ctx_unit_id(self, args: dict[str, Any]) -> str:
+        uid = str(args.get("unit_id") or self.active_unit_id or "").strip()
+        if not uid:
+            raise ApiError(400, "MISSING_UNIT", "请先定位或传入 unit_id")
+        return uid
+
+    def _tool_v7_resolve_unit(self, args: dict[str, Any]) -> dict[str, Any]:
+        from api.routes.v7_common import allowed_project_keys
+        from engine.v7 import repo as _v7_repo
+
+        query = str(args.get("query") or "").strip().lower()
+        project_hint = str(args.get("project_hint") or "").strip().lower()
+        if not query:
+            return {"ok": False, "error": "缺少 query"}
+        allowed = allowed_project_keys(self.user)
+        projs = _v7_repo.list_projects(self.conn, allowed_projects=allowed)
+        if project_hint:
+            filtered = [
+                p for p in projs
+                if project_hint in str(p.get("name") or "").lower()
+                or project_hint in str(p.get("slug") or "").lower()
+                or project_hint in str(p.get("short_name") or "").lower()
+            ]
+            if filtered:
+                projs = filtered
+
+        matches: list[dict[str, Any]] = []
+        for p in projs:
+            for u in _v7_repo.list_units(self.conn, p["id"]):
+                hay = f"{u.get('title') or ''} {u.get('code') or ''} {u.get('legacy_dirname') or ''}".lower()
+                if query in hay or (len(query) >= 2 and all(ch in hay for ch in query[:4])):
+                    matches.append({
+                        "unit_id": u["id"],
+                        "project_id": p["id"],
+                        "project_name": p.get("short_name") or p["slug"],
+                        "title": u["title"],
+                        "unit_kind": u["unit_kind"],
+                        "code": u.get("code") or "",
+                        "exact": query in hay,
+                    })
+        matches.sort(key=lambda m: (0 if m["exact"] else 1, m["title"]))
+        if not matches:
+            return {"ok": True, "status": "not_found", "matches": []}
+        if len(matches) == 1 or (matches[0]["exact"] and not (len(matches) > 1 and matches[1]["exact"])):
+            top = matches[0]
+            self.active_unit_id = top["unit_id"]
+            self.context_dirty = True
+            return {"ok": True, "status": "matched", "unit": top}
+        return {"ok": True, "status": "ambiguous", "matches": matches[:5]}
+
+    def _tool_v7_inspect_unit(self, args: dict[str, Any]) -> dict[str, Any]:
+        from api.routes.v7_common import require_v7_unit, v7_blobs_root
+        from engine.v7 import audit_engine as _v7_audit, repo as _v7_repo
+
+        uid = self._v7_ctx_unit_id(args)
+        unit, proj = require_v7_unit(self.conn, self.user, uid, write=False)
+        facts = _v7_repo.ensure_unit_facts(self.conn, uid)
+        dlvs = _v7_repo.list_deliverables(self.conn, proj["id"], unit_id=uid)
+        aud = _v7_audit.run_unit_audit(self.conn, uid, blobs_root=v7_blobs_root())
+        return {
+            "ok": True,
+            "project": {"id": proj["id"], "name": proj.get("short_name") or proj["slug"]},
+            "unit": unit,
+            "facts": facts,
+            "deliverables": [
+                {
+                    "key": d["deliverable_key"],
+                    "source": d["source"],
+                    "has_file": bool(d.get("current_asset_id")),
+                    "has_signed": bool(d.get("signed_asset_id")),
+                    "facts_rev": d.get("based_on_facts_rev"),
+                }
+                for d in dlvs
+            ],
+            "audit": aud,
+        }
+
+    def _tool_v7_update_unit_facts(self, args: dict[str, Any]) -> dict[str, Any]:
+        from api.routes.v7_common import require_v7_unit, v7_blobs_root
+        from engine.v7 import audit_engine as _v7_audit, repo as _v7_repo
+
+        uid = self._v7_ctx_unit_id(args)
+        _unit, _proj = require_v7_unit(self.conn, self.user, uid, write=True)
+        patch = args.get("facts_patch") if isinstance(args.get("facts_patch"), dict) else {}
+        note_text = str(args.get("note") or "").strip()
+        username = str(self.user.get("username") or "")
+
+        res = _v7_repo.update_unit_facts(self.conn, uid, patch, updated_by=username)
+        note_obj = None
+        if note_text:
+            note_obj = _v7_repo.add_unit_note(self.conn, uid, note_text, source="copilot", author=username)
+        aud = _v7_audit.run_unit_audit(self.conn, uid, blobs_root=v7_blobs_root())
+
+        self.active_unit_id = uid
+        self._add_card({
+            "type": "ui_refresh",
+            "unit_id": uid,
+            "facts_rev": res["facts"]["facts_rev"],
+            "changed_fields": res["changed_fields"],
+            "note_added": bool(note_obj),
+        })
+        return {
+            "ok": True,
+            "unit_id": uid,
+            "facts": res["facts"],
+            "changed": res["changed"],
+            "changed_fields": res["changed_fields"],
+            "note": note_obj,
+            "audit_summary": aud["summary"],
+        }
+
+    def _tool_v7_run_pulse_pack(self, args: dict[str, Any]) -> dict[str, Any]:
+        from api.routes.v7_common import require_v7_unit, v7_blobs_root
+        from engine.v7 import audit_engine as _v7_audit, pack_generator as _v7_packs, series_and_case as _v7_sc
+
+        uid = self._v7_ctx_unit_id(args)
+        _unit, _proj = require_v7_unit(self.conn, self.user, uid, write=True)
+        pack_kind = str(args.get("pack_kind") or "").strip().lower()
+        forced = set(args.get("force_overwrite_keys") or [])
+        broot = v7_blobs_root()
+        username = str(self.user.get("username") or "")
+
+        if pack_kind == "pre_pack":
+            res = _v7_packs.generate_pre_pack(self.conn, uid, force_overwrite_keys=forced, blobs_root=broot, uploaded_by=username)
+        elif pack_kind == "post_pack":
+            res = _v7_packs.generate_post_pack(self.conn, uid, force_overwrite_keys=forced, blobs_root=broot, uploaded_by=username)
+        elif pack_kind == "finance_pack":
+            res = _v7_packs.generate_finance_pack(self.conn, uid, force_overwrite_keys=forced, blobs_root=broot, uploaded_by=username)
+        elif pack_kind == "case_pack":
+            res = _v7_sc.generate_case_deliverables(self.conn, uid, blobs_root=broot)
+        else:
+            return {"ok": False, "error": f"不支持的 pack_kind：{pack_kind}"}
+
+        aud = _v7_audit.run_unit_audit(self.conn, uid, blobs_root=broot)
+        self._add_card({
+            "type": "ui_refresh",
+            "unit_id": uid,
+            "pack_kind": pack_kind,
+            "generated_keys": [g["deliverable_key"] for g in (res.get("generated") or res.get("rendered") or [])],
+            "skipped_wps_edited": res.get("skipped_wps_edited") or [],
+        })
+        return {"ok": True, "unit_id": uid, "pack_kind": pack_kind, "result": res, "audit_summary": aud["summary"]}
 
 
 def execute_confirmed_action(
