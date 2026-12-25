@@ -187,3 +187,45 @@ def test_sw_run_empty_shell_warning_strict_and_code_mismatch(tmp_path: Path, mon
     assert ei.value.status_code == 400
     assert ei.value.code == "INCOMPLETE_CONTENT"
     assert not (adir / "_strict_test.docx").exists()
+
+
+def test_leader_and_social_worker_separated(tmp_path, monkeypatch):
+    """项目同时配置 leader 和 social_worker 时，执行社工优先取活动级→staff.social_worker，不混用负责人。"""
+    import yaml
+    from engine import activity as eng_act, projects as eng_projects
+
+    proj = "A社区分离测试"
+    pdir = tmp_path / proj
+    adir = pdir / "活动" / "01-测试活动"
+    adir.mkdir(parents=True)
+    (pdir / f"{proj}.yaml").write_text(
+        yaml.safe_dump({
+            "project": {"name": "A社区项目", "short": proj, "code_rules": {}},
+            "staff": {
+                "leader": {"name": "负责人甲", "phone": "13800000001"},
+                "social_worker": {"name": "社工乙", "role": "执行社工"},
+            },
+        }, allow_unicode=True),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(eng_projects, "PROJECTS_ROOT", tmp_path)
+
+    # 活动未指定执行社工：执行社工 / 项目社工取 staff.social_worker，项目负责人取 staff.leader
+    (adir / "activity.yaml").write_text(
+        yaml.safe_dump({"code": "CDYJR2026006-C-1225001"}, allow_unicode=True),
+        encoding="utf-8",
+    )
+    d1 = eng_act.build_data(proj, str(adir))
+    assert d1["项目负责人"] == "负责人甲"
+    assert d1["执行社工"] == "社工乙"
+    assert d1["项目社工"] == "社工乙"
+
+    # 活动显式指定执行社工：优先取活动级值
+    (adir / "activity.yaml").write_text(
+        yaml.safe_dump({"code": "CDYJR2026006-C-1225001", "执行社工": "社工丙"}, allow_unicode=True),
+        encoding="utf-8",
+    )
+    d2 = eng_act.build_data(proj, str(adir))
+    assert d2["项目负责人"] == "负责人甲"
+    assert d2["执行社工"] == "社工丙"
+    assert d2["项目社工"] == "社工丙"

@@ -16,7 +16,9 @@ function apRows(d) {
     .map(it => {
       const y = (it && it.data) || {};
       const p = y.project || {}, party = y.parties || {};
-      const leader = (y.staff || {}).leader || {};
+      const staff = y.staff || {};
+      const leader = staff.leader || {};
+      const sw = staff.social_worker || {};
       const period = p.period || {};
       return {
         raw: it, name: it.name, has_config: !!it.has_config,
@@ -26,6 +28,7 @@ function apRows(d) {
         funder: (party.funder || {}).name || '',
         executer: (party.executer || {}).name || '',
         leader: leader.name || '', phone: leader.phone || '',
+        social_worker: sw.name || '',
         start: period.start || '', end: period.end || '',
         budget: (y.budget || {}).total ?? '',
       };
@@ -61,7 +64,7 @@ async function pageAdminProjects(params) {
       <td>${r.category ? `<span class="badge info">${esc(r.category)}</span>` : '<span class="badge muted">未分类</span>'}
         <div class="muted" style="font-size:12px">${esc(r.level || '—')}</div></td>
       <td>${esc(r.start || '—')} ～ ${esc(r.end || '—')}</td>
-      <td>${esc(r.leader || '—')}${r.phone ? `<div class="muted mono" style="font-size:12px">${esc(r.phone)}</div>` : ''}</td>
+      <td>${esc(r.leader || '—')}${r.phone ? `<div class="muted mono" style="font-size:12px">${esc(r.phone)}</div>` : ''}${r.social_worker ? `<div class="muted" style="font-size:12px">执行：${esc(r.social_worker)}</div>` : ''}</td>
       <td class="nowrap">
         <button class="btn sm" data-act="ap-edit" data-name="${esc(r.name)}">编辑</button>
         <a class="btn sm" href="#/admin/users?grant=${enc(r.name)}">授权</a>
@@ -87,7 +90,7 @@ async function pageAdminProjects(params) {
       <div class="card-head" style="padding:16px 16px 0"><h3>项目列表</h3>
         <span class="muted">${shown.length} / ${apCache.length}</span></div>
       <div class="table-wrap"><table>
-        <thead><tr><th>项目 / 目录</th><th>类别 / 级别</th><th>周期</th><th>负责人</th><th>操作</th></tr></thead>
+        <thead><tr><th>项目 / 目录</th><th>类别 / 级别</th><th>周期</th><th>负责人 / 执行社工</th><th>操作</th></tr></thead>
         <tbody>${rows || `<tr><td colspan="5">${empty('没有符合条件的项目')}</td></tr>`}</tbody>
       </table></div>
     </div>`;
@@ -111,6 +114,7 @@ function apEditModal(name) {
       ${apField('apFunder', '立项单位', it.funder)}
       ${apField('apExecuter', '申报单位', it.executer)}
       ${apField('apLeader', '项目负责人', it.leader)}
+      ${apField('apSocialWorker', '默认执行社工', it.social_worker, '活动未单独指定时使用')}
       ${apField('apPhone', '联系电话', it.phone)}
       ${apField('apStart', '周期开始', it.start, '2026-07-01')}
       ${apField('apEnd', '周期结束', it.end, '2027-02-28')}
@@ -146,6 +150,13 @@ async function apSave(name) {
   data.staff = data.staff || {};
   data.staff.leader = Object.assign({}, data.staff.leader || {},
     { name: ($('apLeader') || {}).value.trim(), phone: ($('apPhone') || {}).value.trim() });
+  const swName = ($('apSocialWorker') || {}).value.trim();
+  if (swName) {
+    data.staff.social_worker = Object.assign({}, data.staff.social_worker || {},
+      { name: swName, role: (data.staff.social_worker && data.staff.social_worker.role) || '执行社工' });
+  } else if (data.staff.social_worker) {
+    data.staff.social_worker.name = '';
+  }
   const budget = ($('apBudget') || {}).value.trim();
   data.budget = data.budget || {};
   if (budget !== '') {

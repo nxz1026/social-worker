@@ -214,6 +214,7 @@ function renderProjectWorkspaceShell(proj, acts, activeTab, bodyHtml, stats = nu
     p.level ? `<span class="meta-pill">${esc(p.level)}</span>` : '',
     periodStr ? `<span class="meta-pill">${esc(periodStr)}</span>` : '',
     (staff.leader || {}).name ? `<span class="meta-pill">负责人：${esc(staff.leader.name)}</span>` : '',
+    (staff.social_worker || {}).name ? `<span class="meta-pill">执行社工：${esc(staff.social_worker.name)}</span>` : '',
     budget.total != null ? `<span class="meta-pill">预算 ¥${esc(String(budget.total))}</span>` : '',
     stTotal ? `<span class="meta-pill">完整 <b>${stComplete}</b>/${stTotal}</span>` : '',
     stEmpty ? `<span class="meta-pill">未开始 <b>${stEmpty}</b></span>` : '',
@@ -336,6 +337,7 @@ export async function pageProject(name, params = null) {
               ${kv('类别 / 级别', esc([p.category, p.level].filter(Boolean).join(' · ') || '—'))}
               ${kv('项目周期', esc([period.start, period.end].filter(Boolean).join(' ～ ') || '—'))}
               ${kv('项目负责人', esc((staff.leader || {}).name || '—'))}
+              ${(staff.social_worker || {}).name ? kv('执行社工', esc(staff.social_worker.name)) : ''}
             </div>
           </div>
           <div class="kv-group">

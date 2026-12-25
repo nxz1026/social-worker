@@ -572,3 +572,14 @@ def test_login_api_uses_no_auth_redirect():
     assert "noAuthRedirect: true" in m.group(0), (
         "api('/login', ...) 必须传入 noAuthRedirect: true 以保留 401 真实错误文案"
     )
+
+
+def test_prefill_data_separates_leader_and_social_worker():
+    """生成材料弹窗预填时，执行社工不能硬编码为 leader.name。"""
+    src = (REPO / "web" / "modules" / "activity-modals.js").read_text(encoding="utf-8")
+    m = re.search(r"function prefillData\([\s\S]*?\n\}", src)
+    assert m is not None, "未找到 prefillData 函数"
+    body = m.group(0)
+    assert "social_worker" in body
+    assert "'执行社工': leader.name" not in body
+    assert "'项目社工': leader.name" not in body

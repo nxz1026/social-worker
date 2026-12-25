@@ -549,12 +549,12 @@ def build_data(project_name: str, activity_dir: str,
     leader = staff.get("leader") if isinstance(staff.get("leader"), dict) else {}
     funder = parties.get("funder") if isinstance(parties.get("funder"), dict) else {}
     # 活动通知等对外文书要写社区名与联系电话：funder 是社区全称，
-    # 电话优先取 staff.leader.phone（项目 yaml），其次取活动里的「联系电话」。
+    # 电话优先取活动里的「联系电话」，其次执行社工（staff.social_worker.phone），最后负责人。
     community = _text(funder.get("name"))
-    phone = (_text(leader.get("phone"))
-             or _text(activity.get("联系电话"))
+    phone = (_text(activity.get("联系电话"))
              or _text(activity.get("phone"))
-             or _text((staff.get("social_worker") or {}).get("phone")))
+             or _text((staff.get("social_worker") or {}).get("phone"))
+             or _text(leader.get("phone")))
 
     today = _today_text()
 

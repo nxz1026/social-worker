@@ -219,15 +219,19 @@ function prefillData(proj, detail, dirname) {
   const d = (proj && proj.data) || {};
   const p = d.project || {};
   const parties = d.parties || {};
-  const leader = (d.staff || {}).leader || {};
+  const staff = d.staff || {};
+  const leader = staff.leader || {};
+  const sw = staff.social_worker || {};
+  const execSw = (detail && detail['执行社工']) || sw.name || leader.name || '';
   const executer = parties.executer || {};
   return {
     '项目名称': p.name || (proj && proj.name) || '',
     '活动名称': activityNameFromDir(dirname),
     '项目编号': (detail && detail.code) || '',
     '项目负责人': leader.name || '',
-    '项目社工': leader.name || '',
-    '执行社工': leader.name || '',
+    '项目社工': execSw,
+    '执行社工': execSw,
+    '负责社工': execSw,
     '年月日': todayCn(),
     '填表日期': todayCn(),
     '收款单位': executer.name || '',

@@ -444,7 +444,7 @@ def _facts(act_dir: Path) -> dict:
         except (FileNotFoundError, ValueError):
             base = {}
         for key in ("项目名称", "活动名称", "活动时间", "活动地点",
-                    "项目社工", "实际人数", "年月日"):
+                    "项目社工", "执行社工", "实际人数", "年月日"):
             if not facts.get(key) and base.get(key):
                 facts[key] = base[key]
     return facts
@@ -452,7 +452,7 @@ def _facts(act_dir: Path) -> dict:
 
 # 05 汇总表版面上所有占位符（引擎扫描用；缺一个就是模板被人改坏了）
 SUMMARY_KEYS = (
-    "项目名称", "活动名称", "活动时间", "活动地点", "项目社工",
+    "项目名称", "活动名称", "活动时间", "活动地点", "项目社工", "执行社工",
     "测评人数", "实际人数", "总得分", "平均分", "最高分", "最低分",
     "中位数", "标准差", "极差", "未录分数", "口径", "满意率", "评定等级",
     "图:分数段", "图:等第", "图:维度", "图述", "年月日", "平均得分", "回收问卷份数",
@@ -486,6 +486,7 @@ def summary_data(stats: dict, facts: dict,
         "活动时间": facts.get("活动时间") or empty,
         "活动地点": facts.get("活动地点") or empty,
         "项目社工": facts.get("项目社工") or empty,
+        "执行社工": facts.get("执行社工") or facts.get("项目社工") or empty,
         # 页脚「出具日期」用的是活动当天，不是打印日
         "年月日": facts.get("年月日") or facts.get("活动时间") or empty,
         "测评人数": str(stats["份数"]),

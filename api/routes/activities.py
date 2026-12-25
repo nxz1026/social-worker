@@ -280,6 +280,7 @@ def api_activity_detail(name: str, dirname: str, user=Depends(current_user)):
         "dirname": dirname,
         "code": str(act.get("code") or ""),
         "status": str(act.get("status") or ""),
+        "执行社工": str(act.get("执行社工") or ""),
         # 生成材料弹窗要拿它预填「年月日」：满意度类表单的日期栏是活动日期
         "活动时间": str(act.get("活动时间") or ""),
         "活动时间_cn": (_activity._cn_date_only(act.get("活动时间"))
