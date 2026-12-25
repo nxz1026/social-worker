@@ -12,6 +12,8 @@
 > **2026-12-24 v6 实测同步**：已下线历史遗留与重复入口：`/api/docs*`、`/api/wx*`、`/api/queue*`、`/api/cognee/*`、`/api/kb/public/ingest`、`/api/kb/public/text-ingest` 及重复的 `/api/ai-tone/{detect,rewrite}`（统一使用 `/api/materials/ai-tone/*`）；新增 `POST /api/materials/ai-tone/rewrite-docx` 与 `POST /api/templates/inspect`。详见 `docs/v6-三仓瘦身与文书引擎增强实施方案.md`。
 > `require_admin` 接口显式拒绝 `api_key` 通道（返回 403），仅允许 Web 登录会话（`x-token`）。
 > **2026-12-24（v4 / v4.1）同步**：当前服务共 **129 个路径 / 158 个 OpenAPI 操作**（含人员通讯录 `/api/people*` 17 个操作、飞书一键免登 SSO 2 个端点）；Web 登录会话（`x-token`）有效期调整为 **7 天（168 小时）滑动续期**（剩余不足一半自动顺延）；`GET /api/dashboard` 新增优先级 **`todos`** 待办列表与 15s 内存缓存（写操作即时失效）；`GET /api/admin/users` 新增 `feishu_bound` 字段标识用户是否已绑定飞书。
+>
+> **2026-12-25（v7）同步**：已完成旧版路由收敛，当前服务共 **98 个路径 / 118 个 OpenAPI 操作**；`PATCH /api/admin/users/{uid}` 新增支持修改 `username`（空值 400、重名 409），管理台集成 `POST /api/sw/keys/{key_id}/reveal` 按需显隐与复制 Token；旧 Obsidian `.md` 摘要副产物不再作为交付物入库（单元收件箱自动提取正文作速记）；跨活动相似照片体检（`dHash`）排除标准化表单与票据扫描件，仅保留 `sha256` 同字节查重。
 
 ## 1. 网络接入
 
@@ -1612,7 +1614,7 @@ python3 scripts/verify_assets.py
 |---|---|
 | `GET  /api/admin/users` | 用户列表（含 `real_name`、`projects` 字典） |
 | `POST /api/admin/users` | 建用户：`{username,password,role,real_name,projects}`；`role` 为 `admin/editor/viewer` |
-| `PATCH /api/admin/users/{uid}` | 改 `real_name` / `role` / `enabled` / `password` / `projects`；改密会清掉该用户全部会话 |
+| `PATCH /api/admin/users/{uid}` | 改 `username` / `real_name` / `role` / `enabled` / `password` / `projects`；改密会清掉该用户全部会话 |
 | `DELETE /api/admin/users/{uid}` | 删用户（不能删自己、不能删最后一个 admin） |
 | `DELETE /api/admin/users/{uid}/sessions` | 踢掉该用户全部会话 |
 | `GET /api/admin/users/{uid}/credentials` | 读取用户级凭据（`llm` / `decision_llm` / `embedding` / `ima` / `feishu`，敏感字段脱敏，含生效来源 `sources`: `user`/`admin`/`empty`），仅 admin |
