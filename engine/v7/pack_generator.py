@@ -1,0 +1,721 @@
+"""v7 三脉冲同源生成引擎（Pre / Post / Finance Pack）与 WPS 精修保护锁。
+
+核心准则：
+1. 唯一数据源：只从 PG（v7_projects + v7_service_units + v7_unit_facts + notes + expenses + participants）
+   组装填充数据，绝不再扫磁盘正则抠旧 Word；
+2. 时序红线：`post_pack`（活动刚结束赶简报）默认 `include_plan_materials=False`，
+   严禁将计划书里未核实的预算拟购物资硬塞进简报正文；
+3. WPS 精修锁：`source == 'wps_edited'` 的交付物除非显式列入 `force_overwrite_keys`，
+   否则一律跳过保护，绝不静默覆盖人工修改版；
+4. 历史回滚：每次覆盖生成保留最近 5 份 `history_asset_ids`，支持 `rollback_deliverable` 秒级恢复。
+"""
+from __future__ import annotations
+
+import logging
+import os
+import tempfile
+from pathlib import Path
+from typing import Any, Callable
+
+from engine import ai_tone as _ai_tone
+from engine import calc as _calc
+from engine import fill as _fill
+from engine import invoice_report as _inv_report
+from engine import llm as _llm
+from engine import suites
+from . import blob_store as _blobs
+from . import db as _db
+from . import repo as _repo
+from . import series_and_case as _series
+
+log = logging.getLogger("socialwork.v7.packs")
+
+_BANNER_KEYWORDS = ("横幅", "全景", "合影", "开场", "签到")
+
+
+def _snapshot_of(facts: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "occurred_date": str(facts.get("occurred_date") or ""),
+        "location": str(facts.get("location") or ""),
+        "actual_count": facts.get("actual_count"),
+        "expected_count": facts.get("expected_count"),
+        "questionnaire_count": facts.get("questionnaire_count"),
+        "settled_amount": facts.get("settled_amount"),
+    }
+
+
+def _resolve_template(
+    suite_name: str,
+    tpl_filename: str,
+    template_resolver: Callable[[str, str], Path] | None,
+) -> Path | None:
+    if not tpl_filename:
+        return None
+    if template_resolver is not None:
+        p = template_resolver(suite_name, tpl_filename)
+        return Path(p) if p and Path(p).is_file() else None
+    from api.shared import domain as _domain
+
+    try:
+        return _domain.find_template(Path(tpl_filename).stem, suite=suite_name)
+    except Exception:
+        return None
+
+
+def _is_wps_protected(
+    conn: Any,
+    project_id: str,
+    unit_id: str,
+    deliverable_key: str,
+    force_overwrite_keys: set[str],
+) -> bool:
+    if deliverable_key in force_overwrite_keys:
+        return False
+    existing = _repo.get_deliverable(conn, project_id, deliverable_key, unit_id=unit_id)
+    return bool(existing and existing.get("source") == "wps_edited")
+
+
+def _rmb_upper_safe(amount: float) -> str:
+    try:
+        return _calc.rmb_upper(round(float(amount or 0.0), 2))
+    except Exception:
+        return ""
+
+
+def _cn_date_text(iso_date: str) -> str:
+    raw = str(iso_date or "").strip()
+    parts = raw.split("-")
+    if len(parts) == 3 and all(p.isdigit() for p in parts):
+        return f"{int(parts[0])}年{int(parts[1])}月{int(parts[2])}日"
+    return raw
+
+
+def build_fill_data_from_facts(
+    conn: Any,
+    unit_id: str,
+    *,
+    include_plan_materials: bool = False,
+) -> dict[str, Any]:
+    """从 PG 唯一真相源构造模板填充 dict 与 LLM facts dict。
+
+    `include_plan_materials=False`（`post_pack` 默认）：严格禁止把计划书里未核实的
+    预算拟购物资塞进简报数据，仅引用真实已录入的 `v7_unit_expenses`。
+    """
+    unit = _repo.get_unit(conn, unit_id)
+    if unit is None:
+        raise FileNotFoundError(f"服务单元不存在：{unit_id}")
+    proj = _repo.get_project(conn, unit["project_id"]) or {}
+    facts = _repo.ensure_unit_facts(conn, unit_id)
+    notes = _repo.list_unit_notes(conn, unit_id)
+    expenses = _repo.list_unit_expenses(conn, unit_id)
+    participants = _repo.list_participants(conn, unit_id)
+
+    plan_payload = facts.get("plan_payload") if isinstance(facts.get("plan_payload"), dict) else {}
+    highlights = [str(x).strip() for x in (facts.get("highlights") or []) if str(x).strip()]
+    note_texts = [str(n.get("content") or "").strip() for n in notes if str(n.get("content") or "").strip()]
+
+    date_cn = _cn_date_text(str(facts.get("occurred_date") or ""))
+    time_range = str(facts.get("time_range") or "").strip()
+    act_time = f"{date_cn} {time_range}".strip() if time_range else date_cn
+
+    actual_count = facts.get("actual_count")
+    if actual_count is None and participants:
+        att_cnt = sum(1 for p in participants if p.get("attended"))
+        if att_cnt > 0:
+            actual_count = att_cnt
+
+    expense_total = round(sum(float(e.get("amount") or 0.0) for e in expenses), 2) if expenses else None
+    settled_val = facts.get("settled_amount") if facts.get("settled_amount") is not None else expense_total
+
+    data: dict[str, Any] = {
+        "项目名称": str(proj.get("name") or ""),
+        "项目编号": str(unit.get("code") or ""),
+        "活动编号": str(unit.get("code") or ""),
+        "活动名称": str(unit.get("title") or ""),
+        "活动时间": act_time,
+        "年月日": date_cn,
+        "填表日期": date_cn,
+        "活动地点": str(facts.get("location") or ""),
+        "服务对象": str(facts.get("target_audience") or ""),
+        "项目负责人": str(facts.get("leader_name") or proj.get("leader_name") or ""),
+        "执行社工": str(facts.get("worker_names") or proj.get("worker_names") or ""),
+        "项目社工": str(facts.get("worker_names") or proj.get("worker_names") or ""),
+        "预计人数": str(facts["expected_count"]) if facts.get("expected_count") is not None else "",
+        "实际人数": str(actual_count) if actual_count is not None else "",
+        "志愿者人数": str(facts["volunteer_count"]) if facts.get("volunteer_count") is not None else "",
+        "测评人数": str(facts["questionnaire_count"]) if facts.get("questionnaire_count") is not None else "",
+        "平均分": str(facts["satisfaction_score"]) if facts.get("satisfaction_score") is not None else "",
+        "预算金额": f"{float(facts['planned_budget']):.2f}" if facts.get("planned_budget") is not None else "",
+        "决算金额": f"{float(settled_val):.2f}" if settled_val is not None else "",
+        "合计金额": f"{float(settled_val):.2f}" if settled_val is not None else "",
+        "人民币大写": _rmb_upper_safe(settled_val) if settled_val is not None else "",
+    }
+
+    if note_texts:
+        data["现场速记"] = "\n".join(note_texts)
+    if highlights:
+        data["现场亮点"] = "；".join(highlights)
+
+    # 展开计划书结构化行（仅当 pre_pack 或显式允许时才把预算拟购物资放入 fill_data）
+    if isinstance(plan_payload.get("环节"), list):
+        for idx, step in enumerate(plan_payload["环节"], start=1):
+            if not isinstance(step, dict):
+                continue
+            for src_k, dst_p in (
+                ("阶段", "环节阶段"),
+                ("时间", "环节时间"),
+                ("内容", "环节内容"),
+                ("物资", "环节物资"),
+                ("人员", "环节人员"),
+                ("备注", "环节备注"),
+            ):
+                data[f"{dst_p}_{idx}"] = str(step.get(src_k) or "")
+
+    if isinstance(plan_payload.get("预计困难"), list):
+        for idx, d in enumerate(plan_payload["预计困难"], start=1):
+            if not isinstance(d, dict):
+                continue
+            data[f"预计困难_{idx}"] = str(d.get("困难") or "")
+            data[f"解决方案_{idx}"] = str(d.get("方案") or "")
+
+    if include_plan_materials and isinstance(plan_payload.get("物资"), list):
+        total = 0.0
+        for idx, m in enumerate(plan_payload["物资"], start=1):
+            if not isinstance(m, dict):
+                continue
+            data[f"物资类别_{idx}"] = str(m.get("类别") or "")
+            data[f"物资名称_{idx}"] = str(m.get("名称") or "")
+            data[f"物资规格_{idx}"] = str(m.get("规格") or "")
+            price = float(m.get("单价") or 0.0)
+            qty = float(m.get("数量") or 1.0)
+            sub = round(price * qty, 2)
+            total += sub
+            data[f"物资单价_{idx}"] = f"{price:.2f}" if price else ""
+            data[f"物资小计_{idx}"] = f"{sub:.2f}" if sub else ""
+        if total > 0 and not data.get("合计金额"):
+            data["合计金额"] = f"{total:.2f}"
+            data["人民币大写"] = _rmb_upper_safe(total)
+
+    # 已确认的实际报销明细行（用于 finance_pack 与简报已确认事实引用）
+    if expenses:
+        confirmed_items = [str(e.get("item_name") or "").strip() for e in expenses if str(e.get("item_name") or "").strip()]
+        if confirmed_items:
+            data["已确认物资"] = "、".join(confirmed_items)
+        for idx, e in enumerate(expenses, start=1):
+            data[f"支出类别_{idx}"] = str(e.get("budget_category") or "")
+            data[f"支出名称_{idx}"] = str(e.get("item_name") or "")
+            data[f"支出规格_{idx}"] = str(e.get("spec") or "")
+            data[f"支出数量_{idx}"] = str(e.get("quantity") or 1)
+            data[f"支出单价_{idx}"] = f"{float(e.get('unit_price') or 0.0):.2f}"
+            data[f"支出金额_{idx}"] = f"{float(e.get('amount') or 0.0):.2f}"
+            data[f"商户_{idx}"] = str(e.get("merchant") or "")
+    return data
+
+
+def select_unit_photos_for_doc(
+    conn: Any,
+    unit_id: str,
+    *,
+    doc_key: str = "brief",
+    max_activity: int = 6,
+    max_material: int = 3,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """报销优先配图选择：显式槽位 > 横幅全景 > 命中非耗材报销品名的照片 > 其他活动照。"""
+    slots = _repo.list_photo_slots(conn, unit_id, doc_key=doc_key)
+    act_picks: list[dict[str, Any]] = []
+    mat_picks: list[dict[str, Any]] = []
+    used_aids: set[str] = set()
+
+    for slt in slots:
+        asset = _blobs.get_asset(conn, slt["asset_id"])
+        if not asset:
+            continue
+        item = {
+            "asset_id": asset["id"],
+            "blob_rel_path": asset["blob_rel_path"],
+            "orig_filename": asset["orig_filename"],
+            "caption": str(slt.get("caption") or "").strip(),
+            "matched_items": list(slt.get("matched_items") or []),
+            "slot_role": slt.get("slot_role") or "activity",
+        }
+        if item["slot_role"] == "material":
+            mat_picks.append(item)
+        else:
+            act_picks.append(item)
+        used_aids.add(asset["id"])
+
+    # 自动补足未显式绑定的槽位
+    non_consumable = {
+        str(e.get("item_name") or "").strip()
+        for e in _repo.list_unit_expenses(conn, unit_id)
+        if not e.get("is_consumable") and str(e.get("item_name") or "").strip()
+    }
+    rows = _db.fetchall_dict(
+        conn,
+        "SELECT * FROM v7_assets WHERE unit_id = %s AND media_kind = 'photo' ORDER BY created_at, id",
+        (unit_id,),
+    )
+    candidates: list[tuple[int, dict[str, Any]]] = []
+    for r in rows:
+        if r["id"] in used_aids:
+            continue
+        meta = _db.json_loads(r.get("extracted_meta"), {})
+        if meta.get("signed_for") or meta.get("collection_key") == "invoices":
+            continue
+        fname = str(r.get("orig_filename") or "")
+        ocr = str(r.get("ocr_text") or "")
+        matched = [str(x) for x in (meta.get("matched_items") or []) if str(x).strip()]
+        hit_expense = [m for m in matched if m in non_consumable]
+        is_banner = any(kw in fname or kw in ocr for kw in _BANNER_KEYWORDS)
+        # 优先级：0=横幅全景 1=命中非耗材报销物 2=物资照 3=普通活动照
+        if is_banner:
+            rank = 0
+            cap = "活动横幅与现场全景"
+        elif hit_expense:
+            rank = 1
+            cap = f"发放/使用{'、'.join(hit_expense[:2])}"
+        elif meta.get("collection_key") == "photos_material":
+            rank = 2
+            cap = f"物资实物（{'、'.join(matched[:2])}）" if matched else "活动物资展示"
+        else:
+            rank = 3
+            cap = "活动现场"
+        candidates.append(
+            (
+                rank,
+                {
+                    "asset_id": r["id"],
+                    "blob_rel_path": r["blob_rel_path"],
+                    "orig_filename": fname,
+                    "caption": cap,
+                    "matched_items": matched,
+                    "collection_key": meta.get("collection_key") or "photos_activity",
+                },
+            )
+        )
+    candidates.sort(key=lambda t: (t[0], t[1]["orig_filename"]))
+
+    for _rank, cand in candidates:
+        if cand["collection_key"] == "photos_material" and len(mat_picks) < max_material:
+            mat_picks.append(cand)
+        elif len(act_picks) < max_activity:
+            act_picks.append(cand)
+        elif cand["matched_items"] and len(mat_picks) < max_material:
+            mat_picks.append(cand)
+
+    return act_picks[:max_activity], mat_picks[:max_material]
+
+
+def rollback_deliverable(
+    conn: Any,
+    project_id: str,
+    deliverable_key: str,
+    *,
+    unit_id: str | None = None,
+) -> dict[str, Any]:
+    """从 `history_asset_ids` 恢复交付物的上一版本。"""
+    existing = _repo.get_deliverable(conn, project_id, deliverable_key, unit_id=unit_id)
+    if not existing:
+        raise FileNotFoundError(f"交付物不存在：{deliverable_key}")
+    history = list(existing.get("history_asset_ids") or [])
+    if not history:
+        raise ValueError("没有可回滚的历史版本")
+    prev_aid = history.pop(0)
+    cur_aid = existing.get("current_asset_id")
+    if cur_aid and cur_aid != prev_aid:
+        history.append(cur_aid)
+    _db.execute(
+        conn,
+        """
+        UPDATE v7_deliverables
+        SET current_asset_id = %s,
+            history_asset_ids = %s,
+            source = 'generated'
+        WHERE id = %s
+        """,
+        (prev_aid, _db.json_dumps(history[: _repo.HISTORY_LIMIT]), existing["id"]),
+    )
+    conn.commit()
+    return _repo.get_deliverable(conn, project_id, deliverable_key, unit_id=unit_id) or existing
+
+
+def _render_and_store(
+    conn: Any,
+    *,
+    project_id: str,
+    unit_id: str,
+    deliverable_key: str,
+    tpl_path: Path,
+    export_name: str,
+    fill_data: dict[str, Any],
+    facts: dict[str, Any],
+    images: dict[str, Path] | None = None,
+    blobs_root: Path | str | None = None,
+    uploaded_by: str = "",
+) -> dict[str, Any]:
+    suffix = tpl_path.suffix.lower() or ".docx"
+    fd, tmp_name = tempfile.mkstemp(prefix=f"sw-v7-{deliverable_key}-", suffix=suffix)
+    os.close(fd)
+    out_path = Path(tmp_name)
+    try:
+        render_res = _fill.render(tpl_path, out_path, fill_data, images=images)
+        asset = _blobs.put_blob(
+            conn,
+            out_path.read_bytes(),
+            orig_filename=export_name,
+            project_id=project_id,
+            unit_id=unit_id,
+            media_kind="xlsx" if suffix == ".xlsx" else "docx",
+            uploaded_by=uploaded_by,
+            extracted_meta={"deliverable_key": deliverable_key, "render_stats": render_res},
+            blobs_root=blobs_root,
+        )
+        dlv = _repo.upsert_deliverable(
+            conn,
+            project_id=project_id,
+            unit_id=unit_id,
+            deliverable_key=deliverable_key,
+            current_asset_id=asset["id"],
+            source="generated",
+            based_on_facts_rev=int(facts.get("facts_rev") or 1),
+            facts_snapshot=_snapshot_of(facts),
+        )
+        return {"deliverable_key": deliverable_key, "asset_id": asset["id"], "filename": export_name, "deliverable": dlv}
+    finally:
+        out_path.unlink(missing_ok=True)
+
+
+def _call_llm_if_provided(
+    llm_fn: Callable[..., dict[str, Any]] | None,
+    task: str,
+    facts: dict[str, Any],
+    *,
+    context_block: str = "",
+    de_ai: bool = True,
+) -> dict[str, Any]:
+    if llm_fn is None:
+        return {}
+    generated = llm_fn(task, facts, context_block=context_block) or {}
+    if not isinstance(generated, dict):
+        return {}
+    clean = {k: v for k, v in generated.items() if not str(k).startswith("_")}
+    if de_ai and clean:
+        try:
+            clean, _stats = _ai_tone.polish_generated_fields(clean, task)
+        except Exception as exc:
+            log.debug("去 AI 味后处理跳过 (%s): %s", task, exc)
+    return clean
+
+
+def generate_pre_pack(
+    conn: Any,
+    unit_id: str,
+    *,
+    force_overwrite_keys: set[str] | None = None,
+    template_resolver: Callable[[str, str], Path] | None = None,
+    llm_fn: Callable[..., dict[str, Any]] | None = None,
+    de_ai: bool = True,
+    blobs_root: Path | str | None = None,
+    uploaded_by: str = "",
+) -> dict[str, Any]:
+    """脉冲 1（活动前备料包）：同源产出 plan / notice / 预填表头空白 signin & satisfaction_raw。"""
+    unit = _repo.get_unit(conn, unit_id)
+    if unit is None:
+        raise FileNotFoundError(f"服务单元不存在：{unit_id}")
+    pid = unit["project_id"]
+    proj = _repo.get_project(conn, pid) or {}
+    suite_name = str(proj.get("suite_id") or suites.DEFAULT_SUITE_NAME)
+    profile = suites.suite_unit_profile(suite_name, unit_kind=str(unit.get("unit_kind") or "activity"))
+    spec_map = {str(s["key"]): s for s in profile.get("deliverables") or [] if s.get("key")}
+    facts = _repo.ensure_unit_facts(conn, unit_id)
+    base_data = build_fill_data_from_facts(conn, unit_id, include_plan_materials=True)
+    ctx_block = _series.build_series_context_block(conn, unit_id)
+    forced = set(force_overwrite_keys or ())
+
+    targets = [
+        ("plan", "template", "plan"),
+        ("notice", "template", "notice"),
+        ("signin", "blank_template", None),
+        ("satisfaction_raw", "blank_template", None),
+    ]
+    generated_list: list[dict[str, Any]] = []
+    skipped_wps: list[str] = []
+    skipped_missing: list[str] = []
+
+    for dkey, tpl_field, llm_task in targets:
+        spec = spec_map.get(dkey)
+        if not spec:
+            continue
+        if _is_wps_protected(conn, pid, unit_id, dkey, forced):
+            skipped_wps.append(dkey)
+            continue
+        tpl_name = str(spec.get(tpl_field) or spec.get("template") or "")
+        tpl_path = _resolve_template(suite_name, tpl_name, template_resolver)
+        if tpl_path is None:
+            skipped_missing.append(dkey)
+            continue
+
+        fill_data = dict(base_data)
+        if llm_task:
+            fill_data.update(_call_llm_if_provided(llm_fn, llm_task, fill_data, context_block=ctx_block, de_ai=de_ai))
+        export_name = str(spec.get("export_pattern") or f"{dkey}.docx").replace("{ext}", tpl_path.suffix.lower())
+        res = _render_and_store(
+            conn,
+            project_id=pid,
+            unit_id=unit_id,
+            deliverable_key=dkey,
+            tpl_path=tpl_path,
+            export_name=export_name,
+            fill_data=fill_data,
+            facts=facts,
+            blobs_root=blobs_root,
+            uploaded_by=uploaded_by,
+        )
+        generated_list.append(res)
+
+    return {
+        "pack": "pre_pack",
+        "unit_id": unit_id,
+        "generated": generated_list,
+        "skipped_wps_edited": skipped_wps,
+        "skipped_missing_template": skipped_missing,
+    }
+
+
+def generate_post_pack(
+    conn: Any,
+    unit_id: str,
+    *,
+    force_overwrite_keys: set[str] | None = None,
+    template_resolver: Callable[[str, str], Path] | None = None,
+    llm_fn: Callable[..., dict[str, Any]] | None = None,
+    de_ai: bool = True,
+    blobs_root: Path | str | None = None,
+    uploaded_by: str = "",
+) -> dict[str, Any]:
+    """脉冲 2（活动后交差包）：严格不引用未核实计划拟购物资，同源生成 brief / supervision / summary。"""
+    unit = _repo.get_unit(conn, unit_id)
+    if unit is None:
+        raise FileNotFoundError(f"服务单元不存在：{unit_id}")
+    pid = unit["project_id"]
+    proj = _repo.get_project(conn, pid) or {}
+    suite_name = str(proj.get("suite_id") or suites.DEFAULT_SUITE_NAME)
+    profile = suites.suite_unit_profile(suite_name, unit_kind=str(unit.get("unit_kind") or "activity"))
+    spec_map = {str(s["key"]): s for s in profile.get("deliverables") or [] if s.get("key")}
+    facts = _repo.ensure_unit_facts(conn, unit_id)
+
+    # 时序红线：include_plan_materials=False
+    base_data = build_fill_data_from_facts(conn, unit_id, include_plan_materials=False)
+    ctx_block = _series.build_series_context_block(conn, unit_id)
+    forced = set(force_overwrite_keys or ())
+
+    act_photos, mat_photos = select_unit_photos_for_doc(conn, unit_id, doc_key="brief")
+    if act_photos:
+        base_data["图注"] = [p["caption"] for p in act_photos]
+        for idx, p in enumerate(act_photos, start=1):
+            base_data[f"图注_{idx}"] = p["caption"]
+    if mat_photos:
+        base_data["物资图注"] = [p["caption"] for p in mat_photos]
+        for idx, p in enumerate(mat_photos, start=1):
+            base_data[f"物资图注_{idx}"] = p["caption"]
+
+    # 把 Blob 里的图片 materialize 到临时目录，交给 engine.fill.render 插图
+    tmp_imgs: list[Path] = []
+    images_map: dict[str, Path] = {}
+    try:
+        for idx, p in enumerate(act_photos, start=1):
+            raw = _blobs.read_blob(p["blob_rel_path"], blobs_root=blobs_root)
+            ext = Path(p["orig_filename"]).suffix.lower() or ".jpg"
+            fd, tname = tempfile.mkstemp(prefix=f"sw-img-{idx}-", suffix=ext)
+            os.close(fd)
+            tp = Path(tname)
+            tp.write_bytes(raw)
+            tmp_imgs.append(tp)
+            images_map[f"图注_{idx}"] = tp
+            images_map[f"活动图片_{idx}"] = tp
+        for idx, p in enumerate(mat_photos, start=1):
+            raw = _blobs.read_blob(p["blob_rel_path"], blobs_root=blobs_root)
+            ext = Path(p["orig_filename"]).suffix.lower() or ".jpg"
+            fd, tname = tempfile.mkstemp(prefix=f"sw-mat-{idx}-", suffix=ext)
+            os.close(fd)
+            tp = Path(tname)
+            tp.write_bytes(raw)
+            tmp_imgs.append(tp)
+            images_map[f"物资图注_{idx}"] = tp
+            images_map[f"物资图片_{idx}"] = tp
+
+        targets = [
+            ("brief", "template", "brief", True),
+            ("supervision", "draft_template", "supervision", True),
+            ("summary", "template", "summary", False),
+        ]
+        generated_list: list[dict[str, Any]] = []
+        skipped_wps: list[str] = []
+        skipped_missing: list[str] = []
+
+        for dkey, tpl_field, llm_task, with_img in targets:
+            spec = spec_map.get(dkey)
+            if not spec:
+                continue
+            if _is_wps_protected(conn, pid, unit_id, dkey, forced):
+                skipped_wps.append(dkey)
+                continue
+            tpl_name = str(spec.get(tpl_field) or spec.get("template") or "")
+            tpl_path = _resolve_template(suite_name, tpl_name, template_resolver)
+            if tpl_path is None:
+                skipped_missing.append(dkey)
+                continue
+
+            fill_data = dict(base_data)
+            fill_data.update(_call_llm_if_provided(llm_fn, llm_task, fill_data, context_block=ctx_block, de_ai=de_ai))
+            export_name = str(spec.get("export_pattern") or f"{dkey}.docx").replace("{ext}", tpl_path.suffix.lower())
+            res = _render_and_store(
+                conn,
+                project_id=pid,
+                unit_id=unit_id,
+                deliverable_key=dkey,
+                tpl_path=tpl_path,
+                export_name=export_name,
+                fill_data=fill_data,
+                facts=facts,
+                images=images_map if with_img and images_map else None,
+                blobs_root=blobs_root,
+                uploaded_by=uploaded_by,
+            )
+            generated_list.append(res)
+    finally:
+        for tp in tmp_imgs:
+            tp.unlink(missing_ok=True)
+
+    return {
+        "pack": "post_pack",
+        "unit_id": unit_id,
+        "generated": generated_list,
+        "skipped_wps_edited": skipped_wps,
+        "skipped_missing_template": skipped_missing,
+        "used_plan_materials": False,
+        "selected_activity_photos": [p["asset_id"] for p in act_photos],
+        "selected_material_photos": [p["asset_id"] for p in mat_photos],
+    }
+
+
+def generate_finance_pack(
+    conn: Any,
+    unit_id: str,
+    *,
+    force_overwrite_keys: set[str] | None = None,
+    template_resolver: Callable[[str, str], Path] | None = None,
+    invoice_detail_template: Path | None = None,
+    blobs_root: Path | str | None = None,
+    uploaded_by: str = "",
+) -> dict[str, Any]:
+    """脉冲 3（后置报账包）：由 `v7_unit_expenses` 精确汇总并渲染决算表与发票明细表。"""
+    unit = _repo.get_unit(conn, unit_id)
+    if unit is None:
+        raise FileNotFoundError(f"服务单元不存在：{unit_id}")
+    pid = unit["project_id"]
+    proj = _repo.get_project(conn, pid) or {}
+    suite_name = str(proj.get("suite_id") or suites.DEFAULT_SUITE_NAME)
+    profile = suites.suite_unit_profile(suite_name, unit_kind=str(unit.get("unit_kind") or "activity"))
+    spec_map = {str(s["key"]): s for s in profile.get("deliverables") or [] if s.get("key")}
+    expenses = _repo.list_unit_expenses(conn, unit_id)
+    forced = set(force_overwrite_keys or ())
+
+    total_amount = round(sum(float(e.get("amount") or 0.0) for e in expenses), 2)
+    if expenses:
+        _repo.update_unit_facts(conn, unit_id, {"settled_amount": total_amount}, updated_by=uploaded_by)
+    facts = _repo.ensure_unit_facts(conn, unit_id)
+    fill_data = build_fill_data_from_facts(conn, unit_id, include_plan_materials=False)
+    fill_data["决算金额"] = f"{total_amount:.2f}"
+    fill_data["合计金额"] = f"{total_amount:.2f}"
+    fill_data["人民币大写"] = _rmb_upper_safe(total_amount)
+
+    generated_list: list[dict[str, Any]] = []
+    skipped_wps: list[str] = []
+    skipped_missing: list[str] = []
+
+    # 1. 决算表（settlement）
+    s_spec = spec_map.get("settlement")
+    if s_spec:
+        if _is_wps_protected(conn, pid, unit_id, "settlement", forced):
+            skipped_wps.append("settlement")
+        else:
+            tpl_path = _resolve_template(suite_name, str(s_spec.get("template") or "决算表.docx"), template_resolver)
+            if tpl_path is None:
+                skipped_missing.append("settlement")
+            else:
+                export_name = str(s_spec.get("export_pattern") or "08-决算表.docx").replace("{ext}", tpl_path.suffix.lower())
+                generated_list.append(
+                    _render_and_store(
+                        conn,
+                        project_id=pid,
+                        unit_id=unit_id,
+                        deliverable_key="settlement",
+                        tpl_path=tpl_path,
+                        export_name=export_name,
+                        fill_data=fill_data,
+                        facts=facts,
+                        blobs_root=blobs_root,
+                        uploaded_by=uploaded_by,
+                    )
+                )
+
+    # 2. 发票明细表（复用 engine.invoice_report.render_detail）
+    det_tpl = Path(invoice_detail_template) if invoice_detail_template else _inv_report.default_template()
+    if det_tpl.is_file() and expenses:
+        if _is_wps_protected(conn, pid, unit_id, "invoice_detail", forced):
+            skipped_wps.append("invoice_detail")
+        else:
+            inv_rows = [
+                {
+                    "date": str(e.get("invoice_date") or ""),
+                    "invoice_no": str(e.get("invoice_no") or ""),
+                    "merchant": str(e.get("merchant") or ""),
+                    "item": str(e.get("item_name") or ""),
+                    "amount": float(e.get("amount") or 0.0),
+                    "parse_error": "",
+                }
+                for e in expenses
+            ]
+            fd, out_name = tempfile.mkstemp(prefix="sw-v7-invdet-", suffix=".xlsx")
+            os.close(fd)
+            out_path = Path(out_name)
+            try:
+                _inv_report.render_detail(inv_rows, out_path, template=det_tpl)
+                asset = _blobs.put_blob(
+                    conn,
+                    out_path.read_bytes(),
+                    orig_filename="发票明细表.xlsx",
+                    project_id=pid,
+                    unit_id=unit_id,
+                    media_kind="xlsx",
+                    uploaded_by=uploaded_by,
+                    extracted_meta={"collection_key": "invoices", "deliverable_key": "invoice_detail"},
+                    blobs_root=blobs_root,
+                )
+                dlv = _repo.upsert_deliverable(
+                    conn,
+                    project_id=pid,
+                    unit_id=unit_id,
+                    deliverable_key="invoice_detail",
+                    current_asset_id=asset["id"],
+                    source="generated",
+                    based_on_facts_rev=int(facts.get("facts_rev") or 1),
+                    facts_snapshot=_snapshot_of(facts),
+                )
+                generated_list.append(
+                    {"deliverable_key": "invoice_detail", "asset_id": asset["id"], "filename": "发票明细表.xlsx", "deliverable": dlv}
+                )
+            finally:
+                out_path.unlink(missing_ok=True)
+    elif not det_tpl.is_file():
+        skipped_missing.append("invoice_detail")
+
+    return {
+        "pack": "finance_pack",
+        "unit_id": unit_id,
+        "total_amount": total_amount,
+        "generated": generated_list,
+        "skipped_wps_edited": skipped_wps,
+        "skipped_missing_template": skipped_missing,
+    }
