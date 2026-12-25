@@ -452,6 +452,7 @@ $('loginForm').addEventListener('submit', async e => {
     const d = await api('/login', {
       method: 'POST',
       body: { username: $('loginUser').value.trim(), password: $('loginPass').value },
+      noAuthRedirect: true,
     });
     token = d.token;
     localStorage.setItem('sw_token', token);

@@ -562,3 +562,13 @@ def test_esm_no_assignment_to_imported_bindings():
     assert "newProjState =" not in (
         web / "modules" / "events.js").read_text(encoding="utf-8"), \
         "events.js 赋值 newProjState 应走 setNewProjState()"
+
+
+def test_login_api_uses_no_auth_redirect():
+    """登录接口返回 401 时不应被 core.js 拦截并覆写为「未登录」。"""
+    src = (REPO / "web" / "modules" / "events.js").read_text(encoding="utf-8")
+    m = re.search(r"api\(\s*'/login'\s*,\s*\{[\s\S]*?\}\s*\)", src)
+    assert m is not None, "未找到 api('/login', ...) 调用"
+    assert "noAuthRedirect: true" in m.group(0), (
+        "api('/login', ...) 必须传入 noAuthRedirect: true 以保留 401 真实错误文案"
+    )
