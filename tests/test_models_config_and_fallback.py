@@ -1,7 +1,7 @@
 """决策模型与向量模型的配置（含 Web 凭据）与 3 层失效兜底单元测试。"""
 from pathlib import Path
 from api import user_creds
-from engine import checks, kb_backend, llm_client
+from engine import kb_backend, llm_client
 
 
 def test_user_creds_supports_decision_and_embedding():
@@ -42,37 +42,6 @@ def test_decide_3tier_fallback_to_rule(monkeypatch):
     assert res["answers"] == {}
     assert res["_meta"]["fallback"] is True
     assert res["_meta"]["source"] == "rule_fallback"
-
-
-def test_decide_missing_items_recalculates_counts(tmp_path, monkeypatch):
-    act = tmp_path / "01-线上宣讲"
-    act.mkdir()
-    (act / "activity.yaml").write_text("name: 线上宣讲\nbudget: 0\n", encoding="utf-8")
-
-    result = {
-        "items": [
-            {"no": 1, "name": "签到表", "status": "ok", "detail": ""},
-            {"no": 12, "name": "发票", "status": "missing", "detail": ""},
-        ],
-        "ok_count": 1,
-        "partial_count": 0,
-        "missing_count": 1,
-        "na_count": 0,
-        "complete": False,
-    }
-    monkeypatch.setattr(
-        llm_client, "decide",
-        lambda state, questions, **kw: {
-            "answers": {"item_12": {"choice": "na", "confidence": 0.92, "reason": "预算为0无支出"}},
-            "_meta": {"source": "decision_llm:systemone", "fallback": False},
-        },
-    )
-    out = checks.decide_missing_items(act, result)
-    assert out["items"][1]["status"] == "na"
-    assert out["missing_count"] == 0
-    assert out["na_count"] == 1
-    assert out["complete"] is True
-    assert out["decision_meta"]["source"] == "decision_llm:systemone"
 
 
 def test_kb_backend_fallback_to_keyword(tmp_path):
@@ -212,20 +181,3 @@ def test_get_system_default_creds_reads_yaml_kb_vector_and_ima(tmp_path, monkeyp
     got3 = user_creds.get_system_default_creds()
     assert got3["embedding"]["model_id"] == "env-embed-model"
     assert got3["embedding"]["dimensions"] == "768"
-
-
-def test_feishu_resolve_app_credentials_uses_web_admin_creds(monkeypatch):
-    from engine import feishu_client
-
-    monkeypatch.delenv("FEISHU_APP_ID", raising=False)
-    monkeypatch.delenv("FEISHU_APP_SECRET", raising=False)
-    monkeypatch.setattr(
-        user_creds,
-        "resolve_for_user",
-        lambda uid, prov, conn=None: {"app_id": "cli_from_web", "app_secret": "sec_from_web"}
-        if uid is None and prov == "feishu"
-        else {},
-    )
-    monkeypatch.setattr(llm_client, "_api_config", lambda: {"feishu": {"app_id": "cli_yaml", "app_secret": "sec_yaml"}})
-
-    assert feishu_client.resolve_app_credentials() == ("cli_from_web", "sec_from_web")

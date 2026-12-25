@@ -38,7 +38,6 @@ from api.auth import create_session, get_user
 from api.auth import hash_pw
 from api.auth import verify_pw
 from api.deps import current_user
-from api.shared.paths import normalize_rel  # noqa: E402
 import apikey  # noqa: E402
 
 
@@ -280,20 +279,5 @@ def test_verify_accepts_valid_key_and_updates_last_used():
 # download_source 路径越界
 # --------------------------------------------------------------------------
 
-def test_normalize_rel_strips_traversal():
-    """`..` 必须被吃掉，归一结果不能带 `..` 段。
-
-    端点里还有第二道防线（resolve 后 relative_to(ROOT)），这里只验证第一道。
-    """
-    assert ".." not in normalize_rel("../../etc/passwd")
-    assert normalize_rel("../../etc/passwd") == "etc/passwd"
-    assert normalize_rel("sources/a.docx") == "sources/a.docx"
-    # 绝对路径越界归一成空串
-    assert normalize_rel("/etc/passwd") == ""
-    assert normalize_rel("") == ""
 
 
-def test_download_source_rejects_absolute_outside():
-    """绝对路径指向 ROOT 之外 → 归一为空 → 端点 404，不读文件。"""
-    rel = normalize_rel("/etc/shadow")
-    assert rel == "", "ROOT 之外的绝对路径必须归一为空"

@@ -421,8 +421,8 @@ def rewrite_docx_in_place(
 
     if backup:
         try:
-            from api.services.activity_files import backup_file_before_overwrite
-            backup_file_before_overwrite(path, reason="ai_tone")
+            import shutil
+            shutil.copy2(path, path.with_suffix(path.suffix + ".bak"))
         except Exception as exc:  # noqa: BLE001
             log.warning("ai_tone 备份跳过 (%s): %s", path.name, exc)
 

@@ -15,7 +15,6 @@ from api import user_creds as _user_creds
 from api.deps import current_user, db, require_admin
 from api.errors import ApiError
 from api.shared import audit as _audit_mod
-from api.shared.agent_ops import restore_activity_backup
 from api.state import PG_DSN
 from engine import llm_client as _llm_client
 from engine.copilot import (
@@ -124,15 +123,15 @@ def api_copilot_delete_session(session_id: str, user=Depends(current_user)):
 
 
 @router.get("/api/copilot/suggestions")
-def api_copilot_suggestions(user=Depends(current_user)):
-    """基于当前用户真实待办动态生成最多 3 条开场快捷气泡。"""
-    from api.shared.dashboard_svc import build_dashboard
+def api_copilot_suggestions(user=Depends(current_user), conn=Depends(db)):
+    """基于当前用户真实 v7 待办动态生成最多 3 条开场快捷气泡。"""
+    from api.routes.v7_projects import api_v7_dashboard
 
     suggestions: list[dict[str, str]] = []
     try:
-        dash = build_dashboard(user, use_cache=True)
+        dash = api_v7_dashboard(user=user, conn=conn)
     except Exception:
-        dash = {"todos": [], "recent": [], "projects": []}
+        dash = {"todos": [], "recent_units": [], "projects": []}
 
     seen_prompts: set[str] = set()
 
@@ -145,18 +144,16 @@ def api_copilot_suggestions(user=Depends(current_user)):
 
     for todo in dash.get("todos") or []:
         kind = str(todo.get("kind") or "")
-        act = str(todo.get("activity") or "").strip()
-        if kind == "changes_requested" and act:
-            _push(f"改退回活动：{act[:12]}", f"看看「{act}」还差什么材料，按督导意见帮我修改")
-        elif kind in ("overdue_incomplete", "missing_material") and act:
-            _push(f"补齐：{act[:14]}", f"检查「{act}」缺哪些材料，直接帮我补齐下一步")
-        elif kind == "pending_review" and act:
-            _push(f"待审：{act[:14]}", f"帮我看看「{act}」的材料齐备度")
+        title = str(todo.get("title") or "").strip()
+        if kind == "rejected" and title:
+            _push(f"改驳回：{title[:12]}", f"帮我看看「{title}」需要补什么材料")
+        elif kind in ("red_light", "pending_review") and title:
+            _push(f"处理：{title[:14]}", f"帮我体检并处理「{title}」")
 
-    for rec in dash.get("recent") or []:
-        act = str(rec.get("activity") or "").strip()
-        if act:
-            _push(f"生成计划书：{act[:12]}", f"帮我生成「{act}」的活动计划书")
+    for rec in dash.get("recent_units") or []:
+        utitle = str(rec.get("title") or "").strip()
+        if utitle:
+            _push(f"生成材料：{utitle[:12]}", f"帮我为「{utitle}」检查并准备材料")
             if len(suggestions) >= 2:
                 break
 
@@ -373,23 +370,24 @@ def api_copilot_confirm_action(
 
 @router.post("/api/copilot/undo")
 def api_copilot_undo(
-    body: UndoBody,
-    request: Request,
+    body: dict,
     user=Depends(current_user),
     conn=Depends(db),
 ):
-    try:
-        return restore_activity_backup(
-            body.project,
-            body.activity,
-            body.backup_path,
-            body.target_path,
-            user,
-            conn,
-            client_ip=_audit_mod.client_ip(request),
-        )
-    except ApiError as exc:
-        return JSONResponse(status_code=exc.status_code, content={"detail": exc.message, "code": exc.code})
+    """回滚 v7 交付物至上一历史版本。"""
+    from api.routes.v7_common import require_v7_unit
+    from engine.v7 import repo as v7_repo
+
+    uid = str((body or {}).get("unit_id") or "").strip()
+    dkey = str((body or {}).get("deliverable_key") or "").strip()
+    if not uid or not dkey:
+        raise HTTPException(400, "请提供 v7 参数 unit_id 与 deliverable_key")
+    _unit, proj = require_v7_unit(conn, user, uid, write=True)
+    rolled = v7_repo.rollback_deliverable(conn, proj["id"], dkey, unit_id=uid)
+    if not rolled:
+        raise HTTPException(404, "没有可回滚的历史版本")
+    conn.commit()
+    return {"ok": True, "deliverable": rolled}
 
 
 @router.get("/api/copilot/my-skill")

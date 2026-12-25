@@ -25,7 +25,6 @@ REPO = Path(__file__).resolve().parent.parent
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
-from engine import activity_facts  # noqa: E402
 from engine import invoice  # noqa: E402
 
 # 发票明细表模板（表头 7 列、20 行数据行、末行合计公式）。
@@ -74,74 +73,3 @@ def render_detail(items: list[dict], dst: Path, template: Path | None = None) ->
     dst.parent.mkdir(parents=True, exist_ok=True)
     workbook.save(str(dst))
     workbook.close()
-
-
-def print_report(result: dict, act_dir: Path, dst: Path) -> None:
-    """打印发票明细 + 三表结论。"""
-    items = result["发票"]["items"]
-    print(f"## 报销校验：{act_dir.parent.parent.name}/{act_dir.name}\n")
-
-    if items:
-        print(f"### 发票明细（{len(items)} 张）\n")
-        print("| 序号 | 发票日期 | 发票号码 | 商户名称 | 项目内容 | 金额（元） | 备注 |")
-        print("| --- | --- | --- | --- | --- | --- | --- |")
-        for seq, item in enumerate(items, start=1):
-            note = item.get("parse_error") or ""
-            print(f"| {seq} | {item.get('date') or '—'} | {item.get('invoice_no') or '—'} "
-                  f"| {item.get('merchant') or '—'} | {item.get('item') or '—'} "
-                  f"| {_money(item.get('amount'))} | {note or ''} |")
-        print()
-
-    print("### 三表金额\n")
-    print(f"- 决算：{_money(result['决算']['value'])} 元"
-          f"（{result['决算']['source']}）")
-    print(f"- 报销：{_money(result['报销']['value'])} 元"
-          f"（{result['报销']['source']}）")
-    print(f"- 发票：{_money(result['发票']['value'])} 元"
-          f"（{result['发票']['count']} 张）")
-
-    diffs = "；".join(f"{key} {value:+.2f}" for key, value in result["diff"].items()
-                     if value is not None) or "—"
-    print(f"- 差异：{diffs}")
-    print(f"- 结论：{'一致' if result['consistent'] else '不一致'}")
-
-    if result["issues"]:
-        print("\n### 问题\n")
-        for issue in result["issues"]:
-            print(f"- {issue}")
-
-    print(f"\n明细表：{dst}")
-
-
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="发票明细表 + 三表金额校验")
-    parser.add_argument("--activity", required=True,
-                        help="活动目录（可用 项目名/活动名 简写）")
-    parser.add_argument("--out", help="明细表输出路径，默认 <活动>/12-发票/发票明细表.xlsx")
-    args = parser.parse_args(argv)
-
-    act_dir = activity_facts.resolve_activity(args.activity)
-    if act_dir is None:
-        print(f"活动目录不存在：{args.activity}", file=sys.stderr)
-        return 1
-
-    dst = Path(args.out).expanduser() if args.out \
-        else act_dir / invoice.INVOICE_SUBDIR / DETAIL_NAME
-
-    items = invoice.scan_invoices(act_dir)
-    if len(items) > MAX_ROWS:
-        print(f"警告：发票 {len(items)} 张，超过明细表 {MAX_ROWS} 行，"
-              f"只填前 {MAX_ROWS} 张", file=sys.stderr)
-    try:
-        render_detail(items, dst)
-    except FileNotFoundError as exc:
-        print(f"生成明细表失败：{exc}", file=sys.stderr)
-        return 2
-
-    result = invoice.cross_check(act_dir)
-    print_report(result, act_dir, dst)
-    return 0 if result["consistent"] else 3
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

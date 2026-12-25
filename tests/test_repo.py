@@ -21,10 +21,10 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
-SCRIPTS = ["config.py", "name_parse.py", "notify.py"]
-API_FILES = ["app.py", "status.py", "settings.py"]
+SCRIPTS = ["config.py", "notify.py"]
+API_FILES = ["app.py", "settings.py"]
 # 纯函数模块 / 只接收外部传入 root 的模块，不自己解析路径，不需要 load_config()
-PURE_MODULES = {"notify.py", "name_parse.py"}
+PURE_MODULES = {"notify.py"}
 
 sys.path.insert(0, str(ROOT / "scripts"))
 import config as sw_config  # noqa: E402

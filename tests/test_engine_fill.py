@@ -11,9 +11,9 @@ from docx import Document
 from docx.table import _Cell
 
 REPO = Path(__file__).resolve().parent.parent
+from engine import fill  # noqa: E402
 sys.path.insert(0, str(REPO))
 
-from engine import activity, fill  # noqa: E402
 
 TEMPLATES = Path(os.environ.get("SOCIAL_WORK_TEMPLATES",
                                 "/srv/social-work/templates/library/益嘉仁"))
@@ -228,17 +228,6 @@ def test_render_xlsx_row_index_list_values(tmp_path):
     wb.close()
 
 
-def test_build_data_expands_list_extra(tmp_path):
-    """extra 里的列表值展开成 字段_1、字段_2……，并保留原列表。"""
-    data = activity.build_data(
-        "不存在的项目", str(tmp_path),
-        extra={"内容摘要": ["横幅", "KT板"]},
-    )
-
-    assert data["内容摘要"] == ["横幅", "KT板"]
-    assert data["内容摘要_1"] == "横幅"
-    assert data["内容摘要_2"] == "KT板"
-    assert "内容摘要_3" not in data
 
 
 def _write_activity(tmp_path, *, time="2026-11-10"):
@@ -247,30 +236,8 @@ def _write_activity(tmp_path, *, time="2026-11-10"):
     return tmp_path
 
 
-def test_build_data_满意度类模板取活动日期(tmp_path):
-    """满意度调查表/测评汇总表的「年月日」是活动举办日，不是打印日。
-
-    用户 2026-12-07 反馈：之前打出来的是打印文件当天；归档件日期栏必须是活动日期。
-    """
-    act = _write_activity(tmp_path)
-    for tpl in ("服务对象满意度调查表", "满意度测评汇总表.docx"):
-        data = activity.build_data("不存在的项目", str(act), template=tpl)
-        assert data["年月日"] == "2026年11月10日", tpl
-        # 「填表日期」是签表当天，不受影响
-        assert data["填表日期"] == activity._today_text()
 
 
-def test_build_data_其它模板仍用当天(tmp_path):
-    """项目管理目录等按当天算，别被活动日期规则带偏。"""
-    act = _write_activity(tmp_path)
-    data = activity.build_data("不存在的项目", str(act), template="项目管理目录")
-    assert data["年月日"] == activity._today_text()
-
-    # 显式传了值（用户在弹窗改过）仍以显式值为准
-    data = activity.build_data(
-        "不存在的项目", str(act), extra={"年月日": "2026年11月12日"},
-        template="服务对象满意度调查表")
-    assert data["年月日"] == "2026年11月12日"
 
 
 def test_render_rejects_unknown_suffix(tmp_path):
@@ -286,28 +253,8 @@ def test_render_rejects_unknown_suffix(tmp_path):
 
 # ---------- 活动通知：{{活动简介_suffix}} 派生规则（2026-11-24） ----------
 
-def test_build_data_活动简介_suffix补逗号_无简介为空(tmp_path):
-    """没有「活动简介」时不补逗号，避免「…进行X活动，。现进行…」。"""
-    data = activity.build_data("不存在的项目", str(tmp_path))
-    assert data["活动简介_suffix"] == ""
-
-    data = activity.build_data("不存在的项目", str(tmp_path),
-                               extra={"活动简介": "居民可到现场学选菜。"})
-    assert data["活动简介_suffix"] == "，居民可到现场学选菜"
 
 
-def test_build_data_活动简介自带句号不重复(tmp_path):
-    """LLM 生成的简介是一整句带句号：先去掉句末标点再接「，」。
-
-    否则模板「{{活动简介_suffix}}。现进行活动通知」会渲染成「……依据。。现进行」
-    （2026-11-24 接 LLM 后实测踩到）。
-    """
-    for raw in ("居民可现场跟社工学挑菜。", "居民可现场跟社工学挑菜",
-                "居民可现场跟社工学挑菜。。。", "居民可现场跟社工学挑菜；",
-                "居民可现场跟社工学挑菜，"):
-        data = activity.build_data("不存在的项目", str(tmp_path),
-                                   extra={"活动简介": raw})
-        assert data["活动简介_suffix"] == "，居民可现场跟社工学挑菜", raw
 
 
 # ---------- OOXML 命名空间 / Ignorable / XSD 子元素顺序防护 ----------
@@ -490,81 +437,7 @@ def test_rewrite_para_preserves_tab_run_and_text_rpr(tmp_path):
     assert txt_runs[0].find(f"{W}rPr/{W}b") is not None
 
 
-def test_build_data_满意度调查表取纯活动日期与编号兜底(tmp_path):
-    """活动时间带钟点时（2026年12月22日 9:30-11:30），满意度调查表的年月日只取纯日期；
-    未填活动时间时回退到编号日期，不拿当天冒充。
-    """
-    act = tmp_path / "24-测试活动"
-    act.mkdir()
-    (act / "activity.yaml").write_text(
-        "code: CDYJR2026005-C-1221001\n活动时间: 2026年12月22日 9:30-11:30\n",
-        encoding="utf-8",
-    )
-    data = activity.build_data("不存在的项目", str(act), template="服务对象满意度调查表")
-    assert data["年月日"] == "2026年12月22日"
-
-    act2 = tmp_path / "25-无时间活动"
-    act2.mkdir()
-    (act2 / "activity.yaml").write_text("code: CDYJR2026005-C-1221001\n", encoding="utf-8")
-    data2 = activity.build_data("不存在的项目", str(act2), template="服务对象满意度调查表")
-    assert data2["年月日"] == "2026年12月21日"
 
 
-def test_indicator_budget_extracts_per_session_amount():
-    """按指标 code 区间或名称匹配项目书预算，算出单期预算上限。"""
-    proj = {
-        "indicators": [
-            {"code": "05-07", "name": "实操技能培训", "target": "3期", "budget": 3000, "count": 3},
-            {"code": "08-10", "name": "实战演练", "target": "3次", "budget": 5100, "count": 3},
-            {"code": "22-24", "name": "居民共治公益活动", "target": "3期", "budget": 0, "count": 3},
-        ]
-    }
-    limit, ref = activity._indicator_budget(proj, "05-实操技能培训-第一期", "实操技能培训")
-    assert limit == "1000"
-    assert "3000" in ref and "1000" in ref
-
-    limit2, ref2 = activity._indicator_budget(proj, "99-实战演练加场", "社区实战演练")
-    assert limit2 == "1700"
-    assert "5100" in ref2
-
-    limit3, ref3 = activity._indicator_budget(proj, "24-居民共治公益活动-第三期", "居民共治公益活动")
-    assert limit3 is None and ref3 is None
 
 
-def test_build_data_template_strips_clock_time_but_keeps_for_llm_and_body(tmp_path):
-    """渲染模板时非正文表头只留纯活动日期、去掉具体钟点；给 LLM 写正文的 facts
-    与正文流程环节时间保持完整。
-    """
-    act = tmp_path / "24-测试活动"
-    act.mkdir()
-    (act / "activity.yaml").write_text(
-        "code: CDYJR2026005-C-1221001\n活动时间: 2026年12月22日 9:30-11:30\n",
-        encoding="utf-8",
-    )
-
-    # 1. 给 LLM 的 facts 保留完整具体时间，供正文写作使用
-    llm_facts = activity.build_data("不存在的项目", str(act), template="计划书", for_llm=True)
-    assert llm_facts["活动时间"] == "2026年12月22日 9:30-11:30"
-
-    # 2. 渲染模板时，各模板表头 {{活动时间}} / {{活动时间_cn}} 只留纯日期
-    for tpl in (
-        "签到表", "02活动签到表", "物资领取表", "03物品领取表",
-        "满意度测评汇总表", "志愿者补贴领取表", "劳务领取表",
-        "10监督记录表", "决算表", "总结报告", "计划书",
-    ):
-        d = activity.build_data("不存在的项目", str(act), template=tpl)
-        assert d["活动时间"] == "2026年12月22日", tpl
-        assert d["活动时间_cn"] == "2026年12月22日", tpl
-
-    # 3. 满意度 / 简报 / 活动决算表 的 {{年月日}} 也取纯活动日期
-    for tpl in ("04活动满意度调查表", "05活动简报", "07活动决算表", "08新闻稿模板"):
-        d = activity.build_data("不存在的项目", str(act), template=tpl)
-        assert d["年月日"] == "2026年12月22日", tpl
-
-    # 4. 计划书正文环节里的具体时间原样保留
-    d_plan = activity.build_data(
-        "不存在的项目", str(act), template="计划书",
-        extra={"环节": [{"阶段": "执行", "时间": "9:30-11:30", "内容": "比赛"}]},
-    )
-    assert d_plan["活动时间"] == "2026年12月22日"
-    assert d_plan["环节时间_1"] == "9:30-11:30"

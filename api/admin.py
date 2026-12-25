@@ -6,8 +6,13 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from .auth import hash_pw, user_projects
 from .deps import db, project_short, require_admin
 from .shared.audit import audit
-from .shared.parse import as_bool
 from .state import _PROJECT_ACCESS
+
+
+def as_bool(v) -> bool:
+    if isinstance(v, bool):
+        return v
+    return str(v or "").strip().lower() in ("1", "true", "yes", "on")
 
 from engine import projects as _projects
 

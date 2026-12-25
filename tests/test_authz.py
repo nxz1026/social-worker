@@ -17,9 +17,6 @@ import app  # noqa: E402
 from api.admin import valid_role
 from api.deps import scopes_of
 from api.shared.audit import safe_detail  # noqa: E402
-from api.shared.parse import as_bool  # noqa: E402
-from api.routes.misc import generate, search
-from api.routes import misc as _misc  # noqa: E402
 
 
 def _user(projects=None, role="editor"):
@@ -38,34 +35,10 @@ def test_scopes_of_rejects_foreign_project():
     assert exc.value.status_code == 403
 
 
-def test_search_zero_projects_403(monkeypatch):
-    called = []
-    monkeypatch.setattr(_misc, "search_datasets", lambda *a, **k: called.append(a) or (True, "", False))
-    with pytest.raises(app.HTTPException) as exc:
-        search("x", "", _user({}))
-    assert exc.value.status_code == 403
-    assert called == []
 
 
-def test_generate_zero_projects_403(tmp_path, monkeypatch):
-    """零项目用户必须先拿到 403，不能因为模板缺失等原因先撞 500（审计 N-01）。"""
-    (tmp_path / "case-record.md").write_text("模板", encoding="utf-8")
-    # generate 已搬到 api/routes/misc，patch 要打在它实际读取的模块上
-    monkeypatch.setattr(_misc, "TEMPLATES_DIR", tmp_path)
-    with pytest.raises(app.HTTPException) as exc:
-        generate({"type": "个案记录", "context": "x"}, None, _user({}), None)
-    assert exc.value.status_code == 403
 
 
-def test_generate_zero_projects_403_without_template(monkeypatch):
-    """模板目录不存在时，零项目用户仍应稳定 403 而不是 500。
-
-    这对应干净环境（模板未入库）下的失败路径。
-    """
-    monkeypatch.setattr(_misc, "TEMPLATES_DIR", Path("/nonexistent/templates"))
-    with pytest.raises(app.HTTPException) as exc:
-        generate({"type": "个案记录", "context": "x"}, None, _user({}), None)
-    assert exc.value.status_code == 403
 
 
 def test_safe_detail_redacts_secrets_and_case_text():
@@ -80,14 +53,5 @@ def test_safe_detail_redacts_secrets_and_case_text():
     assert out["projects"] == ["community_b"]
 
 
-def test_role_and_bool_parsing():
-    assert valid_role("editor") == "editor"
-    with pytest.raises(app.HTTPException):
-        valid_role("root")
-    assert as_bool("false") is False
-    assert as_bool("true") is True
-    assert as_bool(0) is False
-    with pytest.raises(app.HTTPException):
-        as_bool("maybe")
 
 

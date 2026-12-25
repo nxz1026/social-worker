@@ -9,7 +9,6 @@ import pytest
 from fastapi import HTTPException
 
 from api.routes import copilot as cp_routes
-from engine import feishu_client as fc
 from engine.copilot import agent as cp_agent
 from engine.copilot import skills as cp_skills
 from engine.copilot import store as cp_store
@@ -201,23 +200,3 @@ def test_copilot_my_skill_is_readonly_and_admin_can_reset_or_toggle():
     assert reset_res["profile"]["preferred_style"] == ""
     assert reset_res["turn_count"] == 0
     assert us.list_user_skill_events(401)[0]["source"] == "admin_reset"
-
-
-def test_feishu_cross_app_error_translated(monkeypatch):
-    def _fake_urlopen(req, timeout=30):
-        body = json.dumps({"code": 99992361, "msg": "open_id cross app"}).encode("utf-8")
-        raise urllib.error.HTTPError(
-            req.full_url,
-            400,
-            "Bad Request",
-            hdrs=None,
-            fp=io.BytesIO(body),
-        )
-
-    monkeypatch.setattr(fc.urllib.request, "urlopen", _fake_urlopen)
-    with pytest.raises(fc.FeishuAPIError) as exc:
-        fc._http_json("POST", "https://open.feishu.cn/open-apis/im/v1/messages?receive_id_type=open_id", payload={})
-    msg = str(exc.value)
-    assert "99992361" in msg
-    assert "飞书应用与绑定账号不匹配" in msg
-    assert "sw-bridge" in msg

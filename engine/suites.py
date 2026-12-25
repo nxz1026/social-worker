@@ -629,3 +629,70 @@ def validate_suite_config(data: Any) -> list[str]:
                             else:
                                 errs.append(f"unit_profiles.{kind}.deliverables[{j}] 必须是字符串或字典")
     return errs
+
+
+# ------------------------------------------------------------------
+# 模板套定位 helper（自 api/shared/domain.py 迁入）
+# ------------------------------------------------------------------
+import os as _os  # noqa: E402
+import re as _re  # noqa: E402
+
+DEFAULT_TEMPLATE_SUITE = _os.environ.get("SOCIALWORK_DEFAULT_SUITE", "益嘉仁").strip() or "益嘉仁"
+
+
+def _default_library_dir() -> Path:
+    root = Path(_os.environ.get("SOCIAL_WORK_ROOT", "/srv/social-work"))
+    return root / "templates" / "library"
+
+
+def validate_suite_name(suite: str | None = None) -> str:
+    raw = str(suite or "").strip()
+    if not raw:
+        return DEFAULT_TEMPLATE_SUITE
+    if raw in (".", "..") or "/" in raw or "\\" in raw or ".." in raw or any(ch in raw for ch in "*?[]"):
+        raise ValueError(f"模板套名称非法：{raw}")
+    return raw
+
+
+def list_template_suites(library_dir: Path | None = None) -> list[str]:
+    lib = library_dir or _default_library_dir()
+    if not lib.is_dir():
+        return []
+    return sorted(p.name for p in lib.iterdir() if p.is_dir() and not p.name.startswith("."))
+
+
+def find_template(name: str, suite: str | None = None, library_dir: Path | None = None) -> Path:
+    """按逻辑名在模板套目录中定位 .docx/.xlsx 模板（精确 → 别名 → 去数字序号兜底）。"""
+    raw = str(name or "").strip()
+    if not raw or "/" in raw or "\\" in raw or ".." in raw or any(ch in raw for ch in "*?[]"):
+        raise ValueError(f"模板名非法：{raw}")
+    suite_name = validate_suite_name(suite)
+    lib = library_dir or _default_library_dir()
+    suite_dir = lib / suite_name
+    if not suite_dir.is_dir():
+        raise FileNotFoundError(f"模板套不存在：{suite_name}")
+    candidates = [raw]
+    alias = suite_template_aliases(suite_name, library_dir=lib).get(raw)
+    if alias and alias not in candidates:
+        candidates.append(alias)
+    for cand in candidates:
+        hits = sorted(
+            p for p in suite_dir.glob(f"{cand}.*")
+            if p.is_file() and p.suffix.lower() in (".docx", ".xlsx")
+        )
+        if hits:
+            return hits[0]
+        hits = sorted(
+            p for p in suite_dir.glob("*")
+            if p.is_file() and p.suffix.lower() in (".docx", ".xlsx") and p.stem.strip() == cand
+        )
+        if hits:
+            return hits[0]
+    hits = sorted(
+        p for p in suite_dir.glob("*")
+        if p.is_file() and p.suffix.lower() in (".docx", ".xlsx")
+        and _re.sub(r"^\d+[-_.\s]*", "", p.stem.strip()) == raw
+    )
+    if hits:
+        return hits[0]
+    raise FileNotFoundError(f"模板不存在：{suite_name}/{raw}")

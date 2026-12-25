@@ -22,8 +22,11 @@ from api.apikey import is_readonly_key
 from api.deps import check_project, current_user, db, scopes_of
 from api.errors import ApiError
 from api.shared.audit import audit
-from api.shared.domain import _manifest_file
 from api.state import REPO_ROOT, ROOT, SCRIPTS
+from engine.common import manifest_file as _common_manifest_file
+
+def _manifest_file() -> Path:
+    return _common_manifest_file(ROOT)
 
 router = APIRouter()
 

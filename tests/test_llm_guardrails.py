@@ -4,7 +4,6 @@ from __future__ import annotations
 import pytest
 from fastapi import HTTPException
 
-from api.routes import misc as misc_routes
 from engine import llm_guardrails as g
 from engine import llm_prompts as prompts
 from engine.copilot import agent as cp_agent
@@ -172,38 +171,3 @@ def test_llm_prompts_isolates_extra_instructions():
     assert "严禁违背上述 JSON 骨架" in p
 
 
-def test_api_generate_blocks_pii_and_returns_warnings(tmp_path, monkeypatch):
-    monkeypatch.setattr(misc_routes, "TEMPLATES_DIR", tmp_path)
-    (tmp_path / "case-record.md").write_text("# 个案记录模板\n{{正文}}", encoding="utf-8")
-    monkeypatch.setattr(misc_routes, "search_datasets", lambda q, ds, qtype=None: (True, "参考资料", False))
-    monkeypatch.setattr(
-        misc_routes,
-        "llm_chat",
-        lambda prompt, llm_override=None: ("本次活动营造出浓厚氛围，整体顺利。", "stop"),
-    )
-    monkeypatch.setattr(misc_routes._audit_mod, "audit", lambda *a, **kw: None)
-
-    user = {"id": 1, "username": "admin", "role": "admin", "projects": {"A社区": "write"}}
-
-    # 高敏 PII 直接 400
-    fake_id = "110101" + "19900101" + "1234"
-    with pytest.raises(HTTPException) as exc:
-        misc_routes.generate(
-            {"type": "个案记录", "project": "A社区", "context": f"身份证 {fake_id}"},
-            _FakeReq(),
-            user=user,
-            conn=None,
-        )
-    assert exc.value.status_code == 400
-
-    # 正常请求附带文风禁词提醒 + ai_tone 摘要 + 手机号脱敏提醒
-    res = misc_routes.generate(
-        {"type": "个案记录", "project": "A社区", "context": "联系人 13800138000"},
-        _FakeReq(),
-        user=user,
-        conn=None,
-    )
-    assert res["ok"] is True
-    assert "warnings" in res and any("浓厚氛围" in w for w in res["warnings"])
-    assert any("脱敏" in w for w in res["warnings"])
-    assert "ai_tone" in res and "issue_count" in res["ai_tone"]

@@ -19,8 +19,34 @@ from typing import Any, Callable
 from engine import asr as _asr
 from engine import invoice as _invoice
 from engine import llm_guardrails as _guardrails
-from engine import photos as _photos
 from engine import suites
+
+
+def _compress_image(data: bytes, max_edge: int = 1600, quality: int = 85) -> tuple[bytes, int, int]:
+    """防膨胀压缩图片（内联自 engine/photos.py）：超边缩放、不比原图大才替换。"""
+    from io import BytesIO
+    from PIL import Image
+
+    if not data:
+        raise ValueError("图片内容为空")
+    with Image.open(BytesIO(data)) as img:
+        img.load()
+        if img.mode in ("RGBA", "LA", "P"):
+            bg = Image.new("RGB", img.size, (255, 255, 255))
+            rgba = img.convert("RGBA")
+            bg.paste(rgba, mask=rgba.split()[3])
+            rgb = bg
+        else:
+            rgb = img.convert("RGB")
+        orig_size = img.size
+    if max(rgb.size) > max_edge:
+        rgb.thumbnail((max_edge, max_edge), Image.Resampling.LANCZOS)
+    out = BytesIO()
+    rgb.save(out, format="JPEG", quality=quality, optimize=True)
+    enc = out.getvalue()
+    if len(enc) >= len(data):
+        return data, orig_size[0], orig_size[1]
+    return enc, rgb.width, rgb.height
 from . import blob_store as _blobs
 from . import db as _db
 from . import local_ocr as _local_ocr
@@ -464,7 +490,7 @@ def ingest_inbox_item(
                     # 普通现场/物资照片：先防膨胀压缩
                     compressed = data
                     try:
-                        compressed, _w, _h = _photos.compress_image(data)
+                        compressed, _w, _h = _compress_image(data)
                     except Exception:
                         compressed = data
                     hay = f"{filename}\n{ocr_text}"

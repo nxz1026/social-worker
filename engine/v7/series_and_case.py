@@ -295,10 +295,8 @@ def generate_case_deliverables(
         if template_resolver is not None:
             tpl_path = template_resolver(suite_name, tpl_name)
         else:
-            from api.shared import domain as _domain
-
             try:
-                tpl_path = _domain.find_template(Path(tpl_name).stem, suite=suite_name)
+                tpl_path = suites.find_template(Path(tpl_name).stem, suite=suite_name)
             except Exception:
                 tpl_path = None
         if tpl_path is None or not Path(tpl_path).is_file():

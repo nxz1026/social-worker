@@ -21,7 +21,6 @@ from api.deps import (current_user, db, project_access, require_admin,
                       require_web_session)
 from api.shared import audit as _audit_mod
 from engine import people as _people
-from engine import projects as _projects
 from engine.people import Actor, PeopleError
 
 log = logging.getLogger("socialwork.people")
@@ -32,6 +31,7 @@ MAX_UPLOAD = 2 * 1024 * 1024
 
 # ---------------------------------------------------------------- 工具
 def _canon_project(name: str) -> str:
+    from engine import projects as _projects
     raw = str(name or "").strip()
     try:
         return str(_projects.project_meta(raw).get("name") or raw)
@@ -87,10 +87,6 @@ def _ip(request: Request | None) -> str:
 def _audit(conn, user, action, request, target=None, detail=None):
     _audit_mod.audit(conn, user["id"], action, target=str(target) if target is not None else None,
                      detail=detail, ip=_ip(request))
-    if action in ("people_create", "people_update", "people_status", "people_delete",
-                  "people_merge", "people_note_add", "people_import"):
-        from api.shared.dashboard_svc import invalidate_dashboard_cache
-        invalidate_dashboard_cache()
 
 
 # ---------------------------------------------------------------- 请求体

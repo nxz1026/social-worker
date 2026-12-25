@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import tempfile
 from pathlib import Path
 from typing import Any, Callable
@@ -44,6 +45,49 @@ def _snapshot_of(facts: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _expand_plan_rows(data: dict[str, Any], plan: dict[str, Any]) -> None:
+    """将 plan 的 环节/预计困难/物资 展开成带序号占位符（内联自 engine/activity.py）。"""
+    specs = {
+        "环节": ({"阶段": "环节阶段", "时间": "环节时间", "内容": "环节内容", "物资": "环节物资", "人员": "环节人员", "备注": "环节备注"}, 5, False),
+        "预计困难": ({"困难": "预计困难", "方案": "解决方案"}, 2, False),
+        "物资": ({"类别": "物资类别", "名称": "物资名称", "规格": "物资规格", "单价": "物资单价"}, 5, True),
+    }
+    stage_alias = {"阶段": "安排阶段", "时间": "安排时间", "内容": "安排内容", "物资": "安排物资", "人员": "安排人员", "备注": "安排备注"}
+    qty_re = re.compile(r"^\s*(\d+(?:\.\d+)?)")
+
+    def _num(v: Any) -> float | None:
+        m = qty_re.match(str(v or ""))
+        return float(m.group(1)) if m else None
+
+    def _fmt(val: float) -> str:
+        return f"{val:.2f}".rstrip("0").rstrip(".") if val != int(val) else str(int(val))
+
+    for key, (cols, limit, is_mat) in specs.items():
+        rows = plan.get(key)
+        if not isinstance(rows, (list, tuple)):
+            continue
+        total = 0.0
+        got_total = False
+        for seq in range(1, limit + 1):
+            item = rows[seq - 1] if seq <= len(rows) and isinstance(rows[seq - 1], dict) else {}
+            for src, prefix in cols.items():
+                val = str(item.get(src) or "").strip()
+                data[f"{prefix}_{seq}"] = val
+                if key == "环节" and src in stage_alias:
+                    data.setdefault(f"{stage_alias[src]}_{seq}", val)
+            if is_mat:
+                price, qty = _num(item.get("单价")), _num(item.get("规格"))
+                if price is not None and qty is not None:
+                    sub = price * qty
+                    data[f"物资小计_{seq}"] = _fmt(sub)
+                    total += sub
+                    got_total = True
+                else:
+                    data[f"物资小计_{seq}"] = ""
+        if is_mat:
+            data["合计金额"] = _fmt(total) if got_total else ""
+
+
 def _resolve_template(
     suite_name: str,
     tpl_filename: str,
@@ -54,10 +98,8 @@ def _resolve_template(
     if template_resolver is not None:
         p = template_resolver(suite_name, tpl_filename)
         return Path(p) if p and Path(p).is_file() else None
-    from api.shared import domain as _domain
-
     try:
-        return _domain.find_template(Path(tpl_filename).stem, suite=suite_name)
+        return suites.find_template(Path(tpl_filename).stem, suite=suite_name)
     except Exception:
         return None
 
@@ -475,9 +517,7 @@ def generate_pre_pack(
                 fill_data.update(gen_fields)
                 if llm_task == "plan":
                     try:
-                        from engine import activity as _activity
-
-                        _activity.expand_plan_rows(fill_data, gen_fields)
+                        _expand_plan_rows(fill_data, gen_fields)
                     except Exception as exc:
                         log.debug("展开计划书动态行跳过: %s", exc)
         export_name = str(spec.get("export_pattern") or f"{dkey}.docx").replace("{ext}", tpl_path.suffix.lower())

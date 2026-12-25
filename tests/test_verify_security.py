@@ -37,7 +37,6 @@ os.environ.setdefault(
 import app  # noqa: E402
 from api.deps import can_write, check_project, current_user, project_access  # noqa: E402
 from api.deps import require_admin, scopes_of  # noqa: E402
-from api.shared.paths import normalize_rel, safe_rel_path  # noqa: E402
 from api.state import _LOGIN_FAIL_MAX  # noqa: E402
 
 import sys as _sys
@@ -406,63 +405,12 @@ def base(tmp_path):
     return d
 
 
-@pytest.mark.parametrize("rel", [
-    "../etc/passwd",            # 经典上跳
-    "a/../../b",               # 中间上跳
-    "../../etc/passwd",
-    "..\\..\\x.docx",          # 反斜杠上跳
-    "/etc/passwd",             # 绝对路径
-    "%2fescape.docx",          # URL 编码的绝对路径
-    "%2Fetc%2Fpasswd",         # 编码的绝对路径
-    "..%2f..%2fx.docx",        # 编码的上跳
-    "%252e%252e/x",            # 双重编码
-    "a" * 300 + ".docx",       # 单段超长
-])
-def test_safe_rel_path_rejects(base, rel):
-    """危险输入一律 400，绝不能返回一个越界或归一后失控的路径。"""
-    with pytest.raises(app.HTTPException) as exc:
-        safe_rel_path(base, rel)
-    assert exc.value.status_code == 400, f"{rel!r} 未被拒绝：{exc.value.detail}"
 
 
-def test_safe_rel_path_accepts_normal(base):
-    """正常相对路径通过；.trash 前缀必须保留（PR-06：回收站恢复靠它找文件）。"""
-    got = safe_rel_path(base, "正常.docx")
-    assert got == (base / "正常.docx").resolve()
-    trash = safe_rel_path(base, ".trash/2026/a.txt")
-    assert trash == (base / ".trash/2026/a.txt").resolve()
-    assert trash.parts[len(base.resolve().parts)] == ".trash", ".trash 前缀被剥掉了"
 
 
-def test_normalize_rel_safe_outcomes():
-    """台账归一：上跳吃掉、绝对路径出界变空、.trash 与中文名原样保留。"""
-    assert normalize_rel("../etc/passwd") == "etc/passwd"
-    assert normalize_rel("a/../../b") == "b"
-    assert normalize_rel("/etc/passwd") == ""
-    assert normalize_rel(".trash/2026/a.txt") == ".trash/2026/a.txt"
-    assert normalize_rel("正常.docx") == "正常.docx"
-    assert normalize_rel("") == ""
 
 
-def test_download_endpoint_rejects_encoded_traversal(admin_token):
-    """端到端：下载端点对编码上跳回 400，不落到磁盘读文件。
-
-    端点路径里的项目名/活动名是中文，http.client 只发 ASCII，
-    必须整体 percent-encode，否则客户端先抛 UnicodeEncodeError。
-    """
-    proj = urllib.parse.quote(PROJECT, safe="")
-    act = urllib.parse.quote("11-共治行动-第一期", safe="")
-    q = urllib.parse.quote("../../etc/passwd", safe="")
-    st, raw, _ = _http(
-        "GET", f"/api/projects/{proj}/activities/{act}/download?path={q}",
-        headers={"x-token": admin_token})
-    assert st == 400, f"应 400，实际 {st}：{raw[:120]}"
-    assert "路径" in raw, raw[:160]
-    # 未编码的 .. 同样被 safe_rel_path 挡下（真实服务端解码后是 ..）
-    st, raw, _ = _http(
-        "GET", f"/api/projects/{proj}/activities/{act}/download?path=../../etc/passwd",
-        headers={"x-token": admin_token})
-    assert st == 400 and "路径" in raw, f"未编码 .. 应 400，实际 {st}：{raw[:120]}"
 
 
 # ================= 5. 登录限速 =================

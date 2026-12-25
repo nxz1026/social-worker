@@ -238,6 +238,97 @@ def api_sw_me(user=Depends(current_user)):
     }
 
 
+# ---------- 飞书账号绑定与免登 ----------
+@router.get("/api/feishu/binding")
+def api_get_feishu_binding(user=Depends(current_user), conn=Depends(db)):
+    from .shared import feishu_field as _ff
+    return {"items": _ff.get_user_bindings(conn, user["id"])}
+
+
+@router.post("/api/sw/feishu/bind-token")
+def api_create_feishu_bind_token(body: dict | None = None, user=Depends(current_user)):
+    """由受信桥接（admin API Key）为未绑定飞书用户签发一次性绑定 token。"""
+    from .shared import feishu_field as _ff
+    if user.get("role") != "admin":
+        raise HTTPException(403, "仅管理员或受信桥接可签发绑定 token")
+    open_id = str((body or {}).get("open_id") or "").strip()
+    tenant_key = str((body or {}).get("tenant_key") or "").strip()
+    if not open_id:
+        raise HTTPException(400, "open_id 必填")
+    return {"ok": True, "token": _ff.create_bind_token(open_id, tenant_key=tenant_key)}
+
+
+@router.post("/api/sw/feishu/login-token")
+def api_create_feishu_login_token(body: dict | None = None, user=Depends(current_user), conn=Depends(db)):
+    """由受信桥接（admin API Key）为已绑定且启用的飞书用户签发 60s 一次性免登票据。"""
+    from .shared import feishu_field as _ff
+    if user.get("role") != "admin":
+        raise HTTPException(403, "仅管理员或受信桥接可签发免登票据")
+    open_id = str((body or {}).get("open_id") or "").strip()
+    if not open_id:
+        raise HTTPException(400, "open_id 必填")
+    if not _ff.resolve_bound_user(conn, open_id):
+        raise HTTPException(403, "该飞书账号尚未绑定或对应用户已禁用")
+    return {"ok": True, "token": _ff.create_login_token(open_id), "expires_in": _ff.LOGIN_TOKEN_TTL_SECONDS}
+
+
+@router.post("/api/feishu/login-by-token")
+def api_feishu_login_by_token(body: dict, request: Request, conn=Depends(db)):
+    """消费一次性免登票据，签发真实 Web session token。"""
+    from .shared import feishu_field as _ff
+    tok = str((body or {}).get("token") or "").strip()
+    if not tok:
+        raise HTTPException(400, "token 必填")
+    rec = _ff.consume_login_token(tok)
+    if not rec:
+        raise HTTPException(401, "免登链接已过期或已使用，请重新打开或手动登录")
+    bound = _ff.resolve_bound_user(conn, str(rec.get("open_id") or "").strip())
+    if not bound:
+        raise HTTPException(403, "该飞书账号未绑定有效的工作台用户")
+    ip = _client_ip(request)
+    sess_tok = create_session(conn, bound["id"], ip, request.headers.get("user-agent", "")[:200])
+    audit(conn, bound["id"], "feishu_sso_login", target=bound["username"], detail={"role": bound["role"]}, ip=ip)
+    return {"ok": True, "token": sess_tok, "username": bound["username"], "role": bound["role"]}
+
+
+@router.post("/api/feishu/bind")
+def api_bind_feishu(request: Request, user=Depends(require_web_session), conn=Depends(db), body: dict | None = None):
+    """将当前工作台账号与飞书 open_id 绑定（仅允许 Web 会话）。"""
+    from .shared import feishu_field as _ff
+    data = body if isinstance(body, dict) else {}
+    token = str(data.get("token") or "").strip()
+    open_id = str(data.get("open_id") or "").strip()
+    tenant_key = str(data.get("tenant_key") or "").strip()
+    if token:
+        rec = _ff.consume_bind_token(token)
+        if not rec:
+            raise HTTPException(400, "绑定链接已失效或已使用，请在飞书重新向机器人发消息获取")
+        open_id = rec["open_id"]
+        tenant_key = rec.get("tenant_key") or tenant_key
+    elif not open_id:
+        raise HTTPException(400, "请提供 token 或 open_id")
+    elif user.get("role") != "admin":
+        raise HTTPException(403, "请通过飞书机器人发送的绑定链接完成绑定")
+    try:
+        bound = _ff.bind_feishu_user(
+            conn, user["id"], open_id, tenant_key=tenant_key, allow_reassign=(user.get("role") == "admin")
+        )
+    except ValueError as e:
+        raise HTTPException(409, str(e)) from None
+    if conn is not None:
+        audit(conn, user["id"], "feishu_bind", target=open_id, detail={"tenant_key": tenant_key}, ip=_client_ip(request))
+    return {"ok": True, "binding": bound}
+
+
+@router.delete("/api/feishu/binding")
+def api_unbind_feishu(open_id: str = "", request: Request = None, user=Depends(require_web_session), conn=Depends(db)):
+    from .shared import feishu_field as _ff
+    removed = _ff.delete_user_binding(conn, user["id"], open_id=open_id.strip())
+    if conn is not None:
+        audit(conn, user["id"], "feishu_unbind", target=open_id or "*", detail={"removed": removed}, ip=_client_ip(request) if request else "")
+    return {"ok": True, "removed": removed}
+
+
 @router.post("/api/sw/keys")
 def api_create_key(body: dict, request: Request, conn=Depends(db),
                    user=Depends(require_admin)):

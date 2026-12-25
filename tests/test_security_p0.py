@@ -15,8 +15,7 @@ os.environ.setdefault(
 
 from api import auth as auth_mod
 from api.deps import require_admin, require_web_session
-from api.routes import feishu_field as feishu_routes
-from api.routes import misc as misc_routes
+from api.routes import templates as tpl_routes
 from api.shared import feishu_field as ff
 
 
@@ -34,7 +33,7 @@ class _FakeReq:
 
 def test_normal_user_cannot_bind_with_bare_open_id() -> None:
     with pytest.raises(HTTPException) as ei:
-        feishu_routes.api_bind_feishu(
+        auth_mod.api_bind_feishu(
             _FakeReq(), user=_session_user(1, "editor"), conn=None,
             body={"open_id": "ou_other"},
         )
@@ -50,7 +49,7 @@ def test_bind_existing_open_id_owned_by_other_returns_409(monkeypatch) -> None:
     try:
         tok = ff.create_bind_token("ou_taken")
         with pytest.raises(HTTPException) as ei:
-            feishu_routes.api_bind_feishu(
+            auth_mod.api_bind_feishu(
                 _FakeReq(), user=_session_user(1, "editor"), conn=None,
                 body={"token": tok},
             )
@@ -67,7 +66,7 @@ def test_admin_can_bind_bare_open_id_and_reassign() -> None:
         "open_id": "ou_ops", "user_id": 2, "tenant_key": "",
     }
     try:
-        out = feishu_routes.api_bind_feishu(
+        out = auth_mod.api_bind_feishu(
             _FakeReq(), user=_session_user(1, "admin"), conn=None,
             body={"open_id": "ou_ops"},
         )
@@ -107,12 +106,12 @@ def test_readonly_api_key_cannot_modify_credentials() -> None:
 def test_upload_template_rejects_oversized_file(tmp_path, monkeypatch) -> None:
     lib = tmp_path / "templates" / "library"
     (lib / "第二套").mkdir(parents=True)
-    monkeypatch.setattr(misc_routes, "template_library", lambda: lib)
-    monkeypatch.setattr(misc_routes._audit_mod, "audit", lambda *a, **k: None)
-    monkeypatch.setattr(misc_routes, "_ARCHIVE_MAX_BYTES", 10)
+    monkeypatch.setattr(tpl_routes, "_lib_dir", lambda: lib)
+    monkeypatch.setattr(tpl_routes._audit_mod, "audit", lambda *a, **k: None)
+    monkeypatch.setattr(tpl_routes, "_ARCHIVE_MAX_BYTES", 10)
     up = UploadFile(filename="big.docx", file=io.BytesIO(b"x" * 20))
     with pytest.raises(HTTPException) as ei:
-        misc_routes.api_upload_template(
+        tpl_routes.api_upload_template(
             "第二套", file=up, user=_session_user(1, "admin"), conn=None,
         )
     assert ei.value.status_code == 413

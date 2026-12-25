@@ -17,9 +17,9 @@ from docx.shared import Cm
 from PIL import Image
 
 REPO = Path(__file__).resolve().parent.parent
+from engine import fill  # noqa: E402
 sys.path.insert(0, str(REPO))
 
-from engine import caption, fill  # noqa: E402
 
 
 def _photo(path: Path, size=(320, 240), color=(200, 120, 90)) -> Path:
@@ -99,65 +99,12 @@ def test_表格单元格内插图用窄宽度(tmp_path):
     assert 6.0 < width_cm <= 6.6
 
 
-def test_build_image_map按序号对应且不多塞(tmp_path):
-    tpl = _docx(tmp_path, ["{{活动图片_1}}", "{{活动图片_2}}", "{{活动图片_3}}"])
-    photos = [_photo(tmp_path / f"p{i}.jpg") for i in range(5)]
-
-    images = caption.build_image_map(tpl, photos)
-
-    assert list(images) == ["活动图片_1", "活动图片_2", "活动图片_3"]
-    assert images["活动图片_1"] == photos[0]
 
 
-def test_build_image_map区分活动照与物资照(tmp_path):
-    tpl = _docx(tmp_path, ["{{图注_1}}", "{{图注_2}}", "{{物资图注_1}}"])
-    acts = [_photo(tmp_path / "a1.jpg"), _photo(tmp_path / "a2.jpg")]
-    mats = [_photo(tmp_path / "物资1.jpg")]
-
-    images = caption.build_image_map(tpl, acts, mats)
-
-    assert images["图注_1"] == acts[0]
-    assert images["图注_2"] == acts[1]
-    assert images["物资图注_1"] == mats[0]
 
 
-def test_pick_material_photos只挑物资关键词(tmp_path):
-    act = tmp_path / "act"
-    _photo(act / caption.PHOTO_SUBDIR / "20261209_001.jpg")
-    _photo(act / caption.PHOTO_SUBDIR / "爱心物资发放.jpg")
-    _photo(act / caption.PHOTO_SUBDIR / "劳保手套.jpg")
-
-    picked = caption.pick_material_photos(act)
-
-    assert {p.name for p in picked} == {"爱心物资发放.jpg", "劳保手套.jpg"}
 
 
-@pytest.mark.parametrize("stem", ["简报", "监督记录"])
-def test_真实模板带图生成_字体字号规范(stem, tmp_path):
-    """回归：插图不额外引入字体字号。
-
-    模板本身允许：仿宋_GB2312 / 宋体 / 华文行楷（简报标题），字号 32（正文）、
-    44（监督记录标题）、144（简报标题 72 磅，2026-12-22 起）。
-    """
-    tpl = Path("/srv/social-work/templates/library/益嘉仁") / f"{stem}.docx"
-    if not tpl.is_file():
-        pytest.skip(f"缺少真实模板 {tpl}")
-    import re
-    img = _photo(tmp_path / "a.jpg")
-    data = {"图注_1": "图1 现场", "图注_2": "图2 现场",
-            "活动图片_1": "图1 现场", "活动图片_2": "图2 现场"}
-    images = {key: img for key in ("图注_1", "图注_2",
-                                   "活动图片_1", "活动图片_2")}
-    dst = tmp_path / "out.docx"
-
-    fill.render(tpl, dst, data, images=images)
-
-    xml = _doc_xml(dst)
-    fonts = set(re.findall(r'w:eastAsia="([^"]+)"', xml)) - {"zh-CN"}
-    sizes = set(re.findall(r'<w:sz w:val="(\d+)"', xml))
-    assert fonts <= {"仿宋_GB2312", "宋体", "华文行楷"}, fonts
-    assert sizes <= {"32", "44", "144"}, sizes
-    assert xml.count("<w:drawing>") >= 1
 
 
 def test_模板旁layout配置改图幅尺寸(tmp_path):

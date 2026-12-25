@@ -38,16 +38,6 @@ export async function openDeliverableInWps(opts: {
       expectedSha256: opts.expectedSha256 || '',
     });
   }
-  if (host?.openFile) {
-    return host.openFile({
-      url: downloadUrl,
-      filename: opts.filename,
-      project: opts.projectId,
-      activity: opts.unitId,
-      relPath: opts.deliverableKey,
-      watchForSync: true,
-    });
-  }
   throw new Error('当前为浏览器模式，请点击「下载」或「预览」');
 }
 

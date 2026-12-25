@@ -221,7 +221,7 @@ def test_excluded_templates_never_referenced():
 
     sources = [
         REPO / "engine" / "invoice.py",
-        REPO / "scripts" / "invoice_report.py",
+        REPO / "engine" / "invoice_report.py",
     ]
     for name in excluded:
         stem = Path(name).stem
@@ -235,8 +235,3 @@ def test_invoice_report_default_template_is_suite_scoped():
     assert invoice_report.default_template().parent.name == invoice_report.DEFAULT_SUITE
 
 
-def test_rmb_upper_or_blank_tolerates_bad_input():
-    from engine.activity import _rmb_upper_or_blank
-    assert _rmb_upper_or_blank("1234.5") == "壹仟贰佰叁拾肆元伍角整"
-    assert _rmb_upper_or_blank("abc") == ""
-    assert _rmb_upper_or_blank(None) == ""
