@@ -1,10 +1,8 @@
-"""桌面客户端遥测日志、安全白名单远程调试与自建 Tauri Updater 更新源。
+"""桌面客户端遥测日志、实时通知事件队列与自建 Tauri Updater 更新源。
 
 安全约束：
 - 日志落库前统一脱敏，剔除任何 x-token / password / bearer / sk-sw- 片段；
-- 远程调试仅允许 4 个白名单只读/无害动作（dump_logs / health_check / reload_ui / check_update），
-  严禁下发任意 shell 或代码；
-- 管理员查询日志与下发调试指令要求 admin 身份（兼容 Web 会话与 admin API Key）；
+- 管理员查询日志要求 admin 身份（兼容 Web 会话与 admin API Key）；
 - 更新包下载严格校验安全文件名，禁止目录穿越。
 """
 from __future__ import annotations
@@ -13,7 +11,6 @@ import copy
 import json
 import re
 import threading
-import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -28,16 +25,13 @@ from api.state import PG_DSN, ROOT
 
 router = APIRouter()
 
-ALLOWED_DEBUG_COMMANDS = ("dump_logs", "health_check", "reload_ui", "check_update")
 _ALLOWED_LEVELS = {"debug", "info", "warn", "warning", "error"}
 _ALLOWED_DL_SUFFIXES = {".exe", ".msi", ".sig", ".zip"}
 _SECRET_RE = re.compile(r"(sk-sw-[A-Za-z0-9_-]+|bearer\s+[A-Za-z0-9._-]+)", re.I)
 
 _MEM_LOCK = threading.Lock()
 _MEM_LOGS: list[dict[str, Any]] = []
-_MEM_CMDS: dict[str, dict[str, Any]] = {}
 _MEM_LOG_SEQ = 0
-_MEM_HEARTBEATS: dict[str, dict[str, Any]] = {}
 _MEM_EVENTS: list[dict[str, Any]] = []
 _MEM_EVENT_SEQ = 0
 _EVENTS_TABLE_READY = False
@@ -48,8 +42,6 @@ def reset_memory_store() -> None:
     global _MEM_LOG_SEQ, _MEM_EVENT_SEQ
     with _MEM_LOCK:
         _MEM_LOGS.clear()
-        _MEM_CMDS.clear()
-        _MEM_HEARTBEATS.clear()
         _MEM_EVENTS.clear()
         _MEM_LOG_SEQ = 0
         _MEM_EVENT_SEQ = 0
@@ -115,17 +107,6 @@ class ClientLogsUploadBody(BaseModel):
     app_version: str = ""
     os_info: str = ""
     entries: list[LogEntryBody] = Field(default_factory=list)
-
-
-class DebugDispatchBody(BaseModel):
-    client_id: str = Field(..., min_length=1, max_length=80)
-    command: str = Field(..., min_length=1, max_length=40)
-    payload: dict[str, Any] = Field(default_factory=dict)
-
-
-class DebugReportBody(BaseModel):
-    status: str = Field(..., pattern="^(done|failed)$")
-    result: dict[str, Any] = Field(default_factory=dict)
 
 
 @router.post("/api/client/logs")
@@ -275,231 +256,6 @@ def api_sw_client_logs(
             and (not cat or r["category"] == cat)
         ][:lim]
     return {"total": len(items), "items": items}
-
-
-@router.get("/api/client/debug/poll")
-def api_client_debug_poll(
-    client_id: str,
-    app_version: str = "",
-    os_info: str = "",
-    user=Depends(current_user),
-):
-    """客户端主动轮询待执行的白名单诊断指令，并顺带更新心跳。"""
-    cid = str(client_id or "").strip()[:80]
-    if not cid:
-        raise HTTPException(400, "client_id 必填")
-    with _MEM_LOCK:
-        _MEM_HEARTBEATS[cid] = {
-            "client_id": cid,
-            "user_id": int(user.get("id") or 0),
-            "app_version": str(app_version or "")[:40],
-            "os_info": str(os_info or "")[:80],
-            "last_seen": _now_iso(),
-        }
-
-    use_pg, dsn = _use_pg()
-    if use_pg:
-        from api.db import get_conn
-
-        with get_conn(dsn) as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    """
-                    SELECT id, command, payload
-                    FROM client_debug_commands
-                    WHERE client_id = %s AND status = 'pending'
-                    ORDER BY created_at ASC
-                    LIMIT 5
-                    """,
-                    (cid,),
-                )
-                rows = cur.fetchall()
-                ids = [r[0] for r in rows]
-                if ids:
-                    cur.execute(
-                        "UPDATE client_debug_commands SET status = 'dispatched' WHERE id = ANY(%s)",
-                        (ids,),
-                    )
-            conn.commit()
-        cmds = [
-            {"id": r[0], "command": r[1], "payload": r[2] if isinstance(r[2], dict) else {}}
-            for r in rows
-        ]
-        return {"commands": cmds}
-
-    cmds = []
-    with _MEM_LOCK:
-        for row in _MEM_CMDS.values():
-            if row["client_id"] == cid and row["status"] == "pending":
-                row["status"] = "dispatched"
-                cmds.append({
-                    "id": row["id"],
-                    "command": row["command"],
-                    "payload": copy.deepcopy(row["payload"]),
-                })
-                if len(cmds) >= 5:
-                    break
-    return {"commands": cmds}
-
-
-@router.post("/api/client/debug/report/{command_id}")
-def api_client_debug_report(
-    command_id: str,
-    body: DebugReportBody,
-    user=Depends(current_user),
-):
-    """客户端回传诊断指令执行结果。"""
-    cid = str(command_id or "").strip()
-    res_clean = _sanitize_detail(body.result)
-    use_pg, dsn = _use_pg()
-    if use_pg:
-        from api.db import get_conn
-
-        with get_conn(dsn) as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    """
-                    UPDATE client_debug_commands
-                    SET status = %s,
-                        result = %s::jsonb,
-                        completed_at = now()
-                    WHERE id = %s
-                    RETURNING id
-                    """,
-                    (body.status, json.dumps(res_clean, ensure_ascii=False), cid),
-                )
-                hit = cur.fetchone()
-            conn.commit()
-        if not hit:
-            raise HTTPException(404, "诊断指令不存在")
-        return {"ok": True, "id": cid, "status": body.status}
-
-    with _MEM_LOCK:
-        row = _MEM_CMDS.get(cid)
-        if not row:
-            raise HTTPException(404, "诊断指令不存在")
-        row["status"] = body.status
-        row["result"] = res_clean
-        row["completed_at"] = _now_iso()
-    return {"ok": True, "id": cid, "status": body.status}
-
-
-@router.post("/api/sw/client-debug/dispatch")
-def api_sw_debug_dispatch(body: DebugDispatchBody, user=Depends(current_user)):
-    """管理员向指定客户端下发白名单诊断指令。"""
-    _require_admin_user(user)
-    cmd = str(body.command or "").strip()
-    if cmd not in ALLOWED_DEBUG_COMMANDS:
-        raise HTTPException(
-            400,
-            f"不支持的诊断指令：{cmd}；仅允许：{' / '.join(ALLOWED_DEBUG_COMMANDS)}",
-        )
-    cid = str(body.client_id).strip()[:80]
-    cmd_id = f"dbg_{uuid.uuid4().hex[:14]}"
-    payload = dict(body.payload or {})
-    now = _now_iso()
-
-    use_pg, dsn = _use_pg()
-    if use_pg:
-        from api.db import get_conn
-
-        with get_conn(dsn) as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    """
-                    INSERT INTO client_debug_commands (id, client_id, command, payload, status)
-                    VALUES (%s, %s, %s, %s::jsonb, 'pending')
-                    RETURNING created_at
-                    """,
-                    (cmd_id, cid, cmd, json.dumps(payload, ensure_ascii=False)),
-                )
-                ca = cur.fetchone()[0]
-            conn.commit()
-        return {
-            "id": cmd_id,
-            "client_id": cid,
-            "command": cmd,
-            "payload": payload,
-            "status": "pending",
-            "result": None,
-            "created_at": _iso(ca),
-        }
-
-    row = {
-        "id": cmd_id,
-        "client_id": cid,
-        "command": cmd,
-        "payload": payload,
-        "status": "pending",
-        "result": None,
-        "created_at": now,
-        "completed_at": "",
-    }
-    with _MEM_LOCK:
-        _MEM_CMDS[cmd_id] = row
-    return copy.deepcopy(row)
-
-
-@router.get("/api/sw/client-debug/commands")
-def api_sw_debug_commands(client_id: str = "", limit: int = 50, user=Depends(current_user)):
-    """管理员查看近期客户端诊断指令与回传结果。"""
-    _require_admin_user(user)
-    lim = max(1, min(int(limit or 50), 200))
-    cid = str(client_id or "").strip()
-
-    with _MEM_LOCK:
-        clients = list(_MEM_HEARTBEATS.values())
-
-    use_pg, dsn = _use_pg()
-    if use_pg:
-        from api.db import get_conn
-
-        with get_conn(dsn) as conn:
-            with conn.cursor() as cur:
-                if cid:
-                    cur.execute(
-                        """
-                        SELECT id, client_id, command, payload, status, result, created_at, completed_at
-                        FROM client_debug_commands
-                        WHERE client_id = %s
-                        ORDER BY created_at DESC
-                        LIMIT %s
-                        """,
-                        (cid, lim),
-                    )
-                else:
-                    cur.execute(
-                        """
-                        SELECT id, client_id, command, payload, status, result, created_at, completed_at
-                        FROM client_debug_commands
-                        ORDER BY created_at DESC
-                        LIMIT %s
-                        """,
-                        (lim,),
-                    )
-                rows = cur.fetchall()
-        items = [
-            {
-                "id": r[0],
-                "client_id": r[1],
-                "command": r[2],
-                "payload": r[3] if isinstance(r[3], dict) else {},
-                "status": r[4],
-                "result": r[5],
-                "created_at": _iso(r[6]),
-                "completed_at": _iso(r[7]),
-            }
-            for r in rows
-        ]
-        return {"total": len(items), "items": items, "clients": clients}
-
-    with _MEM_LOCK:
-        items = [
-            copy.deepcopy(r) for r in _MEM_CMDS.values()
-            if not cid or r["client_id"] == cid
-        ]
-    items.sort(key=lambda x: x["created_at"], reverse=True)
-    return {"total": len(items[:lim]), "items": items[:lim], "clients": clients}
 
 
 # ---------- 自建 Tauri 2 官方自动更新源 ----------

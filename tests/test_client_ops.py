@@ -60,54 +60,6 @@ def test_client_logs_upload_sanitization_and_admin_read():
     assert err_item["detail"]["filename"] == "01-计划书.docx"
 
 
-def test_remote_debug_allowlist_lifecycle():
-    editor = {"id": 2, "role": "editor", "username": "ed"}
-    admin = {"id": 1, "role": "admin", "username": "adm"}
-
-    # 非管理员下发 → 403
-    with pytest.raises(HTTPException) as ei1:
-        client_ops.api_sw_debug_dispatch(
-            client_ops.DebugDispatchBody(client_id="win-1", command="health_check"),
-            user=editor,
-        )
-    assert ei1.value.status_code == 403
-
-    # 非白名单指令 → 400
-    with pytest.raises(HTTPException) as ei2:
-        client_ops.api_sw_debug_dispatch(
-            client_ops.DebugDispatchBody(client_id="win-1", command="shell_exec"),
-            user=admin,
-        )
-    assert ei2.value.status_code == 400
-
-    # 合法指令：dispatch → poll → report → list
-    cmd = client_ops.api_sw_debug_dispatch(
-        client_ops.DebugDispatchBody(client_id="win-1", command="health_check"),
-        user=admin,
-    )
-    assert cmd["status"] == "pending"
-
-    polled = client_ops.api_client_debug_poll(client_id="win-1", app_version="0.2.0", os_info="windows", user=editor)
-    assert len(polled["commands"]) == 1
-    assert polled["commands"][0]["id"] == cmd["id"]
-
-    # 再次轮询不会重复下发
-    polled2 = client_ops.api_client_debug_poll(client_id="win-1", user=editor)
-    assert polled2["commands"] == []
-
-    rep = client_ops.api_client_debug_report(
-        cmd["id"],
-        client_ops.DebugReportBody(status="done", result={"ok": True, "watch_count": 1}),
-        user=editor,
-    )
-    assert rep["status"] == "done"
-
-    listed = client_ops.api_sw_debug_commands(client_id="win-1", user=admin)
-    assert listed["items"][0]["status"] == "done"
-    assert listed["items"][0]["result"]["watch_count"] == 1
-    assert listed["clients"][0]["client_id"] == "win-1"
-
-
 def test_desktop_updater_endpoints(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(client_ops, "ROOT", tmp_path)
 

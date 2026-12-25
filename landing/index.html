@@ -4,28 +4,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>社工工作台 · 把写材料的时间，还给居民</title>
-<meta name="description" content="专为一线社工与社工机构打造的四端协同 AI 材料生产线。一句话生成计划书、现场拍照自动出带图简报、WPS 保存静默回传、去 AI 味不改数字、模板自愈填格、一键打包验收。">
+<meta name="description" content="专为一线社工与社工机构打造的 v7 三端协同 AI 生产工作台。项目书一键拆活动、统一收件箱自动分拣、三脉冲同源出件、WPS 精修保护锁、红黄灯迎检体检与财务活账本。">
 <meta property="og:type" content="website">
 <meta property="og:title" content="社工工作台 · 把写材料的时间，还给居民">
-<meta property="og:description" content="Web + Windows 桌面端 + 鸿蒙外勤 App + 飞书机器人，四端共脑。让文档这件事彻底变简单。">
+<meta property="og:description" content="Web 工作台 + Windows 桌面端 + 飞书移动工作台，三端共脑。一个统一事实源，终结反复改稿与通宵补档。">
 <meta property="og:url" content="https://shegong.me/">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%230f3d32'/%3E%3Cpath fill='none' stroke='%23b8f2d0' stroke-width='2.2' stroke-linejoin='round' d='m6 13 10-5 10 5-10 5Zm0 5 10 5 10-5'/%3E%3C/svg%3E">
 <style>
 :root{
-  --bg:#faf8f4;
-  --surface:#ffffff;
-  --surface-2:#f2efe8;
-  --forest:#0f3d32;
-  --forest-2:#175243;
-  --mint:#b8f2d0;
-  --mint-soft:#e8f7ee;
-  --coral:#e87040;
-  --coral-soft:#fdf0ea;
-  --ink:#14211d;
-  --muted:#51605b;
-  --line:#e3dfd5;
-  --shadow:0 24px 60px -28px rgba(15,61,50,.28);
-  --shadow-sm:0 10px 28px -18px rgba(15,61,50,.22);
+  --bg:#faf8f4;--surface:#ffffff;--surface-2:#f2efe8;--forest:#0f3d32;--forest-2:#175243;
+  --mint:#b8f2d0;--mint-soft:#e8f7ee;--coral:#e87040;--coral-soft:#fdf0ea;
+  --ink:#14211d;--muted:#51605b;--line:#e3dfd5;
+  --shadow:0 24px 60px -28px rgba(15,61,50,.28);--shadow-sm:0 10px 28px -18px rgba(15,61,50,.22);
   --radius:22px;
   --font:"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC",system-ui,-apple-system,sans-serif;
   --mono:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;
@@ -34,16 +24,13 @@
 html{scroll-behavior:smooth;background:var(--bg);color:var(--ink);font-family:var(--font);-webkit-font-smoothing:antialiased}
 body{margin:0;line-height:1.65;overflow-x:hidden;background:
   radial-gradient(900px 520px at 88% -8%,rgba(184,242,208,.48),transparent 62%),
-  radial-gradient(700px 440px at -6% 18%,rgba(232,112,64,.10),transparent 60%),
-  var(--bg)}
+  radial-gradient(700px 440px at -6% 18%,rgba(232,112,64,.10),transparent 60%),var(--bg)}
 a{color:inherit;text-decoration:none}
 .wrap{max-width:1180px;margin:0 auto;padding:0 22px}
 .skip{position:absolute;left:-9999px;top:8px;z-index:99;padding:10px 14px;border-radius:10px;background:var(--forest);color:#fff}
 .skip:focus{left:12px}
-
-/* Header */
 header{position:sticky;top:0;z-index:40;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);
-  background:rgba(250,248,244,.82);border-bottom:1px solid rgba(227,223,213,.7)}
+  background:rgba(250,248,244,.84);border-bottom:1px solid rgba(227,223,213,.7)}
 .head{display:flex;align-items:center;gap:18px;height:68px}
 .brand{display:inline-flex;align-items:center;gap:10px;font-weight:800;font-size:1.05rem;letter-spacing:-.02em;color:var(--forest)}
 .brand .mark{width:34px;height:34px;border-radius:10px;background:var(--forest);display:grid;place-items:center;box-shadow:0 6px 16px -8px rgba(15,61,50,.5)}
@@ -55,10 +42,8 @@ header{position:sticky;top:0;z-index:40;backdrop-filter:blur(14px);-webkit-backd
 .login:hover{background:var(--mint-soft)}
 .lang-switch{font-size:.82rem;font-weight:700;padding:6px 10px;border-radius:999px;border:1px solid var(--line);color:var(--muted);background:#fff}
 .lang-switch:hover{border-color:var(--forest);color:var(--forest)}
-
-/* Buttons */
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:11px 18px;border-radius:12px;
-  font-size:.93rem;font-weight:700;cursor:pointer;border:1px solid transparent;transition:transform .16s ease,box-shadow .16s ease,background .16s ease}
+  font-size:.93rem;font-weight:700;cursor:pointer;border:1px solid transparent;transition:transform .16s ease,background .16s ease}
 .btn:hover{transform:translateY(-1px)}
 .btn-primary{background:var(--forest);color:#fff;box-shadow:0 12px 24px -14px rgba(15,61,50,.7)}
 .btn-primary:hover{background:var(--forest-2)}
@@ -67,8 +52,6 @@ header{position:sticky;top:0;z-index:40;backdrop-filter:blur(14px);-webkit-backd
 .btn-mint{background:var(--mint);color:var(--forest)}
 .btn-mint:hover{background:#ccf7de}
 .btn-sm{padding:8px 13px;font-size:.85rem;border-radius:10px}
-
-/* Hero */
 .hero{padding:58px 0 48px}
 .hero-grid{display:grid;grid-template-columns:1.05fr .95fr;gap:42px;align-items:center}
 .eyebrow{display:inline-flex;align-items:center;gap:8px;padding:6px 13px;border-radius:999px;
@@ -77,12 +60,10 @@ header{position:sticky;top:0;z-index:40;backdrop-filter:blur(14px);-webkit-backd
 h1{font-size:clamp(2.55rem,5.2vw,4.15rem);line-height:1.08;letter-spacing:-.04em;margin:18px 0 18px;color:var(--forest);font-weight:900}
 h1 em{font-style:normal;position:relative;display:inline-block;z-index:0}
 h1 em::after{content:"";position:absolute;left:-4px;right:-4px;bottom:4px;height:14px;background:var(--mint);border-radius:6px;z-index:-1}
-.hero-lead{font-size:1.12rem;color:var(--muted);max-width:560px;margin:0 0 26px}
+.hero-lead{font-size:1.1rem;color:var(--muted);max-width:560px;margin:0 0 26px}
 .hero-cta{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
 .hero-pills{display:flex;flex-wrap:wrap;gap:10px;margin-top:26px;font-size:.84rem;color:var(--muted)}
 .hero-pills span{display:inline-flex;align-items:center;gap:6px;padding:5px 11px;border-radius:999px;background:rgba(255,255,255,.78);border:1px solid var(--line)}
-
-/* Interactive Hero Simulator */
 .sim{background:var(--forest);color:#eef8f2;border-radius:26px;padding:20px;box-shadow:var(--shadow);position:relative;overflow:hidden}
 .sim::before{content:"";position:absolute;inset:-40% -20% auto auto;width:320px;height:320px;border-radius:50%;
   background:radial-gradient(circle,rgba(184,242,208,.24),transparent 65%);pointer-events:none}
@@ -103,24 +84,18 @@ h1 em::after{content:"";position:absolute;left:-4px;right:-4px;bottom:4px;height
 .sim-file{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 12px;border-radius:11px;background:rgba(255,255,255,.95);color:var(--ink);font-size:.85rem;font-weight:600}
 .sim-file small{font-weight:700;padding:3px 8px;border-radius:999px;background:var(--mint-soft);color:var(--forest);font-size:.74rem;white-space:nowrap}
 .sim-file small.warn{background:var(--coral-soft);color:#b8481d}
-.sim-foot{display:flex;align-items:center;justify-content:space-between;margin-top:12px;font-size:.78rem;color:#b2d7c4}
-
-/* Ticker / Stats bar */
+.sim-foot{display:flex;align-items:center;justify-content:space-between;margin-top:12px;font-size:.78rem;color:#b2d7c4;gap:8px}
 .stats-strip{margin:18px 0 10px;background:#fff;border:1px solid var(--line);border-radius:20px;
   display:grid;grid-template-columns:repeat(4,1fr);overflow:hidden;box-shadow:var(--shadow-sm)}
 .stat{padding:22px 20px;border-right:1px solid var(--line)}
 .stat:last-child{border-right:none}
-.stat b{display:block;font-size:1.9rem;letter-spacing:-.04em;color:var(--forest);line-height:1.15}
+.stat b{display:block;font-size:1.85rem;letter-spacing:-.04em;color:var(--forest);line-height:1.15}
 .stat span{font-size:.86rem;color:var(--muted)}
-
-/* Sections */
 section{padding:72px 0}
 .sec-head{max-width:720px;margin-bottom:36px}
 .sec-tag{display:inline-block;font-size:.8rem;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--coral);margin-bottom:10px}
 h2{font-size:clamp(1.85rem,3.4vw,2.7rem);line-height:1.15;letter-spacing:-.03em;margin:0 0 12px;color:var(--forest)}
 .sec-lead{font-size:1.03rem;color:var(--muted);margin:0}
-
-/* Before / After */
 .ba-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:18px}
 .ba-card{background:#fff;border:1px solid var(--line);border-radius:var(--radius);padding:22px;display:grid;gap:14px;box-shadow:var(--shadow-sm)}
 .ba-card h3{margin:0;font-size:1.08rem;color:var(--forest)}
@@ -129,8 +104,6 @@ h2{font-size:clamp(1.85rem,3.4vw,2.7rem);line-height:1.15;letter-spacing:-.03em;
 .ba-old{background:#f5f3ee;color:#6c6a63;border:1px dashed #d6d1c5}
 .ba-new{background:var(--mint-soft);color:var(--forest);border:1px solid #bfe7cf;font-weight:600}
 .ba-box small{display:block;font-size:.74rem;font-weight:800;letter-spacing:.04em;margin-bottom:4px;opacity:.85}
-
-/* Four clients tabs */
 .tabs-shell{background:#fff;border:1px solid var(--line);border-radius:26px;padding:24px;box-shadow:var(--shadow-sm)}
 .tablist{display:flex;flex-wrap:wrap;gap:8px;border-bottom:1px solid var(--line);padding-bottom:16px;margin-bottom:24px}
 .tab-btn{padding:10px 16px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--muted);
@@ -148,8 +121,6 @@ h2{font-size:clamp(1.85rem,3.4vw,2.7rem);line-height:1.15;letter-spacing:-.03em;
 .mock-card:last-child{margin-bottom:0}
 .mock-card b{display:block;font-size:.92rem;color:var(--forest);margin-bottom:4px}
 .mock-card span{font-size:.83rem;color:var(--muted)}
-
-/* Bento grid v6 engines */
 .bento{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
 .bento-card{background:#fff;border:1px solid var(--line);border-radius:var(--radius);padding:24px;box-shadow:var(--shadow-sm);display:flex;flex-direction:column;gap:10px}
 .bento-card.wide{grid-column:span 2;background:var(--forest);color:#f2fbf6;border-color:var(--forest)}
@@ -162,15 +133,11 @@ h2{font-size:clamp(1.85rem,3.4vw,2.7rem);line-height:1.15;letter-spacing:-.03em;
 .b-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:auto;padding-top:8px}
 .b-chips span{font-size:.76rem;font-weight:600;padding:4px 9px;border-radius:8px;background:rgba(15,61,50,.06);color:var(--forest)}
 .bento-card.wide .b-chips span{background:rgba(255,255,255,.12);color:#e9f9f0}
-
-/* 4-step Flow */
 .flow{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
-.step{background:#fff;border:1px solid var(--line);border-radius:20px;padding:22px;position:relative}
+.step{background:#fff;border:1px solid var(--line);border-radius:20px;padding:22px}
 .step-num{font-family:var(--mono);font-size:.82rem;font-weight:800;color:var(--coral);background:var(--coral-soft);padding:3px 9px;border-radius:999px;display:inline-block;margin-bottom:12px}
 .step h3{margin:0 0 8px;font-size:1.08rem;color:var(--forest)}
 .step p{margin:0;font-size:.89rem;color:var(--muted)}
-
-/* API foldable */
 .api-box{margin-top:26px;background:#102922;color:#e7f6ee;border-radius:22px;padding:22px 24px}
 .api-box summary{cursor:pointer;font-weight:800;font-size:1.02rem;list-style:none;display:flex;align-items:center;justify-content:space-between;gap:12px}
 .api-box summary::-webkit-details-marker{display:none}
@@ -178,8 +145,6 @@ h2{font-size:clamp(1.85rem,3.4vw,2.7rem);line-height:1.15;letter-spacing:-.03em;
 .api-meta{font-size:.88rem;color:#b7dac8;margin:14px 0 12px}
 pre{margin:0;padding:16px;border-radius:14px;background:#081914;border:1px solid rgba(255,255,255,.1);overflow-x:auto;font-family:var(--mono);font-size:.82rem;line-height:1.58;color:#d6f5e3}
 .api-actions{display:flex;align-items:center;gap:10px;margin-top:12px}
-
-/* Pricing */
 .price-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
 .price{background:#fff;border:1px solid var(--line);border-radius:var(--radius);padding:26px;display:flex;flex-direction:column;gap:12px;box-shadow:var(--shadow-sm)}
 .price.feat{background:var(--forest);color:#fff;border-color:var(--forest);transform:translateY(-4px)}
@@ -191,16 +156,12 @@ pre{margin:0;padding:16px;border-radius:14px;background:#081914;border:1px solid
 .price ul{margin:4px 0 14px;padding:0;list-style:none;display:grid;gap:8px;font-size:.9rem;color:var(--muted)}
 .price li::before{content:"• ";color:var(--coral);font-weight:900}
 .price .btn{margin-top:auto}
-
-/* FAQ */
 .faq{display:grid;gap:10px;max-width:860px}
 .faq details{background:#fff;border:1px solid var(--line);border-radius:16px;padding:16px 20px}
 .faq summary{cursor:pointer;font-weight:700;color:var(--forest);font-size:1rem;list-style:none;display:flex;justify-content:space-between;align-items:center}
 .faq summary::after{content:"+";font-size:1.25rem;color:var(--coral);font-weight:500}
 .faq details[open] summary::after{content:"−"}
 .faq p{margin:10px 0 0;font-size:.93rem;color:var(--muted)}
-
-/* Final CTA */
 .cta{padding:26px 0 84px}
 .cta-card{background:linear-gradient(135deg,#0f3d32 0%,#1a5948 65%,#124638 100%);color:#fff;border-radius:30px;padding:46px 42px;
   display:grid;grid-template-columns:1.2fr .8fr;gap:30px;align-items:center;box-shadow:var(--shadow);position:relative;overflow:hidden}
@@ -211,14 +172,10 @@ pre{margin:0;padding:16px;border-radius:14px;background:#081914;border:1px solid
 .cta-card p{color:#cfeadf;margin:0;font-size:1rem}
 .cta-actions{display:flex;flex-direction:column;gap:10px;align-items:stretch}
 .cta-mail{text-align:center;color:var(--mint);font-family:var(--mono);font-size:.9rem;margin-top:4px}
-
-/* Footer */
 footer{border-top:1px solid var(--line);padding:28px 0 42px;color:var(--muted);font-size:.88rem}
 .foot{display:flex;flex-wrap:wrap;align-items:center;gap:18px;justify-content:space-between}
 .foot nav{display:flex;flex-wrap:wrap;gap:18px}
 .foot nav a:hover{color:var(--forest)}
-
-/* Responsive */
 @media(max-width:960px){
   .hero-grid,.tabpanel,.cta-card{grid-template-columns:1fr}
   .stats-strip,.flow,.bento,.price-grid{grid-template-columns:repeat(2,1fr)}
@@ -251,7 +208,7 @@ footer{border-top:1px solid var(--line);padding:28px 0 42px;color:var(--muted);f
     <a class="brand" href="#top"><span class="mark"><svg aria-hidden="true"><use href="#logo"/></svg></span>社工工作台</a>
     <nav class="nav" aria-label="主导航">
       <a href="#compare">省时对比</a>
-      <a href="#clients">四端协同</a>
+      <a href="#clients">三端协同</a>
       <a href="#engines">核心能力</a>
       <a href="#flow">全周期流程</a>
       <a href="#price">内测与部署</a>
@@ -266,48 +223,46 @@ footer{border-top:1px solid var(--line);padding:28px 0 42px;color:var(--muted);f
 </header>
 
 <main id="main">
-  <!-- Hero -->
   <section class="hero">
     <div class="wrap hero-grid">
       <div>
-        <span class="eyebrow"><span class="dot"></span>v6 全新发布 · Web / Windows / 鸿蒙 / 飞书四端协同</span>
+        <span class="eyebrow"><span class="dot"></span>v7 全新架构 · Web / Windows / 飞书移动工作台三端协同</span>
         <h1>把写材料的时间，<br><em>还给居民。</em></h1>
-        <p class="hero-lead">不用学 IT、不用背格式、不用在十几个 Word 和 Excel 里复制粘贴。<strong>说一句话、拍几张照</strong>，计划书、带图简报、满意度汇总、发票明细、15 项验收包自己长出来——连“AI 味”都顺手帮你洗干净。</p>
+        <p class="hero-lead">一个统一的事实源，终结十几个 Word 和 Excel 之间的复制粘贴。<strong>上传项目书自动拆活动、素材丢进收件箱自动分拣</strong>，备料包、交差包、报账包一键同源生成，WPS 精修稿自动加锁防覆盖。</p>
         <div class="hero-cta">
           <a class="btn btn-primary" href="#apply">拿一个项目免费试</a>
           <a class="btn btn-alt" href="/app/">直接进入工作台 →</a>
         </div>
         <div class="hero-pills">
-          <span>✓ Windows 免管理员 4.3 MB</span>
-          <span>✓ 鸿蒙外勤 30 天免重登</span>
-          <span>✓ WPS Ctrl+S 自动回传</span>
-          <span>✓ 144 个开放 API</span>
+          <span>✓ 单一事实源 + SHA256 资产池</span>
+          <span>✓ WPS 保存冲突保护锁</span>
+          <span>✓ 红黄灯迎检体检</span>
+          <span>✓ 98 条纯净 v7 API</span>
         </div>
       </div>
 
-      <!-- Interactive Simulator -->
-      <div class="sim" aria-label="一句话出件交互演示">
+      <div class="sim" aria-label="v7 工作台交互演示">
         <div class="sim-bar">
           <div class="sim-dots"><i></i><i></i><i></i></div>
-          <span>AI 副驾 · 实时演示（示例数据）</span>
-          <span id="sim-badge">Copilot + 个人 Skill</span>
+          <span>v7 工作台 · 实时演示（示例数据）</span>
+          <span>单一事实源</span>
         </div>
         <div class="sim-prompts" role="tablist" aria-label="演示场景">
-          <button type="button" class="sim-btn active" role="tab" aria-selected="true" data-sim="plan">生成重阳计划书</button>
-          <button type="button" class="sim-btn" role="tab" aria-selected="false" data-sim="brief">6 张照出简报</button>
-          <button type="button" class="sim-btn" role="tab" aria-selected="false" data-sim="deai">原位去 AI 味</button>
+          <button type="button" class="sim-btn active" role="tab" aria-selected="true" data-sim="proposal">项目书拆活动</button>
+          <button type="button" class="sim-btn" role="tab" aria-selected="false" data-sim="pack">收件箱 + 交差包</button>
+          <button type="button" class="sim-btn" role="tab" aria-selected="false" data-sim="audit">红黄灯 + 去 AI 味</button>
         </div>
         <div class="sim-screen" id="sim-screen">
-          <div class="sim-chat" id="sim-chat">“帮我生成一份重阳茶话会活动计划书，预算 1,200 元，30 位社区老人参加。”</div>
-          <div class="sim-ai" id="sim-ai">已套用「机构标准模板」与你的个人写作习惯：自动展开 6 行日程表、对齐预算总额 ¥1,200.00，并完成轻度去 AI 味校验（数字零篡改）。</div>
+          <div class="sim-chat" id="sim-chat">上传《年度社区服务项目申报书.docx》，点击「创建并自动拆解」。</div>
+          <div class="sim-ai" id="sim-ai">已绑定项目书交付物、提取周期与预算指标，并按指标计划自动拆分为 4 个独立服务单元；空白立项项目会自动标红提醒补交项目书。</div>
           <div class="sim-files" id="sim-files">
-            <div class="sim-file"><span>01-活动计划书.docx</span><small>已生成 · 可直接 WPS 打开</small></div>
-            <div class="sim-file"><span>02-活动通知与签到表.docx</span><small>联动生成</small></div>
-            <div class="sim-file"><span>03-预算与物资清单.xlsx</span><small>SUM 公式已校验</small></div>
+            <div class="sim-file"><span>项目申报书（已绑定 proj_plan）</span><small>已解析指标</small></div>
+            <div class="sim-file"><span>4 个服务单元自动就绪</span><small>活动 / 小组 / 个案</small></div>
+            <div class="sim-file"><span>项目预算活账本已初始化</span><small>实时计算执行率</small></div>
           </div>
           <div class="sim-foot">
-            <span id="sim-foot-l">耗时：约 18 秒（传统手写约 2 小时）</span>
-            <span id="sim-foot-r">✓ 旧版防膨胀备份已就绪</span>
+            <span id="sim-foot-l">耗时：约 6 秒（传统手动建档约 1 小时）</span>
+            <span id="sim-foot-r">✓ 无项目书自动待办预警</span>
           </div>
         </div>
       </div>
@@ -315,216 +270,197 @@ footer{border-top:1px solid var(--line);padding:28px 0 42px;color:var(--muted);f
 
     <div class="wrap">
       <div class="stats-strip">
-        <div class="stat"><b>4 端共脑</b><span>Web · Windows · 鸿蒙 · 飞书</span></div>
-        <div class="stat"><b>15 项自动核对</b><span>缺哪项、谁签字、一目了然</span></div>
-        <div class="stat"><b>7 类去 AI 味</b><span>数字/金额/日期零篡改护栏</span></div>
-        <div class="stat"><b>144 条 API</b><span>开放可对接 OA 与私有部署</span></div>
+        <div class="stat"><b>3 端共脑</b><span>Web · Windows · 飞书移动工作台</span></div>
+        <div class="stat"><b>三脉冲出件</b><span>备料包 · 交差包 · 报账包</span></div>
+        <div class="stat"><b>红黄灯体检</b><span>重复发票红灯 · 物资黄灯提醒</span></div>
+        <div class="stat"><b>98 条 API</b><span>纯净 v7 架构 · 可私有化部署</span></div>
       </div>
     </div>
   </section>
 
-  <!-- Before vs After -->
   <section id="compare">
     <div class="wrap">
       <div class="sec-head">
         <span class="sec-tag">Before vs After</span>
-        <h2>以前熬夜凑材料，现在下班前全搞定</h2>
-        <p class="sec-lead">99% 的社工都不懂 IT，也没必要懂。你只管做好服务，剩下的重命名、填表、嵌图、排版和归档，全部交给工作台。</p>
+        <h2>从「管文件夹」彻底进化为「管事实」</h2>
+        <p class="sec-lead">你只管把服务做好，项目拆分、素材分拣、同源出件、体检核对与去 AI 味，全部由工作台在后台闭环完成。</p>
       </div>
       <div class="ba-grid">
         <article class="ba-card">
-          <h3>📝 活动前 · 起草三件套</h3>
+          <h3>📁 立项建档 · 项目书自动拆解</h3>
           <div class="ba-row">
-            <div class="ba-box ba-old"><small>过去</small>翻旧项目 Word 改名字、改日期、调表格边框，经常漏改上个社区的人名，耗掉 2 小时。</div>
-            <div class="ba-box ba-new"><small>现在</small>对 AI 副驾说一句话，计划书、通知、签到表、物资预算联动出件，表格自动扩行不乱版。</div>
+            <div class="ba-box ba-old"><small>过去</small>手工建几十个子目录、复制活动编号、反复翻项目书核对指标和预算。</div>
+            <div class="ba-box ba-new"><small>现在</small>上传申报书直接建项目并拆出全部活动单元，没传项目书会自动挂待办提醒。</div>
           </div>
         </article>
         <article class="ba-card">
-          <h3>📸 活动后 · 照片归档与简报</h3>
+          <h3>📥 收件箱 · 三脉冲同源出件</h3>
           <div class="ba-row">
-            <div class="ba-box ba-old"><small>过去</small>手机传电脑、一张张改名分类、手动扶正竖拍照片、写图注贴进 Word，一弄一下午。</div>
-            <div class="ba-box ba-new"><small>现在</small>鸿蒙 App / 飞书随手发图，自动识别发票/物资/活动照、EXIF 扶正、配图注直接出带图简报。</div>
+            <div class="ba-box ba-old"><small>过去</small>照片、发票、语音散落各处，每次改人数就要把 5 份 Word 全部手改一遍。</div>
+            <div class="ba-box ba-new"><small>现在</small>全部丢进统一收件箱自动分类；事实卡改一次，备料/交差/报账包一键重生成。</div>
           </div>
         </article>
         <article class="ba-card">
-          <h3>✨ 改稿润色 · 去 AI 味与保事实</h3>
+          <h3>🔒 WPS 精修保护锁 · 去 AI 味</h3>
           <div class="ba-row">
-            <div class="ba-box ba-old"><small>过去</small>通篇“赋能基层治理”“显著提升获得感”，督导打回重写；用通用 AI 改又怕把金额人数改错。</div>
-            <div class="ba-box ba-new"><small>现在</small>.docx 原位一键去 AI 味，保留原字体与图片，项目编号/金额/日期零篡改，改坏自动回退。</div>
+            <div class="ba-box ba-old"><small>过去</small>手工润色好的简报怕被 AI 覆盖，用通用 AI 改稿又怕把金额人数改错。</div>
+            <div class="ba-box ba-new"><small>现在</small>WPS 保存自动加精修锁 + SHA256 防冲突；原位去 AI 味，数字与编号零篡改。</div>
           </div>
         </article>
         <article class="ba-card">
-          <h3>📦 结项验收 · 15 项台账打包</h3>
+          <h3>🚦 红黄灯迎检 · 财务活账本</h3>
           <div class="ba-row">
-            <div class="ba-box ba-old"><small>过去</small>几十个文件夹反复翻，漏签一张表、决算对不上报销单、发票编号错一行，通宵补档。</div>
-            <div class="ba-box ba-new"><small>现在</small>实时缺件预警、满意度与发票自动汇总、督导在线审阅，一键导出整项目验收 ZIP 包。</div>
+            <div class="ba-box ba-old"><small>过去</small>迎检前通宵查漏，重复发票、超预算、报销物资没进简报，常常到最后才暴露。</div>
+            <div class="ba-box ba-new"><small>现在</small>重复发票/超预算红灯拦截提交，物资未提及只报黄不误拦，随时一键导出验收 ZIP。</div>
           </div>
         </article>
       </div>
     </div>
   </section>
 
-  <!-- 4 Clients Tabs -->
   <section id="clients">
     <div class="wrap">
       <div class="sec-head">
-        <span class="sec-tag">Four-Client Harmony</span>
-        <h2>办公室、外勤路、群聊里——随手就是同一个工作台</h2>
-        <p class="sec-lead">四端共享同一套账号、同一份档案、同一个越来越懂你习惯的 AI 副驾。</p>
+        <span class="sec-tag">Three-Client Harmony</span>
+        <h2>办公室、外勤路、飞书里——同一个 v7 工作台</h2>
+        <p class="sec-lead">三端共享同一份 PostgreSQL 事实源、同一套权限隔离、同一个越来越懂你的 AI 副驾。</p>
       </div>
 
       <div class="tabs-shell">
-        <div class="tablist" role="tablist" aria-label="四端产品切换">
+        <div class="tablist" role="tablist" aria-label="三端产品切换">
           <button class="tab-btn" role="tab" aria-selected="true" aria-controls="tp-web" id="tab-web" tabindex="0">🌐 Web 工作台</button>
           <button class="tab-btn" role="tab" aria-selected="false" aria-controls="tp-win" id="tab-win" tabindex="-1">💻 Windows 桌面端</button>
-          <button class="tab-btn" role="tab" aria-selected="false" aria-controls="tp-hm" id="tab-hm" tabindex="-1">📱 鸿蒙外勤 App</button>
-          <button class="tab-btn" role="tab" aria-selected="false" aria-controls="tp-fs" id="tab-fs" tabindex="-1">💬 飞书机器人</button>
+          <button class="tab-btn" role="tab" aria-selected="false" aria-controls="tp-fs" id="tab-fs" tabindex="-1">💬 飞书移动工作台 + 机器人</button>
         </div>
 
         <div class="tabpanel" role="tabpanel" id="tp-web" aria-labelledby="tab-web">
           <div>
-            <span class="tp-badge">打开浏览器即用 · 零安装</span>
-            <h3>今日工作台 + 右侧 AI 副驾侧边栏</h3>
-            <p class="sec-lead">机构负责人看全局驾驶舱，一线社工看自己手里的活动缺件与待办，不用翻层层文件夹。</p>
+            <span class="tp-badge">打开浏览器即用 · Vue 3 全新重构</span>
+            <h3>活动工作台 + 预算活账本 + AI 副驾</h3>
+            <p class="sec-lead">按服务单元组织全部事实、收件箱、交付物与红黄灯体检，彻底告别翻找多层文件夹。</p>
             <ul class="tp-list">
-              <li>默认进入今日待办、风险预警与 15 项归档进度环（空活动不虚报 100%）</li>
-              <li>右侧可收起 Copilot 侧边栏，随页携带当前项目/活动上下文</li>
-              <li>隐藏内部临时目录与 Markdown 摘要，只给社工看真正需要的文件</li>
-              <li>支持机构管理驾驶舱、人员通讯录 CRM、权限审计与一键验收包导出</li>
+              <li>驾驶舱实时汇总预算执行率、指标进度、缺项目书提醒与红灯待办</li>
+              <li>单页完成事实卡编辑、素材收件箱分拣、三脉冲打包与版本回滚</li>
+              <li>右侧 AI 副驾随页携带当前单元上下文，内置个人隔离 Skill 自进化</li>
+              <li>在线安全预览与下载（全链路 Header 鉴权，无 URL 明文令牌泄露）</li>
             </ul>
             <a class="btn btn-primary btn-sm" href="/app/">进入在线工作台 →</a>
           </div>
           <div class="tp-mock">
-            <div class="mock-card"><b>📊 机构驾驶舱</b><span>示范社区服务项目 · 24 场活动 · 实时缺件定位</span></div>
-            <div class="mock-card"><b>✨ 个人隔离 AI Skill</b><span>记住每个社工的称呼、文风与常用模板，自动进化</span></div>
-            <div class="mock-card"><b>🔒 细粒度项目权限</b><span>readonly / write / admin 分级授权，敏感号码按需解锁</span></div>
+            <div class="mock-card"><b>📊 机构驾驶舱</b><span>示范项目 · 指标进度与预算执行率实时联动</span></div>
+            <div class="mock-card"><b>🚦 迎检体检面板</b><span>红灯拦截提交 · 黄灯可核实豁免留痕</span></div>
+            <div class="mock-card"><b>✨ 个人隔离 AI Skill</b><span>记住每个社工的文风与写作习惯，自动进化</span></div>
           </div>
         </div>
 
         <div class="tabpanel" role="tabpanel" id="tp-win" aria-labelledby="tab-win" hidden>
           <div>
-            <span class="tp-badge">v0.4.0 已上线 · 免管理员安装仅 4.3 MB</span>
-            <h3>和 WPS / Word 融为一体的桌面工作台</h3>
-            <p class="sec-lead">社工最习惯的依然是 WPS。我们不强迫你换编辑器，而是让 WPS 变成工作台的延伸。</p>
+            <span class="tp-badge">v0.6.0 · Tauri 2 纯 v7 轻壳</span>
+            <h3>和 WPS / Word 融为一体的桌面端</h3>
+            <p class="sec-lead">保持你最熟悉的 WPS 编辑习惯，同时获得文件直投收件箱、冲突保护锁与本地安全导出。</p>
             <ul class="tp-list">
-              <li>一键用本地 WPS / Word 打开活动文档，<strong>Ctrl+S 保存自动静默回传</strong></li>
-              <li>防膨胀智能备份（相同内容去重、10 分钟合并冷却、滚动保留旧版）与并发冲突保护</li>
-              <li>满意度表、活动人员 .xlsx 双向本地编辑同步；一键转 PDF 打印</li>
-              <li>资源管理器右键直发「发送到社工工作台」、飞书实时系统弹窗提醒与自动签名更新</li>
+              <li>一键用本地 WPS 打开 v7 交付物，<strong>保存自动回传 `wps-sync` 并启用保护锁</strong></li>
+              <li>远端版本 SHA256 乐观锁检测，杜绝双人编辑静默覆盖</li>
+              <li>右键直发文件进指定活动收件箱，整活动包安全解压到本地授权目录</li>
+              <li>严格来源与路径白名单防护，支持自建签名自动更新与飞书桌面提醒</li>
             </ul>
-            <a class="btn btn-primary btn-sm" href="#apply">联系获取内测安装包</a>
+            <a class="btn btn-primary btn-sm" href="#apply">联系获取桌面安装包</a>
           </div>
           <div class="tp-mock">
-            <div class="mock-card"><b>🟢 文档已自动同步回工作台</b><span>《01-计划书.docx》（旧版已去重备份）</span></div>
-            <div class="mock-card"><b>🧩 Tauri 2 原生轻壳</b><span>无 Electron 臃肿体积，免 UAC 密码，老办公电脑流畅跑</span></div>
-            <div class="mock-card"><b>🔔 飞书审阅提醒直达桌面</b><span>点托盘气泡直接定位对应活动页面</span></div>
-          </div>
-        </div>
-
-        <div class="tabpanel" role="tabpanel" id="tp-hm" aria-labelledby="tab-hm" hidden>
-          <div>
-            <span class="tp-badge">原生 ArkTS + ArkWeb · 内部测试中</span>
-            <h3>真正为入户走访和活动现场而生的鸿蒙端</h3>
-            <p class="sec-lead">拒绝把桌面大表格硬塞进手机。4 个高频原生大按钮页解决 90% 外勤需求，低频重页面无缝衔接 ArkWeb。</p>
-            <ul class="tp-list">
-              <li><strong>AI 助手 Tab</strong>：底部大按钮按住说话（Core Speech Kit 主通道 + 服务端 Whisper 方言兜底）</li>
-              <li><strong>外勤现场 Tab</strong>：拍照/相册多选上传 + 地下室/老旧小区<strong>弱网离线队列</strong>，联网一键续传</li>
-              <li><strong>居民走访 Tab</strong>：今日待回访筛选、隐私号码解锁拨号、入户记录随时保存</li>
-              <li><strong>30 天长效会话</strong>：滑动续期不掉线，告别外勤路上天天输密码</li>
-            </ul>
-            <a class="btn btn-alt btn-sm" href="#apply">报名鸿蒙端内测</a>
-          </div>
-          <div class="tp-mock">
-            <div class="mock-card"><b>🎤 语音直连 Copilot</b><span>端侧秒转文字，失败自动回退服务端 faster-whisper</span></div>
-            <div class="mock-card"><b>📡 断网不丢一张图</b><span>先存沙箱离线队列 + Tab 角标提醒，恢复网络一键补传</span></div>
-            <div class="mock-card"><b>📞 居民一键回访</b><span>保护手机号脱敏展示，点拨号才审计解锁</span></div>
+            <div class="mock-card"><b>🟢 交付物已自动同步</b><span>《07-简报.docx》（已启用 WPS 精修保护锁）</span></div>
+            <div class="mock-card"><b>🛡️ 并发冲突自动拦截</b><span>远端版本已更新时暂停回传，绝不覆盖他人稿件</span></div>
+            <div class="mock-card"><b>🔔 飞书事件直达桌面</b><span>督导审阅与收件箱动态实时系统弹窗</span></div>
           </div>
         </div>
 
         <div class="tabpanel" role="tabpanel" id="tp-fs" aria-labelledby="tab-fs" hidden>
           <div>
-            <span class="tp-badge">v6 极简薄适配层 · 长连接已上线</span>
-            <h3>发张图、发段语音，剩下的全自动</h3>
-            <p class="sec-lead">不用打开任何 App。在飞书私聊里随手发内容，直接共享主服务端的 Copilot、用户隔离 Skill 与合规护栏。</p>
+            <span class="tp-badge">纯 v7 长连接 · 免登直达移动页</span>
+            <h3>飞书里发图发语音，点卡片秒进移动工作台</h3>
+            <p class="sec-lead">不需要再维护独立手机 App。直接用团队每天都在用的飞书完成外勤采集、查看体检与提交审阅。</p>
             <ul class="tp-list">
-              <li>发照片自动识别三分流（活动照 / 物资照 / 发票）并批量防抖触发带图简报</li>
-              <li>发语音经本机 Whisper 转写后直通主服务端 Copilot，能力与 Web 100% 一致</li>
-              <li>超 4 小时自动「先收后问」暂存素材弹卡片，绝不传串活动、绝不丢图</li>
-              <li>卡片内带 60 秒一次性免登直达链接，点一下直接跳进对应活动页</li>
+              <li>发照片/PDF/语音直接投喂当前服务单元统一收件箱，自动识别发票/物资/活动照</li>
+              <li>本地 faster-whisper 语音转写直通主服务端 Copilot，能力与 Web 完全一致</li>
+              <li>多图连发自动防抖合并为一张汇总卡片，展示发票金额与识别摘要</li>
+              <li>卡片自带 60 秒一次性免登链接，一键跳转飞书移动工作台 <code>#/m/</code> 视图</li>
             </ul>
-            <a class="btn btn-alt btn-sm" href="#apply">了解飞书机器人接入</a>
+            <a class="btn btn-alt btn-sm" href="#apply">了解飞书接入</a>
           </div>
           <div class="tp-mock">
-            <div class="mock-card"><b>📸 素材已批量入库</b><span>已归档 6 张活动照至「示范项目 / 11-重阳茶话会」</span></div>
-            <div class="mock-card"><b>🧠 与主服务端彻底共脑</b><span>不再维护第二套规则，Web 上新能力飞书同步拥有</span></div>
-            <div class="mock-card"><b>🔗 预留多 IM 扩展</b><span>清晰适配器契约，未来可扩展更多协同办公工具</span></div>
+            <div class="mock-card"><b>📸 素材已批量入库</b><span>活动照 3 张 · 物资照 1 张 · 发票 1 张（¥280.00）</span></div>
+            <div class="mock-card"><b>📋 体检核对卡片</b><span>红灯 0 项 · 黄灯 1 项 · 点按钮直接提交督导审阅</span></div>
+            <div class="mock-card"><b>🧠 单一大脑零割裂</b><span>与 Web / 桌面端共享同一套 v7 接口与个人 Skill</span></div>
           </div>
         </div>
       </div>
     </div>
   </section>
 
-  <!-- v6 Bento Engines -->
   <section id="engines">
     <div class="wrap">
       <div class="sec-head">
-        <span class="sec-tag">Core Engines · v6</span>
-        <h2>真正让文档变简单的六大硬核引擎</h2>
-        <p class="sec-lead">不是套壳聊天框，而是把社工机构十年踩过的排版坑、口径坑、审计坑全写进了确定性代码与护栏里。</p>
+        <span class="sec-tag">Core Engines · v7</span>
+        <h2>支撑社工全流程的六大核心引擎</h2>
+        <p class="sec-lead">去除了旧版冗余双轨，精简出不到原来一半的纯净核心代码，只保留真正高频好用的能力。</p>
       </div>
       <div class="bento">
         <article class="bento-card wide">
-          <span class="b-tag">AI 副驾 · 用户隔离 Skill 自进化</span>
-          <h3>越用越懂每个社工自己的习惯</h3>
-          <p>每个账号拥有独立隔离的 Copilot Skill：自动记住你习惯的文风、项目简称与常办流程；写操作先弹确认卡、支持撤回；内置合规与隐私护栏，不瞎编、不越权、不串项目。</p>
+          <span class="b-tag">统一事实源 · 三脉冲同源出件</span>
+          <h3>一处录入，整包联动，精修不丢</h3>
+          <p>以不可变 ID 与结构化事实卡作为唯一数据源，所有附件按 SHA256 内容寻址去重存入 Blob 池。一键生成 <strong>pre_pack（备料包）</strong>、<strong>post_pack（交差包）</strong> 与 <strong>finance_pack（报账包）</strong>，保留历史 5 版秒级回滚；WPS 手工精修稿自动加锁不被覆盖。</p>
           <div class="b-chips">
-            <span>独立 Skill 隔离</span><span>写操作确认 + 撤回</span><span>管理员可控启停</span><span>四端共享上下文</span>
+            <span>单一事实源</span><span>SHA256 去重资产池</span><span>WPS 精修锁</span><span>5 版本历史回滚</span>
           </div>
         </article>
         <article class="bento-card">
+          <span class="b-tag">红黄灯迎检 + 活账本</span>
+          <h3>该拦的拦，该提示的不误拦</h3>
+          <p>重复发票、超预算、缺签字等硬伤报<strong>红灯</strong>拦截提交；报销物资未在简报提及只报<strong>黄灯</strong>提醒核实并支持留痕豁免。项目预算执行率与指标完成度实时联动。</p>
+          <div class="b-chips"><span>红灯硬拦截</span><span>黄灯可豁免</span><span>实时执行率</span></div>
+        </article>
+        <article class="bento-card">
+          <span class="b-tag">AI 副驾 · 隔离 Skill</span>
+          <h3>越用越懂每个社工的习惯</h3>
+          <p>每个账号拥有独立隔离的 Copilot Skill，自动沉淀常用文风、表达习惯与规避套话；高风险写操作先弹确认卡、支持一键撤销，内置合规与 PII 隐私护栏。</p>
+          <div class="b-chips"><span>用户 Skill 隔离</span><span>确认卡 + 撤销</span><span>管理员可控启停</span></div>
+        </article>
+        <article class="bento-card">
           <span class="b-tag">去 AI 味 v2</span>
-          <h3>去套话，但数字一个不许动</h3>
-          <p>覆盖计划书、简报、总结、督导、个案、通知、报告 7 类文书；支持 <code>.docx</code> 原位改写（保图片与字体），内置<strong>事实零篡改护栏</strong>，一旦改错金额/日期/人数/编号自动回退原文。</p>
-          <div class="b-chips"><span>7 类规则权重</span><span>.docx 原位改写</span><span>高误报自动降权</span></div>
+          <h3>洗净套话，数字零篡改</h3>
+          <p>覆盖 7 类社工文书，支持基于 v7 交付物版本链的 <code>.docx</code> 原位去 AI 味改写（自动留存旧版），内置事实零篡改护栏，改错数字/日期/金额自动回退原文。</p>
+          <div class="b-chips"><span>7 类规则权重</span><span>版本化原位改写</span><span>数字零篡改</span></div>
         </article>
         <article class="bento-card">
           <span class="b-tag">模板自愈填充</span>
-          <h3>哪怕街道发来的是空白表</h3>
-          <p>兼容 <code>{{}}</code> / <code>【】</code> / <code>[]</code> / <code>__字段__</code> 多语法与社工同义词表；空白表自动扫标签填格；Word 明细表深拷贝动态扩行；Excel 合并格防报错 + 自动顺延 <code>SUM</code> 公式；老格式 <code>.doc/.xls</code> 静默转换。</p>
-          <div class="b-chips"><span>空白表自动填格</span><span>动态扩行保样式</span><span>EXIF 自动扶正</span><span>一键预检</span></div>
+          <h3>街道发来任何表都能填</h3>
+          <p>兼容 <code>{{}}</code> / <code>【】</code> / <code>[]</code> / <code>__字段__</code> 多语法与同义词表；空白表自动扫标签填格、Word 动态扩行保样式、Excel 合并格防报错并自动顺延 <code>SUM</code> 公式。</p>
+          <div class="b-chips"><span>多机构套模板</span><span>动态扩行</span><span>一键预检</span></div>
         </article>
         <article class="bento-card">
-          <span class="b-tag">People CRM</span>
-          <h3>居民通讯录与回访不遗漏</h3>
-          <p>统一管理服务对象档案、活动参与关联与跟进记录；待回访自动提醒，敏感手机号默认脱敏、按需审计解锁；支持 Excel 一键导入导出。</p>
-          <div class="b-chips"><span>脱敏保护</span><span>待回访提醒</span><span>关联活动</span></div>
-        </article>
-        <article class="bento-card">
-          <span class="b-tag">财务与评估闭环</span>
-          <h3>满意度、发票与决算联动</h3>
-          <p>自动解析满意度问卷并生成汇总表；发票与报销单联动校验金额一致；工具箱自动整理散落图片与文件，归入标准编号目录。</p>
-          <div class="b-chips"><span>满意度汇总</span><span>发票明细联动</span><span>目录自动整理</span></div>
+          <span class="b-tag">CRM · 知识库 · 备份</span>
+          <h3>住民档案、参考资料与定时备份</h3>
+          <p>居民通讯录支持脱敏查看与待跟进提醒；公共知识库提供语义与关键词检索；保留 Google Drive 定时备份与 <strong>IMA 知识库单向同步</strong>，重要资料双重保险。</p>
+          <div class="b-chips"><span>号码脱敏审计</span><span>公共知识库</span><span>IMA + 云盘备份</span></div>
         </article>
       </div>
 
-      <!-- Foldable API contract box (preserves test_landing_contract.py) -->
       <details class="api-box" id="api-example">
         <summary>
-          <span>开发者与自动化接口示例（144 个 OpenAPI 路径，可接外部 Agent / OA）</span>
+          <span>开发者与自动化接口示例（98 条纯净 v7 OpenAPI 路径，可接外部 Agent / OA）</span>
           <small>点击展开 curl 示例 ▾</small>
         </summary>
         <p class="api-meta">所有写接口与会话认证统一使用 <code>Authorization: Bearer &lt;token&gt;</code>（登录令牌或 API Key 同一位置）。</p>
-        <pre id="code"># 1. 从立项项目书自动解析创建项目（editor / admin）
-curl -X POST https://shegong.me/sw-api/api/projects/from-docx \
+        <pre id="code"># 1. 上传项目申报书创建 v7 项目并自动拆分活动（editor / admin）
+curl -X POST https://shegong.me/sw-api/api/v7/projects/from-docx \
   -H "Authorization: Bearer &lt;YOUR_TOKEN&gt;" \
   -F "file=@项目申报书.docx"
 
-# 2. 按模板一键生成并自愈填充活动文书（默认开启轻度去 AI 味 + 事实护栏）
-curl -X POST https://shegong.me/sw-api/api/projects/demo-project/activities/11-%E9%87%8D%E9%98%B3/llm-fill \
+# 2. 为指定服务单元一键生成交差包 post_pack（默认开启去 AI 味 + WPS 精修保护锁）
+curl -X POST https://shegong.me/sw-api/api/v7/units/&lt;UNIT_ID&gt;/packs/post_pack \
   -H "Authorization: Bearer &lt;YOUR_TOKEN&gt;" \
   -H "Content-Type: application/json" \
-  -d '{"task":"brief","template":"简报","style":"务实"}'</pre>
-        <p class="api-meta" style="margin:10px 0 0">新建项目接口开放给 <code>editor / admin</code>；文书填充接口单次传一个 <code>task</code> 与对应 <code>template</code>。</p>
+  -d '{"de_ai":true}'</pre>
+        <p class="api-meta" style="margin:10px 0 0">新建项目与打包接口开放给 <code>editor / admin</code>；打包默认跳过已人工精修的 <code>wps_edited</code> 交付物。</p>
         <div class="api-actions">
           <button type="button" class="btn btn-mint btn-sm" id="copy-code">复制示例</button>
           <span id="copy-status" role="status" style="font-size:.84rem;color:var(--mint)"></span>
@@ -534,39 +470,37 @@ curl -X POST https://shegong.me/sw-api/api/projects/demo-project/activities/11-%
     </div>
   </section>
 
-  <!-- 4-step workflow -->
   <section id="flow" style="background:var(--surface-2);border-top:1px solid var(--line);border-bottom:1px solid var(--line)">
     <div class="wrap">
       <div class="sec-head">
         <span class="sec-tag">End-to-End Flow</span>
-        <h2>从项目书进来，到验收包出去，只走四步</h2>
+        <h2>从项目书进来，到迎检 ZIP 出去，只走四步</h2>
       </div>
       <div class="flow">
         <article class="step">
           <span class="step-num">STEP 01</span>
-          <h3>立项建档</h3>
-          <p>上传一份立项项目书，自动拆出项目信息、周期、预算、编号规则与全部计划活动目录。</p>
+          <h3>项目书拆解</h3>
+          <p>上传申报书自动生成项目信息、预算指标与活动单元；空白项目自动提醒补传。</p>
         </article>
         <article class="step">
           <span class="step-num">STEP 02</span>
-          <h3>筹备出件</h3>
-          <p>对 AI 副驾说主题和预算，一键生成计划书、通知、签到表与预算表；需要微调用 WPS 一键打开。</p>
+          <h3>筹备备料包</h3>
+          <p>确认事实卡后一键出 <code>pre_pack</code>；需微调用桌面端 WPS 打开，保存即自动加锁回传。</p>
         </article>
         <article class="step">
           <span class="step-num">STEP 03</span>
-          <h3>现场采集</h3>
-          <p>鸿蒙 App 或飞书里拍照、录音速记、记录居民回访；断网先存本地，联网自动归档分类。</p>
+          <h3>收件箱归集</h3>
+          <p>飞书或网页把照片、发票、语音一股脑丢进收件箱，自动分拣压缩并提炼事实增量。</p>
         </article>
         <article class="step">
           <span class="step-num">STEP 04</span>
-          <h3>复盘验收</h3>
-          <p>自动出带图简报、总结、满意度与发票明细；原位去 AI 味后过督导审阅，一键打包整项目验收。</p>
+          <h3>交差与体检</h3>
+          <p>一键出 <code>post_pack</code> 与报账包，过红黄灯体检与督导审阅后，实时导出标准目录 ZIP。</p>
         </article>
       </div>
     </div>
   </section>
 
-  <!-- Pricing -->
   <section id="price">
     <div class="wrap">
       <div class="sec-head">
@@ -579,9 +513,9 @@ curl -X POST https://shegong.me/sw-api/api/projects/demo-project/activities/11-%
           <h3>免费内测</h3>
           <div class="p-num">¥0</div>
           <ul>
-            <li>完整开放 Web、Windows 桌面端与飞书接入</li>
-            <li>支持协助迁移 1 个真实在手项目</li>
-            <li>可申请鸿蒙外勤 App 内部测试资格</li>
+            <li>完整开放 Web 工作台、Windows 桌面端与飞书接入</li>
+            <li>协助导入 1 个真实在手项目并完成活动拆分</li>
+            <li>开放个人隔离 Copilot Skill 与去 AI 味改写</li>
           </ul>
           <a class="btn btn-alt" href="#apply">立即申请内测</a>
         </article>
@@ -590,9 +524,9 @@ curl -X POST https://shegong.me/sw-api/api/projects/demo-project/activities/11-%
           <h3>机构团队版</h3>
           <div class="p-num">按机构报价</div>
           <ul>
-            <li>无限活动归档、专属模板套零代码接入</li>
-            <li>每人独立 Copilot Skill 与机构驾驶舱</li>
-            <li>飞书云文档镜像、Google Drive 定时备份与技术支持</li>
+            <li>无限服务单元归档、专属模板套零代码接入</li>
+            <li>每人独立 Copilot Skill 与预算活账本驾驶舱</li>
+            <li>Google Drive 与 IMA 定时备份 + 技术支持</li>
           </ul>
           <a class="btn btn-mint" href="mailto:nd0104@qq.com?subject=%E5%92%A8%E8%AF%A2%E7%A4%BE%E5%B7%A5%E5%B7%A5%E4%BD%9C%E5%8F%B0%E5%9B%A2%E9%98%9F%E7%89%88">邮件咨询团队版</a>
         </article>
@@ -611,7 +545,6 @@ curl -X POST https://shegong.me/sw-api/api/projects/demo-project/activities/11-%
     </div>
   </section>
 
-  <!-- FAQ -->
   <section id="faq" style="padding-top:12px">
     <div class="wrap">
       <div class="sec-head">
@@ -624,29 +557,28 @@ curl -X POST https://shegong.me/sw-api/api/projects/demo-project/activities/11-%
           <p>项目文件与数据库均由部署方自主掌控，权限按 <code>readonly / write / admin</code> 严格隔离，居民手机号默认脱敏。调用大模型时只发送生成当前文书所需的最小上下文；如果机构有更严格的合规要求，系统支持切换<strong>自建或本地模型</strong>，并可关闭全部外部出口。</p>
         </details>
         <details>
-          <summary>我们的社工完全不懂电脑，能学会吗？</summary>
-          <p>能。Windows 端安装包只有 4.3 MB 且免管理员密码；平时写稿还是用熟悉的 WPS，按 Ctrl+S 就自动传回去了；不会找菜单就直接对 AI 副驾说中文。</p>
+          <summary>为什么取消独立手机 App，改用飞书移动工作台？</summary>
+          <p>社工手机里本来就装着飞书。改成飞书内免登直达的移动工作台 + 机器人长连接后，不用反复装包升级，发图发语音顺手就能入箱出件，三端始终共享同一套 v7 逻辑。</p>
         </details>
         <details>
-          <summary>每个街道的 Word/Excel 表格都不一样，也能填吗？</summary>
-          <p>可以。v6 升级了模板自愈引擎：上传新模板后先做一键预检，支持 <code>{{}}</code> / <code>【】</code> / <code>[]</code> / <code>__字段__</code> 多语法、同义词映射、空白原表自动填格，还能动态扩行并顺延 Excel <code>SUM</code> 公式。</p>
+          <summary>WPS 手改过的文档会被重新生成覆盖吗？</summary>
+          <p>不会。通过桌面端打开并保存回传的交付物会自动标记为 <code>wps_edited</code> 并加保护锁，后续重新执行打包时默认跳过；同时所有交付物保留历史版本，随时可一键回滚。</p>
         </details>
         <details>
-          <summary>去 AI 味改写会不会把我原本的数字和金额改乱？</summary>
-          <p>不会。引擎内置事实零篡改护栏，改写前后会自动逐一核对项目编号、日期、金额与带单位数字；只要发现丢失或改动，立刻自动回退该段原文并明确标注。</p>
+          <summary>报销物资还没写进简报，系统会卡死不让交吗？</summary>
+          <p>不会。重复发票、超预算、缺签字等确定性问题报<strong>红灯</strong>拦截；物资暂未在简报正文体现时只报<strong>黄灯</strong>提醒核实（因为现场常常先办活动、后补简报），核实后可填写理由留痕豁免。</p>
         </details>
       </div>
     </div>
   </section>
 
-  <!-- Final CTA -->
   <section class="cta" id="apply">
     <div class="wrap">
       <div class="cta-card">
         <div>
           <small>免费内测 · 限 20 家机构</small>
           <h2>拿一个最折腾你的项目来试试。</h2>
-          <p>把机构名、在手项目数、最耗时的一类材料发给我们，三个工作日内帮你把工作台和专属模板跑起来。</p>
+          <p>把机构名、在手项目数、最耗时的一类材料发给我们，三个工作日内帮你把 v7 工作台和专属模板跑起来。</p>
         </div>
         <div class="cta-actions">
           <a class="btn btn-mint" href="mailto:nd0104@qq.com?subject=%E7%94%B3%E8%AF%B7%E7%A4%BE%E5%B7%A5%E5%B7%A5%E4%BD%9C%E5%8F%B0%E5%86%85%E6%B5%8B&amp;body=%E6%9C%BA%E6%9E%84%E5%90%8D%EF%BC%9A%0A%E5%9C%A8%E6%89%8B%E9%A1%B9%E7%9B%AE%E6%95%B0%EF%BC%9A%0A%E6%9C%80%E8%80%97%E6%97%B6%E7%9A%84%E6%9D%90%E6%96%99%EF%BC%9A%0A%E7%8E%B0%E5%9C%A8%E6%80%8E%E4%B9%88%E5%81%9A%EF%BC%9A">发申请邮件</a>
@@ -664,7 +596,7 @@ curl -X POST https://shegong.me/sw-api/api/projects/demo-project/activities/11-%
     <a class="brand" href="#top"><span class="mark"><svg aria-hidden="true"><use href="#logo"/></svg></span>社工工作台</a>
     <nav aria-label="页脚导航">
       <a href="#compare">省时对比</a>
-      <a href="#clients">四端协同</a>
+      <a href="#clients">三端协同</a>
       <a href="#faq">常见问题</a>
       <a href="mailto:nd0104@qq.com">联系：nd0104@qq.com</a>
       <a href="/app/">工作台</a>
@@ -676,38 +608,38 @@ curl -X POST https://shegong.me/sw-api/api/projects/demo-project/activities/11-%
 
 <script>
 const SIM_DATA={
-  plan:{
-    chat:'“帮我生成一份重阳茶话会活动计划书，预算 1,200 元，30 位社区老人参加。”',
-    ai:'已套用「机构标准模板」与你的个人写作习惯：自动展开 6 行日程表、对齐预算总额 ¥1,200.00，并完成轻度去 AI 味校验（数字零篡改）。',
+  proposal:{
+    chat:'上传《年度社区服务项目申报书.docx》，点击「创建并自动拆解」。',
+    ai:'已绑定项目书交付物、提取周期与预算指标，并按指标计划自动拆分为 4 个独立服务单元；空白立项项目会自动标红提醒补交项目书。',
     files:[
-      ['01-活动计划书.docx','已生成 · 可直接 WPS 打开',''],
-      ['02-活动通知与签到表.docx','联动生成',''],
-      ['03-预算与物资清单.xlsx','SUM 公式已校验','']
+      ['项目申报书（已绑定 proj_plan）','已解析指标',''],
+      ['4 个服务单元自动就绪','活动 / 小组 / 个案',''],
+      ['项目预算活账本已初始化','实时计算执行率','']
     ],
-    fl:'耗时：约 18 秒（传统手写约 2 小时）',
-    fr:'✓ 旧版防膨胀备份已就绪'
+    fl:'耗时：约 6 秒（传统手动建档约 1 小时）',
+    fr:'✓ 无项目书自动待办预警'
   },
-  brief:{
-    chat:'（飞书 / 鸿蒙 App 刚上传 6 张活动照 + 1 条 15 秒语音速记）“出一份带图简报。”',
-    ai:'已完成图片三分流（4 张活动照 / 1 张物资 / 1 张发票）、EXIF 自动扶正与逐张图注；语音要点已并入现场描述，可直接交付督导审阅。',
+  pack:{
+    chat:'（飞书刚投喂 5 张照片 + 1 张发票 PDF + 1 条语音速记）“生成交差包。”',
+    ai:'收件箱已完成防膨胀压缩与分类提炼；基于单一事实源一键生成带图简报、总结与监督记录，并自动保护 WPS 手工精修稿。',
     files:[
-      ['04-活动简报_带图.docx','已嵌 4 张扶正图',''],
-      ['12-发票/报销凭证.jpg','自动分流归档',''],
-      ['15 项完备度核对','已齐 13/15 · 缺签到表','warn']
+      ['07-活动简报.docx（post_pack）','已嵌图 · 可回滚',''],
+      ['12-发票/报销凭证.pdf','已记入活账本',''],
+      ['WPS 精修保护锁','未覆盖人工改稿','']
     ],
-    fl:'耗时：约 24 秒（传统排版约 1.5 小时）',
-    fr:'✓ 已推送飞书免登审阅卡'
+    fl:'耗时：约 20 秒（传统排版约 2 小时）',
+    fr:'✓ SHA256 内容寻址去重完成'
   },
-  deai:{
-    chat:'“帮我把这份结项总结原位去一下 AI 味，不要动里面的数字、日期和项目编号。”',
-    ai:'已扫描 18 段正文与 2 张表格，改写 5 处空洞套话（如“赋能基层治理”“显著提升获得感”），保留全部字体与图片。事实护栏核对通过：0 篡改。',
+  audit:{
+    chat:'“提交督导审阅前帮我体检一下，并把总结原位去一下 AI 味。”',
+    ai:'红黄灯体检完成：0 个红灯硬伤，1 个黄灯提醒（物资暂未在简报提及，可核实豁免）；总结已原位改写 5 处套话，数字与编号 0 篡改。',
     files:[
-      ['06-活动总结报告.docx','原位改写 5 段',''],
-      ['事实零篡改护栏','编号/金额/人数 100% 一致',''],
-      ['个人 Skill 已学习','已记住你的务实文风','']
+      ['06-总结报告.docx','版本化去 AI 味',''],
+      ['红灯拦截：重复发票/超预算','0 项（可提交）',''],
+      ['黄灯提醒：物资描述待核实','1 项 · 不误拦','warn']
     ],
-    fl:'耗时：约 9 秒（人工逐句润色约 40 分钟）',
-    fr:'✓ 原件已自动去重备份'
+    fl:'耗时：约 9 秒（人工迎检复核约 1 小时）',
+    fr:'✓ 留存 5 版历史随时回滚'
   }
 };
 document.querySelectorAll('.sim-btn').forEach(btn=>{
@@ -722,7 +654,6 @@ document.querySelectorAll('.sim-btn').forEach(btn=>{
     document.getElementById('sim-foot-r').textContent=d.fr;
   });
 });
-
 document.querySelectorAll('[role=tablist]').forEach(group=>{
   const items=Array.from(group.querySelectorAll('[role=tab][aria-controls]'));
   if(!items.length)return;
@@ -746,17 +677,14 @@ document.querySelectorAll('[role=tablist]').forEach(group=>{
     if(next!==null){e.preventDefault();select(next,true);}
   });
 });
-
 document.querySelectorAll('[data-set-lang]').forEach(el=>{
   el.addEventListener('click',()=>{document.cookie='sw_lang='+el.dataset.setLang+'; path=/; max-age=31536000; SameSite=Lax';});
 });
-
 document.getElementById('copy-code').addEventListener('click',async()=>{
   const code=document.getElementById('code'),status=document.getElementById('copy-status');
   try{await navigator.clipboard.writeText(code.textContent);status.textContent='已复制';setTimeout(()=>{status.textContent='';},3000);}
   catch{status.textContent='请手动选中复制';}
 });
-
 document.getElementById('copy-template').addEventListener('click',async()=>{
   const tpl='机构名：\n在手项目数：\n最耗时的材料：\n现在怎么做：';
   const status=document.getElementById('copy-tpl-status');

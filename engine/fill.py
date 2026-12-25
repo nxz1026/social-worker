@@ -947,47 +947,6 @@ def scan_placeholders(src: Path) -> list[str]:
     return sorted(found)
 
 
-def unused_data_keys(src: Path, data: dict | None) -> list[str]:
-    """返回调用方显式传入的 data 中，模板里不存在对应占位符的 key 列表。
-
-    兼容：
-    - 精确占位符 `{{key}}`
-    - 列表/标量对应的带序号占位符 `{{key_1}}`
-    - 计划书结构化数组 `环节` / `预计困难` / `物资`（会展开成带序号占位符）
-    """
-    if not isinstance(data, dict) or not data:
-        return []
-    raw_phs = scan_placeholders(src)
-    exact: set[str] = set()
-    bases: set[str] = set()
-    for ph in raw_phs:
-        name = ph[2:-2].strip() if ph.startswith("{{") and ph.endswith("}}") else ph.strip()
-        exact.add(name)
-        m = INDEXED_KEY_RE.match(name)
-        if m:
-            bases.add(m.group(1))
-    structured = {
-        "环节": {"环节阶段", "环节时间", "环节内容", "环节物资", "环节人员", "环节备注",
-                 "安排阶段", "安排时间", "安排内容", "安排物资", "安排人员", "安排备注"},
-        "预计困难": {"预计困难", "解决方案"},
-        "物资": {"物资类别", "物资名称", "物资规格", "物资单价", "物资小计"},
-    }
-    unused: list[str] = []
-    for k in data:
-        ks = str(k).strip()
-        if not ks or ks.startswith("_"):
-            continue
-        if ks in exact or ks in bases:
-            continue
-        if ks in structured and (bases & structured[ks]):
-            continue
-        # 特殊派生字段：活动简介 → 活动简介_suffix
-        if ks == "活动简介" and "活动简介_suffix" in exact:
-            continue
-        unused.append(ks)
-    return sorted(unused)
-
-
 # --------------------------------------------------------------------------
 # v6 自愈增强辅助：EXIF 扶正、docx 动态扩行、空白表填格、老格式转换、预检与成品自检
 # --------------------------------------------------------------------------
