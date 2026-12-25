@@ -30,6 +30,8 @@ interface SwHostBridge {
   setServerConfig?: (opts: Record<string, unknown>) => Promise<Record<string, unknown>>;
   uploadDiagnostics?: () => Promise<unknown>;
   checkUpdate?: () => Promise<unknown>;
+  setPetState?: (state: 'idle' | 'thinking' | 'celebrate' | 'rescue' | 'scold', message?: string) => Promise<unknown>;
+  setPetVisible?: (visible: boolean) => Promise<unknown>;
 }
 
 interface Window {

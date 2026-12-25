@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { authApi, miscApi, v7Api } from '@/api/v7';
-import { hasSwHost } from '@/api/swHost';
+import { hasSwHost, notifyPet } from '@/api/swHost';
 import { canWrite, clearSession, isAdmin, refreshProjects, session, toast, toggleTheme } from '@/stores/session';
 import CopilotDock from './CopilotDock.vue';
 
@@ -68,12 +68,14 @@ async function createProject() {
         toast('请先选择项目书（.docx / .pdf / .md）', 'warn');
         return;
       }
+      notifyPet('thinking', '正在解析项目书…');
       const res = await v7Api.createProjectFromDocx(newProjFile.value, newProjSuite.value.trim() || '益嘉仁');
       showNewProj.value = false;
       newProjFile.value = null;
       await refreshProjects();
       const cnt = (res.created_units || []).length;
       toast(`已建项目并自动拆分 ${cnt} 项活动`, 'ok');
+      notifyPet('celebrate', '项目书拆解完成！');
       router.push(`/projects/${encodeURIComponent(res.project.id)}`);
       return;
     }
@@ -95,9 +97,11 @@ async function createProject() {
     newProjBudget.value = 0;
     await refreshProjects();
     toast('已创建空白项目，请尽快补传项目书以拆分活动', 'warn');
+    notifyPet('scold', '该项目缺少项目书，记得补传哦');
     router.push(`/projects/${encodeURIComponent(p.id)}`);
   } catch (err) {
     toast(err instanceof Error ? err.message : '创建项目失败', 'err');
+    notifyPet('rescue', '项目书解析失败');
   } finally {
     creatingProj.value = false;
   }

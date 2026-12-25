@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { nextTick, ref } from 'vue';
 import { API_BASE, apiFetch, getStoredToken } from '@/api/http';
-import { openDeliverableInWps, swHostCapabilities } from '@/api/swHost';
+import { notifyPet, openDeliverableInWps, swHostCapabilities } from '@/api/swHost';
 import { bumpUnitRefresh, session, toast } from '@/stores/session';
 
 interface ChatMsg {
@@ -116,8 +116,10 @@ async function send(preset?: string) {
   messages.value.push(aiMsg);
   sending.value = true;
   statusText.value = '正在思考…';
+  notifyPet('thinking', 'AI 副驾思考中…');
   scrollToBottom();
 
+  let hadError = false;
   try {
     const tok = getStoredToken();
     const res = await fetch(`${API_BASE}/copilot/chat`, {
@@ -179,6 +181,7 @@ async function send(preset?: string) {
             }
             statusText.value = '';
           } else if (ev === 'error') {
+            hadError = true;
             aiMsg.content += `\n⚠️ ${String(payload.message || '执行出错')}`;
             statusText.value = '';
           }
@@ -187,8 +190,14 @@ async function send(preset?: string) {
         }
       }
     }
+    if (!hadError) {
+      notifyPet('celebrate', '回答准备好了！');
+    } else {
+      notifyPet('idle');
+    }
   } catch (err) {
     aiMsg.content = err instanceof Error ? err.message : '对话失败';
+    notifyPet('idle');
   } finally {
     sending.value = false;
     statusText.value = '';

@@ -4,7 +4,7 @@ import { useRoute } from 'vue-router';
 import { apiDownloadUrl } from '@/api/http';
 import { fetchAuthenticatedPreviewUrl, revokeAllPreviewUrls } from '@/api/blobPreview';
 import { BUDGET_CATEGORIES, PULSE_PACKS, UNIT_KIND_LABELS, WF_LABELS } from '@/api/constants';
-import { exportUnitToLocal, hasSwHost, openDeliverableInWps } from '@/api/swHost';
+import { exportUnitToLocal, hasSwHost, notifyPet, openDeliverableInWps } from '@/api/swHost';
 import { v7Api, type AssetItem, type DeliverableItem, type UnitExpense, type UnitWorkspace } from '@/api/v7';
 import { canWrite, isAdmin, session, toast } from '@/stores/session';
 
@@ -202,12 +202,15 @@ async function submitNote() {
 async function handleFiles(files: FileList | File[]) {
   if (!ws.value || !files.length) return;
   busy.value = 'inbox';
+  notifyPet('thinking', '正在智能归档材料…');
   try {
     const res = await v7Api.uploadInbox(ws.value.unit.id, Array.from(files), '', false);
     toast(`已分拣 ${res.items.length} 项到收件箱`, 'ok');
+    notifyPet('celebrate', '材料归档完成！');
     await load();
   } catch (err) {
     toast(err instanceof Error ? err.message : '上传分拣失败', 'err');
+    notifyPet('rescue', '归档失败，请重试');
   } finally {
     busy.value = '';
   }
@@ -231,6 +234,7 @@ async function resolveInbox(inboxId: string, decision: 'apply' | 'dismiss') {
 async function runPack(packKind: string) {
   if (!ws.value) return;
   busy.value = packKind;
+  notifyPet('thinking', '正在生成活动文档包…');
   try {
     const res = await v7Api.runPack(ws.value.unit.id, packKind, { de_ai: true });
     const skipped = (res.result.skipped_wps_edited as string[]) || [];
@@ -239,9 +243,11 @@ async function runPack(packKind: string) {
     } else {
       toast('阶段材料包已同源生成', 'ok');
     }
+    notifyPet('celebrate', '文档包生成完成！');
     await load();
   } catch (err) {
     toast(err instanceof Error ? err.message : '生成失败', 'err');
+    notifyPet('rescue', '生成遇到异常，请检查提示');
   } finally {
     busy.value = '';
   }
@@ -273,13 +279,16 @@ async function dismissAmber(ruleCode: string, fp = '') {
 async function matchPhotos() {
   if (!ws.value) return;
   busy.value = 'match';
+  notifyPet('thinking', '正在匹配活动照片…');
   try {
     const res = await v7Api.matchPhotos(ws.value.unit.id);
     const fb = res.match.used_fallback ? '（已降级本地 OCR）' : '';
     toast(`九宫格闭卷找图完成${fb}`, 'ok');
+    notifyPet('celebrate', '照片匹配完成！');
     await load();
   } catch (err) {
     toast(err instanceof Error ? err.message : '找图失败', 'err');
+    notifyPet('rescue', '照片匹配异常');
   } finally {
     busy.value = '';
   }
@@ -287,14 +296,25 @@ async function matchPhotos() {
 
 async function doWorkflow(action: 'submit' | 'approve' | 'reject' | 'reopen', comment = '') {
   if (!ws.value) return;
+  if (action === 'submit' && (ws.value.audit?.red_lights || []).length > 0) {
+    notifyPet('scold', '还有红灯未解决，先修完再提交哦');
+    toast('当前存在阻断提交的红灯项，请先修复后再提交', 'warn');
+    return;
+  }
   try {
     await v7Api.workflow(ws.value.unit.id, action, comment);
     showReject.value = false;
     rejectComment.value = '';
     toast('状态已更新', 'ok');
+    if (action === 'submit' || action === 'approve') {
+      notifyPet('celebrate', '流程状态已更新！');
+    }
     await load();
   } catch (err) {
     toast(err instanceof Error ? err.message : '流转失败', 'err');
+    if ((ws.value.audit?.red_lights || []).length > 0) {
+      notifyPet('scold', '还有红灯未解决，先修完再提交哦');
+    }
   }
 }
 
@@ -327,6 +347,7 @@ async function rollback(key: string) {
   try {
     await v7Api.rollbackDeliverable(ws.value.unit.id, key);
     toast('已回滚至上一版本', 'ok');
+    notifyPet('rescue', '已安全回滚到上一版本');
     await load();
   } catch (err) {
     toast(err instanceof Error ? err.message : '回滚失败', 'err');

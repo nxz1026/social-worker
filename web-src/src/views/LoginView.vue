@@ -9,6 +9,11 @@ const username = ref('');
 const password = ref('');
 const submitting = ref(false);
 
+const baseUrl = import.meta.env.BASE_URL || '/app/';
+const splashWebm = `${baseUrl}mascot/splash-solo.webm`;
+const splashMp4 = `${baseUrl}mascot/splash-solo.mp4`;
+const splashPoster = `${baseUrl}mascot/splash-solo-poster.png`;
+
 async function onSubmit() {
   if (!username.value.trim() || !password.value) {
     session.loginError = '请输入账号和密码';
@@ -43,6 +48,20 @@ async function onSubmit() {
       autocomplete="on"
       @submit.prevent="onSubmit"
     >
+      <div style="width: 100%; border-radius: 12px; overflow: hidden; background: #fff; border: 1px solid var(--border); margin-bottom: 2px;">
+        <video
+          autoplay
+          loop
+          muted
+          playsinline
+          :poster="splashPoster"
+          style="display: block; width: 100%; height: auto; aspect-ratio: 420 / 236; object-fit: cover;"
+        >
+          <source :src="splashWebm" type="video/webm" />
+          <source :src="splashMp4" type="video/mp4" />
+        </video>
+      </div>
+
       <div class="row" style="justify-content: space-between;">
         <div class="row">
           <span class="brand-mark">社</span>

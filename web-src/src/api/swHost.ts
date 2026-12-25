@@ -12,6 +12,16 @@ export function swHostCapabilities(): string[] {
   return Array.isArray(window.SW_HOST?.capabilities) ? window.SW_HOST!.capabilities! : [];
 }
 
+export type PetState = 'idle' | 'thinking' | 'celebrate' | 'rescue' | 'scold';
+
+export function notifyPet(state: PetState, message = ''): void {
+  try {
+    window.SW_HOST?.setPetState?.(state, message)?.catch(() => {});
+  } catch {
+    /* ignore in browser mode */
+  }
+}
+
 export function absApiUrl(path: string): string {
   const full = path.startsWith('http') ? path : `${API_BASE}${path}`;
   if (full.startsWith('http')) return full;

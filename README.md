@@ -7,7 +7,7 @@
 | 终端 | 形态 | 说明 |
 | --- | --- | --- |
 | **Web 工作台** | Vue 3.5 + TypeScript + Vite（`web-src/` → `web/`） | 宽屏三脉冲工作台、项目活账本、模板套系、管理员用户/Token 管理 |
-| **Windows 桌面端** | Tauri 2 轻壳（`social-worker-desktop` **`v0.6.3`**） | 在线复用 `/app/`，提供 WPS 精修回传（乐观锁冲突保护）、收件箱直传、本地导出、自动更新 |
+| **Windows 桌面端** | Tauri 2 轻壳（`social-worker-desktop` **`v0.6.4`**） | 在线复用 `/app/`，提供 WPS 精修回传（乐观锁冲突保护）、收件箱直传、本地导出、自动更新 |
 | **飞书移动端 & 机器人** | `#/m/` 轻应用 + `sw-bridge` v7 薄适配层 | 现场采集、一键免登审阅卡片、语音转写与 Copilot 转发 |
 
 ## 核心特性

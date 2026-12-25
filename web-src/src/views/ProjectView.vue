@@ -3,6 +3,7 @@ import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { apiDownloadUrl } from '@/api/http';
 import { UNIT_KIND_LABELS, WF_LABELS } from '@/api/constants';
+import { notifyPet } from '@/api/swHost';
 import { v7Api, type BudgetLine, type IndicatorItem, type ProjectLedger, type ProjectSummary, type ServiceUnit } from '@/api/v7';
 import { canWrite, toast } from '@/stores/session';
 
@@ -50,6 +51,9 @@ async function load() {
     indicators.value = res.indicators || [];
     projDocs.value = res.project_deliverables || [];
     ledger.value = res.ledger;
+    if (project.value && !project.value.has_proposal_doc) {
+      notifyPet('scold', '该项目缺少项目书，记得补传哦');
+    }
   } catch (err) {
     toast(err instanceof Error ? err.message : '加载项目失败', 'err');
   }
@@ -102,13 +106,16 @@ async function onUploadProposal(ev: Event) {
   inp.value = '';
   if (!f || !project.value) return;
   uploadingProposal.value = true;
+  notifyPet('thinking', '正在解析项目书…');
   try {
     const res = await v7Api.uploadProjectProposal(project.value.id, f);
     const cnt = (res.created_units || []).length;
     toast(`项目书已上传，自动拆分 ${cnt} 项活动`, 'ok');
+    notifyPet('celebrate', '项目书拆解完成！');
     await load();
   } catch (err) {
     toast(err instanceof Error ? err.message : '上传项目书失败', 'err');
+    notifyPet('rescue', '项目书解析失败');
   } finally {
     uploadingProposal.value = false;
   }
