@@ -5,7 +5,9 @@ org:
   short_name: 益嘉仁社工
   brand: 益嘉仁
   code_prefix: CDYJR
-aliases: {}
+aliases:
+  活动计划书: 计划书
+  监督记录表: 监督记录
 extended_plan_rows: {}
 reimburse_consumable_whitelist:
   - 打印
@@ -46,7 +48,7 @@ unit_profiles:
       post_pack: [brief, supervision, summary]
       finance_pack: [settlement, invoice_detail]
     deliverables:
-      - {key: plan, seq: 1, prefix: "01-", name: 活动计划, kind: generated_doc, template: 活动计划书.docx, llm_task: plan, export_pattern: "01-活动计划书.docx"}
+      - {key: plan, seq: 1, prefix: "01-", name: 活动计划, kind: generated_doc, template: 计划书.docx, llm_task: plan, export_pattern: "01-活动计划书.docx"}
       - {key: notice, seq: 2, prefix: "02-", name: 活动通知, kind: generated_doc, template: 活动通知.docx, llm_task: notice, export_pattern: "02-活动通知.docx"}
       - {key: signin, seq: 3, prefix: "03-", name: 签到表, kind: signed_scan, blank_template: 签到表.docx, export_pattern: "03-签到表{ext}"}
       - {key: satisfaction_raw, seq: 14, prefix: "04-", name: 满意度测评表, kind: signed_scan, blank_template: 服务对象满意度调查表.docx, export_pattern: "04-满意度测评表{ext}"}
@@ -54,7 +56,7 @@ unit_profiles:
       - {key: summary, seq: 5, prefix: "06-", name: 总结报告, kind: generated_doc, template: 总结报告.docx, llm_task: summary, export_pattern: "06-总结报告.docx"}
       - {key: brief, seq: 6, prefix: "07-", name: 简报, kind: generated_doc, template: 简报.docx, llm_task: brief, with_images: true, export_pattern: "07-简报.docx"}
       - {key: settlement, seq: 7, prefix: "08-", name: 决算表, kind: numeric_sheet, template: 决算表.docx, export_pattern: "08-决算表.docx"}
-      - {key: supervision, seq: 8, prefix: "09-", name: 监督记录表, kind: signed_scan, draft_template: 监督记录表.docx, llm_task: supervision, with_images: true, export_pattern: "09-监督记录表{ext}"}
+      - {key: supervision, seq: 8, prefix: "09-", name: 监督记录表, kind: signed_scan, draft_template: 监督记录.docx, llm_task: supervision, with_images: true, export_pattern: "09-监督记录表{ext}"}
       - {key: reimbursement, seq: 9, prefix: "21-", name: 报销单, kind: numeric_sheet, template: 报销单.xlsx, export_pattern: "21-报销单.xlsx"}
       - {key: photos_material, seq: 10, prefix: "10-", name: 物资照片, kind: asset_collection, export_dir: "10-物资照片资料"}
       - {key: photos_activity, seq: 11, prefix: "11-", name: 活动照片, kind: asset_collection, export_dir: "11-活动照片资料"}

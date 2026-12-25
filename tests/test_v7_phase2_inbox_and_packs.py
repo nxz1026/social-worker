@@ -150,12 +150,12 @@ def test_three_pulse_packs_no_plan_leak_and_wps_lock_rollback(tmp_path: Path):
     tpl_dir.mkdir()
 
     tpl_files = {
-        "活动计划书.docx": _make_docx_tpl(tpl_dir / "plan.docx", ["项目：{{项目名称}}", "计划：{{活动背景内容}}", "拟购：{{物资名称_1}}"]),
+        "计划书.docx": _make_docx_tpl(tpl_dir / "plan.docx", ["项目：{{项目名称}}", "计划：{{活动背景内容}}", "拟购：{{物资名称_1}}"]),
         "活动通知.docx": _make_docx_tpl(tpl_dir / "notice.docx", ["通知：{{活动名称}}", "时间：{{活动时间}}", "地点：{{活动地点}}"]),
         "签到表.docx": _make_docx_tpl(tpl_dir / "signin.docx", ["{{活动名称}} 签到表", "编号：{{项目编号}}"]),
         "服务对象满意度调查表.docx": _make_docx_tpl(tpl_dir / "sat.docx", ["{{活动名称}} 满意度表", "日期：{{年月日}}"]),
         "简报.docx": _make_docx_tpl(tpl_dir / "brief.docx", ["{{活动名称}} 简报", "人数：{{实际人数}}", "导语：{{简报导语}}", "物资：{{已确认物资}}"]),
-        "监督记录表.docx": _make_docx_tpl(tpl_dir / "sup.docx", ["监督：{{活动名称}}", "实到：{{实际人数}}", "内容：{{活动内容}}"]),
+        "监督记录.docx": _make_docx_tpl(tpl_dir / "sup.docx", ["监督：{{活动名称}}", "实到：{{实际人数}}", "内容：{{活动内容}}"]),
         "总结报告.docx": _make_docx_tpl(tpl_dir / "sum.docx", ["总结：{{活动名称}}", "实到：{{实际人数}}", "结论：{{执行内容}}"]),
         "决算表.docx": _make_docx_tpl(tpl_dir / "settle.docx", ["决算：{{决算金额}}", "大写：{{人民币大写}}", "品名：{{支出名称_1}}"]),
     }
