@@ -301,3 +301,37 @@ def test_main_fails_closed_when_grant_check_unavailable(tmp_path, monkeypatch):
     ledger = tmp_path / "state" / "ima_sync_ledger.json"
     assert ima_sync.main(["--root", str(tmp_path), "--ledger", str(ledger)]) == 2
     assert not ledger.exists()
+
+
+def test_collect_v7_uses_original_filename_and_alias(tmp_path):
+    """v7 同步应读取 PG + blobs/，并使用原文件名（而非 sha256 blob 名）和兼容别名目录。"""
+    import sqlite3
+    from engine.v7 import blob_store, db as v7_db, repo
+
+    conn = sqlite3.connect(":memory:")
+    v7_db.init_sqlite_v7(conn)
+    broot = tmp_path / "blobs"
+
+    proj = repo.create_project(conn, slug="short-a", name="A社区完整项目名")
+    conn.execute("INSERT INTO v7_project_aliases(alias_name, project_id) VALUES (?, ?)", (PROJECT, proj["id"]))
+    conn.commit()
+    u = repo.create_unit(conn, project_id=proj["id"], title="茶话会-第一期", seq_no=3)
+
+    a_brief = blob_store.put_blob(
+        conn, b"PK-brief-bytes", orig_filename="07-简报.docx",
+        project_id=proj["id"], unit_id=u["id"], blobs_root=broot,
+    )
+    a_md = blob_store.put_blob(
+        conn, b"# md", orig_filename="07-简报.md",
+        project_id=proj["id"], unit_id=u["id"], blobs_root=broot,
+    )
+    repo.upsert_deliverable(conn, project_id=proj["id"], unit_id=u["id"], deliverable_key="brief", current_asset_id=a_brief["id"])
+    repo.upsert_deliverable(conn, project_id=proj["id"], unit_id=u["id"], deliverable_key="summary", current_asset_id=a_md["id"])
+
+    items, skipped = ima_sync.collect_v7(tmp_path, allowed={PROJECT}, conn=conn)
+    assert len(items) == 1
+    it = items[0]
+    assert it["key"] == f"{PROJECT}/活动/03-茶话会-第一期/07-简报.docx"
+    assert it["upload_name"] == "07-简报.docx"
+    assert it["path"].endswith(".docx") and it["upload_name"] != Path(it["path"]).name
+    assert any("格式 .md 不同步" in s["reason"] for s in skipped)

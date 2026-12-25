@@ -36,6 +36,10 @@ CRED_DIR = Path.home() / ".config" / "ima"
 PROJECT_DIRS = ("协议", "方案", "报告", "其他")
 ACTIVITY_DIR = "活动"
 ACTIVITY_PREFIXES = ("01-", "02-", "05-", "06-", "07-", "08-", "21-")
+V7_UNIT_CORE_KEYS = (
+    "plan", "notice", "satisfaction_summary", "summary",
+    "brief", "settlement", "reimbursement",
+)
 
 EXT_MEDIA = {".pdf": 1, ".docx": 3, ".doc": 3, ".xlsx": 5, ".xls": 5}
 CONTENT_TYPES = {
@@ -138,7 +142,151 @@ def collect(root, project=None, allowed=None):
 
 # ---------- 写权限过滤 ----------
 
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
 from engine.db_helpers import list_write_projects as _list_write_projects, load_dsn as _load_dsn_impl
+
+
+def _safe_folder_name(raw: str) -> str:
+    return str(raw or "").replace("/", "_").replace("\\", "_").strip() or "未命名"
+
+
+def _v7_project_export_dirs(suite_id: str) -> dict[str, str]:
+    try:
+        from engine import suites
+        specs = suites.suite_project_deliverables(suite_id or suites.DEFAULT_SUITE_NAME)
+        return {str(s["key"]): str(s.get("export_dir") or "其他") for s in specs if s.get("key")}
+    except Exception:
+        return {}
+
+
+def collect_v7(root, project=None, allowed=None, conn=None):
+    """从 v7 PostgreSQL + blobs/ 收集应同步到 IMA 的核心文档。
+
+    保持与旧账本一致的目录结构：<项目别名或名称>/协议|方案|报告|其他 或 活动/<序号>-<标题>/<原文件名>。
+    """
+    from engine.v7 import db as v7_db
+
+    root_path = Path(root)
+    items, skipped = [], []
+    own_conn = False
+    if conn is None:
+        import psycopg
+        dsn = _load_dsn_impl(root_path)
+        conn = psycopg.connect(dsn)
+        own_conn = True
+
+    try:
+        projects = v7_db.fetchall_dict(conn, "SELECT id, slug, name, suite_id FROM v7_projects ORDER BY id")
+        aliases_rows = v7_db.fetchall_dict(conn, "SELECT project_id, alias_name FROM v7_project_aliases")
+        aliases_by_pid: dict[str, list[str]] = {}
+        for ar in aliases_rows:
+            aliases_by_pid.setdefault(str(ar["project_id"]), []).append(str(ar["alias_name"]))
+
+        units_rows = v7_db.fetchall_dict(
+            conn, "SELECT id, project_id, seq_no, title FROM v7_service_units ORDER BY seq_no, id"
+        )
+        units_by_id = {str(u["id"]): u for u in units_rows}
+
+        dlvs = v7_db.fetchall_dict(
+            conn,
+            "SELECT project_id, unit_id, deliverable_key, current_asset_id, signed_asset_id "
+            "FROM v7_deliverables ORDER BY project_id, unit_id, deliverable_key",
+        )
+        assets_rows = v7_db.fetchall_dict(
+            conn, "SELECT id, blob_rel_path, orig_filename, sha256, byte_size FROM v7_assets"
+        )
+        assets_by_id = {str(a["id"]): a for a in assets_rows}
+
+        for proj in projects:
+            pid = str(proj["id"])
+            pname = str(proj.get("name") or "")
+            pslug = str(proj.get("slug") or "")
+            paliases = aliases_by_pid.get(pid, [])
+            candidates = [x for x in [pslug, *paliases, pname] if x]
+
+            if project and project not in candidates:
+                continue
+            if allowed is not None:
+                matched_allowed = [c for c in candidates if c in allowed]
+                if not matched_allowed:
+                    skipped.append({"key": pname or pid, "reason": "项目无写权限授权，整项目不同步"})
+                    continue
+                # 优先选用与 allowed / 旧账本一致的别名作为 IMA 根目录名
+                folder_name = _safe_folder_name(matched_allowed[0])
+            else:
+                folder_name = _safe_folder_name(paliases[0] if paliases else (pslug or pname))
+
+            exp_dirs = _v7_project_export_dirs(str(proj.get("suite_id") or ""))
+            proj_dlvs = [d for d in dlvs if str(d.get("project_id")) == pid]
+            seen_asset_keys: set[str] = set()
+
+            for d in proj_dlvs:
+                uid = d.get("unit_id")
+                dkey = str(d.get("deliverable_key") or "")
+                if uid is not None and dkey not in V7_UNIT_CORE_KEYS:
+                    continue
+                aid_list = []
+                if d.get("current_asset_id"):
+                    aid_list.append(str(d["current_asset_id"]))
+                if uid is None and d.get("signed_asset_id") and str(d["signed_asset_id"]) not in aid_list:
+                    aid_list.append(str(d["signed_asset_id"]))
+
+                for aid in aid_list:
+                    asset = assets_by_id.get(aid)
+                    if not asset:
+                        continue
+                    orig_name = Path(str(asset.get("orig_filename") or "")).name
+                    ext = Path(orig_name).suffix.lower()
+                    if ext not in EXT_MEDIA:
+                        if orig_name:
+                            skipped.append({"key": f"{folder_name}/{orig_name}", "reason": f"格式 {ext or '无'} 不同步 IMA"})
+                        continue
+                    rel_path = str(asset.get("blob_rel_path") or "").lstrip("/")
+                    blob_path = root_path / rel_path
+                    if not rel_path or not blob_path.is_file():
+                        skipped.append({"key": f"{folder_name}/{orig_name}", "reason": "物理 blob 缺失"})
+                        continue
+                    size = int(asset.get("byte_size") or blob_path.stat().st_size)
+                    media_type = EXT_MEDIA[ext]
+                    if size <= 0:
+                        skipped.append({"key": f"{folder_name}/{orig_name}", "reason": "空文件"})
+                        continue
+                    limit = SIZE_LIMITS[media_type]
+                    if size > limit:
+                        skipped.append({"key": f"{folder_name}/{orig_name}", "reason": f"超过 {limit // MB} MB 上限"})
+                        continue
+
+                    if uid is None:
+                        sub_dir = exp_dirs.get(dkey, "其他")
+                        parts = [folder_name, sub_dir, orig_name]
+                    else:
+                        u = units_by_id.get(str(uid))
+                        if not u:
+                            continue
+                        seq_no = int(u.get("seq_no") or 0)
+                        utitle = _safe_folder_name(str(u.get("title") or uid))
+                        parts = [folder_name, ACTIVITY_DIR, f"{seq_no:02d}-{utitle}", orig_name]
+                    key = "/".join(parts)
+                    if key in seen_asset_keys:
+                        continue
+                    seen_asset_keys.add(key)
+                    sha = str(asset.get("sha256") or "") or _sha256(blob_path)
+                    items.append({
+                        "key": key,
+                        "path": str(blob_path),
+                        "upload_name": orig_name,
+                        "size": size,
+                        "sha256": sha,
+                        "media_type": media_type,
+                        "parts": parts,
+                    })
+    finally:
+        if own_conn:
+            conn.close()
+    return items, skipped
 
 
 def _load_dsn(root=DEFAULT_ROOT):
@@ -353,7 +501,7 @@ def _check_repeated(kb, folder_id, name, media_type):
 def sync_file(item, folder_id, kb, ledger, dry_run=False):
     """上传单个文件并写账本；失败抛异常。"""
     key = item["key"]
-    name = Path(item["path"]).name
+    name = str(item.get("upload_name") or Path(item["path"]).name)
     if dry_run:
         log(f"  将上传 {key} ({item['size']} B)")
         return "new"
@@ -420,6 +568,8 @@ def main(argv=None):
     ap.add_argument("--kb-id", default=DEFAULT_KB, help="IMA 知识库 ID")
     ap.add_argument("--all", action="store_true",
                     help="跳过写权限过滤，同步全部项目（应急用）")
+    ap.add_argument("--source", choices=("auto", "v7", "fs"), default="auto",
+                    help="数据源：auto（有 blobs/ 且 PG v7 可用时走 v7，否则旧 projects/）")
     args = ap.parse_args(argv)
 
     root = Path(args.root)
@@ -432,7 +582,23 @@ def main(argv=None):
             log(f"✗ 写权限校验失败，本轮不同步：{e}")
             return 2
         log(f"有写权限项目 {len(allowed)} 个：{'、'.join(sorted(allowed)) or '（无）'}")
-    items, skipped = collect(root, args.project, allowed=allowed)
+
+    use_v7 = False
+    if args.source == "v7":
+        use_v7 = True
+    elif args.source == "auto" and (root / "blobs").is_dir():
+        try:
+            _load_dsn_impl(root)
+            use_v7 = True
+        except Exception:
+            use_v7 = False
+
+    if use_v7:
+        log("数据源：v7 PostgreSQL + blobs/")
+        items, skipped = collect_v7(root, args.project, allowed=allowed)
+    else:
+        log("数据源：旧版 projects/ 文件树")
+        items, skipped = collect(root, args.project, allowed=allowed)
 
     if args.list:
         for it in items:
@@ -445,11 +611,21 @@ def main(argv=None):
     ledger = load_ledger(ledger_path)
     ledger["kb_id"] = args.kb_id
     folders = Folders(args.kb_id, dry_run=args.dry_run)
+    # 兼容迁移过渡：同项目下已同步过相同 sha256 的文件不再重复上传
+    synced_proj_shas = {
+        (k.split("/", 1)[0], str(v.get("sha256") or ""))
+        for k, v in (ledger.get("items") or {}).items()
+        if isinstance(v, dict) and v.get("sha256")
+    }
     new = skip = fail = 0
 
     for it in items:
         entry = ledger["items"].get(it["key"])
-        if not args.force and entry and _unchanged(entry, it):
+        proj_root = it["key"].split("/", 1)[0]
+        if not args.force and (
+            (entry and _unchanged(entry, it))
+            or (it.get("sha256") and (proj_root, it["sha256"]) in synced_proj_shas)
+        ):
             skip += 1
             continue
         try:

@@ -189,12 +189,95 @@ def render(s: dict, date: str, mask: bool = False) -> str:
     return "\n".join(lines)
 
 
+def summarize_v7(root, date: str) -> dict:
+    """从 v7 PostgreSQL 汇总当日资产、审阅状态、收件箱、红灯与本地备份概况。"""
+    repo_root = Path(__file__).resolve().parent.parent
+    if str(repo_root) not in sys.path:
+        sys.path.insert(0, str(repo_root))
+    import psycopg
+    from engine.db_helpers import load_dsn
+    from engine.v7 import audit_engine
+
+    root_path = Path(root)
+    dsn = load_dsn(root_path)
+    start_dt = datetime.strptime(date, "%Y-%m-%d").replace(tzinfo=TZ).astimezone(timezone.utc)
+    end_dt = start_dt + timedelta(days=1)
+
+    with psycopg.connect(dsn) as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT COUNT(*) FROM v7_projects")
+            n_projects = int(cur.fetchone()[0])
+            cur.execute("SELECT COUNT(*) FROM v7_service_units")
+            n_units = int(cur.fetchone()[0])
+            cur.execute(
+                "SELECT COUNT(*) FROM v7_assets WHERE created_at >= %s AND created_at < %s",
+                (start_dt, end_dt),
+            )
+            today_assets = int(cur.fetchone()[0])
+            cur.execute(
+                "SELECT action, COUNT(*) FROM audit_log WHERE ts >= %s AND ts < %s GROUP BY action ORDER BY 2 DESC LIMIT 5",
+                (start_dt, end_dt),
+            )
+            top_actions = [(str(r[0]), int(r[1])) for r in cur.fetchall()]
+            cur.execute("SELECT COUNT(*) FROM v7_inbox_items WHERE status = 'pending'")
+            pending_inbox = int(cur.fetchone()[0])
+            cur.execute("SELECT workflow_stage, COUNT(*) FROM v7_service_units GROUP BY workflow_stage")
+            stage_counts = {str(r[0]): int(r[1]) for r in cur.fetchall()}
+            cur.execute("SELECT id FROM v7_service_units")
+            unit_ids = [str(r[0]) for r in cur.fetchall()]
+        red_units = 0
+        red_total = 0
+        blobs_root = root_path / "blobs"
+        for uid in unit_ids:
+            try:
+                rep = audit_engine.run_unit_audit(conn, uid, blobs_root=blobs_root)
+                rcnt = len(rep.get("red_lights") or [])
+                if rcnt:
+                    red_units += 1
+                    red_total += rcnt
+            except Exception:
+                continue
+
+    pg_dir = root_path / "state" / "pg-backups"
+    dumps = sorted(pg_dir.glob("socialwork-v7-*.dump"), key=lambda p: p.stat().st_mtime, reverse=True) if pg_dir.is_dir() else []
+    latest_dump = f"{dumps[0].name} ({dumps[0].stat().st_size / 1024:.0f} KB)" if dumps else "暂无"
+    return {
+        "mode": "v7",
+        "date": date,
+        "projects": n_projects,
+        "units": n_units,
+        "today_assets": today_assets,
+        "top_actions": top_actions,
+        "pending_inbox": pending_inbox,
+        "submitted": stage_counts.get("submitted", 0),
+        "changes_requested": stage_counts.get("changes_requested", 0),
+        "red_units": red_units,
+        "red_total": red_total,
+        "latest_dump": latest_dump,
+    }
+
+
+def render_v7(s: dict, date: str) -> str:
+    lines = [
+        f"=== {date} v7 工作台日报 ===",
+        f"项目 {s['projects']} 个 / 服务单元 {s['units']} 个",
+        f"今日新增资产 {s['today_assets']} 份 / 待确认收件箱 {s['pending_inbox']} 项",
+        f"待督导审阅 {s['submitted']} 个 / 需退回修改 {s['changes_requested']} 个",
+        f"存在红灯单元 {s['red_units']} 个（共 {s['red_total']} 项红灯）",
+        f"最新本地 PG 备份：{s['latest_dump']}",
+    ]
+    if s.get("top_actions"):
+        lines.append("今日主要操作：" + " / ".join(f"{k} {v}" for k, v in s["top_actions"]))
+    return "\n".join(lines)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="审计日志摘要")
     ap.add_argument("--date", help="YYYY-MM-DD（默认今天）")
     ap.add_argument("--root", default="/srv/social-work")
     ap.add_argument("--send", action="store_true", help="发飞书汇总")
     ap.add_argument("--json", action="store_true", help="输出原始统计 JSON")
+    ap.add_argument("--legacy", action="store_true", help="强制使用旧版 jsonl 日志模式")
     a = ap.parse_args()
 
     date = a.date or datetime.now(TZ).strftime("%Y-%m-%d")
@@ -204,13 +287,24 @@ def main() -> int:
         print(f"日期格式不对：{date}（要 YYYY-MM-DD）", file=sys.stderr)
         return 2
 
-    records = load_records(a.root, date)
-    s = summarize(records, project_labels(a.root), load_manifest_done_shas(a.root))
+    s = None
+    is_v7 = False
+    if not a.legacy:
+        try:
+            s = summarize_v7(a.root, date)
+            is_v7 = True
+        except Exception:
+            s = None
+
+    if s is None:
+        records = load_records(a.root, date)
+        s = summarize(records, project_labels(a.root), load_manifest_done_shas(a.root))
+
     if a.json:
         print(json.dumps(s, ensure_ascii=False, indent=2))
         return 0
 
-    text = render(s, date)
+    text = render_v7(s, date) if is_v7 else render(s, date)
     print(text)
     if a.send:
         # 延迟 import：不发送时不必依赖 notify.py
@@ -218,8 +312,8 @@ def main() -> int:
         spec = importlib.util.spec_from_file_location("notify", SCRIPT_DIR / "notify.py")
         m = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(m)
-        masked = render(s, date, mask=True)
-        ok = m.send(f"【社工知识库 {date}】\n{masked}", a.root)
+        masked = text if is_v7 else render(s, date, mask=True)
+        ok = m.send(f"【社工工作台 {date}】\n{masked}", a.root)
         print("飞书：已发送" if ok else "飞书：发送失败（见上面日志）")
         return 0 if ok else 1
     return 0

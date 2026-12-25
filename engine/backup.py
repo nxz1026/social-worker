@@ -261,11 +261,78 @@ def check_one(src, dest, items, log=None) -> int:
     return rc
 
 
+def backup_v7_state(dest_root: str, *, dry_run: bool = False, transfers: int = 8,
+                    log=None, keep_days: int = 14) -> int:
+    """备份 v7 核心真相源：PostgreSQL pg_dump + 内容寻址 blobs/ 到 Google Drive。"""
+    import time
+
+    rc = 0
+    # 1. PostgreSQL dump（custom 压缩格式）
+    pg_dir = SW_ROOT / "state" / "pg-backups"
+    pg_dump_bin = shutil.which("pg_dump")
+    dsn = ""
+    try:
+        from engine.db_helpers import load_dsn
+        dsn = load_dsn(SW_ROOT)
+    except Exception as exc:
+        _log(log, f"[v7备份] 读取 SOCIALWORK_DB_DSN 跳过：{exc}")
+
+    if dsn and pg_dump_bin:
+        from datetime import datetime, timezone
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%d")
+        dump_file = pg_dir / f"socialwork-v7-{stamp}.dump"
+        if dry_run:
+            _log(log, f"[dry-run] 将执行 pg_dump → {dump_file} 并上传至 {dest_root}/v7备份/db")
+        else:
+            pg_dir.mkdir(parents=True, exist_ok=True)
+            os.chmod(pg_dir, 0o700)
+            tmp_dump = dump_file.with_suffix(".dump.tmp")
+            proc = subprocess.run(
+                [pg_dump_bin, "--format=custom", "--compress=6", "-f", str(tmp_dump), dsn],
+                capture_output=True, text=True, timeout=600,
+            )
+            if proc.returncode != 0:
+                _log(log, f"[v7备份] pg_dump 失败 rc={proc.returncode}: {(proc.stderr or '').strip()[:300]}")
+                tmp_dump.unlink(missing_ok=True)
+                rc |= 1
+            else:
+                os.chmod(tmp_dump, 0o600)
+                tmp_dump.replace(dump_file)
+                _log(log, f"[v7备份] pg_dump 完成：{dump_file.name} ({human(dump_file.stat().st_size)})")
+                # 清理超过 keep_days 天的旧本地 dump
+                cutoff = time.time() - keep_days * 86400
+                for old in pg_dir.glob("socialwork-v7-*.dump"):
+                    if old != dump_file and old.stat().st_mtime < cutoff:
+                        old.unlink(missing_ok=True)
+                cmd = ["copy", str(pg_dir), f"{dest_root}/v7备份/db",
+                       "--include", "socialwork-v7-*.dump",
+                       "--transfers", "2", "--stats", "15s", "--stats-one-line",
+                       "--log-level", "INFO"]
+                rc |= rclone(cmd, log=log)
+    else:
+        _log(log, "[v7备份] 跳过 pg_dump（未找到 pg_dump 或 DSN）")
+
+    # 2. 内容寻址 blobs/ 增量同步
+    blobs_dir = SW_ROOT / "blobs"
+    if blobs_dir.is_dir():
+        _log(log, f"\n=== v7 blobs/ → {DEFAULT_DEST}/v7备份/blobs ===")
+        cmd = ["copy", str(blobs_dir), f"{dest_root}/v7备份/blobs",
+               "--transfers", str(transfers),
+               "--stats", "15s", "--stats-one-line", "--log-level", "INFO"]
+        if dry_run:
+            cmd.append("--dry-run")
+        rc |= rclone(cmd, log=log)
+    return rc
+
+
 def run_upload(projects=None, include_top=True, top_groups=None,
-               dry_run=False, transfers=8, log=None, verify=True) -> int:
+               dry_run=False, transfers=8, log=None, verify=True,
+               include_v7: bool = True) -> int:
     """上传（增量）。verify=True 时上传前后各校验一次，防止漏传/重复。"""
     dest_root = f"{DEFAULT_REMOTE}:{DEFAULT_DEST}"
     rc = 0
+    if include_v7 and not projects:
+        rc |= backup_v7_state(dest_root, dry_run=dry_run, transfers=transfers, log=log)
     for name, year, items, pdir in gather_projects(projects):
         if not year:
             _log(log, f"跳过 {name}：无法从 yaml 解析 project.period.start 年份")
