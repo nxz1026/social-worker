@@ -8,7 +8,6 @@
 cp deploy/systemd/*.service deploy/systemd/*.timer ~/.config/systemd/user/
 systemctl --user daemon-reload
 systemctl --user enable --now social-work-api.service \
-  social-work-feishu.timer \
   social-work-nightly.timer ima-sync.timer
 ```
 
@@ -17,7 +16,6 @@ systemctl --user enable --now social-work-api.service \
 | 单元 | 频率 | 作用 |
 |---|---|---|
 | `social-work-api.service` | 常驻 | FastAPI 后端（127.0.0.1:8001） |
-| `social-work-feishu.timer` | 1 小时 | 把 `projects/` 镜像到飞书云文档 |
 | `social-work-nightly.timer` | 每天 22:00（`Persistent=true`） | 夜间串行任务：审计摘要 → Google Drive 备份（`audit.py --send → sw_backup_job.py --mode upload`） |
 | `ima-sync.timer` + `.service` | 每天 21:40 | 必要文档单向备份到 IMA（`scripts/ima_sync.py`，只推有写权限的项目），日志 `state/ima-sync.log` |
 | `social-work-alert@.service` | 由失败触发 | 任意定时单元失败时经 `OnFailure=` 调 `scripts/notify.py --unit %i` 发飞书私信 |
@@ -33,5 +31,3 @@ systemctl --user enable --now social-work-api.service \
   `%n` 原样带进正文当单元名。**不要加 `Wants=`**——`OnFailure=` 本身就会拉起告警实例，
   再加 `Wants=` 会让告警每轮启动都跑一次，`notify.py` 不校验结果、无条件发信，变成每 15 分钟一条误报
   （2026-12-07 事故：scan 成功仍告警 14 次）。新加定时单元只抄 `OnFailure=` 这一行。
-- `social-work-feishu` 依赖 `lark-cli` 的 user 身份，token 过期需重新授权：
-  `lark-cli auth login --domain drive --no-wait --json`，再把 verification_url 交给用户
