@@ -236,5 +236,5 @@ curl -X POST "https://<host>/sw-api/api/v7/units/<UNIT_ID>/deliverables/brief/wp
 | `GET` | `/api/sw/skill` | 登录 | 读取本系统 Skill 文档（Markdown） |
 | `GET` | `/api/public/api-doc.md` | 公开 | 免鉴权读取本文件（Markdown） |
 | `GET` | `/api/public/skill.md` | 公开 | 免鉴权读取 `docs/SKILL.md`（Markdown） |
-| `GET` | `/api/public/desktop/latest.json` | 公开 | Windows Tauri 更新器清单（当前 `0.6.4`） |
+| `GET` | `/api/public/desktop/latest.json` | 公开 | Windows Tauri 更新器清单（当前 `0.6.5`） |
 | `GET` | `/api/public/desktop/download/{filename}` | 公开 | 下载已签名 Windows 安装包（仅 `GET`） |
