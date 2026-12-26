@@ -56,8 +56,18 @@ export const session = reactive({
     message: '',
     tick: 0,
   },
+  pendingUnitPicker: {
+    item: null as unknown,
+    tick: 0,
+  },
   toasts: [] as ToastItem[],
 });
+
+export function requestUnitPicker(item: unknown): void {
+  session.pendingUnitPicker.item = item;
+  session.pendingUnitPicker.tick += 1;
+  session.copilotOpen = true;
+}
 
 export function triggerNavGuide(opts: { step?: WorkbenchStep; highlightKey?: string; message?: string }): void {
   session.navGuide.step = opts.step;

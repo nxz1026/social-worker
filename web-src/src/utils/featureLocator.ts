@@ -1,7 +1,7 @@
 import type { Router } from 'vue-router';
 import { notifyPet } from '@/api/swHost';
 import { miscApi, v7Api, type ProjectSummary } from '@/api/v7';
-import { session, toggleTheme, toast, triggerNavGuide, type WorkbenchStep } from '@/stores/session';
+import { requestUnitPicker, session, toggleTheme, toast, triggerNavGuide, type WorkbenchStep } from '@/stores/session';
 
 export interface LocatorItem {
   id: string;
@@ -385,14 +385,8 @@ export async function executeLocatorItem(item: LocatorItem, router: Router): Pro
       return;
     }
 
-    const firstProj = session.projects[0];
-    if (firstProj) {
-      await router.push(`/projects/${encodeURIComponent(firstProj.id)}`);
-      toast(`先点开一个活动，就能看到「${item.title}」`, 'info');
-      notifyPet('thinking', '先在项目里点开一场活动吧～');
-    } else {
-      await router.push('/dashboard');
-      toast(`先在左上角新建项目并打开活动，即可使用「${item.title}」`, 'info');
-    }
+    requestUnitPicker(item);
+    notifyPet('thinking', '先选一下项目和活动吧～');
+    return;
   }
 }

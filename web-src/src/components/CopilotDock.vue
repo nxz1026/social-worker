@@ -1,12 +1,98 @@
 <script setup lang="ts">
-import { nextTick, ref } from 'vue';
+import { nextTick, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { API_BASE, apiFetch, getStoredToken } from '@/api/http';
 import { notifyPet, openDeliverableInWps, swHostCapabilities } from '@/api/swHost';
-import { bumpUnitRefresh, isAdmin, session, toast } from '@/stores/session';
+import { v7Api, type ServiceUnit } from '@/api/v7';
+import { bumpUnitRefresh, isAdmin, session, toast, triggerNavGuide } from '@/stores/session';
 import { executeLocatorItem, isNavigationIntent, locateFeaturesAndDocs, type LocatorItem } from '@/utils/featureLocator';
 
 const router = useRouter();
+
+interface UnitPickerCard {
+  type: 'unit_picker';
+  targetItem: LocatorItem;
+  selectedProjectId: string;
+  units: ServiceUnit[];
+  loadingUnits: boolean;
+  error: string;
+}
+
+function makeUnitPickerCard(targetItem: LocatorItem): UnitPickerCard {
+  return {
+    type: 'unit_picker',
+    targetItem,
+    selectedProjectId: '',
+    units: [],
+    loadingUnits: false,
+    error: '',
+  };
+}
+
+async function selectPickerProject(card: Record<string, unknown>, projectId: string) {
+  card.selectedProjectId = projectId;
+  card.loadingUnits = true;
+  card.error = '';
+  card.units = [];
+  try {
+    const res = await v7Api.getProject(projectId);
+    card.units = res.units || [];
+  } catch (err) {
+    card.error = err instanceof Error ? err.message : '加载活动列表失败';
+  } finally {
+    card.loadingUnits = false;
+    scrollToBottom();
+  }
+}
+
+function resetPickerProject(card: Record<string, unknown>) {
+  card.selectedProjectId = '';
+  card.units = [];
+  card.error = '';
+}
+
+async function pickUnitForTarget(card: Record<string, unknown>, unit: ServiceUnit) {
+  const target = card.targetItem as LocatorItem;
+  await router.push(`/units/${encodeURIComponent(unit.id)}`);
+  window.setTimeout(() => {
+    triggerNavGuide({ step: target.step, highlightKey: target.highlightKey, message: target.title });
+  }, 120);
+  toast(`已打开「${unit.title}」→ ${target.title}`, 'ok');
+  notifyPet('celebrate', `已为你定位到「${target.title}」✨`);
+}
+
+function pushUnitPickerMessage(targetItem: LocatorItem) {
+  const projects = session.projects || [];
+  if (!projects.length) {
+    messages.value.push({
+      role: 'assistant',
+      content: `想进行「${targetItem.title}」，但目前还没有项目，请先在左侧点击「+」新建项目。`,
+    });
+    scrollToBottom();
+    return;
+  }
+  const pickerCard = makeUnitPickerCard(targetItem);
+  messages.value.push({
+    role: 'assistant',
+    content: projects.length === 1
+      ? `请先选择要进行「${targetItem.title}」的活动：`
+      : `请先选择要进行「${targetItem.title}」的项目，再选择具体活动：`,
+    cards: [pickerCard as unknown as Record<string, unknown>],
+  });
+  const reactiveCard = messages.value[messages.value.length - 1].cards?.[0];
+  if (projects.length === 1 && reactiveCard) {
+    selectPickerProject(reactiveCard, projects[0].id);
+  }
+  scrollToBottom();
+}
+
+watch(
+  () => session.pendingUnitPicker.tick,
+  () => {
+    const item = session.pendingUnitPicker.item as LocatorItem | null;
+    if (item) pushUnitPickerMessage(item);
+  },
+);
 
 interface ChatMsg {
   role: 'user' | 'assistant';
@@ -117,7 +203,7 @@ async function send(preset?: string, forceLlm = false) {
   input.value = '';
   messages.value.push({ role: 'user', content: text });
 
-  // 本地 0ms 识别「某某功能 / 某某文档在哪里」，直接给直达按钮
+  // 本地 0ms 识别「某某功能 / 某某文档在哪里」，直接给直达按钮或先让用户选项目/活动
   if (!forceLlm && isNavigationIntent(text)) {
     const items = await locateFeaturesAndDocs(text, {
       isAdmin: isAdmin.value,
@@ -125,6 +211,12 @@ async function send(preset?: string, forceLlm = false) {
       projects: session.projects,
     });
     if (items.length > 0) {
+      const top = items[0];
+      if (top.needsActiveUnit && !session.activeUnitId) {
+        pushUnitPickerMessage(top);
+        notifyPet('thinking', '先选一下项目和活动吧～');
+        return;
+      }
       messages.value.push({
         role: 'assistant',
         content: '帮你找到了对应的入口，点一下就能直达：',
@@ -262,7 +354,61 @@ async function send(preset?: string, forceLlm = false) {
       <div v-for="(m, i) in messages" :key="i" class="cp-msg" :class="m.role">
         <div v-if="m.content">{{ m.content }}</div>
         <div v-for="(c, ci) in (m.cards || [])" :key="ci" class="cp-card" style="margin-top: 6px;">
-          <template v-if="c.type === 'nav_guide'">
+          <template v-if="c.type === 'unit_picker'">
+            <div class="stack" style="gap: 6px;">
+              <template v-if="!c.selectedProjectId">
+                <div class="muted" style="font-size: 11.5px;">第一步：选择项目</div>
+                <button
+                  v-for="p in session.projects"
+                  :key="p.id"
+                  type="button"
+                  class="finder-item"
+                  style="border: 1px solid var(--border); background: var(--surface);"
+                  @click="selectPickerProject(c, p.id)"
+                >
+                  <div class="finder-item-top">
+                    <span>{{ p.short_name || p.name }}</span>
+                    <span class="badge brand" style="font-size: 10px; padding: 1px 6px;">选活动 →</span>
+                  </div>
+                  <div class="finder-item-sub">{{ p.unit_count || 0 }} 个活动</div>
+                </button>
+              </template>
+              <template v-else>
+                <div class="row" style="justify-content: space-between;">
+                  <span class="muted" style="font-size: 11.5px;">第二步：选择具体活动</span>
+                  <button
+                    v-if="session.projects.length > 1"
+                    class="btn ghost sm"
+                    style="font-size: 11px; padding: 2px 6px;"
+                    type="button"
+                    @click="resetPickerProject(c)"
+                  >
+                    ← 换个项目
+                  </button>
+                </div>
+                <div v-if="c.loadingUnits" class="muted" style="font-size: 12px;">正在加载活动列表…</div>
+                <div v-else-if="c.error" style="color: var(--err); font-size: 12px;">{{ c.error }}</div>
+                <div v-else-if="!(c.units as ServiceUnit[]).length" class="muted" style="font-size: 12px;">
+                  该项目下暂无活动，请先进入项目空间新建活动或上传项目书。
+                </div>
+                <button
+                  v-for="u in (c.units as ServiceUnit[])"
+                  :key="u.id"
+                  type="button"
+                  class="finder-item"
+                  style="border: 1px solid var(--border); background: var(--surface);"
+                  @click="pickUnitForTarget(c, u)"
+                >
+                  <div class="finder-item-top">
+                    <span>{{ u.title }}</span>
+                    <span class="badge brand" style="font-size: 10px; padding: 1px 6px;">直达 →</span>
+                  </div>
+                  <div class="finder-item-sub">{{ u.occurred_date || '暂未填日期' }}</div>
+                </button>
+              </template>
+            </div>
+          </template>
+          <template v-else-if="c.type === 'nav_guide'">
             <div class="stack" style="gap: 6px;">
               <button
                 v-for="item in (c.items as LocatorItem[])"
