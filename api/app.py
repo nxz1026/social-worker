@@ -120,7 +120,8 @@ _audit_mod.audit = audit
 
 def _ensure_api_key_secret_column() -> None:
     try:
-        with psycopg.connect(PG_DSN) as conn:
+        from api import db as _db
+        with _db.get_conn(PG_DSN) as conn:
             with conn.cursor() as cur:
                 cur.execute("ALTER TABLE api_keys ADD COLUMN IF NOT EXISTS secret_enc text")
             conn.commit()

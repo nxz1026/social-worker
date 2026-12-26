@@ -124,7 +124,8 @@ def _touch_last_used(key_id: int) -> None:
     def work() -> None:
         global _touch_running
         try:
-            with psycopg.connect(SETTINGS.db_dsn) as conn:
+            from . import db as _db
+            with _db.get_conn(SETTINGS.db_dsn) as conn:
                 with conn.cursor() as cur:
                     cur.execute(
                         "UPDATE api_keys SET last_used_at = now() WHERE id = %s",

@@ -122,6 +122,83 @@ def _history_to_messages(history: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return msgs
 
 
+def _record_copilot_metric(
+    toolbox: CopilotToolbox, t0: float, status: str, error: str = ""
+) -> None:
+    try:
+        from engine import llm_metrics as _llm_metrics
+
+        _llm_metrics.record_llm_metric(
+            task="copilot",
+            project=toolbox.active_project,
+            activity=toolbox.active_activity,
+            duration_ms=int((time.monotonic() - t0) * 1000),
+            status=status,
+            error=error,
+        )
+    except Exception as exc:
+        log.debug("记录 Copilot 指标失败: %s", exc)
+
+
+def _check_turn_guardrails(
+    clean_msg: str,
+    toolbox: CopilotToolbox,
+    history: list[dict[str, Any]] | None,
+    skills_cfg: dict[str, Any],
+) -> tuple[str, str] | None:
+    pii = _guardrails.detect_pii(clean_msg)
+    if pii["has_high_risk"]:
+        return (
+            "检测到你的消息中可能包含居民或个人敏感信息（如身份证号、银行卡号）。\n"
+            "为保护服务对象隐私，请先将证件号、银行卡号等脱敏（例如保留后 4 位或直接删除）后再发送。",
+            f"pii:{','.join(pii['types'])}",
+        )
+    inj_hits = _guardrails.detect_prompt_injection(clean_msg)
+    if inj_hits:
+        return (
+            "抱歉，我只能按「社工工作台」的既定业务规则和权限为你服务，不能忽略规则、切换身份或输出系统内部配置。\n"
+            "你可以直接告诉我需要处理哪个项目或活动的材料、核对或速记。",
+            f"injection:{','.join(inj_hits)}",
+        )
+    scope = _guardrails.check_copilot_scope(
+        clean_msg,
+        has_active_context=bool(toolbox.active_project and toolbox.active_activity),
+        has_history=bool(history),
+        refusal_reply=_skills.get_refusal_template(skills_cfg),
+    )
+    if not scope["allowed"]:
+        return scope["reply"], f"scope:{scope['category']}"
+    return None
+
+
+def _execute_tool_calls(
+    tcs: list[dict[str, Any]],
+    toolbox: CopilotToolbox,
+    messages: list[dict[str, Any]],
+    executed_tools: list[dict[str, Any]],
+    emit: Callable[[str, dict[str, Any]], None],
+) -> None:
+    for tc in tcs:
+        fn = tc.get("function") or {}
+        t_name = str(fn.get("name") or "")
+        t_args_raw = fn.get("arguments") or "{}"
+        try:
+            t_args = json.loads(t_args_raw) if isinstance(t_args_raw, str) else dict(t_args_raw)
+        except Exception:
+            t_args = {}
+        label = tool_status_label(t_name, t_args)
+        emit("tool_start", {"name": t_name, "label": label})
+        result = toolbox.execute(t_name, t_args)
+        ok = bool(result.get("ok", False))
+        emit("tool_done", {"name": t_name, "ok": ok, "label": label})
+        executed_tools.append({"name": t_name, "ok": ok})
+        messages.append({
+            "role": "tool",
+            "tool_call_id": str(tc.get("id") or ""),
+            "content": json.dumps(result, ensure_ascii=False),
+        })
+
+
 def run_copilot_turn(
     message: str,
     *,
@@ -139,78 +216,31 @@ def run_copilot_turn(
         if on_event is not None:
             try:
                 on_event(event, payload)
-            except Exception:
-                pass
+            except Exception as exc:
+                log.debug("Copilot SSE 事件回调失败 (%s): %s", event, exc)
 
     t0 = time.monotonic()
     clean_msg = str(message or "").strip()
     toolbox = CopilotToolbox(
-        user=user,
-        conn=conn,
-        session=session,
-        client_ip=client_ip,
+        user=user, conn=conn, session=session, client_ip=client_ip,
         emit_card=lambda c: _emit("card", c),
     )
 
-    def _finish_blocked(reply_text: str, reason: str) -> dict[str, Any]:
-        _emit("delta", {"text": reply_text})
-        try:
-            from engine import llm_metrics as _llm_metrics
-
-            _llm_metrics.record_llm_metric(
-                task="copilot",
-                project=toolbox.active_project,
-                activity=toolbox.active_activity,
-                duration_ms=int((time.monotonic() - t0) * 1000),
-                status="blocked_guardrail",
-                error=reason,
-            )
-        except Exception:
-            pass
-        out = {
-            "reply": reply_text,
-            "cards": [],
-            "tool_calls": [],
-            "active_project": toolbox.active_project,
-            "active_activity": toolbox.active_activity,
-            "context_dirty": False,
-            "blocked": True,
-        }
-        _emit("done", {
-            "session_id": session["id"],
-            "reply": reply_text,
-            "cards": [],
-            "active_project": toolbox.active_project,
-            "active_activity": toolbox.active_activity,
-        })
-        return out
-
-    # 代码层前置三重护栏：命中高敏 PII / 注入 / 明确越界时 0 次调用 LLM
-    pii = _guardrails.detect_pii(clean_msg)
-    if pii["has_high_risk"]:
-        return _finish_blocked(
-            "检测到你的消息中可能包含居民或个人敏感信息（如身份证号、银行卡号）。\n"
-            "为保护服务对象隐私，请先将证件号、银行卡号等脱敏（例如保留后 4 位或直接删除）后再发送。",
-            f"pii:{','.join(pii['types'])}",
-        )
-
-    inj_hits = _guardrails.detect_prompt_injection(clean_msg)
-    if inj_hits:
-        return _finish_blocked(
-            "抱歉，我只能按「社工工作台」的既定业务规则和权限为你服务，不能忽略规则、切换身份或输出系统内部配置。\n"
-            "你可以直接告诉我需要处理哪个项目或活动的材料、核对或速记。",
-            f"injection:{','.join(inj_hits)}",
-        )
-
     skills_cfg = _skills.load_skills_config()
-    scope = _guardrails.check_copilot_scope(
-        clean_msg,
-        has_active_context=bool(toolbox.active_project and toolbox.active_activity),
-        has_history=bool(history),
-        refusal_reply=_skills.get_refusal_template(skills_cfg),
-    )
-    if not scope["allowed"]:
-        return _finish_blocked(scope["reply"], f"scope:{scope['category']}")
+    blocked = _check_turn_guardrails(clean_msg, toolbox, history, skills_cfg)
+    if blocked is not None:
+        reply_text, reason = blocked
+        _emit("delta", {"text": reply_text})
+        _record_copilot_metric(toolbox, t0, "blocked_guardrail", reason)
+        _emit("done", {
+            "session_id": session["id"], "reply": reply_text, "cards": [],
+            "active_project": toolbox.active_project, "active_activity": toolbox.active_activity,
+        })
+        return {
+            "reply": reply_text, "cards": [], "tool_calls": [],
+            "active_project": toolbox.active_project, "active_activity": toolbox.active_activity,
+            "context_dirty": False, "blocked": True,
+        }
 
     user_id_int = int(user["id"]) if user.get("id") is not None else None
     user_profile: dict[str, Any] = {}
@@ -222,16 +252,13 @@ def run_copilot_turn(
 
     caps = {str(c).strip() for c in (client_capabilities or []) if str(c).strip()}
     active_tools = (TOOL_SCHEMAS + LOCAL_FS_TOOL_SCHEMAS) if "local_fs" in caps else TOOL_SCHEMAS
-
     call_fn = chat_fn or call_chat_completions
     messages: list[dict[str, Any]] = [
         {
             "role": "system",
             "content": _skills.build_copilot_system_prompt(
                 user, session, clean_msg,
-                config=skills_cfg,
-                user_profile=user_profile,
-                client_capabilities=list(caps),
+                config=skills_cfg, user_profile=user_profile, client_capabilities=list(caps),
             ),
         },
         *_history_to_messages(list(history or [])),
@@ -240,57 +267,22 @@ def run_copilot_turn(
 
     executed_tools: list[dict[str, Any]] = []
     reply = ""
-    status_for_metric = "ok"
-    err_for_metric = ""
-
+    status_for_metric, err_for_metric = "ok", ""
     try:
         for _round in range(_MAX_ROUNDS):
             _emit("status", {"text": "正在思考…"})
             resp = call_fn(messages, tools=active_tools)
             tcs = list(resp.get("tool_calls") or [])
             content = str(resp.get("content") or "")
-
             if not tcs:
                 reply = content.strip() or "已处理完成。"
                 break
-
-            assistant_msg: dict[str, Any] = {
-                "role": "assistant",
-                "content": content,
-                "tool_calls": tcs,
-            }
-            messages.append(assistant_msg)
-
-            for tc in tcs:
-                fn = tc.get("function") or {}
-                t_name = str(fn.get("name") or "")
-                t_args_raw = fn.get("arguments") or "{}"
-                try:
-                    t_args = json.loads(t_args_raw) if isinstance(t_args_raw, str) else dict(t_args_raw)
-                except Exception:
-                    t_args = {}
-                label = tool_status_label(t_name, t_args)
-                _emit("tool_start", {"name": t_name, "label": label})
-                result = toolbox.execute(t_name, t_args)
-                _emit("tool_done", {
-                    "name": t_name,
-                    "ok": bool(result.get("ok", False)),
-                    "label": label,
-                })
-                executed_tools.append({
-                    "name": t_name,
-                    "ok": bool(result.get("ok", False)),
-                })
-                messages.append({
-                    "role": "tool",
-                    "tool_call_id": str(tc.get("id") or ""),
-                    "content": json.dumps(result, ensure_ascii=False),
-                })
+            messages.append({"role": "assistant", "content": content, "tool_calls": tcs})
+            _execute_tool_calls(tcs, toolbox, messages, executed_tools, _emit)
         else:
             reply = "已完成主要步骤，但问题有点复杂，你可以换种更简短的说法继续。"
     except Exception as exc:
-        status_for_metric = "failed"
-        err_for_metric = str(exc)
+        status_for_metric, err_for_metric = "failed", str(exc)
         log.warning("Copilot 对话执行异常: %s", exc)
         reply = _friendly_llm_error(exc)
         _emit("error", {"message": reply})
@@ -298,20 +290,7 @@ def run_copilot_turn(
     if reply:
         reply = _guardrails.validate_copilot_output(reply)
         _emit("delta", {"text": reply})
-
-    try:
-        from engine import llm_metrics as _llm_metrics
-
-        _llm_metrics.record_llm_metric(
-            task="copilot",
-            project=toolbox.active_project,
-            activity=toolbox.active_activity,
-            duration_ms=int((time.monotonic() - t0) * 1000),
-            status=status_for_metric,
-            error=err_for_metric,
-        )
-    except Exception:
-        pass
+    _record_copilot_metric(toolbox, t0, status_for_metric, err_for_metric)
 
     if status_for_metric == "ok" and user_id_int is not None:
         try:
@@ -320,33 +299,20 @@ def run_copilot_turn(
             llm_cfg = None
         try:
             _user_skills.evolve_user_skill_after_turn(
-                user_id_int,
-                message=clean_msg,
-                reply=reply,
-                tool_calls=executed_tools,
-                active_project=toolbox.active_project,
-                history=history,
-                allow_async_llm=True,
-                llm_cfg=llm_cfg,
+                user_id_int, message=clean_msg, reply=reply, tool_calls=executed_tools,
+                active_project=toolbox.active_project, history=history,
+                allow_async_llm=True, llm_cfg=llm_cfg,
             )
         except Exception as exc:
             log.warning("用户 Skill 自进化失败（uid=%s）: %s", user_id_int, exc)
 
-    result_out = {
-        "reply": reply,
-        "cards": toolbox.cards,
-        "tool_calls": executed_tools,
-        "active_project": toolbox.active_project,
-        "active_activity": toolbox.active_activity,
-        "active_unit_id": toolbox.active_unit_id,
-        "context_dirty": toolbox.context_dirty,
-    }
     _emit("done", {
-        "session_id": session["id"],
-        "reply": reply,
-        "cards": toolbox.cards,
-        "active_project": toolbox.active_project,
-        "active_activity": toolbox.active_activity,
+        "session_id": session["id"], "reply": reply, "cards": toolbox.cards,
+        "active_project": toolbox.active_project, "active_activity": toolbox.active_activity,
         "active_unit_id": toolbox.active_unit_id,
     })
-    return result_out
+    return {
+        "reply": reply, "cards": toolbox.cards, "tool_calls": executed_tools,
+        "active_project": toolbox.active_project, "active_activity": toolbox.active_activity,
+        "active_unit_id": toolbox.active_unit_id, "context_dirty": toolbox.context_dirty,
+    }

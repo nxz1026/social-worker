@@ -227,7 +227,7 @@ def _parse_invoice_bytes(
             try:
                 info["amount"] = float(raw_amt)
             except ValueError:
-                pass
+                log.debug("OCR 金额无法转为浮点: %s", raw_amt)
     if not info.get("invoice_no") and ocr_text:
         m_no = _INV_NO_TEXT_RE.search(ocr_text)
         if m_no:
@@ -336,6 +336,197 @@ def _create_inbox_row(
     ) or {"id": iid, "detected_kind": detected_kind, "status": "pending"}
 
 
+def _store_invoice_asset(
+    conn: Any,
+    *,
+    data: bytes,
+    filename: str,
+    pid: str,
+    uid: str | None,
+    mime_type: str,
+    media_kind: str,
+    uploaded_by: str,
+    ocr_text: str,
+    inv_info: dict[str, Any],
+    wl: tuple[str, ...] | set[str],
+    blobs_root: Path | str | None,
+) -> tuple[str, str, float, dict[str, Any]]:
+    inv_no = str(inv_info.get("invoice_no") or "").strip()
+    item_name = str(inv_info.get("item") or inv_info.get("merchant") or "未命名报销项").strip()
+    amt = float(inv_info.get("amount") or 0.0)
+    asset = _blobs.put_blob(
+        conn,
+        data,
+        orig_filename=filename,
+        project_id=pid,
+        unit_id=uid,
+        mime_type=mime_type,
+        media_kind=media_kind,
+        uploaded_by=uploaded_by,
+        ocr_text=ocr_text,
+        invoice_no=inv_no,
+        extracted_meta={"collection_key": "invoices", "invoice": inv_info},
+        blobs_root=blobs_root,
+    )
+    aid = asset["id"]
+    base_conf = 0.94 if media_kind == "pdf" else 0.92
+    low_conf = 0.72 if media_kind == "pdf" else 0.70
+    return (
+        aid,
+        "invoice",
+        base_conf if inv_info.get("amount") is not None else low_conf,
+        {
+            "collection_key": "invoices",
+            "expense_row": {
+                "budget_category": "活动物资费",
+                "item_name": item_name,
+                "amount": amt,
+                "unit_price": amt,
+                "merchant": str(inv_info.get("merchant") or ""),
+                "invoice_no": inv_no,
+                "invoice_date": str(inv_info.get("date") or ""),
+                "invoice_asset_id": aid,
+                "is_consumable": any(w in item_name for w in wl),
+            },
+        },
+    )
+
+
+def _ingest_audio_file(
+    conn: Any,
+    *,
+    data: bytes,
+    filename: str,
+    pid: str,
+    uid: str | None,
+    mime_type: str,
+    uploaded_by: str,
+    stored_text: str,
+    do_asr: Callable[..., dict[str, Any]],
+    blobs_root: Path | str | None,
+    warnings: list[str],
+) -> tuple[str, str, float, dict[str, Any], str]:
+    asset = _blobs.put_blob(
+        conn, data, orig_filename=filename, project_id=pid, unit_id=uid,
+        mime_type=mime_type, media_kind="audio", uploaded_by=uploaded_by,
+        extracted_meta={"collection_key": "extra_evidence"}, blobs_root=blobs_root,
+    )
+    aid = asset["id"]
+    confidence = 0.80
+    try:
+        transcribed = str((do_asr(data, filename=filename, language="zh") or {}).get("text") or "").strip()
+        if transcribed:
+            stored_text = transcribed if not stored_text else f"{stored_text}\n{transcribed}"
+            confidence = 0.90
+    except Exception as exc:
+        warnings.append(f"语音转写不可用，已保留原音频：{exc}")
+        confidence = 0.40
+    if not stored_text:
+        return aid, "voice_note", confidence, {"warnings": warnings}, stored_text
+    pii = _guardrails.detect_pii(stored_text)
+    if pii.get("has_high_risk"):
+        warnings.append("检测到高敏证件号/银行卡号，请脱敏后再入账")
+    stored_text, _ = _guardrails.mask_phones(stored_text)
+    fpatch, _ = _parse_text_fact_patch(stored_text)
+    proposed = {
+        "note": {"content": stored_text, "source": "feishu_voice", "audio_asset_id": aid},
+        "facts_patch": fpatch,
+        "warnings": warnings,
+    }
+    return aid, "voice_note", confidence, proposed, stored_text
+
+
+def _ingest_photo_file(
+    conn: Any,
+    *,
+    data: bytes,
+    filename: str,
+    pid: str,
+    uid: str | None,
+    mime_type: str,
+    uploaded_by: str,
+    wl: tuple[str, ...] | set[str],
+    known_items: list[str],
+    do_ocr: Callable[[bytes], str],
+    blobs_root: Path | str | None,
+) -> tuple[str, str, float, dict[str, Any]]:
+    ocr_text = ""
+    try:
+        ocr_text = str(do_ocr(data) or "").strip()
+    except Exception as exc:
+        log.debug("OCR 失败 (%s): %s", filename, exc)
+    inv_info = _parse_invoice_bytes(data, filename, ocr_text)
+    if inv_info is not None:
+        return _store_invoice_asset(
+            conn, data=data, filename=filename, pid=pid, uid=uid, mime_type=mime_type,
+            media_kind="photo", uploaded_by=uploaded_by, ocr_text=ocr_text,
+            inv_info=inv_info, wl=wl, blobs_root=blobs_root,
+        )
+    signed_key = _match_signed_key(filename, ocr_text)
+    if signed_key:
+        asset = _blobs.put_blob(
+            conn, data, orig_filename=filename, project_id=pid, unit_id=uid,
+            mime_type=mime_type, media_kind="photo", uploaded_by=uploaded_by,
+            ocr_text=ocr_text, extracted_meta={"signed_for": signed_key}, blobs_root=blobs_root,
+        )
+        return asset["id"], "signed_scan", 0.88, {"bind_signed": {"deliverable_key": signed_key, "asset_id": asset["id"]}}
+
+    try:
+        compressed, _w, _h = _compress_image(data)
+    except Exception:
+        compressed = data
+    hay = f"{filename}\n{ocr_text}"
+    matched_items = _match_expense_items(hay, known_items)
+    is_material = bool(matched_items) or any(kw in hay for kw in _MATERIAL_KEYWORDS)
+    ckey = "photos_material" if is_material else "photos_activity"
+    asset = _blobs.put_blob(
+        conn, compressed, orig_filename=filename, project_id=pid, unit_id=uid,
+        mime_type=mime_type, media_kind="photo", uploaded_by=uploaded_by,
+        ocr_text=ocr_text, extracted_meta={"collection_key": ckey, "matched_items": matched_items},
+        blobs_root=blobs_root,
+    )
+    return asset["id"], ("photo_material" if is_material else "photo_activity"), (0.86 if is_material else 0.82), {
+        "collection_key": ckey,
+        "matched_items": matched_items,
+    }
+
+
+def _ingest_pdf_file(
+    conn: Any,
+    *,
+    data: bytes,
+    filename: str,
+    pid: str,
+    uid: str | None,
+    mime_type: str,
+    uploaded_by: str,
+    wl: tuple[str, ...] | set[str],
+    blobs_root: Path | str | None,
+) -> tuple[str, str, float, dict[str, Any]]:
+    eff_mime = mime_type or "application/pdf"
+    inv_info = _parse_invoice_bytes(data, filename, "")
+    if inv_info is not None:
+        return _store_invoice_asset(
+            conn, data=data, filename=filename, pid=pid, uid=uid, mime_type=eff_mime,
+            media_kind="pdf", uploaded_by=uploaded_by, ocr_text="",
+            inv_info=inv_info, wl=wl, blobs_root=blobs_root,
+        )
+    signed_key = _match_signed_key(filename, "")
+    if signed_key:
+        asset = _blobs.put_blob(
+            conn, data, orig_filename=filename, project_id=pid, unit_id=uid,
+            mime_type=eff_mime, media_kind="pdf", uploaded_by=uploaded_by,
+            extracted_meta={"signed_for": signed_key}, blobs_root=blobs_root,
+        )
+        return asset["id"], "signed_scan", 0.90, {"bind_signed": {"deliverable_key": signed_key, "asset_id": asset["id"]}}
+    asset = _blobs.put_blob(
+        conn, data, orig_filename=filename, project_id=pid, unit_id=uid,
+        mime_type=eff_mime, media_kind="pdf", uploaded_by=uploaded_by,
+        extracted_meta={"collection_key": "extra_evidence"}, blobs_root=blobs_root,
+    )
+    return asset["id"], "doc", 0.75, {"collection_key": "extra_evidence"}
+
+
 def ingest_inbox_item(
     conn: Any,
     *,
@@ -360,8 +551,9 @@ def ingest_inbox_item(
     wl = suites.suite_consumable_whitelist(suite_name)
 
     unit = _repo.get_unit(conn, unit_id) if unit_id else None
+    uid = unit["id"] if unit else None
     unit_kind = str((unit or {}).get("unit_kind") or "activity")
-    known_items = _known_material_names(conn, unit["id"] if unit else None)
+    known_items = _known_material_names(conn, uid)
 
     do_ocr = ocr_fn or (lambda b: _local_ocr.recognize_image_bytes(b, filename=orig_filename or "image.jpg"))
     do_asr = asr_fn or _asr.transcribe_audio_bytes
@@ -372,304 +564,71 @@ def ingest_inbox_item(
 
     asset_id: str | None = None
     detected_kind = "voice_note"
-    confidence = 0.80
+    confidence = 0.88
     proposed: dict[str, Any] = {}
     stored_text = str(raw_text or "").strip()
     warnings: list[str] = []
 
     if data is not None and filename:
-        # 1. 音频：转写后走文本事实抽取
         if media_kind == "audio":
-            asset = _blobs.put_blob(
-                conn,
-                data,
-                orig_filename=filename,
-                project_id=pid,
-                unit_id=unit["id"] if unit else None,
-                mime_type=mime_type,
-                media_kind="audio",
-                uploaded_by=uploaded_by,
-                extracted_meta={"collection_key": "extra_evidence"},
+            asset_id, detected_kind, confidence, proposed, stored_text = _ingest_audio_file(
+                conn, data=data, filename=filename, pid=pid, uid=uid, mime_type=mime_type,
+                uploaded_by=uploaded_by, stored_text=stored_text, do_asr=do_asr,
+                blobs_root=blobs_root, warnings=warnings,
+            )
+        elif media_kind == "photo":
+            asset_id, detected_kind, confidence, proposed = _ingest_photo_file(
+                conn, data=data, filename=filename, pid=pid, uid=uid, mime_type=mime_type,
+                uploaded_by=uploaded_by, wl=wl, known_items=known_items, do_ocr=do_ocr,
                 blobs_root=blobs_root,
             )
-            asset_id = asset["id"]
-            detected_kind = "voice_note"
-            try:
-                asr_res = do_asr(data, filename=filename, language="zh")
-                transcribed = str((asr_res or {}).get("text") or "").strip()
-                if transcribed:
-                    stored_text = transcribed if not stored_text else f"{stored_text}\n{transcribed}"
-                    confidence = 0.90
-            except Exception as exc:
-                warnings.append(f"语音转写不可用，已保留原音频：{exc}")
-                confidence = 0.40
-
-            if stored_text:
-                pii = _guardrails.detect_pii(stored_text)
-                if pii.get("has_high_risk"):
-                    warnings.append("检测到高敏证件号/银行卡号，请脱敏后再入账")
-                masked, _ = _guardrails.mask_phones(stored_text)
-                stored_text = masked
-                fpatch, _ = _parse_text_fact_patch(stored_text)
-                proposed = {
-                    "note": {"content": stored_text, "source": "feishu_voice", "audio_asset_id": asset_id},
-                    "facts_patch": fpatch,
-                    "warnings": warnings,
-                }
-            else:
-                proposed = {"warnings": warnings}
-
-        # 2. 图片（压缩防膨胀 + OCR + 票据/签字/物资三分流）
-        elif media_kind == "photo":
-            ocr_text = ""
-            try:
-                ocr_text = str(do_ocr(data) or "").strip()
-            except Exception as exc:
-                log.debug("OCR 失败 (%s): %s", filename, exc)
-
-            inv_info = _parse_invoice_bytes(data, filename, ocr_text)
-            if inv_info is not None:
-                detected_kind = "invoice"
-                confidence = 0.92 if inv_info.get("amount") is not None else 0.70
-                inv_no = str(inv_info.get("invoice_no") or "").strip()
-                item_name = str(inv_info.get("item") or inv_info.get("merchant") or "未命名报销项").strip()
-                amt = float(inv_info.get("amount") or 0.0)
-                is_cons = any(w in item_name for w in wl)
-                asset = _blobs.put_blob(
-                    conn,
-                    data,
-                    orig_filename=filename,
-                    project_id=pid,
-                    unit_id=unit["id"] if unit else None,
-                    mime_type=mime_type,
-                    media_kind="photo",
-                    uploaded_by=uploaded_by,
-                    ocr_text=ocr_text,
-                    invoice_no=inv_no,
-                    extracted_meta={"collection_key": "invoices", "invoice": inv_info},
-                    blobs_root=blobs_root,
-                )
-                asset_id = asset["id"]
-                proposed = {
-                    "collection_key": "invoices",
-                    "expense_row": {
-                        "budget_category": "活动物资费",
-                        "item_name": item_name,
-                        "amount": amt,
-                        "unit_price": amt,
-                        "merchant": str(inv_info.get("merchant") or ""),
-                        "invoice_no": inv_no,
-                        "invoice_date": str(inv_info.get("date") or ""),
-                        "invoice_asset_id": asset_id,
-                        "is_consumable": is_cons,
-                    },
-                }
-            else:
-                signed_key = _match_signed_key(filename, ocr_text)
-                if signed_key:
-                    detected_kind = "signed_scan"
-                    confidence = 0.88
-                    asset = _blobs.put_blob(
-                        conn,
-                        data,
-                        orig_filename=filename,
-                        project_id=pid,
-                        unit_id=unit["id"] if unit else None,
-                        mime_type=mime_type,
-                        media_kind="photo",
-                        uploaded_by=uploaded_by,
-                        ocr_text=ocr_text,
-                        extracted_meta={"signed_for": signed_key},
-                        blobs_root=blobs_root,
-                    )
-                    asset_id = asset["id"]
-                    proposed = {
-                        "bind_signed": {"deliverable_key": signed_key, "asset_id": asset_id},
-                    }
-                else:
-                    # 普通现场/物资照片：先防膨胀压缩
-                    compressed = data
-                    try:
-                        compressed, _w, _h = _compress_image(data)
-                    except Exception:
-                        compressed = data
-                    hay = f"{filename}\n{ocr_text}"
-                    matched_items = _match_expense_items(hay, known_items)
-                    is_material = bool(matched_items) or any(kw in hay for kw in _MATERIAL_KEYWORDS)
-                    ckey = "photos_material" if is_material else "photos_activity"
-                    detected_kind = "photo_material" if is_material else "photo_activity"
-                    confidence = 0.86 if is_material else 0.82
-                    asset = _blobs.put_blob(
-                        conn,
-                        compressed,
-                        orig_filename=filename,
-                        project_id=pid,
-                        unit_id=unit["id"] if unit else None,
-                        mime_type=mime_type,
-                        media_kind="photo",
-                        uploaded_by=uploaded_by,
-                        ocr_text=ocr_text,
-                        extracted_meta={"collection_key": ckey, "matched_items": matched_items},
-                        blobs_root=blobs_root,
-                    )
-                    asset_id = asset["id"]
-                    proposed = {
-                        "collection_key": ckey,
-                        "matched_items": matched_items,
-                    }
-
-        # 3. PDF：发票 / 签字扫描件 / 普通佐证
         elif media_kind == "pdf":
-            inv_info = _parse_invoice_bytes(data, filename, "")
-            if inv_info is not None:
-                detected_kind = "invoice"
-                confidence = 0.94 if inv_info.get("amount") is not None else 0.72
-                inv_no = str(inv_info.get("invoice_no") or "").strip()
-                item_name = str(inv_info.get("item") or inv_info.get("merchant") or "未命名报销项").strip()
-                amt = float(inv_info.get("amount") or 0.0)
-                is_cons = any(w in item_name for w in wl)
-                asset = _blobs.put_blob(
-                    conn,
-                    data,
-                    orig_filename=filename,
-                    project_id=pid,
-                    unit_id=unit["id"] if unit else None,
-                    mime_type=mime_type or "application/pdf",
-                    media_kind="pdf",
-                    uploaded_by=uploaded_by,
-                    invoice_no=inv_no,
-                    extracted_meta={"collection_key": "invoices", "invoice": inv_info},
-                    blobs_root=blobs_root,
-                )
-                asset_id = asset["id"]
-                proposed = {
-                    "collection_key": "invoices",
-                    "expense_row": {
-                        "budget_category": "活动物资费",
-                        "item_name": item_name,
-                        "amount": amt,
-                        "unit_price": amt,
-                        "merchant": str(inv_info.get("merchant") or ""),
-                        "invoice_no": inv_no,
-                        "invoice_date": str(inv_info.get("date") or ""),
-                        "invoice_asset_id": asset_id,
-                        "is_consumable": is_cons,
-                    },
-                }
-            else:
-                signed_key = _match_signed_key(filename, "")
-                if signed_key:
-                    detected_kind = "signed_scan"
-                    confidence = 0.90
-                    asset = _blobs.put_blob(
-                        conn,
-                        data,
-                        orig_filename=filename,
-                        project_id=pid,
-                        unit_id=unit["id"] if unit else None,
-                        mime_type=mime_type or "application/pdf",
-                        media_kind="pdf",
-                        uploaded_by=uploaded_by,
-                        extracted_meta={"signed_for": signed_key},
-                        blobs_root=blobs_root,
-                    )
-                    asset_id = asset["id"]
-                    proposed = {"bind_signed": {"deliverable_key": signed_key, "asset_id": asset_id}}
-                else:
-                    detected_kind = "doc"
-                    confidence = 0.75
-                    asset = _blobs.put_blob(
-                        conn,
-                        data,
-                        orig_filename=filename,
-                        project_id=pid,
-                        unit_id=unit["id"] if unit else None,
-                        mime_type=mime_type or "application/pdf",
-                        media_kind="pdf",
-                        uploaded_by=uploaded_by,
-                        extracted_meta={"collection_key": "extra_evidence"},
-                        blobs_root=blobs_root,
-                    )
-                    asset_id = asset["id"]
-                    proposed = {"collection_key": "extra_evidence"}
-
-        # 4. Office 文档：按 suite 规则匹配交付物
+            asset_id, detected_kind, confidence, proposed = _ingest_pdf_file(
+                conn, data=data, filename=filename, pid=pid, uid=uid, mime_type=mime_type,
+                uploaded_by=uploaded_by, wl=wl, blobs_root=blobs_root,
+            )
         elif ext in _OFFICE_EXTS:
             detected_kind = "doc"
             dkey = _match_office_deliverable_key(filename, suite_name, unit_kind)
             confidence = 0.90 if dkey else 0.65
             asset = _blobs.put_blob(
-                conn,
-                data,
-                orig_filename=filename,
-                project_id=pid,
-                unit_id=unit["id"] if unit else None,
-                mime_type=mime_type,
-                media_kind=media_kind,
-                uploaded_by=uploaded_by,
+                conn, data, orig_filename=filename, project_id=pid, unit_id=uid,
+                mime_type=mime_type, media_kind=media_kind, uploaded_by=uploaded_by,
                 extracted_meta={"collection_key": "extra_evidence"} if not dkey else {},
                 blobs_root=blobs_root,
             )
             asset_id = asset["id"]
-            if dkey:
-                proposed = {"bind_deliverable": {"deliverable_key": dkey, "asset_id": asset_id, "source": "uploaded"}}
-            else:
-                proposed = {"collection_key": "extra_evidence"}
+            proposed = (
+                {"bind_deliverable": {"deliverable_key": dkey, "asset_id": asset_id, "source": "uploaded"}}
+                if dkey else {"collection_key": "extra_evidence"}
+            )
         elif ext == ".md":
             # 拒绝将旧版 Obsidian .md 摘要文件作为 Word/Excel 交付物或佐证入库，仅提取正文作速记
-            detected_kind = "voice_note"
             confidence = 0.72
             md_body = data.decode("utf-8", errors="ignore").strip()
             combined = "\n".join(x for x in (stored_text, md_body) if x).strip()[:4000]
             stored_text = _mask_and_check_pii(combined, warnings) if combined else ""
             fpatch, _ = _parse_text_fact_patch(stored_text) if stored_text else ({}, [])
-            proposed = {
-                "note": {"content": stored_text, "source": "web"},
-                "facts_patch": fpatch,
-                "warnings": warnings,
-            }
+            proposed = {"note": {"content": stored_text, "source": "web"}, "facts_patch": fpatch, "warnings": warnings}
         else:
-            detected_kind = "doc"
-            confidence = 0.60
+            detected_kind, confidence = "doc", 0.60
             asset = _blobs.put_blob(
-                conn,
-                data,
-                orig_filename=filename,
-                project_id=pid,
-                unit_id=unit["id"] if unit else None,
-                mime_type=mime_type,
-                uploaded_by=uploaded_by,
-                extracted_meta={"collection_key": "extra_evidence"},
-                blobs_root=blobs_root,
+                conn, data, orig_filename=filename, project_id=pid, unit_id=uid,
+                mime_type=mime_type, uploaded_by=uploaded_by,
+                extracted_meta={"collection_key": "extra_evidence"}, blobs_root=blobs_root,
             )
             asset_id = asset["id"]
             proposed = {"collection_key": "extra_evidence"}
-
-    else:
-        # 5. 纯文本速记
-        detected_kind = "voice_note"
-        confidence = 0.88
-        if stored_text:
-            stored_text = _mask_and_check_pii(stored_text, warnings)
-            fpatch, _ = _parse_text_fact_patch(stored_text)
-            proposed = {
-                "note": {"content": stored_text, "source": "web"},
-                "facts_patch": fpatch,
-                "warnings": warnings,
-            }
+    elif stored_text:
+        stored_text = _mask_and_check_pii(stored_text, warnings)
+        fpatch, _ = _parse_text_fact_patch(stored_text)
+        proposed = {"note": {"content": stored_text, "source": "web"}, "facts_patch": fpatch, "warnings": warnings}
 
     item = _create_inbox_row(
-        conn,
-        project_id=pid,
-        unit_id=unit["id"] if unit else None,
-        asset_id=asset_id,
-        raw_text=stored_text,
-        detected_kind=detected_kind,
-        confidence=confidence,
-        proposed_action=proposed,
-        created_by=uploaded_by,
+        conn, project_id=pid, unit_id=uid, asset_id=asset_id,
+        raw_text=stored_text, detected_kind=detected_kind, confidence=confidence,
+        proposed_action=proposed, created_by=uploaded_by,
     )
-
     if auto_apply and unit is not None and not warnings:
         item = resolve_inbox_item(conn, item["id"], decision="apply", resolved_by=uploaded_by)
     return item

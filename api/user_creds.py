@@ -387,17 +387,14 @@ def resolve_provider_config(conn, user_id: int | None, provider: str) -> dict[st
 
 
 def resolve_for_user(user_id: int | None, provider: str, conn=None) -> dict[str, str]:
-    """便捷解析入口：请求内已有连接就复用，后台任务没有连接才自建短连接。"""
+    """便捷解析入口：请求内已有连接就复用，后台任务没有连接才借用连接池短连接。"""
     if conn is not None:
         return resolve_provider_config(conn, user_id, provider)
     try:
-        import psycopg
+        from . import db as _db
         from .state import PG_DSN
-        own = psycopg.connect(PG_DSN)
+        with _db.get_conn(PG_DSN) as own:
+            return resolve_provider_config(own, user_id, provider)
     except Exception as exc:  # 凭据是可选增强：连不上库就回退环境变量/配置
         log.warning("读取用户凭据失败，回退全局配置: %s", exc)
         return {}
-    try:
-        return resolve_provider_config(own, user_id, provider)
-    finally:
-        own.close()
