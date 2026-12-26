@@ -20,16 +20,11 @@
 | [服务器部署](服务器部署.md) | 服务与定时器清单、`deploy.sh` 流程、v7 备份（PG `pg_dump` + `blobs/`）、IMA 同步与排障 |
 | [deploy/systemd/README](../deploy/systemd/README.md) | systemd unit 安装与重载 |
 
-## 3. 设计与历史方案（归档参考）
+## 3. 核心架构与入口
 
 | 文档 | 内容 |
 | --- | --- |
 | [v7-终局架构重构实施方案](v7-终局架构重构实施方案.md) | v7 架构设计总案（PG+Blob 单一真相源、多态服务单元、三脉冲工作台、红黄灯体检） |
-| [copilot-用户隔离skill与自进化方案](copilot-用户隔离skill与自进化方案.md) | 按 `user_id` 隔离的个性化 Copilot 技能与双轨自进化 |
-| [llm-三层约束治理方案](llm-三层约束治理方案.md) | 大模型三层约束治理 |
-| [日历双写同步（飞书）](calendar_sync/README.md) | Google 日历 + 飞书日历双写设计 |
-| [实施记录](实施记录.md) | 历史版本里程碑记录 |
-| [架构设计-v2](架构设计-v2.md) | 早期架构设计留档 |
 | [skill/SKILL.md](../skill/SKILL.md) | 供外部 Agent 挂载的 v7 Skill 定义 |
 | [README](../README.md) | 项目定位、结构与快速开始 |
 
