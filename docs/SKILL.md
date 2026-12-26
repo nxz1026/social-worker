@@ -9,14 +9,18 @@
 3. **鉴权头**：使用 `Authorization: Bearer <token>` 或 `x-token: <session_token>`；绝不把 token 拼进 URL 查询参数。
 4. **时序与保护**：
    - `post_pack` 不把计划书预算拟购物资塞进简报。
-   - `source='wps_edited'` 的交付物受精修锁保护，除非显式传 `force_overwrite_keys` 否则不覆盖。
+   - **打包前先预演**：调用 `POST .../packs/{pack_kind}` 前先传 `{"dry_run":true}` 检查 `keys`、`templates`、`lock_conflicts`、`llm_calls`；仅改单份时传 `keys:["brief"]`，不需要 LLM 时显式传 `use_llm:false`（`de_ai` 只控制去 AI 味，不关 LLM）。
+   - **严禁盲目覆盖精修锁**：`source='wps_edited'` 的交付物受精修锁保护，重新打包需显式 `force_overwrite_keys`；回滚 `wps_edited` 默认返回 `409 WPS_LOCK_ROLLBACK`，未经用户确认绝不传 `force:true`。
+   - **严格字段契约**：全部 v7 写端点开启 `extra="forbid"`，拼错字段会返回 `422`；先查 `/openapi.json` 或 `docs/API-使用说明.md`，切勿猜字段（如收件箱用 `raw_text`、速记用 `content`、参与者用非空 `items` 或顶层 `person_id`）。
+   - **大包走异步导出**：整项目包优先用 `POST /api/v7/projects/{project_id}/export-pack/jobs` 轮询下载，避免同步长连接中断。
    - 存在红灯（`red_lights` 非空）时不允许 `workflow` 流转为 `submit`；黄灯只提醒不阻断。
+   - 所有管理接口（含 `GET /api/sw/client-logs`）仅限 `admin` 的 Web 登录会话，API Key 调用一律 `403`。
 
 ## 高频接口速查
 
 | 场景 | 方法与路径 |
 | --- | --- |
-| 工作台总览 | `GET /api/v7/dashboard` |
+| 工作台总览（30s 缓存） | `GET /api/v7/dashboard` |
 | 项目列表 / 活账本 | `GET /api/v7/projects` · `GET /api/v7/projects/{project_id}/ledger` |
 | 上传项目书建项并拆活动 | `POST /api/v7/projects/from-docx` |
 | 补传项目书 | `POST /api/v7/projects/{project_id}/proposal` |
@@ -24,12 +28,13 @@
 | 修改事实卡 | `PATCH /api/v7/units/{unit_id}/facts` |
 | 投喂材料/速记进收件箱 | `POST /api/v7/units/{unit_id}/inbox` |
 | 确认/忽略收件箱建议 | `POST /api/v7/inbox/{inbox_id}/resolve` |
-| 三脉冲打包生成 | `POST /api/v7/units/{unit_id}/packs/{pre_pack\|post_pack\|finance_pack\|case_pack}` |
+| 三脉冲打包预演/局部生成 | `POST /api/v7/units/{unit_id}/packs/{pre_pack\|post_pack\|finance_pack\|case_pack}` |
+| 交付物版本回滚（防误覆盖） | `POST /api/v7/units/{unit_id}/deliverables/{key}/rollback` |
 | 红黄灯体检 / 忽略黄灯 | `GET /api/v7/units/{unit_id}/audit` · `POST /api/v7/units/{unit_id}/audit/dismiss` |
 | 九宫格视觉匹配物资 | `POST /api/v7/units/{unit_id}/audit/match-photos` |
 | WPS 回传（带乐观锁） | `POST /api/v7/units/{unit_id}/deliverables/{key}/wps-sync` |
 | 审阅状态流转 | `POST /api/v7/units/{unit_id}/workflow` |
-| 导出单元 / 项目包 `.zip` | `GET /api/v7/units/{unit_id}/export-zip` · `GET /api/v7/projects/{project_id}/export-pack` |
+| 导出单元 / 项目包（含异步任务） | `GET /api/v7/units/{unit_id}/export-zip` · `POST /api/v7/projects/{project_id}/export-pack/jobs` |
 | 对话式 AI 副驾 | `POST /api/copilot/chat` |
 | 文风检测 / 去 AI 味 | `POST /api/materials/ai-tone/detect` · `POST /api/materials/ai-tone/rewrite` |
 | 人员通讯录 / 知识库检索 | `GET /api/people` · `GET /api/kb/public/search?q=...` |

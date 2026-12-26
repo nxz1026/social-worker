@@ -1,0 +1,221 @@
+"""v7 写端点具名 Pydantic v2 请求契约（extra='forbid'，杜绝静默忽略字段与猜字段）。"""
+from __future__ import annotations
+
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+
+class _StrictModel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class CreateProjectBody(_StrictModel):
+    name: str = Field(..., min_length=1, description="项目全称")
+    slug: str | None = Field(default=None, description="项目唯一标识（缺省同 name）")
+    short_name: str = Field(default="", description="侧栏简称")
+    suite_id: str = Field(default="", description="模板套系名（留空取默认套系）")
+    community: str = Field(default="", description="所在社区")
+    funder: str = Field(default="", description="采购方 / 资助方")
+    leader_name: str = Field(default="", description="项目负责人")
+    worker_names: str = Field(default="", description="执行社工")
+    code_prefix: str = Field(default="", description="编号前缀")
+    period_start: str = Field(default="", description="合同开始日期 YYYY-MM-DD")
+    period_end: str = Field(default="", description="合同结束日期 YYYY-MM-DD")
+    total_budget: float = Field(default=0.0, ge=0, description="总预算（元）")
+    extra_meta: dict[str, Any] = Field(default_factory=dict, description="扩展元数据")
+    budget_lines: list[dict[str, Any]] = Field(default_factory=list, description="预算科目清单")
+    indicators: list[dict[str, Any]] = Field(default_factory=list, description="量化指标清单")
+
+
+class UpdateProjectBody(_StrictModel):
+    slug: str | None = None
+    name: str | None = None
+    short_name: str | None = None
+    suite_id: str | None = None
+    community: str | None = None
+    funder: str | None = None
+    leader_name: str | None = None
+    worker_names: str | None = None
+    code_prefix: str | None = None
+    period_start: str | None = None
+    period_end: str | None = None
+    total_budget: float | None = Field(default=None, ge=0)
+    status: str | None = None
+    extra_meta: dict[str, Any] | None = None
+    budget_lines: list[dict[str, Any]] | None = None
+    indicators: list[dict[str, Any]] | None = None
+
+
+class CreateUnitBody(_StrictModel):
+    title: str = Field(..., min_length=1, description="服务单元标题")
+    unit_kind: Literal["activity", "group", "group_session", "case"] = "activity"
+    seq_no: int | None = None
+    session_no: int | None = None
+    code: str = ""
+    indicator_id: str | None = None
+    parent_unit_id: str | None = None
+    session_count: int = Field(default=5, ge=1, le=50, description="连续小组节数（仅 unit_kind=group 时生效）")
+    member_person_ids: list[int] | None = None
+    case_person_id: int | None = None
+    case_pseudonym: str = ""
+    initial_facts: dict[str, Any] | None = None
+
+
+class UpdateUnitBody(_StrictModel):
+    title: str | None = None
+    seq_no: int | None = None
+    session_no: int | None = None
+    parent_unit_id: str | None = None
+    code: str | None = None
+    indicator_id: str | None = None
+    case_pseudonym: str | None = None
+    case_person_id: int | None = None
+    workflow_stage: str | None = None
+    workflow_note: str | None = None
+    na_deliverables: list[str] | None = None
+
+
+class ExpenseItemBody(_StrictModel):
+    id: str | None = None
+    budget_category: str = "活动物资费"
+    item_name: str
+    spec: str = ""
+    quantity: float = 1.0
+    unit_price: float = 0.0
+    amount: float = 0.0
+    merchant: str = ""
+    invoice_no: str = ""
+    invoice_date: str = ""
+    invoice_asset_id: str | None = None
+    is_consumable: bool = False
+    sort_order: int = 0
+
+
+class PhotoSlotBody(_StrictModel):
+    asset_id: str
+    slot_seq: int = 1
+    doc_key: str = "brief"
+    slot_role: str = "activity"
+    caption: str = ""
+    matched_items: list[str] = Field(default_factory=list)
+
+
+class UpdateFactsBody(_StrictModel):
+    occurred_date: str | None = None
+    time_range: str | None = None
+    location: str | None = None
+    target_audience: str | None = None
+    leader_name: str | None = None
+    worker_names: str | None = None
+    expected_count: int | None = None
+    actual_count: int | None = None
+    volunteer_count: int | None = None
+    questionnaire_count: int | None = None
+    satisfaction_score: float | None = None
+    planned_budget: float | None = None
+    settled_amount: float | None = None
+    highlights: list[str] | None = None
+    plan_payload: dict[str, Any] | None = None
+    extra_facts: dict[str, Any] | None = None
+    expenses: list[ExpenseItemBody] | None = None
+    photo_slots: list[PhotoSlotBody] | None = None
+
+
+class AddNoteBody(_StrictModel):
+    content: str = Field(..., min_length=1, description="现场速记内容（自动脱敏高敏信息）")
+    source: str = "web"
+
+
+class ParticipantItemBody(_StrictModel):
+    person_id: int = Field(..., description="人员通讯录 ID")
+    role: str = "participant"
+    attended: bool = True
+    note: str = ""
+
+
+class PutParticipantsBody(_StrictModel):
+    items: list[ParticipantItemBody] | None = Field(default=None, description="批量参与者列表")
+    person_id: int | None = Field(default=None, description="单条参与者 person_id")
+    role: str = "participant"
+    attended: bool = True
+    note: str = ""
+
+    @model_validator(mode="after")
+    def _require_target(self) -> "PutParticipantsBody":
+        if self.items is not None:
+            if not self.items:
+                raise ValueError("items 不能为空数组")
+            return self
+        if self.person_id is None:
+            raise ValueError("需提供非空 items 数组或顶层 person_id")
+        return self
+
+
+class WorkflowBody(_StrictModel):
+    action: Literal["submit", "approve", "reject", "reopen"]
+    comment: str = ""
+
+
+class ResolveInboxBody(_StrictModel):
+    decision: Literal["apply", "dismiss", "ignore", "cancel"] = "apply"
+    override_action: dict[str, Any] | None = None
+
+
+class RunPackBody(_StrictModel):
+    dry_run: bool = Field(default=False, description="为 true 时仅返回预演计划，不写库不调 LLM")
+    keys: list[str] | None = Field(default=None, description="仅生成指定交付物 key（如 [\"brief\"]）")
+    use_llm: bool = Field(default=True, description="为 false 时走纯模板确定性填充，不调用 LLM")
+    de_ai: bool = Field(default=True, description="启用去 AI 味改写（不影响是否调用 LLM，关 LLM 请传 use_llm:false）")
+    force_overwrite_keys: list[str] = Field(default_factory=list, description="允许强制覆盖 WPS 精修锁的 key 列表")
+
+
+class RollbackBody(_StrictModel):
+    force: bool = Field(default=False, description="当前版本为 wps_edited 精修锁时，需显式传 true 才允许回滚")
+    reason: str = Field(default="", description="回滚原因（写入审计日志）")
+
+
+class DismissAuditBody(_StrictModel):
+    rule_code: str = Field(..., min_length=1)
+    fingerprint: str = ""
+    reason: str = "已核实无误"
+
+
+class MatchPhotosBody(_StrictModel):
+    target_items: list[str] | None = None
+    apply_tags: bool = True
+
+
+class UpdateAssetTagsBody(_StrictModel):
+    matched_items: list[str] | None = None
+    collection_key: str | None = None
+
+
+INBOX_OPENAPI_EXTRA: dict[str, Any] = {
+    "requestBody": {
+        "required": True,
+        "content": {
+            "application/json": {
+                "schema": {
+                    "type": "object",
+                    "required": ["raw_text"],
+                    "additionalProperties": False,
+                    "properties": {
+                        "raw_text": {"type": "string", "description": "速记文本"},
+                        "auto_apply": {"type": "boolean", "default": False, "description": "是否自动采纳入账"},
+                    },
+                }
+            },
+            "multipart/form-data": {
+                "schema": {
+                    "type": "object",
+                    "properties": {
+                        "files": {"type": "array", "items": {"type": "string", "format": "binary"}},
+                        "raw_text": {"type": "string"},
+                        "auto_apply": {"type": "boolean", "default": False},
+                    },
+                }
+            },
+        },
+    }
+}

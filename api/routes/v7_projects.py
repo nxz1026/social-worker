@@ -4,14 +4,18 @@ from __future__ import annotations
 import logging
 import os
 import tempfile
+import threading
+import time
+from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import Response
+from fastapi.responses import FileResponse, Response
 
+from api import db as _api_db, state as api_state
 from api.deps import current_user, db
 from api.shared import audit as _audit_mod
 from engine import activities as _activities
@@ -25,14 +29,107 @@ from .v7_common import (
     can_global_write,
     client_ip_of,
     content_disposition,
+    get_v7_dashboard_cache,
+    invalidate_v7_dashboard_cache,
     is_admin,
     read_upload_bounded,
     require_v7_project,
+    set_v7_dashboard_cache,
     v7_blobs_root,
 )
+from .v7_schemas import CreateProjectBody, UpdateProjectBody
 
 log = logging.getLogger("social-work.v7.projects")
 router = APIRouter(prefix="/api/v7", tags=["v7-projects"])
+
+_EXPORT_JOBS_DIR = Path("/tmp/sw-export-jobs")
+_EXPORT_JOB_TTL_SEC = 3600.0
+_EXPORT_JOBS_LOCK = threading.Lock()
+_EXPORT_JOBS: dict[str, dict[str, Any]] = {}
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _cleanup_expired_export_jobs() -> None:
+    now = time.monotonic()
+    expired: list[tuple[str, Path]] = []
+    with _EXPORT_JOBS_LOCK:
+        for jid, info in list(_EXPORT_JOBS.items()):
+            if (now - float(info.get("_mono") or now)) > _EXPORT_JOB_TTL_SEC:
+                expired.append((jid, Path(str(info.get("_path") or ""))))
+                _EXPORT_JOBS.pop(jid, None)
+    for _jid, p in expired:
+        try:
+            if p.is_file():
+                p.unlink(missing_ok=True)
+        except Exception:
+            pass
+
+
+def _open_export_conn():
+    """后台导出线程独立连接工厂（避免跨线程复用请求级 conn）。"""
+    dsn = api_state.PG_DSN
+    conn = _api_db.checkout_conn(dsn)
+    return conn, lambda: _api_db.return_conn(dsn, conn)
+
+
+def _run_export_job(job_id: str, project_id: str, out_path: Path, blobs_root: Path) -> None:
+    with _EXPORT_JOBS_LOCK:
+        if job_id not in _EXPORT_JOBS:
+            return
+        _EXPORT_JOBS[job_id]["status"] = "running"
+
+    tmp_path = out_path.with_suffix(".zip.part")
+    conn = None
+    release = None
+    try:
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        conn, release = _open_export_conn()
+        with tmp_path.open("wb") as fh:
+            exporter.export_project_zip(conn, project_id, fh, blobs_root=blobs_root)
+        os.replace(tmp_path, out_path)
+        size = out_path.stat().st_size if out_path.is_file() else 0
+        with _EXPORT_JOBS_LOCK:
+            if job_id in _EXPORT_JOBS:
+                _EXPORT_JOBS[job_id].update({
+                    "status": "ready",
+                    "size_bytes": size,
+                    "finished_at": _now_iso(),
+                })
+    except Exception as exc:
+        log.warning("异步导出项目包失败 (%s): %s", job_id, exc)
+        tmp_path.unlink(missing_ok=True)
+        with _EXPORT_JOBS_LOCK:
+            if job_id in _EXPORT_JOBS:
+                _EXPORT_JOBS[job_id].update({
+                    "status": "failed",
+                    "error": str(exc),
+                    "finished_at": _now_iso(),
+                })
+    finally:
+        if release is not None:
+            try:
+                release()
+            except Exception:
+                pass
+
+
+def _public_export_job(info: dict[str, Any]) -> dict[str, Any]:
+    pid = str(info.get("project_id") or "")
+    jid = str(info.get("job_id") or "")
+    return {
+        "job_id": jid,
+        "project_id": pid,
+        "status": str(info.get("status") or ""),
+        "filename": str(info.get("filename") or ""),
+        "size_bytes": int(info.get("size_bytes") or 0),
+        "error": str(info.get("error") or ""),
+        "created_at": str(info.get("created_at") or ""),
+        "finished_at": str(info.get("finished_at") or ""),
+        "download_url": f"/api/v7/projects/{pid}/export-pack/jobs/{jid}/download",
+    }
 
 
 def _safe_audit(
@@ -252,8 +349,16 @@ def _apply_proposal_to_project(
 
 @router.get("/dashboard")
 def api_v7_dashboard(user=Depends(current_user), conn=Depends(db)):
-    """全局驾驶舱：预算活账本、指标进度、红黄灯预警与待确认收件箱事项。"""
+    """全局驾驶舱：预算活账本、指标进度、红黄灯预警与待确认收件箱事项（30s TTL 短缓存，写操作即刻失效）。"""
     allowed = allowed_project_keys(user)
+    cache_key = (
+        user.get("id"),
+        str(user.get("role") or ""),
+        None if allowed is None else tuple(sorted(allowed)),
+    )
+    cached = get_v7_dashboard_cache(cache_key)
+    if cached is not None:
+        return cached
     projects = repo.list_projects(conn, allowed_projects=allowed, status="active")
     broot = v7_blobs_root()
     # 预加载全库轻量照片查重索引 + 驾驶舱关闭 docx 解压解析（消除 O(N^2) 与重 IO 风暴）
@@ -378,7 +483,7 @@ def api_v7_dashboard(user=Depends(current_user), conn=Depends(db)):
 
     total_budget = round(sum(p["ledger"]["total_budget"] for p in proj_cards), 2)
     total_spent = round(sum(p["ledger"]["total_spent"] for p in proj_cards), 2)
-    return {
+    payload = {
         "summary": {
             "project_count": len(proj_cards),
             "unit_count": sum(p["unit_count"] for p in proj_cards),
@@ -391,6 +496,8 @@ def api_v7_dashboard(user=Depends(current_user), conn=Depends(db)):
         "todos": todos[:30],
         "recent_units": recent_units[:15],
     }
+    set_v7_dashboard_cache(cache_key, payload)
+    return payload
 
 
 @router.get("/projects")
@@ -421,14 +528,14 @@ def api_v7_list_projects(
 
 @router.post("/projects")
 def api_v7_create_project(
-    body: dict[str, Any],
+    body: CreateProjectBody,
     user=Depends(current_user),
     conn=Depends(db),
 ):
     if not can_global_write(user):
         raise HTTPException(403, "无写权限（需 editor/admin 且非只读 Key）")
-    name = str(body.get("name") or "").strip()
-    slug = str(body.get("slug") or name).strip()
+    name = body.name.strip()
+    slug = str(body.slug or name).strip()
     if not slug:
         raise HTTPException(400, "项目 name/slug 不能为空")
     if repo.get_project(conn, slug) is not None:
@@ -438,24 +545,25 @@ def api_v7_create_project(
         conn,
         slug=slug,
         name=name or slug,
-        short_name=str(body.get("short_name") or "").strip(),
-        suite_id=str(body.get("suite_id") or suites.DEFAULT_SUITE_NAME).strip(),
-        community=str(body.get("community") or "").strip(),
-        funder=str(body.get("funder") or "").strip(),
-        leader_name=str(body.get("leader_name") or "").strip(),
-        worker_names=str(body.get("worker_names") or "").strip(),
-        code_prefix=str(body.get("code_prefix") or "").strip(),
-        period_start=str(body.get("period_start") or "").strip(),
-        period_end=str(body.get("period_end") or "").strip(),
-        total_budget=float(body.get("total_budget") or 0.0),
-        extra_meta=body.get("extra_meta") if isinstance(body.get("extra_meta"), dict) else {},
+        short_name=body.short_name.strip(),
+        suite_id=str(body.suite_id or suites.DEFAULT_SUITE_NAME).strip(),
+        community=body.community.strip(),
+        funder=body.funder.strip(),
+        leader_name=body.leader_name.strip(),
+        worker_names=body.worker_names.strip(),
+        code_prefix=body.code_prefix.strip(),
+        period_start=body.period_start.strip(),
+        period_end=body.period_end.strip(),
+        total_budget=float(body.total_budget or 0.0),
+        extra_meta=body.extra_meta,
     )
-    if isinstance(body.get("budget_lines"), list):
-        repo.replace_budget_lines(conn, proj["id"], body["budget_lines"])
-    if isinstance(body.get("indicators"), list):
-        repo.replace_indicators(conn, proj["id"], body["indicators"])
+    if body.budget_lines:
+        repo.replace_budget_lines(conn, proj["id"], body.budget_lines)
+    if body.indicators:
+        repo.replace_indicators(conn, proj["id"], body.indicators)
 
     _grant_creator_write(conn, user, proj["slug"])
+    invalidate_v7_dashboard_cache()
     _safe_audit(conn, user, "v7_create_project", project=proj["slug"], target=proj["id"])
     return {
         **proj,
@@ -528,6 +636,7 @@ async def api_v7_create_project_from_docx(
         uploaded_by=str(user.get("username") or ""),
         overwrite_meta=False,
     )
+    invalidate_v7_dashboard_cache()
     _safe_audit(
         conn,
         user,
@@ -580,6 +689,7 @@ async def api_v7_upload_project_proposal(
         uploaded_by=str(user.get("username") or ""),
         overwrite_meta=False,
     )
+    invalidate_v7_dashboard_cache()
     _safe_audit(
         conn,
         user,
@@ -612,6 +722,7 @@ def api_v7_delete_project(
     pid = proj["id"]
     slug = proj["slug"]
     repo.delete_project(conn, pid)
+    invalidate_v7_dashboard_cache()
     _safe_audit(conn, user, "v7_delete_project", project=slug, target=pid, request=request)
     return {"ok": True, "deleted_id": pid, "slug": slug}
 
@@ -654,17 +765,19 @@ def api_v7_get_project(project_id: str, user=Depends(current_user), conn=Depends
 @router.patch("/projects/{project_id}")
 def api_v7_update_project(
     project_id: str,
-    body: dict[str, Any],
+    body: UpdateProjectBody,
     user=Depends(current_user),
     conn=Depends(db),
 ):
     proj = require_v7_project(conn, user, project_id, write=True)
     pid = proj["id"]
-    updated = repo.update_project(conn, pid, body) or proj
-    if isinstance(body.get("budget_lines"), list):
-        repo.replace_budget_lines(conn, pid, body["budget_lines"])
-    if isinstance(body.get("indicators"), list):
-        repo.replace_indicators(conn, pid, body["indicators"])
+    patch = body.model_dump(exclude_unset=True)
+    updated = repo.update_project(conn, pid, patch) or proj
+    if body.budget_lines is not None:
+        repo.replace_budget_lines(conn, pid, body.budget_lines)
+    if body.indicators is not None:
+        repo.replace_indicators(conn, pid, body.indicators)
+    invalidate_v7_dashboard_cache()
     _safe_audit(conn, user, "v7_update_project", project=updated["slug"], target=pid)
     return {
         "project": updated,
@@ -688,6 +801,70 @@ def api_v7_export_project_pack(project_id: str, user=Depends(current_user), conn
     fname = f"{proj.get('short_name') or proj['slug']}-验收包.zip"
     return Response(
         content=buf.getvalue(),
+        media_type="application/zip",
+        headers={"Content-Disposition": content_disposition(fname)},
+    )
+
+
+@router.post("/projects/{project_id}/export-pack/jobs", status_code=202)
+def api_v7_create_export_pack_job(project_id: str, user=Depends(current_user), conn=Depends(db)):
+    """创建整项目验收包异步导出任务（大包不阻塞请求，轮询状态后流式下载）。"""
+    proj = require_v7_project(conn, user, project_id)
+    _cleanup_expired_export_jobs()
+    job_id = _db.new_id("exp")
+    fname = f"{proj.get('short_name') or proj['slug']}-验收包.zip"
+    out_path = _EXPORT_JOBS_DIR / f"{job_id}.zip"
+    info: dict[str, Any] = {
+        "job_id": job_id,
+        "project_id": proj["id"],
+        "status": "queued",
+        "filename": fname,
+        "size_bytes": 0,
+        "error": "",
+        "created_at": _now_iso(),
+        "finished_at": "",
+        "_mono": time.monotonic(),
+        "_path": str(out_path),
+    }
+    with _EXPORT_JOBS_LOCK:
+        _EXPORT_JOBS[job_id] = info
+    t = threading.Thread(
+        target=_run_export_job,
+        args=(job_id, proj["id"], out_path, v7_blobs_root()),
+        daemon=True,
+    )
+    t.start()
+    return _public_export_job(info)
+
+
+@router.get("/projects/{project_id}/export-pack/jobs/{job_id}")
+def api_v7_get_export_pack_job(project_id: str, job_id: str, user=Depends(current_user), conn=Depends(db)):
+    proj = require_v7_project(conn, user, project_id)
+    _cleanup_expired_export_jobs()
+    with _EXPORT_JOBS_LOCK:
+        info = _EXPORT_JOBS.get(job_id)
+        if not info or info.get("project_id") != proj["id"]:
+            raise HTTPException(404, f"导出任务不存在或已过期：{job_id}")
+        return _public_export_job(info)
+
+
+@router.get("/projects/{project_id}/export-pack/jobs/{job_id}/download")
+def api_v7_download_export_pack_job(project_id: str, job_id: str, user=Depends(current_user), conn=Depends(db)):
+    proj = require_v7_project(conn, user, project_id)
+    _cleanup_expired_export_jobs()
+    with _EXPORT_JOBS_LOCK:
+        info = _EXPORT_JOBS.get(job_id)
+        if not info or info.get("project_id") != proj["id"]:
+            raise HTTPException(404, f"导出任务不存在或已过期：{job_id}")
+        status = str(info.get("status") or "")
+        if status != "ready":
+            raise HTTPException(409, f"导出任务尚未完成：{status}")
+        path = Path(str(info.get("_path") or ""))
+        fname = str(info.get("filename") or f"{proj['slug']}-验收包.zip")
+    if not path.is_file():
+        raise HTTPException(404, "导出文件已过期或不存在")
+    return FileResponse(
+        str(path),
         media_type="application/zip",
         headers={"Content-Disposition": content_disposition(fname)},
     )

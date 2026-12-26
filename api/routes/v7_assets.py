@@ -16,7 +16,8 @@ from api.errors import ApiError
 from api.shared import audit as _audit_mod
 from engine import office_convert as _office_convert
 from engine.v7 import blob_store, db as _db
-from .v7_common import content_disposition, is_admin, require_v7_project, v7_blobs_root
+from .v7_common import content_disposition, invalidate_v7_dashboard_cache, is_admin, require_v7_project, v7_blobs_root
+from .v7_schemas import UpdateAssetTagsBody
 
 log = logging.getLogger("social-work.v7.assets")
 router = APIRouter(prefix="/api/v7", tags=["v7-assets"])
@@ -116,23 +117,24 @@ def api_v7_preview_asset(asset_id: str, user=Depends(current_user), conn=Depends
 @router.patch("/assets/{asset_id}/tags")
 def api_v7_update_asset_tags(
     asset_id: str,
-    body: dict[str, Any],
+    body: UpdateAssetTagsBody,
     user=Depends(current_user),
     conn=Depends(db),
 ):
     """更新照片的报销品名胶囊标签（`matched_items`）及可选归类目录（`collection_key`）。"""
     asset = _require_asset(conn, user, asset_id, write=True)
     meta = dict(asset.get("extracted_meta") or {})
-    if isinstance(body.get("matched_items"), list):
-        meta["matched_items"] = [str(x).strip() for x in body["matched_items"] if str(x).strip()]
-    if "collection_key" in body and str(body["collection_key"] or "").strip():
-        meta["collection_key"] = str(body["collection_key"]).strip()
+    if body.matched_items is not None:
+        meta["matched_items"] = [str(x).strip() for x in body.matched_items if str(x).strip()]
+    if body.collection_key is not None and body.collection_key.strip():
+        meta["collection_key"] = body.collection_key.strip()
     _db.execute_write(
         conn,
         "UPDATE v7_assets SET extracted_meta = %s WHERE id = %s",
         (_db.json_dumps(meta), asset_id),
     )
     conn.commit()
+    invalidate_v7_dashboard_cache()
     try:
         _audit_mod.audit(conn, user.get("id"), "v7_update_asset_tags", target=asset_id, detail=meta)
     except Exception:

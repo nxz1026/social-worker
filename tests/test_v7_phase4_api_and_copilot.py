@@ -282,16 +282,23 @@ def test_v7_unit_workspace_inbox_wps_sync_audit_and_workflow(v7_client):
     )
     assert r_conflict.status_code == 409
 
-    # 传对 expected_sha256 -> 200 覆盖并留存历史，可回滚
+    # 传对 expected_sha256 -> 200 覆盖并留存历史；wps_edited 精修锁默认禁止误回滚（409），显式 force=true 可回滚
     r_wps2 = client.post(
         f"/api/v7/units/{uid}/deliverables/brief/wps-sync",
         data={"expected_sha256": cur_sha},
         files={"file": ("07-简报.docx", _docx_bytes(["端午香囊活动简报", "实到26人。"]), "application/octet-stream")},
     )
     assert r_wps2.status_code == 200
-    r_rb = client.post(f"/api/v7/units/{uid}/deliverables/brief/rollback")
+    r_rb_guard = client.post(f"/api/v7/units/{uid}/deliverables/brief/rollback")
+    assert r_rb_guard.status_code == 409
+    assert r_rb_guard.json()["detail"]["code"] == "WPS_LOCK_ROLLBACK"
+    r_rb = client.post(
+        f"/api/v7/units/{uid}/deliverables/brief/rollback",
+        json={"force": True, "reason": "测试确认回滚"},
+    )
     assert r_rb.status_code == 200
     assert r_rb.json()["deliverable"]["current_asset_id"] == aid1
+    assert r_rb.json()["rollback"]["forced"] is True
 
     # 下载资产带 ETag + 标签更新
     r_dl = client.get(f"/api/v7/assets/{aid1}/download")

@@ -2,7 +2,7 @@
 
 安全约束：
 - 日志落库前统一脱敏，剔除任何 x-token / password / bearer / sk-sw- 片段；
-- 管理员查询日志要求 admin 身份（兼容 Web 会话与 admin API Key）；
+- 管理员查询日志仅允许 admin 的 Web 登录会话（与所有管理端点口径一致，拒绝 API Key）；
 - 更新包下载严格校验安全文件名，禁止目录穿越。
 """
 from __future__ import annotations
@@ -20,7 +20,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
 from api import db as _db
-from api.deps import current_user
+from api.deps import current_user, require_admin
 from api.state import PG_DSN, ROOT
 
 router = APIRouter()
@@ -191,9 +191,9 @@ def api_sw_client_logs(
     level: str = "",
     category: str = "",
     limit: int = 100,
-    user=Depends(current_user),
+    user=Depends(require_admin),
 ):
-    """管理员检索桌面客户端上报日志（支持 Web 会话与 admin API Key）。"""
+    """管理员检索桌面客户端上报日志（仅限 admin Web 登录会话，与全部管理接口一致）。"""
     _require_admin_user(user)
     lim = max(1, min(int(limit or 100), 500))
     cid = str(client_id or "").strip()

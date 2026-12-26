@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
-import { apiDownloadUrl } from '@/api/http';
+import { ApiError, apiDownloadUrl } from '@/api/http';
 import { fetchAuthenticatedPreviewUrl, revokeAllPreviewUrls } from '@/api/blobPreview';
 import { UNIT_KIND_LABELS, WF_LABELS } from '@/api/constants';
 import { exportUnitToLocal, hasSwHost, notifyPet, openDeliverableInWps } from '@/api/swHost';
@@ -253,8 +253,30 @@ async function openWps(key: string) {
 
 async function rollback(key: string) {
   if (!ws.value) return;
-  try { await v7Api.rollbackDeliverable(ws.value.unit.id, key); toast('已回滚至上一版本', 'ok'); notifyPet('rescue', '已安全回退到上一版，别担心～'); await load(); }
-  catch (err) { toast(err instanceof Error ? err.message : '回滚失败', 'err'); }
+  try {
+    await v7Api.rollbackDeliverable(ws.value.unit.id, key);
+    toast('已回滚至上一版本', 'ok');
+    notifyPet('rescue', '已安全回退到上一版，别担心～');
+    await load();
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 409 && err.code === 'WPS_LOCK_ROLLBACK') {
+      const ok = window.confirm('当前版本为 WPS 人工精修稿，强制回滚将切换回上一版本（原精修稿保留在历史中）。确定继续回滚吗？');
+      if (!ok) return;
+      try {
+        await v7Api.rollbackDeliverable(ws.value.unit.id, key, {
+          force: true,
+          reason: '用户在工作台确认回滚 WPS 精修稿',
+        });
+        toast('已强制回滚至上一版本（原精修稿已留存历史）', 'ok');
+        notifyPet('rescue', '已安全回退到上一版，精修稿还在历史里哦～');
+        await load();
+      } catch (err2) {
+        toast(err2 instanceof Error ? err2.message : '回滚失败', 'err');
+      }
+      return;
+    }
+    toast(err instanceof Error ? err.message : '回滚失败', 'err');
+  }
 }
 
 async function exportZip() {

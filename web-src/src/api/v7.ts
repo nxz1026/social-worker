@@ -329,15 +329,26 @@ export const v7Api = {
       { method: 'POST', body: { decision } },
     );
   },
-  runPack(unitId: string, packKind: string, opts: { force_overwrite_keys?: string[]; de_ai?: boolean } = {}) {
+  runPack(
+    unitId: string,
+    packKind: string,
+    opts: {
+      force_overwrite_keys?: string[];
+      de_ai?: boolean;
+      use_llm?: boolean;
+      dry_run?: boolean;
+      keys?: string[];
+    } = {},
+  ) {
     return apiFetch<{ result: Record<string, unknown>; audit: AuditReport }>(
       `/v7/units/${encodeURIComponent(unitId)}/packs/${encodeURIComponent(packKind)}`,
       { method: 'POST', body: opts },
     );
   },
-  rollbackDeliverable(unitId: string, key: string) {
+  rollbackDeliverable(unitId: string, key: string, opts: { force?: boolean; reason?: string } = {}) {
     return apiFetch(`/v7/units/${encodeURIComponent(unitId)}/deliverables/${encodeURIComponent(key)}/rollback`, {
       method: 'POST',
+      body: opts,
     });
   },
   dismissAudit(unitId: string, ruleCode: string, fingerprint: string, reason = '已核实无误') {

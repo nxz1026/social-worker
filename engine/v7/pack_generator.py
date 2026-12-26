@@ -348,22 +348,49 @@ def select_unit_photos_for_doc(
     return act_picks[:max_activity], mat_picks[:max_material]
 
 
+class WpsLockRollbackError(ValueError):
+    """尝试回滚处于 wps_edited 人工精修锁状态的交付物但未显式传 force=True。"""
+
+    def __init__(self, message: str, *, current_asset_id: str | None, current_sha256: str) -> None:
+        super().__init__(message)
+        self.current_asset_id = current_asset_id
+        self.current_sha256 = current_sha256
+
+
 def rollback_deliverable(
     conn: Any,
     project_id: str,
     deliverable_key: str,
     *,
     unit_id: str | None = None,
-) -> dict[str, Any]:
-    """从 `history_asset_ids` 恢复交付物的上一版本。"""
+    force: bool = False,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """从 `history_asset_ids` 恢复交付物的上一版本；`wps_edited` 锁需显式 `force=True`。
+
+    返回 `(updated_deliverable, rollback_meta)`。
+    """
     existing = _repo.get_deliverable(conn, project_id, deliverable_key, unit_id=unit_id)
     if not existing:
         raise FileNotFoundError(f"交付物不存在：{deliverable_key}")
     history = list(existing.get("history_asset_ids") or [])
     if not history:
         raise ValueError("没有可回滚的历史版本")
-    prev_aid = history.pop(0)
+
     cur_aid = existing.get("current_asset_id")
+    cur_asset = _blobs.get_asset(conn, cur_aid) if cur_aid else None
+    cur_sha = str((cur_asset or {}).get("sha256") or "")
+    from_source = str(existing.get("source") or "")
+
+    if from_source == "wps_edited" and not force:
+        raise WpsLockRollbackError(
+            "当前版本为 WPS 人工精修稿，为防误回滚请显式传 force: true",
+            current_asset_id=cur_aid,
+            current_sha256=cur_sha,
+        )
+
+    prev_aid = history.pop(0)
+    prev_asset = _blobs.get_asset(conn, prev_aid) if prev_aid else None
+    prev_sha = str((prev_asset or {}).get("sha256") or "")
     if cur_aid and cur_aid != prev_aid:
         history.append(cur_aid)
     _db.execute(
@@ -378,7 +405,17 @@ def rollback_deliverable(
         (prev_aid, _db.json_dumps(history[: _repo.HISTORY_LIMIT]), existing["id"]),
     )
     conn.commit()
-    return _repo.get_deliverable(conn, project_id, deliverable_key, unit_id=unit_id) or existing
+    updated = _repo.get_deliverable(conn, project_id, deliverable_key, unit_id=unit_id) or existing
+    meta = {
+        "deliverable_key": deliverable_key,
+        "from_asset_id": cur_aid,
+        "from_sha256": cur_sha,
+        "from_source": from_source,
+        "to_asset_id": prev_aid,
+        "to_sha256": prev_sha,
+        "forced": bool(force),
+    }
+    return updated, meta
 
 
 def _render_and_store(
@@ -462,10 +499,128 @@ def _call_llm_if_provided(
     return clean
 
 
+_PRE_TARGETS = [
+    ("plan", "template", "plan"),
+    ("notice", "template", "notice"),
+    ("signin", "blank_template", None),
+    ("satisfaction_raw", "blank_template", None),
+]
+_POST_TARGETS = [
+    ("brief", "template", "brief", True),
+    ("supervision", "draft_template", "supervision", True),
+    ("summary", "template", "summary", False),
+]
+
+
+def plan_pack(
+    conn: Any,
+    unit_id: str,
+    pack_kind: str,
+    *,
+    keys: list[str] | set[str] | None = None,
+    force_overwrite_keys: set[str] | None = None,
+    use_llm: bool = True,
+    de_ai: bool = True,
+    template_resolver: Callable[[str, str], Path] | None = None,
+    invoice_detail_template: Path | None = None,
+) -> dict[str, Any]:
+    """纯只读预演：返回将会生成的 key、匹配模板、精修锁冲突与预期 LLM 调用（0 写库、0 调 LLM）。"""
+    unit = _repo.get_unit(conn, unit_id)
+    if unit is None:
+        raise FileNotFoundError(f"服务单元不存在：{unit_id}")
+    pid = unit["project_id"]
+    proj = _repo.get_project(conn, pid) or {}
+    suite_name = str(proj.get("suite_id") or suites.DEFAULT_SUITE_NAME)
+    profile = suites.suite_unit_profile(suite_name, unit_kind=str(unit.get("unit_kind") or "activity"))
+    spec_map = {str(s["key"]): s for s in profile.get("deliverables") or [] if s.get("key")}
+    forced = set(force_overwrite_keys or ())
+    wanted = {str(k).strip() for k in keys if str(k).strip()} if keys else None
+    pk = str(pack_kind or "").strip().lower()
+
+    planned_keys: list[str] = []
+    templates: dict[str, str] = {}
+    missing_templates: list[str] = []
+    lock_conflicts: list[str] = []
+    llm_calls: list[str] = []
+
+    if pk in ("pre_pack", "post_pack"):
+        items = _PRE_TARGETS if pk == "pre_pack" else [(k, f, t) for k, f, t, _ in _POST_TARGETS]
+        for dkey, tpl_field, llm_task in items:
+            if wanted is not None and dkey not in wanted:
+                continue
+            spec = spec_map.get(dkey)
+            if not spec:
+                continue
+            planned_keys.append(dkey)
+            if _is_wps_protected(conn, pid, unit_id, dkey, forced):
+                lock_conflicts.append(dkey)
+            tpl_name = str(spec.get(tpl_field) or spec.get("template") or "")
+            tpl_path = _resolve_template(suite_name, tpl_name, template_resolver)
+            if tpl_path is None:
+                missing_templates.append(dkey)
+            else:
+                templates[dkey] = tpl_path.name
+            if use_llm and llm_task and dkey not in lock_conflicts and dkey not in missing_templates:
+                llm_calls.append(dkey)
+    elif pk == "finance_pack":
+        if wanted is None or "settlement" in wanted:
+            s_spec = spec_map.get("settlement")
+            if s_spec:
+                planned_keys.append("settlement")
+                if _is_wps_protected(conn, pid, unit_id, "settlement", forced):
+                    lock_conflicts.append("settlement")
+                tp = _resolve_template(suite_name, str(s_spec.get("template") or "决算表.docx"), template_resolver)
+                if tp is None:
+                    missing_templates.append("settlement")
+                else:
+                    templates["settlement"] = tp.name
+        if wanted is None or "invoice_detail" in wanted:
+            planned_keys.append("invoice_detail")
+            det_tpl = Path(invoice_detail_template) if invoice_detail_template else _inv_report.default_template()
+            if _is_wps_protected(conn, pid, unit_id, "invoice_detail", forced):
+                lock_conflicts.append("invoice_detail")
+            if det_tpl.is_file():
+                templates["invoice_detail"] = det_tpl.name
+            else:
+                missing_templates.append("invoice_detail")
+    elif pk == "case_pack":
+        for sp in profile.get("deliverables") or []:
+            dkey = str(sp.get("key") or "")
+            if not dkey or sp.get("kind") == "asset_collection":
+                continue
+            if wanted is not None and dkey not in wanted:
+                continue
+            planned_keys.append(dkey)
+            if _is_wps_protected(conn, pid, unit_id, dkey, forced):
+                lock_conflicts.append(dkey)
+            tp = _resolve_template(suite_name, str(sp.get("template") or ""), template_resolver)
+            if tp is None:
+                missing_templates.append(dkey)
+            else:
+                templates[dkey] = tp.name
+    else:
+        raise ValueError(f"不支持的打包类型：{pack_kind}")
+
+    return {
+        "dry_run": True,
+        "pack_kind": pk,
+        "unit_id": unit_id,
+        "suite_id": suite_name,
+        "keys": planned_keys,
+        "templates": templates,
+        "missing_templates": missing_templates,
+        "lock_conflicts": lock_conflicts,
+        "llm_calls": llm_calls,
+        "use_llm": bool(use_llm),
+        "de_ai": bool(de_ai),
+    }
+
+
 def generate_pre_pack(
     conn: Any,
     unit_id: str,
     *,
+    keys: list[str] | set[str] | None = None,
     force_overwrite_keys: set[str] | None = None,
     template_resolver: Callable[[str, str], Path] | None = None,
     llm_fn: Callable[..., dict[str, Any]] | None = None,
@@ -486,18 +641,15 @@ def generate_pre_pack(
     base_data = build_fill_data_from_facts(conn, unit_id, include_plan_materials=True)
     ctx_block = _series.build_series_context_block(conn, unit_id)
     forced = set(force_overwrite_keys or ())
+    wanted = {str(k).strip() for k in keys if str(k).strip()} if keys else None
 
-    targets = [
-        ("plan", "template", "plan"),
-        ("notice", "template", "notice"),
-        ("signin", "blank_template", None),
-        ("satisfaction_raw", "blank_template", None),
-    ]
     generated_list: list[dict[str, Any]] = []
     skipped_wps: list[str] = []
     skipped_missing: list[str] = []
 
-    for dkey, tpl_field, llm_task in targets:
+    for dkey, tpl_field, llm_task in _PRE_TARGETS:
+        if wanted is not None and dkey not in wanted:
+            continue
         spec = spec_map.get(dkey)
         if not spec:
             continue
@@ -548,6 +700,7 @@ def generate_post_pack(
     conn: Any,
     unit_id: str,
     *,
+    keys: list[str] | set[str] | None = None,
     force_overwrite_keys: set[str] | None = None,
     template_resolver: Callable[[str, str], Path] | None = None,
     llm_fn: Callable[..., dict[str, Any]] | None = None,
@@ -570,6 +723,11 @@ def generate_post_pack(
     base_data = build_fill_data_from_facts(conn, unit_id, include_plan_materials=False)
     ctx_block = _series.build_series_context_block(conn, unit_id)
     forced = set(force_overwrite_keys or ())
+    wanted = {str(k).strip() for k in keys if str(k).strip()} if keys else None
+
+    generated_list: list[dict[str, Any]] = []
+    skipped_wps: list[str] = []
+    skipped_missing: list[str] = []
 
     act_photos, mat_photos = select_unit_photos_for_doc(conn, unit_id, doc_key="brief")
     if act_photos:
@@ -606,16 +764,9 @@ def generate_post_pack(
             images_map[f"物资图注_{idx}"] = tp
             images_map[f"物资图片_{idx}"] = tp
 
-        targets = [
-            ("brief", "template", "brief", True),
-            ("supervision", "draft_template", "supervision", True),
-            ("summary", "template", "summary", False),
-        ]
-        generated_list: list[dict[str, Any]] = []
-        skipped_wps: list[str] = []
-        skipped_missing: list[str] = []
-
-        for dkey, tpl_field, llm_task, with_img in targets:
+        for dkey, tpl_field, llm_task, with_img in _POST_TARGETS:
+            if wanted is not None and dkey not in wanted:
+                continue
             spec = spec_map.get(dkey)
             if not spec:
                 continue
@@ -665,6 +816,7 @@ def generate_finance_pack(
     conn: Any,
     unit_id: str,
     *,
+    keys: list[str] | set[str] | None = None,
     force_overwrite_keys: set[str] | None = None,
     template_resolver: Callable[[str, str], Path] | None = None,
     invoice_detail_template: Path | None = None,
@@ -682,6 +834,7 @@ def generate_finance_pack(
     spec_map = {str(s["key"]): s for s in profile.get("deliverables") or [] if s.get("key")}
     expenses = _repo.list_unit_expenses(conn, unit_id)
     forced = set(force_overwrite_keys or ())
+    wanted = {str(k).strip() for k in keys if str(k).strip()} if keys else None
 
     total_amount = round(sum(float(e.get("amount") or 0.0) for e in expenses), 2)
     if expenses:
@@ -697,7 +850,7 @@ def generate_finance_pack(
     skipped_missing: list[str] = []
 
     # 1. 决算表（settlement）
-    s_spec = spec_map.get("settlement")
+    s_spec = spec_map.get("settlement") if (wanted is None or "settlement" in wanted) else None
     if s_spec:
         if _is_wps_protected(conn, pid, unit_id, "settlement", forced):
             skipped_wps.append("settlement")
@@ -724,7 +877,7 @@ def generate_finance_pack(
 
     # 2. 发票明细表（复用 engine.invoice_report.render_detail）
     det_tpl = Path(invoice_detail_template) if invoice_detail_template else _inv_report.default_template()
-    if det_tpl.is_file() and expenses:
+    if (wanted is None or "invoice_detail" in wanted) and det_tpl.is_file() and expenses:
         if _is_wps_protected(conn, pid, unit_id, "invoice_detail", forced):
             skipped_wps.append("invoice_detail")
         else:
@@ -770,7 +923,7 @@ def generate_finance_pack(
                 )
             finally:
                 out_path.unlink(missing_ok=True)
-    elif not det_tpl.is_file():
+    elif (wanted is None or "invoice_detail" in wanted) and not det_tpl.is_file():
         skipped_missing.append("invoice_detail")
 
     return {

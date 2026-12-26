@@ -234,8 +234,9 @@ def test_three_pulse_packs_no_plan_leak_and_wps_lock_rollback(tmp_path: Path):
     )
     assert "brief" not in post3["skipped_wps_edited"]
     assert repo.get_deliverable(conn, proj["id"], "brief", unit_id=unit["id"])["current_asset_id"] != wps_asset["id"]
-    rolled = pack_generator.rollback_deliverable(conn, proj["id"], "brief", unit_id=unit["id"])
+    rolled, rb_meta = pack_generator.rollback_deliverable(conn, proj["id"], "brief", unit_id=unit["id"])
     assert rolled["current_asset_id"] == wps_asset["id"]
+    assert rb_meta["deliverable_key"] == "brief"
 
     # 4. 脉冲 3：后置报账包
     repo.add_unit_expense(conn, unit["id"], "剪纸工具", amount=320.5, unit_price=320.5, merchant="文具店", invoice_no="26512000000000000001", invoice_date="2026-06-15")

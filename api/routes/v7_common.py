@@ -1,6 +1,8 @@
 """v7 API 路由公共辅助：Blob 路径解析、项目/单元 RBAC 鉴权与下载响应头。"""
 from __future__ import annotations
 
+import threading
+import time
 import urllib.parse
 from pathlib import Path
 from typing import Any
@@ -12,6 +14,36 @@ from api.apikey import is_readonly_key
 from api.settings import SETTINGS
 from engine.v7 import db as _db
 from engine.v7 import repo as _repo
+
+_DASHBOARD_CACHE_LOCK = threading.Lock()
+_DASHBOARD_CACHE: dict[tuple[Any, ...], tuple[float, dict[str, Any]]] = {}
+_DASHBOARD_CACHE_EPOCH = 0
+_DASHBOARD_CACHE_TTL_SEC = 30.0
+
+
+def invalidate_v7_dashboard_cache() -> None:
+    """任意 v7 写操作后调用，使驾驶舱短缓存立即失效。"""
+    global _DASHBOARD_CACHE_EPOCH
+    with _DASHBOARD_CACHE_LOCK:
+        _DASHBOARD_CACHE_EPOCH += 1
+        _DASHBOARD_CACHE.clear()
+
+
+def get_v7_dashboard_cache(user_key: tuple[Any, ...]) -> dict[str, Any] | None:
+    now = time.monotonic()
+    with _DASHBOARD_CACHE_LOCK:
+        entry = _DASHBOARD_CACHE.get((user_key, _DASHBOARD_CACHE_EPOCH))
+        if entry and (now - entry[0]) < _DASHBOARD_CACHE_TTL_SEC:
+            return entry[1]
+    return None
+
+
+def set_v7_dashboard_cache(user_key: tuple[Any, ...], payload: dict[str, Any]) -> None:
+    now = time.monotonic()
+    with _DASHBOARD_CACHE_LOCK:
+        if len(_DASHBOARD_CACHE) > 64:
+            _DASHBOARD_CACHE.clear()
+        _DASHBOARD_CACHE[(user_key, _DASHBOARD_CACHE_EPOCH)] = (now, payload)
 
 
 def default_max_upload_bytes() -> int:

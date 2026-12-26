@@ -14,7 +14,22 @@ from api.routes import client_ops as _client_ops
 from api.shared import audit as _audit_mod
 from engine import suites
 from engine.v7 import audit_engine, blob_store, db as _db, exporter, inbox_pipeline, repo, series_and_case
-from .v7_common import content_disposition, is_admin, require_v7_project, require_v7_unit, v7_blobs_root
+from .v7_common import (
+    content_disposition,
+    invalidate_v7_dashboard_cache,
+    is_admin,
+    require_v7_project,
+    require_v7_unit,
+    v7_blobs_root,
+)
+from .v7_schemas import (
+    AddNoteBody,
+    CreateUnitBody,
+    PutParticipantsBody,
+    UpdateFactsBody,
+    UpdateUnitBody,
+    WorkflowBody,
+)
 
 log = logging.getLogger("social-work.v7.units")
 router = APIRouter(prefix="/api/v7", tags=["v7-units"])
@@ -64,36 +79,35 @@ def api_v7_list_units(
 @router.post("/projects/{project_id}/units")
 def api_v7_create_unit(
     project_id: str,
-    body: dict[str, Any],
+    body: CreateUnitBody,
     user=Depends(current_user),
     conn=Depends(db),
 ):
     proj = require_v7_project(conn, user, project_id, write=True)
     pid = proj["id"]
-    title = str(body.get("title") or "").strip()
+    title = body.title.strip()
     if not title:
         raise HTTPException(400, "服务单元 title 不能为空")
-    unit_kind = str(body.get("unit_kind") or "activity").strip()
-    if unit_kind not in repo.VALID_UNIT_KINDS:
-        raise HTTPException(400, f"非法 unit_kind：{unit_kind}")
+    unit_kind = body.unit_kind
 
     existing = repo.list_units(conn, pid)
     default_seq = max((int(u.get("seq_no") or 0) for u in existing), default=0) + 1
-    seq_no = int(body.get("seq_no") or default_seq)
-    initial_facts = body.get("initial_facts") if isinstance(body.get("initial_facts"), dict) else None
+    seq_no = int(body.seq_no or default_seq)
+    initial_facts = body.initial_facts
 
-    if unit_kind == "group" and int(body.get("session_count") or 0) >= 1:
+    if unit_kind == "group" and int(body.session_count or 0) >= 1:
         res = series_and_case.create_group_with_sessions(
             conn,
             project_id=pid,
             title=title,
-            session_count=int(body.get("session_count") or 5),
-            member_person_ids=body.get("member_person_ids") if isinstance(body.get("member_person_ids"), list) else None,
+            session_count=int(body.session_count or 5),
+            member_person_ids=body.member_person_ids,
             seq_start=seq_no,
-            indicator_id=body.get("indicator_id"),
-            code_prefix=str(body.get("code") or proj.get("code_prefix") or "").strip(),
+            indicator_id=body.indicator_id,
+            code_prefix=str(body.code or proj.get("code_prefix") or "").strip(),
             initial_facts=initial_facts,
         )
+        invalidate_v7_dashboard_cache()
         return res
 
     unit = repo.create_unit(
@@ -101,15 +115,16 @@ def api_v7_create_unit(
         project_id=pid,
         title=title,
         unit_kind=unit_kind,
-        indicator_id=body.get("indicator_id"),
-        parent_unit_id=body.get("parent_unit_id"),
+        indicator_id=body.indicator_id,
+        parent_unit_id=body.parent_unit_id,
         seq_no=seq_no,
-        session_no=body.get("session_no"),
-        code=str(body.get("code") or "").strip(),
-        case_person_id=body.get("case_person_id"),
-        case_pseudonym=str(body.get("case_pseudonym") or "").strip(),
+        session_no=body.session_no,
+        code=body.code.strip(),
+        case_person_id=body.case_person_id,
+        case_pseudonym=body.case_pseudonym.strip(),
         initial_facts=initial_facts,
     )
+    invalidate_v7_dashboard_cache()
     return {"unit": unit, "facts": repo.get_unit_facts(conn, unit["id"])}
 
 
@@ -157,41 +172,43 @@ def api_v7_get_unit_workspace(unit_id: str, user=Depends(current_user), conn=Dep
 @router.patch("/units/{unit_id}")
 def api_v7_update_unit(
     unit_id: str,
-    body: dict[str, Any],
+    body: UpdateUnitBody,
     user=Depends(current_user),
     conn=Depends(db),
 ):
     require_v7_unit(conn, user, unit_id, write=True)
-    updated = repo.update_unit(conn, unit_id, body)
+    updated = repo.update_unit(conn, unit_id, body.model_dump(exclude_unset=True))
+    invalidate_v7_dashboard_cache()
     return {"unit": updated}
 
 
 @router.patch("/units/{unit_id}/facts")
 def api_v7_update_unit_facts(
     unit_id: str,
-    body: dict[str, Any],
+    body: UpdateFactsBody,
     user=Depends(current_user),
     conn=Depends(db),
 ):
     """局部更新事实卡（仅实质变化递增 `facts_rev`），可选同步更新费用明细与配图槽位（单事务原子提交）。"""
     unit, proj = require_v7_unit(conn, user, unit_id, write=True)
     username = str(user.get("username") or "")
+    patch = body.model_dump(exclude_unset=True)
 
     # 预先校验所有 photo_slots[*].asset_id 归属本项目，杜绝跨项目 IDOR
-    slot_items = body.get("photo_slots") if isinstance(body.get("photo_slots"), list) else []
+    slot_items = [s.model_dump() for s in (body.photo_slots or [])]
     for slt in slot_items:
-        if not isinstance(slt, dict) or not slt.get("asset_id"):
+        if not slt.get("asset_id"):
             continue
         asset = blob_store.get_asset(conn, str(slt["asset_id"]))
         if asset is None or str(asset.get("project_id") or "") != str(proj["id"]):
             raise HTTPException(403, f"配图资产 {slt['asset_id']} 不属于当前项目")
 
     try:
-        res = repo.update_unit_facts(conn, unit_id, body, updated_by=username, commit=False)
-        if isinstance(body.get("expenses"), list):
-            repo.replace_unit_expenses(conn, unit_id, body["expenses"], commit=False)
+        res = repo.update_unit_facts(conn, unit_id, patch, updated_by=username, commit=False)
+        if body.expenses is not None:
+            repo.replace_unit_expenses(conn, unit_id, [e.model_dump() for e in body.expenses], commit=False)
         for slt in slot_items:
-            if not isinstance(slt, dict) or not slt.get("asset_id"):
+            if not slt.get("asset_id"):
                 continue
             repo.set_photo_slot(
                 conn,
@@ -212,6 +229,7 @@ def api_v7_update_unit_facts(
             pass
         raise
 
+    invalidate_v7_dashboard_cache()
     _safe_audit(
         conn,
         user,
@@ -246,6 +264,7 @@ def api_v7_unbind_unit_asset(
     _db.execute_write(conn, "UPDATE v7_deliverables SET current_asset_id = NULL WHERE unit_id = %s AND current_asset_id = %s", (unit_id, asset_id))
     _db.execute_write(conn, "UPDATE v7_deliverables SET signed_asset_id = NULL WHERE unit_id = %s AND signed_asset_id = %s", (unit_id, asset_id))
     conn.commit()
+    invalidate_v7_dashboard_cache()
     _safe_audit(conn, user, "v7_unbind_unit_asset", project=proj["slug"], target=unit_id, detail={"asset_id": asset_id})
     aud = audit_engine.run_unit_audit(conn, unit_id, blobs_root=v7_blobs_root())
     return {"ok": True, "asset_id": asset_id, "audit": aud}
@@ -254,12 +273,12 @@ def api_v7_unbind_unit_asset(
 @router.post("/units/{unit_id}/notes")
 def api_v7_add_unit_note(
     unit_id: str,
-    body: dict[str, Any],
+    body: AddNoteBody,
     user=Depends(current_user),
     conn=Depends(db),
 ):
     _unit, proj = require_v7_unit(conn, user, unit_id, write=True)
-    content = str(body.get("content") or body.get("text") or "").strip()
+    content = body.content.strip()
     if not content:
         raise HTTPException(400, "速记内容不能为空")
     content = inbox_pipeline.mask_high_risk_pii(content)
@@ -267,9 +286,10 @@ def api_v7_add_unit_note(
         conn,
         unit_id,
         content,
-        source=str(body.get("source") or "web"),
+        source=body.source or "web",
         author=str(user.get("username") or ""),
     )
+    invalidate_v7_dashboard_cache()
     _safe_audit(conn, user, "v7_add_unit_note", project=proj["slug"], target=unit_id)
     return note
 
@@ -277,20 +297,17 @@ def api_v7_add_unit_note(
 @router.put("/units/{unit_id}/participants")
 def api_v7_put_participants(
     unit_id: str,
-    body: dict[str, Any],
+    body: PutParticipantsBody,
     user=Depends(current_user),
     conn=Depends(db),
 ):
     unit, _proj = require_v7_unit(conn, user, unit_id, write=True)
-    items = body.get("items")
-    if not isinstance(items, list):
-        if body.get("person_id") is not None:
-            items = [body]
-        else:
-            raise HTTPException(400, "需提供 person_id 或 items 数组")
+    items = (
+        [it.model_dump() for it in body.items]
+        if body.items is not None
+        else [{"person_id": body.person_id, "role": body.role, "attended": body.attended, "note": body.note}]
+    )
     for it in items:
-        if not isinstance(it, dict) or it.get("person_id") is None:
-            continue
         repo.upsert_participant(
             conn,
             unit_id,
@@ -302,20 +319,21 @@ def api_v7_put_participants(
     synced = 0
     if unit.get("unit_kind") == "group":
         synced = series_and_case.sync_group_roster_to_sessions(conn, unit_id)
+    invalidate_v7_dashboard_cache()
     return {"participants": repo.list_participants(conn, unit_id), "synced_to_sessions": synced}
 
 
 @router.post("/units/{unit_id}/workflow")
 def api_v7_workflow_transition(
     unit_id: str,
-    body: dict[str, Any],
+    body: WorkflowBody,
     user=Depends(current_user),
     conn=Depends(db),
 ):
     """督导审阅流转：submit（有红灯返 422 阻断，仅黄灯放行）/ approve / reject / reopen。"""
     unit, proj = require_v7_unit(conn, user, unit_id, write=True)
-    action = str(body.get("action") or "").strip().lower()
-    comment = str(body.get("comment") or "").strip()
+    action = body.action
+    comment = body.comment.strip()
     username = str(user.get("username") or "")
 
     if action == "submit":
@@ -342,6 +360,7 @@ def api_v7_workflow_transition(
             body=f"项目：{proj.get('short_name') or proj['slug']}（{username} 已提交）",
             route=f"#/units/{unit_id}",
         )
+        invalidate_v7_dashboard_cache()
         _safe_audit(conn, user, "v7_workflow_submit", project=proj["slug"], target=unit_id, detail={"comment": comment})
         return {"unit": updated, "audit": aud}
 
@@ -363,6 +382,7 @@ def api_v7_workflow_transition(
             body=comment or f"审阅人：{username}",
             route=f"#/units/{unit_id}",
         )
+        invalidate_v7_dashboard_cache()
         _safe_audit(conn, user, f"v7_workflow_{action}", project=proj["slug"], target=unit_id, detail={"comment": comment})
         return {"unit": updated}
 
@@ -372,6 +392,7 @@ def api_v7_workflow_transition(
             unit_id,
             {"workflow_stage": "draft", "workflow_note": comment, "workflow_by": username, "workflow_at": _now_iso()},
         )
+        invalidate_v7_dashboard_cache()
         return {"unit": updated}
 
     raise HTTPException(400, f"不支持的流转动作：{action}")

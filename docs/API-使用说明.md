@@ -1,7 +1,7 @@
 # 社工工作台 v7 API 使用说明
 
-> **版本基线**：2026-12-25（纯 v7 架构）  
-> **线上规模**：**98 个路径 / 118 个 OpenAPI 操作**（其中 **26 个 `/api/v7/*` 核心路径**）  
+> **版本基线**：2026-12-26（纯 v7 架构 · 严格请求契约版）  
+> **线上规模**：**101 个路径 / 121 个 OpenAPI 操作**（其中 **29 个 `/api/v7/*` 核心路径**）  
 > **主机占位**：文中统一使用 `<host>` 表示部署域名，线上入口为 `https://<host>/sw-api`（本机回环 `http://127.0.0.1:8001`）。
 
 本文件为全站唯一 API 文档，`GET /api/public/api-doc.md` 直接返回本文件原文，**不要另建副本**。
@@ -15,7 +15,9 @@
 1. **Web / 移动端会话 Token**（`x-token: <session_token>`）：由 `POST /api/login` 或 `POST /api/feishu/login-by-token` 签发，默认 **7 天滑动续期**。
 2. **API Key**（`Authorization: Bearer sk-sw-...`）：由管理员在管理台或 `POST /api/sw/keys` 签发，可带 `scopes: ["readonly"]` 只读限制。
 
-> **安全边界**：凭据管理接口（`/api/sw/keys*`、`/api/feishu/bind`、`/api/feishu/binding` 删除）**仅允许 Web 登录会话**，使用 API Key 调用返回 `403`。
+> **安全边界**：所有管理与凭据接口（`/api/admin/*`、`/api/backup/*`、`/api/sw/client-logs`、`/api/sw/keys*`、`/api/feishu/bind`、`/api/feishu/binding` 删除）**统一仅允许 Web 登录会话**，使用 API Key 调用一律返回 `403`。
+
+> **请求契约**：全部 `/api/v7/*` JSON 写端点均为具名 Pydantic v2 模型且开启 `extra="forbid"`，传入拼错或未声明的字段一律返回 `422`（不再静默忽略）。
 
 角色矩阵：
 - `admin`：全部项目、用户与系统管理权限。
@@ -50,22 +52,25 @@
 
 ---
 
-## 3. v7 核心工作台（26 个端点）
+## 3. v7 核心工作台（29 个端点）
 
 ### 3.1 项目、指标与活账本
 
 | 方法 | 路径 | 权限 | 说明 |
 | --- | --- | --- | --- |
-| `GET` | `/api/v7/dashboard` | 登录 | 今日工作台聚合（项目概况、红黄灯汇总、待办、待审阅） |
+| `GET` | `/api/v7/dashboard` | 登录 | 今日工作台聚合（含 30s TTL 短缓存，任意 v7 写操作即刻失效） |
 | `GET` | `/api/v7/projects` | 登录 | 项目列表（含 `has_proposal_doc`、`proposal_warning`、红灯数） |
 | `POST` | `/api/v7/projects` | `editor` / `admin` | 新建空白项目（未传项目书时将持续提示补传） |
 | `POST` | `/api/v7/projects/from-docx` | `editor` / `admin` | 上传项目申报书（`.docx`/`.doc`/`.pdf`/`.md`），自动解析周期、预算、指标并拆分活动单元 |
 | `GET` | `/api/v7/projects/{project_id}` | 登录 | 项目详情（含项目级档案与服务单元概览） |
-| `PATCH` | `/api/v7/projects/{project_id}` | `editor` / `admin` | 更新项目基础信息与套系 |
+| `PATCH` | `/api/v7/projects/{project_id}` | `editor` / `admin` | 更新项目基础信息与套系（支持改 `slug`/`name` 并自动记别名） |
 | `DELETE` | `/api/v7/projects/{project_id}` | `admin` | 删除项目 |
 | `POST` | `/api/v7/projects/{project_id}/proposal` | `editor` / `admin` | 为已有空白项目补传项目书并自动拆分活动单元 |
 | `GET` | `/api/v7/projects/{project_id}/ledger` | 登录 | 项目预算执行率与指标完成度活账本 |
-| `GET` | `/api/v7/projects/{project_id}/export-pack` | 登录 | 一键导出项目总包 `.zip`（含 `00-项目材料完备度自评报告.md`） |
+| `GET` | `/api/v7/projects/{project_id}/export-pack` | 登录 | 同步导出项目总包 `.zip`（含 `00-项目材料完备度自评报告.md`） |
+| `POST` | `/api/v7/projects/{project_id}/export-pack/jobs` | 登录 | 创建项目总包异步导出任务（返回 `202` + `{job_id, status, download_url}`） |
+| `GET` | `/api/v7/projects/{project_id}/export-pack/jobs/{job_id}` | 登录 | 查询异步导出任务进度（`queued`/`running`/`ready`/`failed`） |
+| `GET` | `/api/v7/projects/{project_id}/export-pack/jobs/{job_id}/download` | 登录 | 流式下载已就绪的异步导出包 `.zip`（未完成返回 `409`，保留 1h） |
 | `GET` | `/api/v7/projects/{project_id}/units` | 登录 | 列出项目下所有服务单元（附 `occurred_date`、`actual_count`、`settled_amount`） |
 | `POST` | `/api/v7/projects/{project_id}/units` | `editor` / `admin` | 新建服务单元（`activity` / `group` / `group_session` / `case`） |
 
@@ -78,9 +83,9 @@
 | `PATCH` | `/api/v7/units/{unit_id}/facts` | `editor` / `admin` | 更新单一真相源事实卡（`facts_rev` 自动递增） |
 | `POST` | `/api/v7/units/{unit_id}/notes` | `editor` / `admin` | 新增现场速记 |
 | `PUT` | `/api/v7/units/{unit_id}/participants` | `editor` / `admin` | 整体更新参与名单/出勤状态 |
-| `POST` | `/api/v7/units/{unit_id}/packs/{pack_kind}` | `editor` / `admin` | 触发三脉冲同源生成：`pre_pack` / `post_pack` / `finance_pack` / `case_pack`（支持 `de_ai`、`force_overwrite_keys`） |
+| `POST` | `/api/v7/units/{unit_id}/packs/{pack_kind}` | `editor` / `admin` | 触发三脉冲同源生成：`pre_pack` / `post_pack` / `finance_pack` / `case_pack`（支持 `dry_run` 预演、`keys` 局部生成、`use_llm:false` 纯模板模式、`de_ai`、`force_overwrite_keys`） |
 | `POST` | `/api/v7/units/{unit_id}/deliverables/{key}/wps-sync` | `editor` / `admin` | WPS 精修回传（支持 `expected_sha256` 并发冲突保护，不匹配返回 `409`；写 `source='wps_edited'` 锁定） |
-| `POST` | `/api/v7/units/{unit_id}/deliverables/{key}/rollback` | `editor` / `admin` | 从 `history_asset_ids` 回滚交付物至上一版本 |
+| `POST` | `/api/v7/units/{unit_id}/deliverables/{key}/rollback` | `editor` / `admin` | 从 `history_asset_ids` 回滚交付物至上一版本（当前为 `wps_edited` 时返回 `409 WPS_LOCK_ROLLBACK`，需显式传 `{"force":true,"reason":"..."}`；写入审计日志） |
 | `POST` | `/api/v7/units/{unit_id}/workflow` | `editor` / `admin` | 审阅状态流转（`submit` / `approve` / `reject` / `archive` / `reopen`；存在红灯时禁止 `submit`） |
 | `GET` | `/api/v7/units/{unit_id}/export-zip` | 登录 | 导出单个服务单元归档包 `.zip` |
 
@@ -110,13 +115,41 @@ curl -X POST "https://<host>/sw-api/api/v7/projects/from-docx" \
   -F "file=@proposal.docx" \
   -F "suite_id=<DEFAULT_SUITE>"
 
-# 2) 触发 post_pack 生成简报/监督记录/总结（去 AI 味）
+# 2) 投喂文本速记到收件箱（字段必须为 raw_text，未知字段返 422）
+curl -X POST "https://<host>/sw-api/api/v7/units/<UNIT_ID>/inbox" \
+  -H "Authorization: Bearer <YOUR_TOKEN>" \
+  -H "Content-Type: application/json" \
+  -d '{"raw_text":"实到 26 位居民，现场氛围轻松","auto_apply":false}'
+
+# 3) 批量更新参与者（items 不能为空；单项也可用顶层 person_id）
+curl -X PUT "https://<host>/sw-api/api/v7/units/<UNIT_ID>/participants" \
+  -H "Authorization: Bearer <YOUR_TOKEN>" \
+  -H "Content-Type: application/json" \
+  -d '{"items":[{"person_id":11,"role":"participant","attended":true,"note":"准时到场"}]}'
+
+# 4) 打包预演（0 写库 0 调 LLM）与单份纯模板生成
 curl -X POST "https://<host>/sw-api/api/v7/units/<UNIT_ID>/packs/post_pack" \
   -H "Authorization: Bearer <YOUR_TOKEN>" \
   -H "Content-Type: application/json" \
-  -d '{"de_ai":true}'
+  -d '{"dry_run":true}'
 
-# 3) WPS 回传（带乐观锁 expected_sha256，冲突返回 409）
+curl -X POST "https://<host>/sw-api/api/v7/units/<UNIT_ID>/packs/post_pack" \
+  -H "Authorization: Bearer <YOUR_TOKEN>" \
+  -H "Content-Type: application/json" \
+  -d '{"keys":["brief"],"use_llm":false,"de_ai":false}'
+
+# 5) 保护 WPS 精修稿的回滚（默认 409 WPS_LOCK_ROLLBACK，确认后带 force 与 reason）
+curl -X POST "https://<host>/sw-api/api/v7/units/<UNIT_ID>/deliverables/brief/rollback" \
+  -H "Authorization: Bearer <YOUR_TOKEN>" \
+  -H "Content-Type: application/json" \
+  -d '{"force":true,"reason":"确认回退到上一版本"}'
+
+# 6) 异步导出整项目验收包（避免大包同步超时）
+curl -X POST "https://<host>/sw-api/api/v7/projects/<PROJECT_ID>/export-pack/jobs" \
+  -H "Authorization: Bearer <YOUR_TOKEN>"
+# 轮询 status=="ready" 后访问 download_url 流式下载
+
+# 7) WPS 回传（带乐观锁 expected_sha256，冲突返回 409）
 curl -X POST "https://<host>/sw-api/api/v7/units/<UNIT_ID>/deliverables/brief/wps-sync" \
   -H "Authorization: Bearer <YOUR_TOKEN>" \
   -F "file=@07-简报.docx" \
@@ -231,7 +264,7 @@ curl -X POST "https://<host>/sw-api/api/v7/units/<UNIT_ID>/deliverables/brief/wp
 | --- | --- | --- | --- |
 | `GET` | `/api/client/events/poll` | 登录 | 桌面客户端轮询实时事件通知 |
 | `POST` | `/api/client/logs` | 登录 | 桌面客户端上传脱敏异常日志 |
-| `GET` | `/api/sw/client-logs` | `admin` | 管理员查看客户端上报日志 |
+| `GET` | `/api/sw/client-logs` | `admin`（仅 Web） | 管理员查看客户端上报日志（API Key 一律 `403`） |
 | `POST` | `/api/sw/transcribe` | 登录 | 音频转写（供 Web / 移动外勤语音速记） |
 | `GET` | `/api/sw/skill` | 登录 | 读取本系统 Skill 文档（Markdown） |
 | `GET` | `/api/public/api-doc.md` | 公开 | 免鉴权读取本文件（Markdown） |

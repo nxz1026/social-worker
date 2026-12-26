@@ -376,18 +376,31 @@ def api_copilot_undo(
 ):
     """回滚 v7 交付物至上一历史版本。"""
     from api.routes.v7_common import require_v7_unit
-    from engine.v7 import repo as v7_repo
+    from engine.v7 import pack_generator
 
     uid = str((body or {}).get("unit_id") or "").strip()
     dkey = str((body or {}).get("deliverable_key") or "").strip()
     if not uid or not dkey:
         raise HTTPException(400, "请提供 v7 参数 unit_id 与 deliverable_key")
     _unit, proj = require_v7_unit(conn, user, uid, write=True)
-    rolled = v7_repo.rollback_deliverable(conn, proj["id"], dkey, unit_id=uid)
-    if not rolled:
-        raise HTTPException(404, "没有可回滚的历史版本")
-    conn.commit()
-    return {"ok": True, "deliverable": rolled}
+    force = bool((body or {}).get("force", False))
+    try:
+        rolled, meta = pack_generator.rollback_deliverable(conn, proj["id"], dkey, unit_id=uid, force=force)
+    except pack_generator.WpsLockRollbackError as exc:
+        raise HTTPException(
+            409,
+            {
+                "code": "WPS_LOCK_ROLLBACK",
+                "message": str(exc),
+                "current_asset_id": exc.current_asset_id,
+                "current_sha256": exc.current_sha256,
+            },
+        ) from None
+    except FileNotFoundError as exc:
+        raise HTTPException(404, str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from None
+    return {"ok": True, "deliverable": rolled, "rollback": meta}
 
 
 @router.get("/api/copilot/my-skill")
