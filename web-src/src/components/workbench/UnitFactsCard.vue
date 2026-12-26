@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue';
 import { BUDGET_CATEGORIES } from '@/api/constants';
 import type { AssetItem, UnitExpense, UnitWorkspace } from '@/api/v7';
+import type { WorkbenchStep } from '@/stores/session';
 
 type UnitNote = UnitWorkspace['notes'][number];
 
@@ -29,7 +30,17 @@ const props = defineProps<{
   canWrite: boolean;
   busy: string;
   initiallyCollapsed: boolean;
+  stage?: WorkbenchStep;
 }>();
+
+const currentStage = computed<WorkbenchStep>(() => props.stage || 'all');
+const showPreFields = computed(() => currentStage.value === 'all' || currentStage.value === 'pre');
+const showPostFields = computed(() => currentStage.value === 'all' || currentStage.value === 'post');
+const showFinanceFields = computed(() => currentStage.value === 'all' || currentStage.value === 'finance');
+const showExpenses = computed(() => currentStage.value === 'all' || currentStage.value === 'finance');
+const showPhotos = computed(() => currentStage.value === 'all' || currentStage.value === 'post' || currentStage.value === 'finance');
+const showPhotoTags = computed(() => currentStage.value === 'all' || currentStage.value === 'finance');
+const showNotes = computed(() => currentStage.value === 'all' || currentStage.value === 'post');
 
 const emit = defineEmits<{
   (e: 'save-facts'): void;
@@ -58,10 +69,10 @@ defineExpose({ setCollapsed: (v: boolean) => { collapsed.value = v; } });
 <template>
   <section class="card stack" style="gap: 14px;">
     <div class="card-head" style="margin: 0;">
-      <h3 class="card-title">📋 本场事实、配图与支出卡（唯一真相源 · v{{ factsRev }}）</h3>
+      <h3 class="card-title" :title="`数据版本 v${factsRev}`">📋 活动信息</h3>
       <div class="row">
         <button v-if="canWrite && !collapsed" class="btn primary sm" type="button" :disabled="busy === 'facts'" @click="emit('save-facts')">
-          {{ busy === 'facts' ? '保存中…' : '保存事实卡' }}
+          {{ busy === 'facts' ? '保存中…' : '保存信息' }}
         </button>
         <button class="btn ghost sm" type="button" @click="collapsed = !collapsed">
           {{ collapsed ? '展开' : '折叠' }}
@@ -71,22 +82,22 @@ defineExpose({ setCollapsed: (v: boolean) => { collapsed.value = v; } });
 
     <template v-if="!collapsed">
       <div class="form-grid">
-        <label class="field"><span>举办日期</span><input v-model="factsForm.occurred_date" type="date" /></label>
-        <label class="field"><span>时段</span><input v-model="factsForm.time_range" placeholder="14:00-16:00" /></label>
-        <label class="field"><span>活动地点</span><input v-model="factsForm.location" /></label>
-        <label class="field"><span>服务对象</span><input v-model="factsForm.target_audience" /></label>
-        <label class="field"><span>预计人数</span><input v-model="factsForm.expected_count" type="number" /></label>
-        <label class="field"><span>实到人数（唯一口径）</span><input v-model="factsForm.actual_count" type="number" /></label>
-        <label class="field"><span>志愿者人数</span><input v-model="factsForm.volunteer_count" type="number" /></label>
-        <label class="field"><span>满意度份数</span><input v-model="factsForm.questionnaire_count" type="number" /></label>
-        <label class="field"><span>满意度均分</span><input v-model="factsForm.satisfaction_score" type="number" step="0.01" /></label>
-        <label class="field"><span>预算金额（元）</span><input v-model="factsForm.planned_budget" type="number" step="0.01" /></label>
-        <label class="field"><span>决算金额（元）</span><input v-model="factsForm.settled_amount" type="number" step="0.01" /></label>
+        <label v-if="showPreFields || showPostFields" class="field"><span>举办日期</span><input v-model="factsForm.occurred_date" type="date" /></label>
+        <label v-if="showPreFields" class="field"><span>时段</span><input v-model="factsForm.time_range" placeholder="14:00-16:00" /></label>
+        <label v-if="showPreFields" class="field"><span>活动地点</span><input v-model="factsForm.location" /></label>
+        <label v-if="showPreFields" class="field"><span>服务对象</span><input v-model="factsForm.target_audience" /></label>
+        <label v-if="showPreFields" class="field"><span>预计人数</span><input v-model="factsForm.expected_count" type="number" /></label>
+        <label v-if="showPostFields" class="field"><span>实到人数</span><input v-model="factsForm.actual_count" type="number" /></label>
+        <label v-if="showPostFields" class="field"><span>志愿者人数</span><input v-model="factsForm.volunteer_count" type="number" /></label>
+        <label v-if="showPostFields" class="field"><span>满意度份数</span><input v-model="factsForm.questionnaire_count" type="number" /></label>
+        <label v-if="showPostFields" class="field"><span>满意度均分</span><input v-model="factsForm.satisfaction_score" type="number" step="0.01" /></label>
+        <label v-if="showPreFields" class="field"><span>预算金额（元）</span><input v-model="factsForm.planned_budget" type="number" step="0.01" /></label>
+        <label v-if="showFinanceFields" class="field"><span>决算金额（元）</span><input v-model="factsForm.settled_amount" type="number" step="0.01" /></label>
       </div>
 
-      <div class="stack" style="gap: 6px;">
+      <div v-if="showExpenses" class="stack" style="gap: 6px;">
         <div class="row" style="justify-content: space-between;">
-          <strong>实际经费与报销物品明细（合计 ¥{{ expenseTotal.toFixed(2) }}）</strong>
+          <strong>报销物品与经费明细（合计 ¥{{ expenseTotal.toFixed(2) }}）</strong>
           <button v-if="canWrite" class="btn sm" type="button" @click="emit('add-expense')">+ 添加一行</button>
         </div>
         <table class="tbl">
@@ -107,16 +118,16 @@ defineExpose({ setCollapsed: (v: boolean) => { collapsed.value = v; } });
               <td><span class="badge" :class="e.is_consumable ? 'ok' : 'muted'">{{ e.is_consumable ? '免检' : '主项' }}</span></td>
               <td><button v-if="canWrite" class="btn ghost sm" type="button" @click="emit('remove-expense', idx)">删</button></td>
             </tr>
-            <tr v-if="!expensesDraft.length"><td colspan="7" class="muted">暂无经费支出明细（后置报账时拖入发票 PDF 或手动添加）</td></tr>
+            <tr v-if="!expensesDraft.length"><td colspan="7" class="muted">暂无经费明细（拖入电子发票 PDF 或点右侧「添加一行」）</td></tr>
           </tbody>
         </table>
       </div>
 
-      <div v-if="photos.length" class="stack" style="gap: 8px;">
+      <div v-if="showPhotos && photos.length" class="stack" style="gap: 8px;">
         <div class="row" style="justify-content: space-between;">
-          <strong>现场照片与物资标签（{{ photos.length }} 张）</strong>
-          <button v-if="canWrite && nonConsumableNames.length" class="btn sm" type="button" :disabled="busy === 'match'" @click="emit('match-photos')">
-            九宫格拼图自动匹配
+          <strong>{{ showPhotoTags ? `现场照片与物资标签（${photos.length} 张）` : `现场照片（${photos.length} 张）` }}</strong>
+          <button v-if="canWrite && showPhotoTags && nonConsumableNames.length" class="btn sm" type="button" :disabled="busy === 'match'" @click="emit('match-photos')">
+            自动识别物资照片
           </button>
         </div>
         <div class="photo-grid">
@@ -127,7 +138,7 @@ defineExpose({ setCollapsed: (v: boolean) => { collapsed.value = v; } });
                 <div class="nav-ellipsis" style="font-size: 11px; flex: 1;" :title="ph.orig_filename">{{ ph.orig_filename }}</div>
                 <button v-if="canWrite" class="btn ghost sm" style="padding: 0 4px; font-size: 11px;" type="button" title="从本活动移除" @click="emit('delete-asset', ph.id)">×</button>
               </div>
-              <div class="row" style="gap: 3px;">
+              <div v-if="showPhotoTags && nonConsumableNames.length" class="row" style="gap: 3px;">
                 <button
                   v-for="tag in nonConsumableNames"
                   :key="tag"
@@ -144,7 +155,7 @@ defineExpose({ setCollapsed: (v: boolean) => { collapsed.value = v; } });
         </div>
       </div>
 
-      <div v-if="notes.length" class="stack" style="gap: 6px;">
+      <div v-if="showNotes && notes.length" class="stack" style="gap: 6px;">
         <strong>现场速记（{{ notes.length }} 条）</strong>
         <div v-for="n in notes" :key="n.id" style="padding: 7px 10px; border-left: 3px solid var(--brand); background: var(--surface-2); border-radius: 6px;">
           <div class="muted">{{ n.source }} · {{ n.author || '社工' }} · {{ String(n.created_at).slice(0, 16).replace('T', ' ') }}</div>

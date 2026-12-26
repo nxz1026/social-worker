@@ -6,6 +6,7 @@ defineProps<{
   pending: InboxItem[];
   assetById: Record<string, AssetItem>;
   busy: string;
+  hint?: string;
 }>();
 
 const emit = defineEmits<{
@@ -49,7 +50,7 @@ function onSubmitNote() {
     <div class="row" style="justify-content: space-between;">
       <div>
         <strong>✨ 随手丢材料</strong>
-        <span class="muted" style="margin-left: 8px;">拖入照片、发票、签字照或录音，会自动帮你整理归类</span>
+        <span class="muted" style="margin-left: 8px;">{{ hint || '拖入照片、发票、签字照或录音，会自动帮你整理归类' }}</span>
       </div>
       <div class="row">
         <input ref="fileInput" type="file" multiple hidden @change="onPick" />
@@ -65,7 +66,7 @@ function onSubmitNote() {
     </form>
 
     <div v-if="pending.length" class="stack" style="gap: 6px;">
-      <div class="muted"><b>待确认收件箱（{{ pending.length }} 项）</b></div>
+      <div class="muted"><b>待你确认的材料（{{ pending.length }} 项）</b></div>
       <div
         v-for="item in pending"
         :key="item.id"
@@ -77,7 +78,7 @@ function onSubmitNote() {
           <span style="margin-left: 6px;">{{ item.raw_text || assetById[item.asset_id || '']?.orig_filename || item.id }}</span>
         </div>
         <div class="row" style="gap: 6px;">
-          <button class="btn primary sm" type="button" @click="emit('resolve', item.id, 'apply')">采纳入账</button>
+          <button class="btn primary sm" type="button" @click="emit('resolve', item.id, 'apply')">确认填入</button>
           <button class="btn sm" type="button" @click="emit('resolve', item.id, 'dismiss')">忽略</button>
         </div>
       </div>

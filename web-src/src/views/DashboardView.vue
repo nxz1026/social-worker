@@ -29,7 +29,7 @@ async function load() {
     recent.value = data.recent_units || [];
     session.projects = projects.value;
   } catch (err) {
-    errMsg.value = err instanceof Error ? err.message : '加载驾驶舱失败';
+    errMsg.value = err instanceof Error ? err.message : '加载首页失败';
   } finally {
     loading.value = false;
   }
@@ -48,7 +48,7 @@ onMounted(load);
         <div class="kpi-num">{{ summary.project_count }}</div>
       </div>
       <div class="card">
-        <div class="muted">服务单元总数</div>
+        <div class="muted">全部活动</div>
         <div class="kpi-num">{{ summary.unit_count }}</div>
         <div class="muted">已审通过 {{ summary.approved_count }}</div>
       </div>
@@ -124,7 +124,7 @@ onMounted(load);
 
           <div class="row" style="justify-content: space-between;">
             <span class="muted">
-              {{ p.unit_count || 0 }} 个单元 · 通过 {{ p.approved_count || 0 }}
+              {{ p.unit_count || 0 }} 个活动 · 通过 {{ p.approved_count || 0 }}
               <template v-if="p.ledger?.days_until_end != null"> · 距结项 {{ p.ledger.days_until_end }} 天</template>
             </span>
             <router-link class="btn primary sm" :to="`/projects/${encodeURIComponent(p.id)}`">进入空间</router-link>
@@ -137,7 +137,7 @@ onMounted(load);
       <h2 class="card-title" style="margin-bottom: 8px;">近期服务动态</h2>
       <table class="tbl">
         <thead>
-          <tr><th>服务单元</th><th>编号</th><th>状态</th><th>操作</th></tr>
+          <tr><th>活动</th><th>编号</th><th>状态</th><th>操作</th></tr>
         </thead>
         <tbody>
           <tr v-for="u in recent" :key="u.id">

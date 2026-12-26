@@ -138,7 +138,7 @@ onMounted(load);
           <button v-if="canWrite && !project.has_proposal_doc" class="btn sm" type="button" :disabled="uploadingProposal" @click="proposalInput?.click()">
             {{ uploadingProposal ? '解析拆分中…' : '上传项目书并拆活动' }}
           </button>
-          <button v-if="canWrite" class="btn primary sm" type="button" @click="showNewUnit = true">+ 新建服务</button>
+          <button v-if="canWrite" class="btn primary sm" type="button" @click="showNewUnit = true">+ 新建活动</button>
           <button class="btn sm" type="button" @click="exportPack">导出整项目验收包 (.zip)</button>
         </div>
       </div>
@@ -156,13 +156,13 @@ onMounted(load);
 
       <div class="tabs" style="margin-bottom: 0;">
         <button class="tab-btn" :class="{ active: tab === 'units' }" type="button" @click="tab = 'units'">
-          服务执行清单 ({{ topLevelUnits.length }})
+          活动清单 ({{ topLevelUnits.length }})
         </button>
         <button class="tab-btn" :class="{ active: tab === 'docs' }" type="button" @click="tab = 'docs'">
           项目级档案 ({{ projDocs.length }})
         </button>
         <button class="tab-btn" :class="{ active: tab === 'ledger' }" type="button" @click="tab = 'ledger'">
-          预算与指标活账本
+          预算与进度
         </button>
       </div>
     </section>

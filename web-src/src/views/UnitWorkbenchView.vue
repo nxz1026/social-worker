@@ -6,7 +6,7 @@ import { fetchAuthenticatedPreviewUrl, revokeAllPreviewUrls } from '@/api/blobPr
 import { UNIT_KIND_LABELS, WF_LABELS } from '@/api/constants';
 import { exportUnitToLocal, hasSwHost, notifyPet, openDeliverableInWps } from '@/api/swHost';
 import { v7Api, type AssetItem, type DeliverableItem, type UnitExpense, type UnitWorkspace } from '@/api/v7';
-import { canWrite, isAdmin, session, toast } from '@/stores/session';
+import { canWrite, isAdmin, session, toast, type WorkbenchStep } from '@/stores/session';
 import AuditLightsBar from '@/components/workbench/AuditLightsBar.vue';
 import UnitInboxPanel from '@/components/workbench/UnitInboxPanel.vue';
 import UnitFactsCard, { type FactsFormState } from '@/components/workbench/UnitFactsCard.vue';
@@ -21,6 +21,44 @@ const titleDraft = ref('');
 const previewAsset = ref<AssetItem | null>(null);
 const previewUrls = ref<Record<string, string>>({});
 const factsCardRef = ref<InstanceType<typeof UnitFactsCard> | null>(null);
+const step = ref<WorkbenchStep>('pre');
+const stepInitializedFor = ref('');
+const showExportMenu = ref(false);
+const activeHighlight = ref('');
+let highlightTimer: number | null = null;
+
+const inboxHint = computed(() => {
+  if (step.value === 'post') return '拖入现场照片、签到照，或记两句实到人数和居民反馈';
+  if (step.value === 'finance') return '拖入电子发票 PDF 或报销单，自动识别金额与品名';
+  return '拖入照片、发票、签字照或录音，会自动帮你整理归类';
+});
+
+function setSpotlight(key: string) {
+  activeHighlight.value = key;
+  if (highlightTimer != null) window.clearTimeout(highlightTimer);
+  if (key) {
+    highlightTimer = window.setTimeout(() => {
+      activeHighlight.value = '';
+    }, 3200);
+  }
+}
+
+function autoSelectStep(data: UnitWorkspace) {
+  if (data.unit.unit_kind === 'case') {
+    step.value = 'all';
+    return;
+  }
+  const map: Record<string, DeliverableItem> = {};
+  for (const d of data.deliverables || []) map[d.deliverable_key] = d;
+  if (!map.plan?.current_asset_id && !map.notice?.current_asset_id) step.value = 'pre';
+  else if (!map.brief?.current_asset_id) step.value = 'post';
+  else step.value = 'finance';
+}
+
+function onExportMenuOutside(ev: MouseEvent) {
+  const t = ev.target as HTMLElement | null;
+  if (!t?.closest('.more-menu-wrap')) showExportMenu.value = false;
+}
 
 const factsForm = ref<FactsFormState>({
   occurred_date: '', time_range: '', location: '', target_audience: '',
@@ -300,12 +338,43 @@ function onHostDeliverableConflict(ev: Event) {
 watch(previewAsset, (a) => { if (a?.id) ensurePreviewUrl(a.id); });
 watch(unitId, load);
 watch(() => session.unitRefreshTick, () => { if (session.unitRefreshTarget === unitId.value) load(); });
-onMounted(() => { load(); window.addEventListener('sw-host:file-auto-synced', onHostAutoSynced); window.addEventListener('sw-host:deliverable-conflict', onHostDeliverableConflict); });
-onUnmounted(() => { if (session.activeUnitId === unitId.value) session.activeUnitId = ''; window.removeEventListener('sw-host:file-auto-synced', onHostAutoSynced); window.removeEventListener('sw-host:deliverable-conflict', onHostDeliverableConflict); revokeAllPreviewUrls(); previewUrls.value = {}; });
+watch(
+  () => session.navGuide.tick,
+  () => {
+    if (session.navGuide.step) step.value = session.navGuide.step;
+    if (session.navGuide.highlightKey) setSpotlight(session.navGuide.highlightKey);
+  },
+);
+watch(ws, (data) => {
+  if (data && stepInitializedFor.value !== data.unit.id) {
+    stepInitializedFor.value = data.unit.id;
+    if (session.navGuide.step) {
+      step.value = session.navGuide.step;
+    } else {
+      autoSelectStep(data);
+    }
+    if (session.navGuide.highlightKey) setSpotlight(session.navGuide.highlightKey);
+  }
+});
+onMounted(() => {
+  load();
+  window.addEventListener('click', onExportMenuOutside);
+  window.addEventListener('sw-host:file-auto-synced', onHostAutoSynced);
+  window.addEventListener('sw-host:deliverable-conflict', onHostDeliverableConflict);
+});
+onUnmounted(() => {
+  if (highlightTimer != null) window.clearTimeout(highlightTimer);
+  if (session.activeUnitId === unitId.value) session.activeUnitId = '';
+  window.removeEventListener('click', onExportMenuOutside);
+  window.removeEventListener('sw-host:file-auto-synced', onHostAutoSynced);
+  window.removeEventListener('sw-host:deliverable-conflict', onHostDeliverableConflict);
+  revokeAllPreviewUrls();
+  previewUrls.value = {};
+});
 </script>
 
 <template>
-  <div v-if="loading && !ws" class="muted" style="padding: 32px; text-align: center;">正在加载三脉冲工作台…</div>
+  <div v-if="loading && !ws" class="muted" style="padding: 32px; text-align: center;">正在加载活动工作台…</div>
   <div v-else-if="ws" class="stack">
     <section class="card stack" style="gap: 10px;">
       <div class="row" style="justify-content: space-between;">
@@ -320,25 +389,73 @@ onUnmounted(() => { if (session.activeUnitId === unitId.value) session.activeUni
               <button class="btn sm" type="button" @click="editingTitle = false">取消</button>
             </template>
             <template v-else>
-              <h2 style="margin: 0; font-size: 20px; cursor: pointer;" title="点击内联改名（不断链）" @click="canWrite && (editingTitle = true)">{{ ws.unit.title }}</h2>
+              <h2 style="margin: 0; font-size: 20px; cursor: pointer;" title="点击直接改名" @click="canWrite && (editingTitle = true)">{{ ws.unit.title }}</h2>
             </template>
             <span class="badge brand">{{ UNIT_KIND_LABELS[ws.unit.unit_kind] || ws.unit.unit_kind }}</span>
             <span v-if="ws.unit.code" class="badge mono">{{ ws.unit.code }}</span>
             <span class="badge" :class="WF_LABELS[ws.unit.workflow_stage]?.tone || 'muted'">{{ WF_LABELS[ws.unit.workflow_stage]?.text || ws.unit.workflow_stage }}</span>
-            <span class="badge">事实 v{{ ws.facts.facts_rev }}</span>
           </div>
         </div>
 
         <div class="row">
-          <button v-if="canWrite && (ws.unit.workflow_stage === 'draft' || ws.unit.workflow_stage === 'changes_requested')" class="btn primary sm" type="button" @click="doWorkflow('submit')">提交督导审阅</button>
+          <button
+            v-if="canWrite && (ws.unit.workflow_stage === 'draft' || ws.unit.workflow_stage === 'changes_requested')"
+            class="btn primary sm"
+            :class="{ 'guide-spotlight': activeHighlight === 'submit' }"
+            type="button"
+            @click="doWorkflow('submit')"
+          >
+            提交督导审阅
+          </button>
           <template v-if="isAdmin && ws.unit.workflow_stage === 'submitted'">
             <button class="btn primary sm" type="button" @click="doWorkflow('approve')">督导通过</button>
             <button class="btn danger sm" type="button" @click="showReject = true">驳回批注</button>
           </template>
-          <button v-if="canWrite && (ws.unit.workflow_stage === 'approved' || ws.unit.workflow_stage === 'submitted')" class="btn ghost sm" type="button" @click="doWorkflow('reopen')">退回草稿</button>
-          <button class="btn sm" type="button" @click="exportZip">导出活动包 (.zip)</button>
-          <button v-if="hasSwHost()" class="btn sm" type="button" @click="exportLocal">导出到桌面</button>
+          <button v-if="canWrite && (ws.unit.workflow_stage === 'approved' || ws.unit.workflow_stage === 'submitted')" class="btn ghost sm" type="button" @click="doWorkflow('reopen')">退回修改</button>
+
+          <div v-if="hasSwHost()" class="more-menu-wrap" :class="{ 'guide-spotlight': activeHighlight === 'export' }">
+            <button class="btn sm" type="button" style="border-top-right-radius: 0; border-bottom-right-radius: 0;" @click="exportLocal">导出到桌面</button>
+            <button class="btn sm" type="button" style="border-left: none; border-top-left-radius: 0; border-bottom-left-radius: 0; padding: 5px 7px;" title="更多导出方式" @click.stop="showExportMenu = !showExportMenu">▾</button>
+            <div v-if="showExportMenu" class="more-menu-pop">
+              <button class="more-menu-item" type="button" @click="showExportMenu = false; exportLocal()">导出到桌面文件夹</button>
+              <button class="more-menu-item" type="button" @click="showExportMenu = false; exportZip()">导出压缩包 (.zip)</button>
+            </div>
+          </div>
+          <button
+            v-else
+            class="btn sm"
+            :class="{ 'guide-spotlight': activeHighlight === 'export' }"
+            type="button"
+            @click="exportZip"
+          >
+            导出活动包 (.zip)
+          </button>
         </div>
+      </div>
+
+      <div v-if="ws.unit.unit_kind !== 'case'" class="stepper-bar">
+        <button class="stepper-btn" :class="{ active: step === 'pre' }" type="button" @click="step = 'pre'">
+          <span>① 活动前准备</span>
+          <span class="step-dot">计划 / 签到</span>
+        </button>
+        <span class="stepper-sep">→</span>
+        <button class="stepper-btn" :class="{ active: step === 'post' }" type="button" @click="step = 'post'">
+          <span>② 活动后写简报</span>
+          <span class="step-dot">照片 / 简报</span>
+        </button>
+        <span class="stepper-sep">→</span>
+        <button class="stepper-btn" :class="{ active: step === 'finance' }" type="button" @click="step = 'finance'">
+          <span>③ 报账与交差</span>
+          <span class="step-dot">发票 / 决算</span>
+        </button>
+        <button
+          class="btn ghost sm"
+          style="margin-left: auto;"
+          type="button"
+          @click="step = step === 'all' ? 'post' : 'all'"
+        >
+          {{ step === 'all' ? '切回分步引导' : '全部展开' }}
+        </button>
       </div>
 
       <div v-if="ws.unit.workflow_stage === 'changes_requested' && ws.unit.workflow_note" class="light-box red">
@@ -348,7 +465,7 @@ onUnmounted(() => { if (session.activeUnitId === unitId.value) session.activeUni
       <AuditLightsBar :red-lights="ws.audit.red_lights" :amber-lights="ws.audit.amber_lights" :busy="busy" @match-photos="matchPhotos" @open-wps="openWps" @dismiss="dismissAmber" />
     </section>
 
-    <UnitInboxPanel v-if="canWrite" :pending="ws.inbox_pending" :asset-by-id="assetById" :busy="busy" @submit-note="submitNote" @upload-files="handleFiles" @resolve="resolveInbox" />
+    <UnitInboxPanel v-if="canWrite && step !== 'pre'" :pending="ws.inbox_pending" :asset-by-id="assetById" :busy="busy" :hint="inboxHint" @submit-note="submitNote" @upload-files="handleFiles" @resolve="resolveInbox" />
 
     <UnitFactsCard
       ref="factsCardRef"
@@ -360,6 +477,7 @@ onUnmounted(() => { if (session.activeUnitId === unitId.value) session.activeUni
       :preview-urls="previewUrls"
       :can-write="canWrite"
       :busy="busy"
+      :stage="step"
       :initially-collapsed="ws.unit.workflow_stage === 'approved'"
       @save-facts="saveFacts"
       @add-expense="addExpenseRow"
@@ -379,6 +497,8 @@ onUnmounted(() => { if (session.activeUnitId === unitId.value) session.activeUni
       :asset-by-id="assetById"
       :can-write="canWrite"
       :busy="busy"
+      :stage="step"
+      :highlight-key="activeHighlight"
       @run-pack="runPack"
       @preview="(a) => previewAsset = a"
       @open-wps="openWps"

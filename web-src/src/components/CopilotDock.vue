@@ -1,8 +1,12 @@
 <script setup lang="ts">
 import { nextTick, ref } from 'vue';
+import { useRouter } from 'vue-router';
 import { API_BASE, apiFetch, getStoredToken } from '@/api/http';
 import { notifyPet, openDeliverableInWps, swHostCapabilities } from '@/api/swHost';
-import { bumpUnitRefresh, session, toast } from '@/stores/session';
+import { bumpUnitRefresh, isAdmin, session, toast } from '@/stores/session';
+import { executeLocatorItem, isNavigationIntent, locateFeaturesAndDocs, type LocatorItem } from '@/utils/featureLocator';
+
+const router = useRouter();
 
 interface ChatMsg {
   role: 'user' | 'assistant';
@@ -107,11 +111,31 @@ async function openCardFile(card: Record<string, unknown>) {
   }
 }
 
-async function send(preset?: string) {
+async function send(preset?: string, forceLlm = false) {
   const text = (preset ?? input.value).trim();
   if (!text || sending.value) return;
   input.value = '';
   messages.value.push({ role: 'user', content: text });
+
+  // 本地 0ms 识别「某某功能 / 某某文档在哪里」，直接给直达按钮
+  if (!forceLlm && isNavigationIntent(text)) {
+    const items = await locateFeaturesAndDocs(text, {
+      isAdmin: isAdmin.value,
+      activeUnitId: session.activeUnitId,
+      projects: session.projects,
+    });
+    if (items.length > 0) {
+      messages.value.push({
+        role: 'assistant',
+        content: '帮你找到了对应的入口，点一下就能直达：',
+        cards: [{ type: 'nav_guide', items, query: text }],
+      });
+      notifyPet('celebrate', '找到入口啦，点一下直达 ✨');
+      scrollToBottom();
+      return;
+    }
+  }
+
   const aiMsg: ChatMsg = { role: 'assistant', content: '', cards: [] };
   messages.value.push(aiMsg);
   sending.value = true;
@@ -210,8 +234,8 @@ async function send(preset?: string) {
   <aside class="copilot-dock" :class="{ wide: session.copilotWide }">
     <div class="cp-head">
       <div class="row" style="gap: 6px;">
-        <strong>✦ AI 业务副驾</strong>
-        <span v-if="session.activeUnitId" class="badge brand">已绑定当前单元</span>
+        <strong>✦ AI 小搭档</strong>
+        <span v-if="session.activeUnitId" class="badge brand">当前活动</span>
       </div>
       <div class="row" style="gap: 4px;">
         <button class="btn ghost sm" type="button" @click="session.copilotWide = !session.copilotWide">
@@ -223,23 +247,49 @@ async function send(preset?: string) {
 
     <div ref="bodyEl" class="cp-body">
       <div v-if="!messages.length" class="stack" style="gap: 8px; padding-top: 16px;">
-        <div class="muted">直接说人话就能改事实卡、出备料/交差包或查红黄灯：</div>
-        <button class="btn sm" style="justify-content: flex-start;" type="button" @click="send('我今天有哪些红灯或待处理事项？')">
-          查看今日红灯与待办
+        <div class="muted">找不到功能直接问我，也能帮你改人数、出简报或查提醒：</div>
+        <button class="btn sm" style="justify-content: flex-start;" type="button" @click="send('写简报和传照片在哪里？')">
+          写简报和传照片在哪里？
         </button>
-        <button v-if="session.activeUnitId" class="btn sm" style="justify-content: flex-start;" type="button" @click="send('帮我检查当前活动的事实卡与红黄灯体检结果')">
-          检查当前事实卡与体检
+        <button class="btn sm" style="justify-content: flex-start;" type="button" @click="send('我今天有哪些红灯或待处理事项？')">
+          查看今日待办与提醒
         </button>
         <button v-if="session.activeUnitId" class="btn sm" style="justify-content: flex-start;" type="button" @click="send('帮我出一套活动后交差包')">
-          一键出齐当前活动交差包
+          一键生成当前活动简报与总结
         </button>
       </div>
 
       <div v-for="(m, i) in messages" :key="i" class="cp-msg" :class="m.role">
         <div v-if="m.content">{{ m.content }}</div>
         <div v-for="(c, ci) in (m.cards || [])" :key="ci" class="cp-card" style="margin-top: 6px;">
-          <template v-if="c.type === 'ui_refresh'">
-            <div class="badge ok">已同步刷新工作台事实卡</div>
+          <template v-if="c.type === 'nav_guide'">
+            <div class="stack" style="gap: 6px;">
+              <button
+                v-for="item in (c.items as LocatorItem[])"
+                :key="item.id"
+                type="button"
+                class="finder-item"
+                style="border: 1px solid var(--border); background: var(--surface);"
+                @click="executeLocatorItem(item, router)"
+              >
+                <div class="finder-item-top">
+                  <span>{{ item.title }}</span>
+                  <span class="badge brand" style="font-size: 10px; padding: 1px 6px;">直达 →</span>
+                </div>
+                <div class="finder-item-sub">{{ item.subtitle }}</div>
+              </button>
+              <button
+                class="btn ghost sm"
+                style="align-self: flex-start; font-size: 11px; padding: 2px 6px;"
+                type="button"
+                @click="send(String(c.query || ''), true)"
+              >
+                仍然让 AI 帮我处理
+              </button>
+            </div>
+          </template>
+          <template v-else-if="c.type === 'ui_refresh'">
+            <div class="badge ok">已同步刷新活动信息</div>
           </template>
           <template v-else-if="c.type === 'confirm'">
             <div><b>待确认：</b>{{ c.summary }}</div>
@@ -269,7 +319,7 @@ async function send(preset?: string) {
     </div>
 
     <form class="cp-foot" @submit.prevent="send()">
-      <input v-model="input" :disabled="sending" placeholder="例如：把实到人数改为 32 并记一条速记…" />
+      <input v-model="input" :disabled="sending" placeholder="问「简报在哪」，或说「把实到人数改为 32」…" />
       <button class="btn primary sm" type="submit" :disabled="sending">发送</button>
     </form>
   </aside>

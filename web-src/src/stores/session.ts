@@ -11,11 +11,28 @@ export interface ToastItem {
 let toastSeq = 0;
 
 export type ThemeMode = 'light' | 'warm' | 'dark';
+export type WorkbenchStep = 'pre' | 'post' | 'finance' | 'all';
+
+export const ONBOARDING_KEY = 'sw_onboarding_done_v1';
+const MORE_TOOLS_KEY = 'sw_more_tools_open';
 
 function readInitialTheme(): ThemeMode {
   if (typeof localStorage === 'undefined') return 'light';
   const saved = localStorage.getItem('sw_theme');
   return saved === 'warm' || saved === 'dark' ? saved : 'light';
+}
+
+function readInitialOnboarding(): boolean {
+  if (typeof localStorage === 'undefined') return false;
+  return localStorage.getItem(ONBOARDING_KEY) !== '1';
+}
+
+function readMoreToolsOpen(): boolean | null {
+  if (typeof localStorage === 'undefined') return null;
+  const saved = localStorage.getItem(MORE_TOOLS_KEY);
+  if (saved === '1') return true;
+  if (saved === '0') return false;
+  return null;
 }
 
 export const session = reactive({
@@ -30,8 +47,42 @@ export const session = reactive({
   activeUnitId: '',
   unitRefreshTick: 0,
   unitRefreshTarget: '',
+  openNewProjectTick: 0,
+  showOnboarding: readInitialOnboarding(),
+  moreToolsOpen: readMoreToolsOpen() as boolean | null,
+  navGuide: {
+    step: undefined as WorkbenchStep | undefined,
+    highlightKey: '',
+    message: '',
+    tick: 0,
+  },
   toasts: [] as ToastItem[],
 });
+
+export function triggerNavGuide(opts: { step?: WorkbenchStep; highlightKey?: string; message?: string }): void {
+  session.navGuide.step = opts.step;
+  session.navGuide.highlightKey = opts.highlightKey || '';
+  session.navGuide.message = opts.message || '';
+  session.navGuide.tick += 1;
+}
+
+export function markOnboardingDone(): void {
+  session.showOnboarding = false;
+  try {
+    localStorage.setItem(ONBOARDING_KEY, '1');
+  } catch {
+    /* ignore */
+  }
+}
+
+export function setMoreToolsOpen(open: boolean): void {
+  session.moreToolsOpen = open;
+  try {
+    localStorage.setItem(MORE_TOOLS_KEY, open ? '1' : '0');
+  } catch {
+    /* ignore */
+  }
+}
 
 export const isAdmin = computed(() => session.user?.role === 'admin');
 export const canWrite = computed(() => session.user?.role === 'admin' || session.user?.role === 'editor');

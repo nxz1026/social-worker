@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { authApi, miscApi, v7Api } from '@/api/v7';
 import { hasSwHost, notifyPet } from '@/api/swHost';
-import { canWrite, clearSession, isAdmin, refreshProjects, session, themeIcon, themeLabel, toast, toggleTheme } from '@/stores/session';
+import { canWrite, clearSession, isAdmin, refreshProjects, session, setMoreToolsOpen, themeIcon, themeLabel, toast, toggleTheme } from '@/stores/session';
+import { executeLocatorItem, locateFeaturesAndDocs, searchFeaturesSync, type LocatorItem } from '@/utils/featureLocator';
 import CopilotDock from './CopilotDock.vue';
+import OnboardingGuide from './OnboardingGuide.vue';
 
 const brandHeart = `${import.meta.env.BASE_URL || '/app/'}mascot/brand-heart.png`;
 
@@ -23,6 +25,68 @@ const creatingProj = ref(false);
 const pendingFiles = ref<string[]>([]);
 const isNarrowViewport = ref(typeof window !== 'undefined' ? window.innerWidth <= 768 : false);
 const showMobileEntry = computed(() => !hasSwHost() && isNarrowViewport.value);
+const moreToolsExpanded = computed(() =>
+  session.moreToolsOpen !== null ? session.moreToolsOpen : isAdmin.value,
+);
+
+const finderQuery = ref('');
+const finderOpen = ref(false);
+const finderAsyncItems = ref<LocatorItem[]>([]);
+const finderSearching = ref(false);
+
+const finderSyncItems = computed(() =>
+  searchFeaturesSync(finderQuery.value, {
+    isAdmin: isAdmin.value,
+    activeUnitId: session.activeUnitId,
+    projects: session.projects,
+  }),
+);
+const finderResults = computed(() => {
+  const seen = new Set<string>();
+  return [...finderSyncItems.value, ...finderAsyncItems.value].filter((it) => {
+    if (seen.has(it.id)) return false;
+    seen.add(it.id);
+    return true;
+  }).slice(0, 7);
+});
+
+async function onFinderSubmit() {
+  const q = finderQuery.value.trim();
+  if (!q) return;
+  finderOpen.value = true;
+  finderSearching.value = true;
+  try {
+    finderAsyncItems.value = await locateFeaturesAndDocs(q, {
+      isAdmin: isAdmin.value,
+      activeUnitId: session.activeUnitId,
+      projects: session.projects,
+    });
+    if (finderResults.value.length === 1) {
+      await pickFinderItem(finderResults.value[0]);
+    }
+  } finally {
+    finderSearching.value = false;
+  }
+}
+
+async function pickFinderItem(item: LocatorItem) {
+  finderOpen.value = false;
+  finderQuery.value = '';
+  finderAsyncItems.value = [];
+  await executeLocatorItem(item, router);
+}
+
+function askCopilotFromFinder() {
+  const q = finderQuery.value.trim();
+  finderOpen.value = false;
+  session.copilotOpen = true;
+  if (q) toast(`可以在右侧问 AI 小搭档「${q}」`, 'info');
+}
+
+function onFinderOutside(ev: MouseEvent) {
+  const t = ev.target as HTMLElement | null;
+  if (!t?.closest('.sidebar-finder')) finderOpen.value = false;
+}
 
 function onResize() {
   isNarrowViewport.value = window.innerWidth <= 768;
@@ -140,15 +204,31 @@ async function clearPending() {
   }
 }
 
+watch(() => route.fullPath, () => {
+  finderOpen.value = false;
+});
+watch(() => session.openNewProjectTick, () => {
+  showNewProj.value = true;
+});
+watch(finderQuery, (val) => {
+  if (!val.trim()) {
+    finderAsyncItems.value = [];
+  } else {
+    finderOpen.value = true;
+  }
+});
+
 onMounted(() => {
   refreshPending();
   loadSuites();
   window.addEventListener('sw-host:external-files', onExternalFiles);
   window.addEventListener('resize', onResize);
+  window.addEventListener('click', onFinderOutside);
 });
 onUnmounted(() => {
   window.removeEventListener('sw-host:external-files', onExternalFiles);
   window.removeEventListener('resize', onResize);
+  window.removeEventListener('click', onFinderOutside);
 });
 </script>
 
@@ -160,6 +240,39 @@ onUnmounted(() => {
         <div>
           <div class="brand-title">社工工作台</div>
           <div class="brand-sub">温柔陪跑 · 轻松出稿</div>
+        </div>
+      </div>
+
+      <div class="sidebar-finder">
+        <form @submit.prevent="onFinderSubmit">
+          <input
+            v-model="finderQuery"
+            type="search"
+            placeholder="找功能或文档，如：简报在哪…"
+            @focus="finderQuery.trim() && (finderOpen = true)"
+          />
+        </form>
+        <div v-if="finderOpen && finderQuery.trim()" class="finder-pop">
+          <button
+            v-for="item in finderResults"
+            :key="item.id"
+            type="button"
+            class="finder-item"
+            @click="pickFinderItem(item)"
+          >
+            <div class="finder-item-top">
+              <span>{{ item.title }}</span>
+              <span class="badge brand" style="font-size: 10px; padding: 1px 5px;">{{ item.badge }}</span>
+            </div>
+            <div class="finder-item-sub">{{ item.subtitle }}</div>
+          </button>
+          <div v-if="finderSearching" class="muted" style="padding: 6px 8px; font-size: 11.5px;">正在查找活动与资料…</div>
+          <div v-else-if="!finderResults.length" class="muted" style="padding: 6px 8px; font-size: 11.5px;">
+            没找到直接入口，回车搜知识库或问 AI 小搭档
+          </div>
+          <button type="button" class="finder-item" style="border-top: 1px solid var(--border); margin-top: 2px;" @click="askCopilotFromFinder">
+            <div class="finder-item-sub" style="color: var(--brand);">✦ 打开右侧 AI 小搭档继续问</div>
+          </button>
         </div>
       </div>
 
@@ -187,29 +300,37 @@ onUnmounted(() => {
         <div v-if="!session.projects.length" class="muted" style="padding: 4px 8px;">暂无项目</div>
       </div>
 
-      <div class="nav-group-label"><span>工作模块</span></div>
-      <router-link class="nav-item" :class="{ active: route.path === '/people' }" to="/people">
-        <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M3 19a6 6 0 0 1 12 0"/><path d="M16 11.5a3 3 0 1 0 0-6"/><path d="M18 19a5 5 0 0 0-3-4.6"/></svg>
-        <span>人员通讯录</span>
-      </router-link>
-      <router-link class="nav-item" :class="{ active: route.path === '/kb' }" to="/kb">
-        <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2Z"/></svg>
-        <span>知识中心</span>
-      </router-link>
-      <router-link class="nav-item" :class="{ active: route.path === '/templates' }" to="/templates">
-        <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
-        <span>模板与套系</span>
-      </router-link>
-      <router-link v-if="showMobileEntry" class="nav-item" to="/m/field">
-        <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M12 18h.01"/></svg>
-        <span>移动外勤模式</span>
-      </router-link>
+      <button
+        class="nav-collapse-btn"
+        type="button"
+        @click="setMoreToolsOpen(!moreToolsExpanded)"
+      >
+        <span>更多工具</span>
+        <span>{{ moreToolsExpanded ? '▾' : '▸' }}</span>
+      </button>
+      <div v-show="moreToolsExpanded" class="stack" style="gap: 2px;">
+        <router-link class="nav-item" :class="{ active: route.path === '/people' }" to="/people">
+          <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M3 19a6 6 0 0 1 12 0"/><path d="M16 11.5a3 3 0 1 0 0-6"/><path d="M18 19a5 5 0 0 0-3-4.6"/></svg>
+          <span>人员通讯录</span>
+        </router-link>
+        <router-link class="nav-item" :class="{ active: route.path === '/kb' }" to="/kb">
+          <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2Z"/></svg>
+          <span>知识中心</span>
+        </router-link>
+        <router-link class="nav-item" :class="{ active: route.path === '/templates' }" to="/templates">
+          <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+          <span>模板与套系</span>
+        </router-link>
+        <router-link class="nav-item" :class="{ active: route.path === '/settings' }" to="/settings">
+          <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M4.9 4.9l2.1 2.1m10 10 2.1 2.1M2 12h3m14 0h3M4.9 19.1 7 17m10-10 2.1-2.1"/></svg>
+          <span>个人中心</span>
+        </router-link>
+        <router-link v-if="showMobileEntry" class="nav-item" to="/m/field">
+          <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M12 18h.01"/></svg>
+          <span>移动外勤模式</span>
+        </router-link>
+      </div>
 
-      <div class="nav-group-label"><span>管理与个人</span></div>
-      <router-link class="nav-item" :class="{ active: route.path === '/settings' }" to="/settings">
-        <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M4.9 4.9l2.1 2.1m10 10 2.1 2.1M2 12h3m14 0h3M4.9 19.1 7 17m10-10 2.1-2.1"/></svg>
-        <span>个人中心</span>
-      </router-link>
       <router-link v-if="isAdmin" class="nav-item" :class="{ active: route.path === '/admin' }" to="/admin">
         <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/></svg>
         <span>系统管理</span>
@@ -220,7 +341,10 @@ onUnmounted(() => {
           <div style="font-weight: 600; font-size: 12.5px;" class="nav-ellipsis">{{ session.user?.username }}</div>
           <div class="muted" style="font-size: 11px;">{{ session.user?.role }}</div>
         </div>
-        <button class="btn ghost sm" type="button" @click="logout">退出</button>
+        <div class="row" style="gap: 2px;">
+          <button class="btn ghost sm" type="button" title="重看 3 步新手引导" @click="session.showOnboarding = true">引导</button>
+          <button class="btn ghost sm" type="button" @click="logout">退出</button>
+        </div>
       </div>
     </aside>
 
@@ -256,6 +380,7 @@ onUnmounted(() => {
     </div>
 
     <CopilotDock v-if="session.copilotOpen" />
+    <OnboardingGuide v-if="session.showOnboarding" />
 
     <div v-if="showNewProj" class="modal-mask" @click.self="showNewProj = false">
       <div class="modal-box">
