@@ -118,8 +118,14 @@ def _extract_facts(text: str) -> dict[str, set[str]]:
     }
 
 
+# 确定程度与完成状态保护（吸收自 Humanizer-zh 保真原则）
+_UNCERTAINTY_RE = re.compile(r"(?:尚未确认|暂未确认|待确认|待核实|可能|或许|疑似|据称)")
+_PLANNED_RE = re.compile(r"(?:计划|拟于|拟在|拟开展|预计|尚未完成|仍在开发|待开展|待推进)")
+_COMPLETED_RE = re.compile(r"(?:已全部完成|已经完成|已落实|已确认|已经确认|圆满完成)")
+
+
 def _verify_fact_preservation(original: str, rewritten: str) -> tuple[bool, list[str]]:
-    """事实零篡改护栏：原文出现的关键编号/日期/金额/带单位数字不得丢失或被修改。"""
+    """事实零篡改护栏：原文出现的关键编号/日期/金额/带单位数字不得丢失或被修改，且不弱化/强化确定程度。"""
     orig = _extract_facts(original)
     rew = _extract_facts(rewritten)
     reasons: list[str] = []
@@ -133,6 +139,14 @@ def _verify_fact_preservation(original: str, rewritten: str) -> tuple[bool, list
         missing = sorted(orig[key] - rew[key])
         if missing:
             reasons.append(f"{label}缺失或变更: {', '.join(missing[:5])}")
+
+    if _UNCERTAINTY_RE.search(original or "") and not _UNCERTAINTY_RE.search(rewritten or ""):
+        if _COMPLETED_RE.search(rewritten or ""):
+            reasons.append("确定程度被擅自强化（原文含不确定/待确认表述）")
+    if _PLANNED_RE.search(original or "") and not _PLANNED_RE.search(rewritten or ""):
+        if _COMPLETED_RE.search(rewritten or ""):
+            reasons.append("完成状态被擅自篡改（原文含计划/拟/预计/尚未完成表述）")
+
     return (len(reasons) == 0), reasons
 
 
@@ -331,11 +345,12 @@ def rewrite_ai_tone(
     doc_label = DOC_TYPE_LABELS[dt]
     prompt = f"""你是一位资深社工督导兼文字编辑。请对下面这篇【{doc_label}】做「最小去 AI 味改写」。
 
-硬性约束：
-1. 必须保留原文的所有事实、数字、金额、日期、项目编号、人名、地点、服务对象信息及社工专业术语，严禁编造或修改。
-2. 必须保留原文的公文结构与「一、二、三」等小标题，不得擅自删减段落或打乱结构。
-3. 只针对下方列出的问题片段做最小幅度改写，其余本来通顺的句子尽量保持原样。
-4. 直接输出改写后的完整正文，不要加任何开场白、解释或总结。
+硬性约束（按优先级执行）：
+1. 保留全部事实与确定程度：必须完整保留原文的数字、金额、日期、项目编号、人名、地点、服务对象信息及社工专业术语；同时保留否定、条件、归因、范围和完成状态（「可能」不得改成「确定」，「计划/拟/预计」不得改成「已完成」，「尚未确认」不得删去）。
+2. 严禁编造细节：原文没有提供的人数、金额、时间、居民原话或成效，一律不得为了显得具体而自行补充；没有细节时可以直接删除空话并保持概括。
+3. 尊重文体与结构：保留原文的公文结构与「一、二、三」等小标题，不得擅自删减段落、口语化正式术语或打乱结构。
+4. 最小修改：下列检查点只是线索而非词语黑名单；本来通顺、准确的句子直接原样保留，不要为了体现改动而强行重写。
+5. 直接输出改写后的完整正文，不要加任何开场白、解释、命中清单或总结。
 {ex_block}
 检测出的问题：
 {issue_lines}

@@ -133,3 +133,55 @@ def test_polish_generated_fields_graceful_degrade(monkeypatch):
     out, stats = ai_tone.polish_generated_fields(data, "brief")
     assert out["正文"] == data["正文"]
     assert stats["errors"] == 1
+
+
+def test_humanizer_zh_rules_and_no_fabricated_examples(monkeypatch):
+    monkeypatch.setattr(ai_tone, "_pg_dsn", lambda: None)
+    ai_tone._MEM_FEEDBACK.clear()
+
+    # 新增中文检查点
+    r = ai_tone.detect_ai_tone(
+        "随着社会的发展，我们对问题进行了沟通，也许可能被社区反馈后被转介，充分体现了专业担当。以下是改写后的内容：",
+        "summary",
+    )
+    rules = {f["rule"] for f in r["findings"]}
+    assert "万能背景铺垫" in rules
+    assert "进行加动词" in rules
+    assert "限定词堆叠" in rules
+    assert "被字句堆叠" in rules
+    assert "句尾拔高尾巴" in rules
+    assert "草稿与客服腔残留" in rules
+
+    # 规则库示例不得编造原文没有的数字
+    cfg = ai_tone._load_rules_config()
+    for ex in cfg.get("few_shot_examples") or []:
+        before_facts = ai_tone._extract_facts(ex["before"])
+        after_facts = ai_tone._extract_facts(ex["after"])
+        assert after_facts["numbers"] <= before_facts["numbers"], f"示例疑似编造数字: {ex}"
+        assert after_facts["money"] <= before_facts["money"], f"示例疑似编造金额: {ex}"
+
+
+def test_uncertainty_and_planned_status_guardrail_reverts(monkeypatch):
+    monkeypatch.setattr(ai_tone, "_pg_dsn", lambda: None)
+    ai_tone._MEM_FEEDBACK.clear()
+
+    # 计划/尚未确认 不得被改写为 已完成/已确认
+    orig = "该问题可能与设施老化有关，原因尚未确认，计划下周进行排查。"
+    captured_prompts: list[str] = []
+
+    def fake_bad(prompt: str) -> str:
+        captured_prompts.append(prompt)
+        return "该问题原因已经确认，下周排查已全部完成。"
+
+    monkeypatch.setattr(ai_tone, "_chat", fake_bad)
+    res = ai_tone.rewrite_ai_tone(orig, "summary", enforce_facts=True)
+    assert res["guardrail_reverted"] is True
+    assert res["rewritten"] == orig
+    assert any("确定程度" in r or "完成状态" in r for r in res["reverted_reasons"])
+    assert "严禁编造细节" in captured_prompts[0]
+    assert "原样保留" in captured_prompts[0]
+
+    # 保留不确定性与计划状态则通过
+    monkeypatch.setattr(ai_tone, "_chat", lambda _p: "该问题可能与设施老化有关，原因尚未确认，计划下周排查。")
+    res_ok = ai_tone.rewrite_ai_tone(orig, "summary", enforce_facts=True)
+    assert res_ok["guardrail_reverted"] is False
