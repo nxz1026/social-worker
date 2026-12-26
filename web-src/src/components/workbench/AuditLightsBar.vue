@@ -17,30 +17,30 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <!-- 红灯（阻断提交） -->
+  <!-- 提交前核对项 -->
   <div v-for="r in redLights" :key="r.rule_code" class="light-box red">
     <div class="row" style="justify-content: space-between;">
-      <span>🔴 <strong>{{ r.title }}</strong> — {{ r.detail }}</span>
-      <span class="badge err">阻断提交</span>
+      <span><strong style="color: var(--err);">●</strong> <strong>{{ r.title }}</strong> — {{ r.detail }}</span>
+      <span class="badge err">提交前需核对</span>
     </div>
   </div>
 
-  <!-- 黄灯（软提醒，绝不阻断提交） -->
+  <!-- 贴心小提醒（不阻断提交） -->
   <div v-for="a in amberLights" :key="a.rule_code" class="light-box amber">
     <div class="row" style="justify-content: space-between;">
       <div>
-        <span>🟡 <strong>{{ a.title }}</strong></span>
+        <span>💛 <strong>{{ a.title }}</strong></span>
         <div class="muted" style="color: inherit; opacity: 0.85;">{{ a.detail }}</div>
       </div>
       <div class="row" style="gap: 6px;">
         <button v-if="a.actions?.includes('match_photos')" class="btn sm" type="button" :disabled="busy === 'match'" @click="emit('match-photos')">
-          AI 九宫格找图
+          帮我挑物资图
         </button>
         <button v-if="a.actions?.includes('open_wps')" class="btn sm" type="button" @click="emit('open-wps', 'brief')">
-          WPS 微调简报
+          WPS 改简报
         </button>
         <button v-if="a.actions?.includes('dismiss')" class="btn sm" type="button" @click="emit('dismiss', a.rule_code, a.fingerprint || '')">
-          忽略
+          已知悉
         </button>
       </div>
     </div>

@@ -3,694 +3,271 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>社工工作台 · 把写材料的时间，还给居民</title>
-<meta name="description" content="专为一线社工与社工机构打造的 v7 三端协同 AI 生产工作台。项目书一键拆活动、统一收件箱自动分拣、三脉冲同源出件、WPS 精修保护锁、红黄灯迎检体检与财务活账本。">
+<title>社工工作台 · 把写材料的时间，还给居民和自己</title>
+<meta name="description" content="专为一线社工打造的温柔高效工作台：随手丢材料、一键出稿、WPS 自动存稿、飞书轻应用与可爱桌宠陪伴。">
 <meta property="og:type" content="website">
-<meta property="og:title" content="社工工作台 · 把写材料的时间，还给居民">
-<meta property="og:description" content="Web 工作台 + Windows 桌面端 + 飞书移动工作台，三端共脑。一个统一事实源，终结反复改稿与通宵补档。">
+<meta property="og:title" content="社工工作台 · 把写材料的时间，还给居民和自己">
+<meta property="og:description" content="Web + Windows 桌宠 + 飞书移动端，轻盈协同。">
 <meta property="og:url" content="https://shegong.me/">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%230f3d32'/%3E%3Cpath fill='none' stroke='%23b8f2d0' stroke-width='2.2' stroke-linejoin='round' d='m6 13 10-5 10 5-10 5Zm0 5 10 5 10-5'/%3E%3C/svg%3E">
+<link rel="icon" type="image/png" href="assets/brand-heart.png">
 <style>
 :root{
-  --bg:#faf8f4;--surface:#ffffff;--surface-2:#f2efe8;--forest:#0f3d32;--forest-2:#175243;
-  --mint:#b8f2d0;--mint-soft:#e8f7ee;--coral:#e87040;--coral-soft:#fdf0ea;
-  --ink:#14211d;--muted:#51605b;--line:#e3dfd5;
-  --shadow:0 24px 60px -28px rgba(15,61,50,.28);--shadow-sm:0 10px 28px -18px rgba(15,61,50,.22);
-  --radius:22px;
+  --bg:#faf8f5;--surface:#ffffff;--surface-2:#f4f0e8;
+  --sage:#2f7d6d;--sage-2:#246658;--mint:#e9f5ef;--peach:#e88b6d;--peach-soft:#fdf1eb;
+  --ink:#1f2a26;--muted:#68716d;--line:rgba(58,49,39,.09);
+  --shadow:0 24px 60px -28px rgba(47,125,109,.20);
+  --shadow-sm:0 12px 30px -20px rgba(58,49,39,.14);
   --font:"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC",system-ui,-apple-system,sans-serif;
-  --mono:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
 }
 *{box-sizing:border-box}
 html{scroll-behavior:smooth;background:var(--bg);color:var(--ink);font-family:var(--font);-webkit-font-smoothing:antialiased}
-body{margin:0;line-height:1.65;overflow-x:hidden;background:
-  radial-gradient(900px 520px at 88% -8%,rgba(184,242,208,.48),transparent 62%),
-  radial-gradient(700px 440px at -6% 18%,rgba(232,112,64,.10),transparent 60%),var(--bg)}
+body{margin:0;line-height:1.6;overflow-x:hidden;background:
+  radial-gradient(880px 520px at 88% -6%,rgba(233,245,239,.95),transparent 62%),
+  radial-gradient(640px 420px at -4% 20%,rgba(232,139,109,.12),transparent 60%),var(--bg)}
 a{color:inherit;text-decoration:none}
-.wrap{max-width:1180px;margin:0 auto;padding:0 22px}
-.skip{position:absolute;left:-9999px;top:8px;z-index:99;padding:10px 14px;border-radius:10px;background:var(--forest);color:#fff}
-.skip:focus{left:12px}
+img,video{display:block;max-width:100%}
+.wrap{max-width:1120px;margin:0 auto;padding:0 24px}
+
 header{position:sticky;top:0;z-index:40;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);
-  background:rgba(250,248,244,.84);border-bottom:1px solid rgba(227,223,213,.7)}
-.head{display:flex;align-items:center;gap:18px;height:68px}
-.brand{display:inline-flex;align-items:center;gap:10px;font-weight:800;font-size:1.05rem;letter-spacing:-.02em;color:var(--forest)}
-.brand .mark{width:34px;height:34px;border-radius:10px;background:var(--forest);display:grid;place-items:center;box-shadow:0 6px 16px -8px rgba(15,61,50,.5)}
-.brand svg{width:20px;height:20px}
-.nav{display:flex;gap:20px;margin-left:18px;font-size:.92rem;color:var(--muted);font-weight:500}
-.nav a:hover{color:var(--forest)}
+  background:rgba(250,248,245,.82);border-bottom:1px solid var(--line)}
+.head{display:flex;align-items:center;gap:18px;height:66px}
+.brand{display:inline-flex;align-items:center;gap:10px;font-weight:800;font-size:1.06rem;color:var(--sage-2)}
+.brand img{width:30px;height:30px;object-fit:contain}
+.nav{display:flex;gap:22px;margin-left:16px;font-size:.92rem;color:var(--muted)}
+.nav a:hover{color:var(--sage)}
 .top-actions{margin-left:auto;display:flex;align-items:center;gap:10px}
-.login{font-size:.9rem;font-weight:600;color:var(--forest);padding:8px 12px;border-radius:10px}
-.login:hover{background:var(--mint-soft)}
-.lang-switch{font-size:.82rem;font-weight:700;padding:6px 10px;border-radius:999px;border:1px solid var(--line);color:var(--muted);background:#fff}
-.lang-switch:hover{border-color:var(--forest);color:var(--forest)}
-.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:11px 18px;border-radius:12px;
-  font-size:.93rem;font-weight:700;cursor:pointer;border:1px solid transparent;transition:transform .16s ease,background .16s ease}
+.lang{font-size:.82rem;font-weight:600;padding:6px 11px;border-radius:999px;border:1px solid var(--line);color:var(--muted);background:#fff}
+.lang:hover{border-color:var(--sage);color:var(--sage)}
+
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:12px 22px;border-radius:999px;
+  font-size:.94rem;font-weight:700;cursor:pointer;border:1px solid transparent;transition:transform .16s ease,background .16s ease,box-shadow .16s ease}
 .btn:hover{transform:translateY(-1px)}
-.btn-primary{background:var(--forest);color:#fff;box-shadow:0 12px 24px -14px rgba(15,61,50,.7)}
-.btn-primary:hover{background:var(--forest-2)}
-.btn-alt{background:#fff;color:var(--forest);border-color:var(--line)}
-.btn-alt:hover{border-color:var(--forest);background:var(--mint-soft)}
-.btn-mint{background:var(--mint);color:var(--forest)}
-.btn-mint:hover{background:#ccf7de}
-.btn-sm{padding:8px 13px;font-size:.85rem;border-radius:10px}
-.hero{padding:58px 0 48px}
-.hero-grid{display:grid;grid-template-columns:1.05fr .95fr;gap:42px;align-items:center}
-.eyebrow{display:inline-flex;align-items:center;gap:8px;padding:6px 13px;border-radius:999px;
-  background:#fff;border:1px solid var(--line);font-size:.83rem;font-weight:700;color:var(--forest);box-shadow:var(--shadow-sm)}
-.eyebrow .dot{width:8px;height:8px;border-radius:50%;background:var(--coral);box-shadow:0 0 0 4px rgba(232,112,64,.2)}
-h1{font-size:clamp(2.55rem,5.2vw,4.15rem);line-height:1.08;letter-spacing:-.04em;margin:18px 0 18px;color:var(--forest);font-weight:900}
-h1 em{font-style:normal;position:relative;display:inline-block;z-index:0}
-h1 em::after{content:"";position:absolute;left:-4px;right:-4px;bottom:4px;height:14px;background:var(--mint);border-radius:6px;z-index:-1}
-.hero-lead{font-size:1.1rem;color:var(--muted);max-width:560px;margin:0 0 26px}
-.hero-cta{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
-.hero-pills{display:flex;flex-wrap:wrap;gap:10px;margin-top:26px;font-size:.84rem;color:var(--muted)}
-.hero-pills span{display:inline-flex;align-items:center;gap:6px;padding:5px 11px;border-radius:999px;background:rgba(255,255,255,.78);border:1px solid var(--line)}
-.sim{background:var(--forest);color:#eef8f2;border-radius:26px;padding:20px;box-shadow:var(--shadow);position:relative;overflow:hidden}
-.sim::before{content:"";position:absolute;inset:-40% -20% auto auto;width:320px;height:320px;border-radius:50%;
-  background:radial-gradient(circle,rgba(184,242,208,.24),transparent 65%);pointer-events:none}
-.sim-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding-bottom:14px;border-bottom:1px solid rgba(255,255,255,.12);font-size:.82rem;color:#c9e6d8}
-.sim-dots{display:flex;gap:6px}
-.sim-dots i{width:9px;height:9px;border-radius:50%;background:rgba(255,255,255,.28)}
-.sim-dots i:first-child{background:#f28b66}
-.sim-dots i:nth-child(2){background:#f7cf6c}
-.sim-dots i:nth-child(3){background:#9ee6ba}
-.sim-prompts{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0}
-.sim-btn{border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.07);color:#f3fbf6;
-  padding:7px 12px;border-radius:999px;font-size:.82rem;font-weight:600;cursor:pointer;transition:.16s}
-.sim-btn:hover,.sim-btn.active{background:var(--mint);color:var(--forest);border-color:var(--mint)}
-.sim-screen{background:rgba(9,36,29,.62);border:1px solid rgba(255,255,255,.1);border-radius:18px;padding:16px}
-.sim-chat{font-size:.9rem;background:rgba(255,255,255,.08);padding:10px 13px;border-radius:12px 12px 4px 12px;margin-bottom:12px;color:#fff}
-.sim-ai{font-size:.88rem;line-height:1.6;color:#d6f2e2;margin-bottom:14px}
-.sim-files{display:grid;gap:8px}
-.sim-file{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 12px;border-radius:11px;background:rgba(255,255,255,.95);color:var(--ink);font-size:.85rem;font-weight:600}
-.sim-file small{font-weight:700;padding:3px 8px;border-radius:999px;background:var(--mint-soft);color:var(--forest);font-size:.74rem;white-space:nowrap}
-.sim-file small.warn{background:var(--coral-soft);color:#b8481d}
-.sim-foot{display:flex;align-items:center;justify-content:space-between;margin-top:12px;font-size:.78rem;color:#b2d7c4;gap:8px}
-.stats-strip{margin:18px 0 10px;background:#fff;border:1px solid var(--line);border-radius:20px;
-  display:grid;grid-template-columns:repeat(4,1fr);overflow:hidden;box-shadow:var(--shadow-sm)}
-.stat{padding:22px 20px;border-right:1px solid var(--line)}
-.stat:last-child{border-right:none}
-.stat b{display:block;font-size:1.85rem;letter-spacing:-.04em;color:var(--forest);line-height:1.15}
-.stat span{font-size:.86rem;color:var(--muted)}
-section{padding:72px 0}
-.sec-head{max-width:720px;margin-bottom:36px}
-.sec-tag{display:inline-block;font-size:.8rem;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--coral);margin-bottom:10px}
-h2{font-size:clamp(1.85rem,3.4vw,2.7rem);line-height:1.15;letter-spacing:-.03em;margin:0 0 12px;color:var(--forest)}
-.sec-lead{font-size:1.03rem;color:var(--muted);margin:0}
-.ba-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:18px}
-.ba-card{background:#fff;border:1px solid var(--line);border-radius:var(--radius);padding:22px;display:grid;gap:14px;box-shadow:var(--shadow-sm)}
-.ba-card h3{margin:0;font-size:1.08rem;color:var(--forest)}
-.ba-row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-.ba-box{border-radius:14px;padding:13px 14px;font-size:.88rem}
-.ba-old{background:#f5f3ee;color:#6c6a63;border:1px dashed #d6d1c5}
-.ba-new{background:var(--mint-soft);color:var(--forest);border:1px solid #bfe7cf;font-weight:600}
-.ba-box small{display:block;font-size:.74rem;font-weight:800;letter-spacing:.04em;margin-bottom:4px;opacity:.85}
-.tabs-shell{background:#fff;border:1px solid var(--line);border-radius:26px;padding:24px;box-shadow:var(--shadow-sm)}
-.tablist{display:flex;flex-wrap:wrap;gap:8px;border-bottom:1px solid var(--line);padding-bottom:16px;margin-bottom:24px}
-.tab-btn{padding:10px 16px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--muted);
-  font-size:.92rem;font-weight:700;cursor:pointer;transition:.16s}
-.tab-btn[aria-selected="true"]{background:var(--forest);color:#fff;border-color:var(--forest)}
-.tabpanel{display:grid;grid-template-columns:1.08fr .92fr;gap:28px;align-items:center}
-.tabpanel[hidden]{display:none}
-.tp-badge{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:var(--coral-soft);color:#b8481d;font-size:.78rem;font-weight:800;margin-bottom:10px}
-.tabpanel h3{font-size:1.55rem;letter-spacing:-.025em;margin:0 0 10px;color:var(--forest)}
-.tp-list{margin:16px 0 20px;padding:0;list-style:none;display:grid;gap:9px;font-size:.94rem;color:var(--ink)}
-.tp-list li{padding-left:24px;position:relative}
-.tp-list li::before{content:"✓";position:absolute;left:0;top:0;color:var(--forest);font-weight:900}
-.tp-mock{background:var(--surface-2);border:1px solid var(--line);border-radius:20px;padding:20px}
-.mock-card{background:#fff;border:1px solid var(--line);border-radius:15px;padding:14px 16px;margin-bottom:10px;box-shadow:0 8px 18px -14px rgba(15,61,50,.2)}
-.mock-card:last-child{margin-bottom:0}
-.mock-card b{display:block;font-size:.92rem;color:var(--forest);margin-bottom:4px}
-.mock-card span{font-size:.83rem;color:var(--muted)}
-.bento{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
-.bento-card{background:#fff;border:1px solid var(--line);border-radius:var(--radius);padding:24px;box-shadow:var(--shadow-sm);display:flex;flex-direction:column;gap:10px}
-.bento-card.wide{grid-column:span 2;background:var(--forest);color:#f2fbf6;border-color:var(--forest)}
-.bento-card.wide h3{color:#fff}
-.bento-card.wide p{color:#c9e6d8}
-.bento-card.wide .b-tag{background:rgba(184,242,208,.18);color:var(--mint)}
-.b-tag{display:inline-flex;width:fit-content;padding:4px 10px;border-radius:999px;background:var(--mint-soft);color:var(--forest);font-size:.76rem;font-weight:800}
-.bento-card h3{margin:0;font-size:1.18rem;color:var(--forest);letter-spacing:-.02em}
-.bento-card p{margin:0;font-size:.93rem;color:var(--muted)}
-.b-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:auto;padding-top:8px}
-.b-chips span{font-size:.76rem;font-weight:600;padding:4px 9px;border-radius:8px;background:rgba(15,61,50,.06);color:var(--forest)}
-.bento-card.wide .b-chips span{background:rgba(255,255,255,.12);color:#e9f9f0}
-.flow{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
-.step{background:#fff;border:1px solid var(--line);border-radius:20px;padding:22px}
-.step-num{font-family:var(--mono);font-size:.82rem;font-weight:800;color:var(--coral);background:var(--coral-soft);padding:3px 9px;border-radius:999px;display:inline-block;margin-bottom:12px}
-.step h3{margin:0 0 8px;font-size:1.08rem;color:var(--forest)}
-.step p{margin:0;font-size:.89rem;color:var(--muted)}
-.api-box{margin-top:26px;background:#102922;color:#e7f6ee;border-radius:22px;padding:22px 24px}
-.api-box summary{cursor:pointer;font-weight:800;font-size:1.02rem;list-style:none;display:flex;align-items:center;justify-content:space-between;gap:12px}
+.btn-primary{background:var(--sage);color:#fff;box-shadow:0 12px 24px -14px rgba(47,125,109,.7)}
+.btn-primary:hover{background:var(--sage-2)}
+.btn-soft{background:#fff;color:var(--sage-2);border-color:var(--line);box-shadow:var(--shadow-sm)}
+.btn-soft:hover{border-color:var(--sage);background:var(--mint)}
+.btn-sm{padding:8px 15px;font-size:.86rem}
+
+/* Hero */
+.hero{padding:64px 0 56px}
+.hero-grid{display:grid;grid-template-columns:1.02fr .98fr;gap:48px;align-items:center}
+.pill{display:inline-flex;align-items:center;gap:8px;padding:6px 14px;border-radius:999px;
+  background:#fff;border:1px solid var(--line);font-size:.82rem;font-weight:600;color:var(--sage-2);box-shadow:var(--shadow-sm)}
+.pill i{width:7px;height:7px;border-radius:50%;background:var(--peach);display:inline-block}
+h1{font-size:clamp(2.4rem,4.6vw,3.75rem);line-height:1.14;letter-spacing:-.035em;margin:20px 0 16px;color:var(--ink);font-weight:800}
+h1 em{font-style:normal;color:var(--sage);position:relative;display:inline-block}
+h1 em::after{content:"";position:absolute;left:-2px;right:-2px;bottom:3px;height:12px;background:rgba(232,139,109,.22);border-radius:6px;z-index:-1}
+.lead{font-size:1.06rem;color:var(--muted);margin:0 0 28px;max-width:440px}
+.cta-row{display:flex;flex-wrap:wrap;gap:12px}
+
+.hero-stage{position:relative;background:#fff;border:1px solid var(--line);border-radius:30px;padding:18px;box-shadow:var(--shadow)}
+.hero-video{width:100%;aspect-ratio:420/236;object-fit:cover;border-radius:20px;background:#fff}
+.chip-row{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-top:14px}
+.chip{padding:6px 13px;border-radius:999px;font-size:.8rem;font-weight:600;background:var(--mint);color:var(--sage-2)}
+.chip.warm{background:var(--peach-soft);color:#b8583d}
+
+/* Visual Stories */
+section{padding:54px 0}
+.story{display:grid;grid-template-columns:1fr 1fr;gap:48px;align-items:center;margin-bottom:54px}
+.story:last-child{margin-bottom:0}
+.story.rev .story-media{order:2}
+.story-media{border-radius:28px;overflow:hidden;border:1px solid var(--line);box-shadow:var(--shadow-sm);background:var(--bg)}
+.story-media img{width:100%;aspect-ratio:4/3;object-fit:cover}
+.tag{display:inline-block;font-size:.78rem;font-weight:700;color:var(--peach);background:var(--peach-soft);padding:4px 12px;border-radius:999px;margin-bottom:12px}
+.story h2{font-size:clamp(1.6rem,2.6vw,2.15rem);line-height:1.25;letter-spacing:-.025em;margin:0 0 12px;color:var(--ink)}
+.story p{margin:0 0 18px;color:var(--muted);font-size:1rem}
+.ticks{list-style:none;padding:0;margin:0;display:grid;gap:9px;font-size:.94rem;color:var(--ink)}
+.ticks li{padding-left:22px;position:relative}
+.ticks li::before{content:"";position:absolute;left:0;top:.55em;width:8px;height:8px;border-radius:50%;background:var(--sage)}
+
+/* 3-End Strip */
+.ends-head{text-align:center;margin-bottom:28px}
+.ends-head h2{font-size:clamp(1.6rem,2.6vw,2.1rem);margin:0 0 6px;letter-spacing:-.025em}
+.ends-head p{margin:0;color:var(--muted);font-size:.96rem}
+.ends{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
+.end-card{background:#fff;border:1px solid var(--line);border-radius:24px;padding:24px;display:flex;flex-direction:column;align-items:center;text-align:center;gap:10px;box-shadow:var(--shadow-sm)}
+.end-thumb{height:128px;display:flex;align-items:center;justify-content:center}
+.end-thumb img{max-height:120px;width:auto;object-fit:contain}
+.end-card h3{margin:0;font-size:1.1rem}
+.end-card p{margin:0;font-size:.88rem;color:var(--muted)}
+.end-card .tp-badge{display:inline-block;padding:3px 10px;border-radius:999px;background:var(--mint);color:var(--sage-2);font-size:.75rem;font-weight:700}
+.end-card .btn{margin-top:auto}
+
+/* Bottom CTA */
+.final{padding:24px 0 64px}
+.final-card{background:linear-gradient(135deg,#ecf7f2 0%,#fdf2ec 100%);border:1px solid var(--line);border-radius:30px;padding:44px 36px;text-align:center;box-shadow:var(--shadow-sm)}
+.final-card h2{font-size:clamp(1.65rem,3vw,2.3rem);margin:0 0 10px;color:var(--ink)}
+.final-card p{margin:0 0 24px;color:var(--muted)}
+.final-card .cta-row{justify-content:center}
+
+/* Collapsible API box for developers */
+.api-box{max-width:860px;margin:0 auto 56px;background:#fff;border:1px solid var(--line);border-radius:20px;padding:16px 22px}
+.api-box summary{cursor:pointer;font-weight:700;font-size:.92rem;color:var(--muted);list-style:none;display:flex;align-items:center;justify-content:space-between}
 .api-box summary::-webkit-details-marker{display:none}
-.api-box summary small{font-weight:600;font-size:.82rem;color:var(--mint)}
-.api-meta{font-size:.88rem;color:#b7dac8;margin:14px 0 12px}
-pre{margin:0;padding:16px;border-radius:14px;background:#081914;border:1px solid rgba(255,255,255,.1);overflow-x:auto;font-family:var(--mono);font-size:.82rem;line-height:1.58;color:#d6f5e3}
-.api-actions{display:flex;align-items:center;gap:10px;margin-top:12px}
-.price-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
-.price{background:#fff;border:1px solid var(--line);border-radius:var(--radius);padding:26px;display:flex;flex-direction:column;gap:12px;box-shadow:var(--shadow-sm)}
-.price.feat{background:var(--forest);color:#fff;border-color:var(--forest);transform:translateY(-4px)}
-.price.feat p,.price.feat li{color:#cfeadf}
-.price.feat .p-tag{background:var(--mint);color:var(--forest)}
-.p-tag{display:inline-flex;width:fit-content;padding:4px 10px;border-radius:999px;background:var(--mint-soft);color:var(--forest);font-size:.76rem;font-weight:800}
-.price h3{margin:0;font-size:1.25rem}
-.p-num{font-size:2.1rem;font-weight:900;letter-spacing:-.04em;line-height:1.1}
-.price ul{margin:4px 0 14px;padding:0;list-style:none;display:grid;gap:8px;font-size:.9rem;color:var(--muted)}
-.price li::before{content:"• ";color:var(--coral);font-weight:900}
-.price .btn{margin-top:auto}
-.faq{display:grid;gap:10px;max-width:860px}
-.faq details{background:#fff;border:1px solid var(--line);border-radius:16px;padding:16px 20px}
-.faq summary{cursor:pointer;font-weight:700;color:var(--forest);font-size:1rem;list-style:none;display:flex;justify-content:space-between;align-items:center}
-.faq summary::after{content:"+";font-size:1.25rem;color:var(--coral);font-weight:500}
-.faq details[open] summary::after{content:"−"}
-.faq p{margin:10px 0 0;font-size:.93rem;color:var(--muted)}
-.cta{padding:26px 0 84px}
-.cta-card{background:linear-gradient(135deg,#0f3d32 0%,#1a5948 65%,#124638 100%);color:#fff;border-radius:30px;padding:46px 42px;
-  display:grid;grid-template-columns:1.2fr .8fr;gap:30px;align-items:center;box-shadow:var(--shadow);position:relative;overflow:hidden}
-.cta-card::after{content:"";position:absolute;right:-60px;bottom:-80px;width:280px;height:280px;border-radius:50%;
-  background:radial-gradient(circle,rgba(184,242,208,.22),transparent 65%);pointer-events:none}
-.cta-card small{color:var(--mint);font-weight:800;font-size:.82rem;letter-spacing:.04em}
-.cta-card h2{color:#fff;margin:8px 0 12px}
-.cta-card p{color:#cfeadf;margin:0;font-size:1rem}
-.cta-actions{display:flex;flex-direction:column;gap:10px;align-items:stretch}
-.cta-mail{text-align:center;color:var(--mint);font-family:var(--mono);font-size:.9rem;margin-top:4px}
-footer{border-top:1px solid var(--line);padding:28px 0 42px;color:var(--muted);font-size:.88rem}
-.foot{display:flex;flex-wrap:wrap;align-items:center;gap:18px;justify-content:space-between}
-.foot nav{display:flex;flex-wrap:wrap;gap:18px}
-.foot nav a:hover{color:var(--forest)}
-@media(max-width:960px){
-  .hero-grid,.tabpanel,.cta-card{grid-template-columns:1fr}
-  .stats-strip,.flow,.bento,.price-grid{grid-template-columns:repeat(2,1fr)}
-  .bento-card.wide{grid-column:span 2}
-  .stat:nth-child(2){border-right:none}
-  .stat:nth-child(-n+2){border-bottom:1px solid var(--line)}
+.api-box pre{margin:12px 0 0;padding:14px;border-radius:14px;background:#1f2a26;color:#e9f5ef;font-family:var(--mono);font-size:.78rem;overflow-x:auto;line-height:1.55}
+.api-meta{font-size:.82rem;color:var(--muted);margin:10px 0 0}
+
+footer{border-top:1px solid var(--line);padding:24px 0 38px;color:var(--muted);font-size:.85rem}
+.foot{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:14px}
+.foot nav{display:flex;gap:18px}
+.foot nav a:hover{color:var(--sage)}
+
+@media(max-width:860px){
+  .hero-grid,.story,.ends{grid-template-columns:1fr}
+  .story.rev .story-media{order:0}
   .nav{display:none}
-}
-@media(max-width:620px){
-  .head{height:60px}
-  .stats-strip,.flow,.bento,.price-grid,.ba-grid,.ba-row{grid-template-columns:1fr}
-  .bento-card.wide{grid-column:span 1}
-  .stat{border-right:none;border-bottom:1px solid var(--line)}
-  .stat:last-child{border-bottom:none}
-  .cta-card{padding:32px 22px}
-  .login{display:none}
+  .hero{padding:40px 0 36px}
 }
 </style>
 </head>
-<body id="top">
-<svg width="0" height="0" style="position:absolute" aria-hidden="true">
-  <symbol id="logo" viewBox="0 0 32 32">
-    <path fill="none" stroke="#b8f2d0" stroke-width="2.2" stroke-linejoin="round" d="m6 13 10-5 10 5-10 5Zm0 5 10 5 10-5"/>
-  </symbol>
-</svg>
-<a class="skip" href="#main">跳到主要内容</a>
-
+<body>
 <header>
   <div class="wrap head">
-    <a class="brand" href="#top"><span class="mark"><svg aria-hidden="true"><use href="#logo"/></svg></span>社工工作台</a>
-    <nav class="nav" aria-label="主导航">
-      <a href="#compare">省时对比</a>
-      <a href="#clients">三端协同</a>
-      <a href="#engines">核心能力</a>
-      <a href="#flow">全周期流程</a>
-      <a href="#price">内测与部署</a>
-      <a href="#faq">常见问题</a>
+    <a class="brand" href="#top"><img src="assets/brand-heart.png" alt="社工工作台">社工工作台</a>
+    <nav class="nav">
+      <a href="#story">怎么用</a>
+      <a href="#apps">下载与三端</a>
+      <a href="/sw-api/api/public/api-doc.md">接口文档</a>
     </nav>
     <div class="top-actions">
-      <a class="login" href="/app/">进入工作台</a>
-      <a class="lang-switch" href="?lang=en" data-set-lang="en" lang="en" title="Switch to English">EN</a>
-      <a class="btn btn-primary btn-sm" href="#apply">申请内测</a>
+      <a class="lang" href="en/">EN</a>
+      <a class="btn btn-primary btn-sm" href="/app/#/login">进入工作台</a>
     </div>
   </div>
 </header>
 
-<main id="main">
+<main id="top">
   <section class="hero">
     <div class="wrap hero-grid">
       <div>
-        <span class="eyebrow"><span class="dot"></span>v7 全新架构 · Web / Windows / 飞书移动工作台三端协同</span>
-        <h1>把写材料的时间，<br><em>还给居民。</em></h1>
-        <p class="hero-lead">一个统一的事实源，终结十几个 Word 和 Excel 之间的复制粘贴。<strong>上传项目书自动拆活动、素材丢进收件箱自动分拣</strong>，备料包、交差包、报账包一键同源生成，WPS 精修稿自动加锁防覆盖。</p>
-        <div class="hero-cta">
-          <a class="btn btn-primary" href="#apply">拿一个项目免费试</a>
-          <a class="btn btn-alt" href="/app/">直接进入工作台 →</a>
-        </div>
-        <div class="hero-pills">
-          <span>✓ 单一事实源 + SHA256 资产池</span>
-          <span>✓ WPS 保存冲突保护锁</span>
-          <span>✓ 红黄灯迎检体检</span>
-          <span>✓ 98 条纯净 v7 API</span>
+        <span class="pill"><i></i>专为一线社工设计</span>
+        <h1>把写材料的时间，<br>还给<em>居民和自己</em></h1>
+        <p class="lead">照片随手一丢，简报、总结、报销单一次齐。</p>
+        <div class="cta-row">
+          <a class="btn btn-primary" href="/app/#/login">立即开始使用</a>
+          <a class="btn btn-soft" href="https://shegong.me/sw-api/api/public/desktop/download/social-worker_0.6.7_x64-setup.exe">下载 Windows 端</a>
         </div>
       </div>
-
-      <div class="sim" aria-label="v7 工作台交互演示">
-        <div class="sim-bar">
-          <div class="sim-dots"><i></i><i></i><i></i></div>
-          <span>v7 工作台 · 实时演示（示例数据）</span>
-          <span>单一事实源</span>
-        </div>
-        <div class="sim-prompts" role="tablist" aria-label="演示场景">
-          <button type="button" class="sim-btn active" role="tab" aria-selected="true" data-sim="proposal">项目书拆活动</button>
-          <button type="button" class="sim-btn" role="tab" aria-selected="false" data-sim="pack">收件箱 + 交差包</button>
-          <button type="button" class="sim-btn" role="tab" aria-selected="false" data-sim="audit">红黄灯 + 去 AI 味</button>
-        </div>
-        <div class="sim-screen" id="sim-screen">
-          <div class="sim-chat" id="sim-chat">上传《年度社区服务项目申报书.docx》，点击「创建并自动拆解」。</div>
-          <div class="sim-ai" id="sim-ai">已绑定项目书交付物、提取周期与预算指标，并按指标计划自动拆分为 4 个独立服务单元；空白立项项目会自动标红提醒补交项目书。</div>
-          <div class="sim-files" id="sim-files">
-            <div class="sim-file"><span>项目申报书（已绑定 proj_plan）</span><small>已解析指标</small></div>
-            <div class="sim-file"><span>4 个服务单元自动就绪</span><small>活动 / 小组 / 个案</small></div>
-            <div class="sim-file"><span>项目预算活账本已初始化</span><small>实时计算执行率</small></div>
-          </div>
-          <div class="sim-foot">
-            <span id="sim-foot-l">耗时：约 6 秒（传统手动建档约 1 小时）</span>
-            <span id="sim-foot-r">✓ 无项目书自动待办预警</span>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <div class="wrap">
-      <div class="stats-strip">
-        <div class="stat"><b>3 端共脑</b><span>Web · Windows · 飞书移动工作台</span></div>
-        <div class="stat"><b>三脉冲出件</b><span>备料包 · 交差包 · 报账包</span></div>
-        <div class="stat"><b>红黄灯体检</b><span>重复发票红灯 · 物资黄灯提醒</span></div>
-        <div class="stat"><b>98 条 API</b><span>纯净 v7 架构 · 可私有化部署</span></div>
-      </div>
-    </div>
-  </section>
-
-  <section id="compare">
-    <div class="wrap">
-      <div class="sec-head">
-        <span class="sec-tag">Before vs After</span>
-        <h2>从「管文件夹」彻底进化为「管事实」</h2>
-        <p class="sec-lead">你只管把服务做好，项目拆分、素材分拣、同源出件、体检核对与去 AI 味，全部由工作台在后台闭环完成。</p>
-      </div>
-      <div class="ba-grid">
-        <article class="ba-card">
-          <h3>📁 立项建档 · 项目书自动拆解</h3>
-          <div class="ba-row">
-            <div class="ba-box ba-old"><small>过去</small>手工建几十个子目录、复制活动编号、反复翻项目书核对指标和预算。</div>
-            <div class="ba-box ba-new"><small>现在</small>上传申报书直接建项目并拆出全部活动单元，没传项目书会自动挂待办提醒。</div>
-          </div>
-        </article>
-        <article class="ba-card">
-          <h3>📥 收件箱 · 三脉冲同源出件</h3>
-          <div class="ba-row">
-            <div class="ba-box ba-old"><small>过去</small>照片、发票、语音散落各处，每次改人数就要把 5 份 Word 全部手改一遍。</div>
-            <div class="ba-box ba-new"><small>现在</small>全部丢进统一收件箱自动分类；事实卡改一次，备料/交差/报账包一键重生成。</div>
-          </div>
-        </article>
-        <article class="ba-card">
-          <h3>🔒 WPS 精修保护锁 · 去 AI 味</h3>
-          <div class="ba-row">
-            <div class="ba-box ba-old"><small>过去</small>手工润色好的简报怕被 AI 覆盖，用通用 AI 改稿又怕把金额人数改错。</div>
-            <div class="ba-box ba-new"><small>现在</small>WPS 保存自动加精修锁 + SHA256 防冲突；原位去 AI 味，数字与编号零篡改。</div>
-          </div>
-        </article>
-        <article class="ba-card">
-          <h3>🚦 红黄灯迎检 · 财务活账本</h3>
-          <div class="ba-row">
-            <div class="ba-box ba-old"><small>过去</small>迎检前通宵查漏，重复发票、超预算、报销物资没进简报，常常到最后才暴露。</div>
-            <div class="ba-box ba-new"><small>现在</small>重复发票/超预算红灯拦截提交，物资未提及只报黄不误拦，随时一键导出验收 ZIP。</div>
-          </div>
-        </article>
-      </div>
-    </div>
-  </section>
-
-  <section id="clients">
-    <div class="wrap">
-      <div class="sec-head">
-        <span class="sec-tag">Three-Client Harmony</span>
-        <h2>办公室、外勤路、飞书里——同一个 v7 工作台</h2>
-        <p class="sec-lead">三端共享同一份 PostgreSQL 事实源、同一套权限隔离、同一个越来越懂你的 AI 副驾。</p>
-      </div>
-
-      <div class="tabs-shell">
-        <div class="tablist" role="tablist" aria-label="三端产品切换">
-          <button class="tab-btn" role="tab" aria-selected="true" aria-controls="tp-web" id="tab-web" tabindex="0">🌐 Web 工作台</button>
-          <button class="tab-btn" role="tab" aria-selected="false" aria-controls="tp-win" id="tab-win" tabindex="-1">💻 Windows 桌面端</button>
-          <button class="tab-btn" role="tab" aria-selected="false" aria-controls="tp-fs" id="tab-fs" tabindex="-1">💬 飞书移动工作台 + 机器人</button>
-        </div>
-
-        <div class="tabpanel" role="tabpanel" id="tp-web" aria-labelledby="tab-web">
-          <div>
-            <span class="tp-badge">打开浏览器即用 · Vue 3 全新重构</span>
-            <h3>活动工作台 + 预算活账本 + AI 副驾</h3>
-            <p class="sec-lead">按服务单元组织全部事实、收件箱、交付物与红黄灯体检，彻底告别翻找多层文件夹。</p>
-            <ul class="tp-list">
-              <li>驾驶舱实时汇总预算执行率、指标进度、缺项目书提醒与红灯待办</li>
-              <li>单页完成事实卡编辑、素材收件箱分拣、三脉冲打包与版本回滚</li>
-              <li>右侧 AI 副驾随页携带当前单元上下文，内置个人隔离 Skill 自进化</li>
-              <li>在线安全预览与下载（全链路 Header 鉴权，无 URL 明文令牌泄露）</li>
-            </ul>
-            <a class="btn btn-primary btn-sm" href="/app/">进入在线工作台 →</a>
-          </div>
-          <div class="tp-mock">
-            <div class="mock-card"><b>📊 机构驾驶舱</b><span>示范项目 · 指标进度与预算执行率实时联动</span></div>
-            <div class="mock-card"><b>🚦 迎检体检面板</b><span>红灯拦截提交 · 黄灯可核实豁免留痕</span></div>
-            <div class="mock-card"><b>✨ 个人隔离 AI Skill</b><span>记住每个社工的文风与写作习惯，自动进化</span></div>
-          </div>
-        </div>
-
-        <div class="tabpanel" role="tabpanel" id="tp-win" aria-labelledby="tab-win" hidden>
-          <div>
-            <span class="tp-badge">v0.6.6 · Tauri 2 纯 v7 轻壳</span>
-            <h3>和 WPS / Word 融为一体的桌面端</h3>
-            <p class="sec-lead">保持你最熟悉的 WPS 编辑习惯，同时获得文件直投收件箱、冲突保护锁与本地安全导出。</p>
-            <ul class="tp-list">
-              <li>一键用本地 WPS 打开 v7 交付物，<strong>保存自动回传 `wps-sync` 并启用保护锁</strong></li>
-              <li>远端版本 SHA256 乐观锁检测，杜绝双人编辑静默覆盖</li>
-              <li>右键直发文件进指定活动收件箱，整活动包安全解压到本地授权目录</li>
-              <li>严格来源与路径白名单防护，支持自建签名自动更新与飞书桌面提醒</li>
-            </ul>
-            <a class="btn btn-primary btn-sm" href="#apply">联系获取桌面安装包</a>
-          </div>
-          <div class="tp-mock">
-            <div class="mock-card"><b>🟢 交付物已自动同步</b><span>《07-简报.docx》（已启用 WPS 精修保护锁）</span></div>
-            <div class="mock-card"><b>🛡️ 并发冲突自动拦截</b><span>远端版本已更新时暂停回传，绝不覆盖他人稿件</span></div>
-            <div class="mock-card"><b>🔔 飞书事件直达桌面</b><span>督导审阅与收件箱动态实时系统弹窗</span></div>
-          </div>
-        </div>
-
-        <div class="tabpanel" role="tabpanel" id="tp-fs" aria-labelledby="tab-fs" hidden>
-          <div>
-            <span class="tp-badge">纯 v7 长连接 · 免登直达移动页</span>
-            <h3>飞书里发图发语音，点卡片秒进移动工作台</h3>
-            <p class="sec-lead">不需要再维护独立手机 App。直接用团队每天都在用的飞书完成外勤采集、查看体检与提交审阅。</p>
-            <ul class="tp-list">
-              <li>发照片/PDF/语音直接投喂当前服务单元统一收件箱，自动识别发票/物资/活动照</li>
-              <li>本地 faster-whisper 语音转写直通主服务端 Copilot，能力与 Web 完全一致</li>
-              <li>多图连发自动防抖合并为一张汇总卡片，展示发票金额与识别摘要</li>
-              <li>卡片自带 60 秒一次性免登链接，一键跳转飞书移动工作台 <code>#/m/</code> 视图</li>
-            </ul>
-            <a class="btn btn-alt btn-sm" href="#apply">了解飞书接入</a>
-          </div>
-          <div class="tp-mock">
-            <div class="mock-card"><b>📸 素材已批量入库</b><span>活动照 3 张 · 物资照 1 张 · 发票 1 张（¥280.00）</span></div>
-            <div class="mock-card"><b>📋 体检核对卡片</b><span>红灯 0 项 · 黄灯 1 项 · 点按钮直接提交督导审阅</span></div>
-            <div class="mock-card"><b>🧠 单一大脑零割裂</b><span>与 Web / 桌面端共享同一套 v7 接口与个人 Skill</span></div>
-          </div>
+      <div class="hero-stage">
+        <video class="hero-video" autoplay loop muted playsinline poster="assets/splash-duo-poster.png">
+          <source src="assets/splash-duo.webm" type="video/webm">
+        </video>
+        <div class="chip-row">
+          <span class="chip">WPS 自动存稿</span>
+          <span class="chip warm">随手丢材料</span>
+          <span class="chip">贴心核对提醒</span>
         </div>
       </div>
     </div>
   </section>
 
-  <section id="engines">
+  <section id="story">
     <div class="wrap">
-      <div class="sec-head">
-        <span class="sec-tag">Core Engines · v7</span>
-        <h2>支撑社工全流程的六大核心引擎</h2>
-        <p class="sec-lead">去除了旧版冗余双轨，精简出不到原来一半的纯净核心代码，只保留真正高频好用的能力。</p>
-      </div>
-      <div class="bento">
-        <article class="bento-card wide">
-          <span class="b-tag">统一事实源 · 三脉冲同源出件</span>
-          <h3>一处录入，整包联动，精修不丢</h3>
-          <p>以不可变 ID 与结构化事实卡作为唯一数据源，所有附件按 SHA256 内容寻址去重存入 Blob 池。一键生成 <strong>pre_pack（备料包）</strong>、<strong>post_pack（交差包）</strong> 与 <strong>finance_pack（报账包）</strong>，保留历史 5 版秒级回滚；WPS 手工精修稿自动加锁不被覆盖。</p>
-          <div class="b-chips">
-            <span>单一事实源</span><span>SHA256 去重资产池</span><span>WPS 精修锁</span><span>5 版本历史回滚</span>
-          </div>
-        </article>
-        <article class="bento-card">
-          <span class="b-tag">红黄灯迎检 + 活账本</span>
-          <h3>该拦的拦，该提示的不误拦</h3>
-          <p>重复发票、超预算、缺签字等硬伤报<strong>红灯</strong>拦截提交；报销物资未在简报提及只报<strong>黄灯</strong>提醒核实并支持留痕豁免。项目预算执行率与指标完成度实时联动。</p>
-          <div class="b-chips"><span>红灯硬拦截</span><span>黄灯可豁免</span><span>实时执行率</span></div>
-        </article>
-        <article class="bento-card">
-          <span class="b-tag">AI 副驾 · 隔离 Skill</span>
-          <h3>越用越懂每个社工的习惯</h3>
-          <p>每个账号拥有独立隔离的 Copilot Skill，自动沉淀常用文风、表达习惯与规避套话；高风险写操作先弹确认卡、支持一键撤销，内置合规与 PII 隐私护栏。</p>
-          <div class="b-chips"><span>用户 Skill 隔离</span><span>确认卡 + 撤销</span><span>管理员可控启停</span></div>
-        </article>
-        <article class="bento-card">
-          <span class="b-tag">去 AI 味 v2</span>
-          <h3>洗净套话，数字零篡改</h3>
-          <p>覆盖 7 类社工文书，支持基于 v7 交付物版本链的 <code>.docx</code> 原位去 AI 味改写（自动留存旧版），内置事实零篡改护栏，改错数字/日期/金额自动回退原文。</p>
-          <div class="b-chips"><span>7 类规则权重</span><span>版本化原位改写</span><span>数字零篡改</span></div>
-        </article>
-        <article class="bento-card">
-          <span class="b-tag">模板自愈填充</span>
-          <h3>街道发来任何表都能填</h3>
-          <p>兼容 <code>{{}}</code> / <code>【】</code> / <code>[]</code> / <code>__字段__</code> 多语法与同义词表；空白表自动扫标签填格、Word 动态扩行保样式、Excel 合并格防报错并自动顺延 <code>SUM</code> 公式。</p>
-          <div class="b-chips"><span>多机构套模板</span><span>动态扩行</span><span>一键预检</span></div>
-        </article>
-        <article class="bento-card">
-          <span class="b-tag">CRM · 知识库 · 备份</span>
-          <h3>住民档案、参考资料与定时备份</h3>
-          <p>居民通讯录支持脱敏查看与待跟进提醒；公共知识库提供语义与关键词检索；保留 Google Drive 定时备份与 <strong>IMA 知识库单向同步</strong>，重要资料双重保险。</p>
-          <div class="b-chips"><span>号码脱敏审计</span><span>公共知识库</span><span>IMA + 云盘备份</span></div>
-        </article>
+      <div class="story">
+        <div class="story-media">
+          <img src="assets/scene-field.jpg" alt="活动现场随手拍归档">
+        </div>
+        <div>
+          <span class="tag">活动现场</span>
+          <h2>拍完照发句话，材料就收好了</h2>
+          <p>不用回家翻相册、倒微信文件。</p>
+          <ul class="ticks">
+            <li>拖照片、发票或录音，自动归进对应活动</li>
+            <li>飞书顺手发语音，自动记下实到人数</li>
+            <li>重复照片和票据，提前帮你温柔提醒</li>
+          </ul>
+        </div>
       </div>
 
-      <details class="api-box" id="api-example">
-        <summary>
-          <span>开发者与自动化接口示例（98 条纯净 v7 OpenAPI 路径，可接外部 Agent / OA）</span>
-          <small>点击展开 curl 示例 ▾</small>
-        </summary>
-        <p class="api-meta">所有写接口与会话认证统一使用 <code>Authorization: Bearer &lt;token&gt;</code>（登录令牌或 API Key 同一位置）。</p>
-        <pre id="code"># 1. 上传项目申报书创建 v7 项目并自动拆分活动（editor / admin）
-curl -X POST https://shegong.me/sw-api/api/v7/projects/from-docx \
-  -H "Authorization: Bearer &lt;YOUR_TOKEN&gt;" \
-  -F "file=@项目申报书.docx"
+      <div class="story rev">
+        <div class="story-media">
+          <img src="assets/scene-desk.jpg" alt="安静办公桌一次出稿">
+        </div>
+        <div>
+          <span class="tag">回到工位</span>
+          <h2>填一次事实，整套文档同步出齐</h2>
+          <p>改一个数字，不必再把四五份 Word 重改一遍。</p>
+          <ul class="ticks">
+            <li>活动前备料、活动后出稿、月底报账</li>
+            <li>WPS 打开精修，保存后自动回传不上覆</li>
+            <li>柔白 / 暖纸护眼 / 暗色三主题切换</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
 
-# 2. 为指定服务单元一键生成交差包 post_pack（默认开启去 AI 味 + WPS 精修保护锁）
-curl -X POST https://shegong.me/sw-api/api/v7/units/&lt;UNIT_ID&gt;/packs/post_pack \
-  -H "Authorization: Bearer &lt;YOUR_TOKEN&gt;" \
+  <section id="apps">
+    <div class="wrap">
+      <div class="ends-head">
+        <h2>三个端，同一份暖心工作台</h2>
+        <p>在工位、在社区、在路上，打开即用。</p>
+      </div>
+      <div class="ends">
+        <div class="end-card">
+          <div class="end-thumb"><img src="assets/mascot-solo.png" alt="Web 工作台"></div>
+          <span class="tp-badge">打开即用</span>
+          <h3>Web 工作台</h3>
+          <p>项目书拆活动、出稿、审批与活账本。</p>
+          <a class="btn btn-soft btn-sm" href="/app/#/login">打开网页端</a>
+        </div>
+        <div class="end-card">
+          <div class="end-thumb"><img src="assets/mascot-duo.png" alt="Windows 桌面端与桌宠"></div>
+          <span class="tp-badge">v0.6.7 · 含可爱桌宠</span>
+          <h3>Windows 桌面端</h3>
+          <p>WPS 自动回传、拖文件给桌宠归档、喝水提醒。</p>
+          <a class="btn btn-primary btn-sm" href="https://shegong.me/sw-api/api/public/desktop/download/social-worker_0.6.7_x64-setup.exe">下载安装包</a>
+        </div>
+        <div class="end-card">
+          <div class="end-thumb"><img src="assets/splash-solo-poster.png" alt="飞书移动外勤" style="border-radius:14px"></div>
+          <span class="tp-badge">外勤顺手用</span>
+          <h3>飞书移动协同</h3>
+          <p>群里发照片发语音，自动进入对应活动收件箱。</p>
+          <a class="btn btn-soft btn-sm" href="/app/#/m/field">打开移动版</a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="final">
+    <div class="wrap">
+      <div class="final-card">
+        <h2>今天就少加班半小时吧</h2>
+        <p>不需要学复杂流程，打开就能陪你开始。</p>
+        <div class="cta-row">
+          <a class="btn btn-primary" href="/app/#/login">进入社工工作台</a>
+          <a class="btn btn-soft" href="https://shegong.me/sw-api/api/public/desktop/download/social-worker_0.6.7_x64-setup.exe">下载 Windows 版</a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <div class="wrap">
+    <details class="api-box">
+      <summary><span>开发者与机构集成（v7 API 示例）</span><span>展开 ▾</span></summary>
+      <p class="api-meta">写接口需 <code>editor / admin</code> 角色令牌；大模型端点可在 <code>config/api.yaml</code> 切换为自建或本地模型。</p>
+      <pre>curl -X POST https://shegong.me/sw-api/api/v7/projects/from-docx \
+  -H "Authorization: Bearer $SW_TOKEN" \
+  -F "file=@proposal.docx"
+
+curl -X POST https://shegong.me/sw-api/api/v7/units/$UNIT_ID/packs/post_pack \
+  -H "Authorization: Bearer $SW_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"de_ai":true}'</pre>
-        <p class="api-meta" style="margin:10px 0 0">新建项目与打包接口开放给 <code>editor / admin</code>；打包默认跳过已人工精修的 <code>wps_edited</code> 交付物。</p>
-        <div class="api-actions">
-          <button type="button" class="btn btn-mint btn-sm" id="copy-code">复制示例</button>
-          <span id="copy-status" role="status" style="font-size:.84rem;color:var(--mint)"></span>
-          <a href="/sw-api/api/public/api-doc.md" target="_blank" rel="noopener" style="margin-left:auto;font-size:.85rem;color:var(--mint);text-decoration:underline">查看完整 API 文档 ↗</a>
-        </div>
-      </details>
-    </div>
-  </section>
-
-  <section id="flow" style="background:var(--surface-2);border-top:1px solid var(--line);border-bottom:1px solid var(--line)">
-    <div class="wrap">
-      <div class="sec-head">
-        <span class="sec-tag">End-to-End Flow</span>
-        <h2>从项目书进来，到迎检 ZIP 出去，只走四步</h2>
-      </div>
-      <div class="flow">
-        <article class="step">
-          <span class="step-num">STEP 01</span>
-          <h3>项目书拆解</h3>
-          <p>上传申报书自动生成项目信息、预算指标与活动单元；空白项目自动提醒补传。</p>
-        </article>
-        <article class="step">
-          <span class="step-num">STEP 02</span>
-          <h3>筹备备料包</h3>
-          <p>确认事实卡后一键出 <code>pre_pack</code>；需微调用桌面端 WPS 打开，保存即自动加锁回传。</p>
-        </article>
-        <article class="step">
-          <span class="step-num">STEP 03</span>
-          <h3>收件箱归集</h3>
-          <p>飞书或网页把照片、发票、语音一股脑丢进收件箱，自动分拣压缩并提炼事实增量。</p>
-        </article>
-        <article class="step">
-          <span class="step-num">STEP 04</span>
-          <h3>交差与体检</h3>
-          <p>一键出 <code>post_pack</code> 与报账包，过红黄灯体检与督导审阅后，实时导出标准目录 ZIP。</p>
-        </article>
-      </div>
-    </div>
-  </section>
-
-  <section id="price">
-    <div class="wrap">
-      <div class="sec-head">
-        <span class="sec-tag">Beta &amp; Deployment</span>
-        <h2>先拿一个真项目免费试，好不好用你自己算工时</h2>
-      </div>
-      <div class="price-grid">
-        <article class="price">
-          <span class="p-tag">限 20 家机构</span>
-          <h3>免费内测</h3>
-          <div class="p-num">¥0</div>
-          <ul>
-            <li>完整开放 Web 工作台、Windows 桌面端与飞书接入</li>
-            <li>协助导入 1 个真实在手项目并完成活动拆分</li>
-            <li>开放个人隔离 Copilot Skill 与去 AI 味改写</li>
-          </ul>
-          <a class="btn btn-alt" href="#apply">立即申请内测</a>
-        </article>
-        <article class="price feat">
-          <span class="p-tag">推荐 · 社工机构</span>
-          <h3>机构团队版</h3>
-          <div class="p-num">按机构报价</div>
-          <ul>
-            <li>无限服务单元归档、专属模板套零代码接入</li>
-            <li>每人独立 Copilot Skill 与预算活账本驾驶舱</li>
-            <li>Google Drive 与 IMA 定时备份 + 技术支持</li>
-          </ul>
-          <a class="btn btn-mint" href="mailto:nd0104@qq.com?subject=%E5%92%A8%E8%AF%A2%E7%A4%BE%E5%B7%A5%E5%B7%A5%E4%BD%9C%E5%8F%B0%E5%9B%A2%E9%98%9F%E7%89%88">邮件咨询团队版</a>
-        </article>
-        <article class="price">
-          <span class="p-tag">政企 / 合规要求</span>
-          <h3>私有化部署</h3>
-          <div class="p-num">面议</div>
-          <ul>
-            <li>部署到机构自有服务器或内网环境</li>
-            <li>支持切换自建或本地模型，外部出口可开关可审计</li>
-            <li>可按需对接现有 OA、飞书、IMA 与自定义域名</li>
-          </ul>
-          <a class="btn btn-alt" href="mailto:nd0104@qq.com?subject=%E5%92%A8%E8%AF%A2%E7%A4%BE%E5%B7%A5%E5%B7%A5%E4%BD%9C%E5%8F%B0%E7%A7%81%E6%9C%89%E9%83%A8%E7%BD%B2">咨询私有部署</a>
-        </article>
-      </div>
-    </div>
-  </section>
-
-  <section id="faq" style="padding-top:12px">
-    <div class="wrap">
-      <div class="sec-head">
-        <span class="sec-tag">FAQ</span>
-        <h2>你最关心的几个问题</h2>
-      </div>
-      <div class="faq">
-        <details open>
-          <summary>数据安全吗？会不会把项目材料喂给外部模型？</summary>
-          <p>项目文件与数据库均由部署方自主掌控，权限按 <code>readonly / write / admin</code> 严格隔离，居民手机号默认脱敏。调用大模型时只发送生成当前文书所需的最小上下文；如果机构有更严格的合规要求，系统支持切换<strong>自建或本地模型</strong>，并可关闭全部外部出口。</p>
-        </details>
-        <details>
-          <summary>为什么取消独立手机 App，改用飞书移动工作台？</summary>
-          <p>社工手机里本来就装着飞书。改成飞书内免登直达的移动工作台 + 机器人长连接后，不用反复装包升级，发图发语音顺手就能入箱出件，三端始终共享同一套 v7 逻辑。</p>
-        </details>
-        <details>
-          <summary>WPS 手改过的文档会被重新生成覆盖吗？</summary>
-          <p>不会。通过桌面端打开并保存回传的交付物会自动标记为 <code>wps_edited</code> 并加保护锁，后续重新执行打包时默认跳过；同时所有交付物保留历史版本，随时可一键回滚。</p>
-        </details>
-        <details>
-          <summary>报销物资还没写进简报，系统会卡死不让交吗？</summary>
-          <p>不会。重复发票、超预算、缺签字等确定性问题报<strong>红灯</strong>拦截；物资暂未在简报正文体现时只报<strong>黄灯</strong>提醒核实（因为现场常常先办活动、后补简报），核实后可填写理由留痕豁免。</p>
-        </details>
-      </div>
-    </div>
-  </section>
-
-  <section class="cta" id="apply">
-    <div class="wrap">
-      <div class="cta-card">
-        <div>
-          <small>免费内测 · 限 20 家机构</small>
-          <h2>拿一个最折腾你的项目来试试。</h2>
-          <p>把机构名、在手项目数、最耗时的一类材料发给我们，三个工作日内帮你把 v7 工作台和专属模板跑起来。</p>
-        </div>
-        <div class="cta-actions">
-          <a class="btn btn-mint" href="mailto:nd0104@qq.com?subject=%E7%94%B3%E8%AF%B7%E7%A4%BE%E5%B7%A5%E5%B7%A5%E4%BD%9C%E5%8F%B0%E5%86%85%E6%B5%8B&amp;body=%E6%9C%BA%E6%9E%84%E5%90%8D%EF%BC%9A%0A%E5%9C%A8%E6%89%8B%E9%A1%B9%E7%9B%AE%E6%95%B0%EF%BC%9A%0A%E6%9C%80%E8%80%97%E6%97%B6%E7%9A%84%E6%9D%90%E6%96%99%EF%BC%9A%0A%E7%8E%B0%E5%9C%A8%E6%80%8E%E4%B9%88%E5%81%9A%EF%BC%9A">发申请邮件</a>
-          <button type="button" class="btn btn-alt" id="copy-template">复制申请模板</button>
-          <span id="copy-tpl-status" role="status" style="text-align:center;font-size:.84rem;color:var(--mint)"></span>
-          <a class="cta-mail" href="mailto:nd0104@qq.com">nd0104@qq.com</a>
-        </div>
-      </div>
-    </div>
-  </section>
+    </details>
+  </div>
 </main>
 
 <footer>
   <div class="wrap foot">
-    <a class="brand" href="#top"><span class="mark"><svg aria-hidden="true"><use href="#logo"/></svg></span>社工工作台</a>
-    <nav aria-label="页脚导航">
-      <a href="#compare">省时对比</a>
-      <a href="#clients">三端协同</a>
-      <a href="#faq">常见问题</a>
-      <a href="mailto:nd0104@qq.com">联系：nd0104@qq.com</a>
-      <a href="/app/">工作台</a>
-      <a href="?lang=en" data-set-lang="en" lang="en">English</a>
+    <span>© 2026 社工工作台 · 温柔高效，把时间还给居民</span>
+    <nav>
+      <a href="/app/#/login">工作台</a>
+      <a href="/sw-api/api/public/api-doc.md">API 文档</a>
+      <a href="en/">English</a>
     </nav>
-    <small>© 2026 社工工作台 · shegong.me</small>
   </div>
 </footer>
-
-<script>
-const SIM_DATA={
-  proposal:{
-    chat:'上传《年度社区服务项目申报书.docx》，点击「创建并自动拆解」。',
-    ai:'已绑定项目书交付物、提取周期与预算指标，并按指标计划自动拆分为 4 个独立服务单元；空白立项项目会自动标红提醒补交项目书。',
-    files:[
-      ['项目申报书（已绑定 proj_plan）','已解析指标',''],
-      ['4 个服务单元自动就绪','活动 / 小组 / 个案',''],
-      ['项目预算活账本已初始化','实时计算执行率','']
-    ],
-    fl:'耗时：约 6 秒（传统手动建档约 1 小时）',
-    fr:'✓ 无项目书自动待办预警'
-  },
-  pack:{
-    chat:'（飞书刚投喂 5 张照片 + 1 张发票 PDF + 1 条语音速记）“生成交差包。”',
-    ai:'收件箱已完成防膨胀压缩与分类提炼；基于单一事实源一键生成带图简报、总结与监督记录，并自动保护 WPS 手工精修稿。',
-    files:[
-      ['07-活动简报.docx（post_pack）','已嵌图 · 可回滚',''],
-      ['12-发票/报销凭证.pdf','已记入活账本',''],
-      ['WPS 精修保护锁','未覆盖人工改稿','']
-    ],
-    fl:'耗时：约 20 秒（传统排版约 2 小时）',
-    fr:'✓ SHA256 内容寻址去重完成'
-  },
-  audit:{
-    chat:'“提交督导审阅前帮我体检一下，并把总结原位去一下 AI 味。”',
-    ai:'红黄灯体检完成：0 个红灯硬伤，1 个黄灯提醒（物资暂未在简报提及，可核实豁免）；总结已原位改写 5 处套话，数字与编号 0 篡改。',
-    files:[
-      ['06-总结报告.docx','版本化去 AI 味',''],
-      ['红灯拦截：重复发票/超预算','0 项（可提交）',''],
-      ['黄灯提醒：物资描述待核实','1 项 · 不误拦','warn']
-    ],
-    fl:'耗时：约 9 秒（人工迎检复核约 1 小时）',
-    fr:'✓ 留存 5 版历史随时回滚'
-  }
-};
-document.querySelectorAll('.sim-btn').forEach(btn=>{
-  btn.addEventListener('click',()=>{
-    document.querySelectorAll('.sim-btn').forEach(b=>{b.classList.remove('active');b.setAttribute('aria-selected','false');});
-    btn.classList.add('active');btn.setAttribute('aria-selected','true');
-    const d=SIM_DATA[btn.dataset.sim];
-    document.getElementById('sim-chat').textContent=d.chat;
-    document.getElementById('sim-ai').textContent=d.ai;
-    document.getElementById('sim-files').innerHTML=d.files.map(f=>`<div class="sim-file"><span>${f[0]}</span><small class="${f[2]}">${f[1]}</small></div>`).join('');
-    document.getElementById('sim-foot-l').textContent=d.fl;
-    document.getElementById('sim-foot-r').textContent=d.fr;
-  });
-});
-document.querySelectorAll('[role=tablist]').forEach(group=>{
-  const items=Array.from(group.querySelectorAll('[role=tab][aria-controls]'));
-  if(!items.length)return;
-  const select=(idx,focus)=>{
-    items.forEach((it,i)=>{
-      const on=i===idx;
-      it.setAttribute('aria-selected',String(on));
-      it.tabIndex=on?0:-1;
-      document.getElementById(it.getAttribute('aria-controls')).hidden=!on;
-    });
-    if(focus)items[idx].focus();
-  };
-  items.forEach((it,i)=>it.addEventListener('click',()=>select(i,false)));
-  group.addEventListener('keydown',e=>{
-    const i=items.indexOf(e.target);if(i<0)return;
-    let next=null;
-    if(e.key==='ArrowRight')next=(i+1)%items.length;
-    if(e.key==='ArrowLeft')next=(i+items.length-1)%items.length;
-    if(e.key==='Home')next=0;
-    if(e.key==='End')next=items.length-1;
-    if(next!==null){e.preventDefault();select(next,true);}
-  });
-});
-document.querySelectorAll('[data-set-lang]').forEach(el=>{
-  el.addEventListener('click',()=>{document.cookie='sw_lang='+el.dataset.setLang+'; path=/; max-age=31536000; SameSite=Lax';});
-});
-document.getElementById('copy-code').addEventListener('click',async()=>{
-  const code=document.getElementById('code'),status=document.getElementById('copy-status');
-  try{await navigator.clipboard.writeText(code.textContent);status.textContent='已复制';setTimeout(()=>{status.textContent='';},3000);}
-  catch{status.textContent='请手动选中复制';}
-});
-document.getElementById('copy-template').addEventListener('click',async()=>{
-  const tpl='机构名：\n在手项目数：\n最耗时的材料：\n现在怎么做：';
-  const status=document.getElementById('copy-tpl-status');
-  try{await navigator.clipboard.writeText(tpl);status.textContent='已复制，请在邮件中粘贴发送至 nd0104@qq.com';setTimeout(()=>{status.textContent='';},4500);}
-  catch{status.textContent='请直接发邮件至 nd0104@qq.com';}
-});
-</script>
 </body>
 </html>

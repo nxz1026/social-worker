@@ -3,8 +3,10 @@ import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { authApi, miscApi, v7Api } from '@/api/v7';
 import { hasSwHost, notifyPet } from '@/api/swHost';
-import { canWrite, clearSession, isAdmin, refreshProjects, session, toast, toggleTheme } from '@/stores/session';
+import { canWrite, clearSession, isAdmin, refreshProjects, session, themeIcon, themeLabel, toast, toggleTheme } from '@/stores/session';
 import CopilotDock from './CopilotDock.vue';
+
+const brandHeart = `${import.meta.env.BASE_URL || '/app/'}mascot/brand-heart.png`;
 
 const route = useRoute();
 const router = useRouter();
@@ -97,11 +99,11 @@ async function createProject() {
     newProjBudget.value = 0;
     await refreshProjects();
     toast('已创建空白项目，请尽快补传项目书以拆分活动', 'warn');
-    notifyPet('scold', '该项目缺少项目书，记得补传哦');
+    notifyPet('scold', '小本本记好啦，补传项目书就能自动拆活动～');
     router.push(`/projects/${encodeURIComponent(p.id)}`);
   } catch (err) {
     toast(err instanceof Error ? err.message : '创建项目失败', 'err');
-    notifyPet('rescue', '项目书解析失败');
+    notifyPet('rescue', '解析遇到小状况，再试一次看看');
   } finally {
     creatingProj.value = false;
   }
@@ -154,15 +156,16 @@ onUnmounted(() => {
   <div class="app-shell">
     <aside class="sidebar">
       <div class="brand-row">
-        <span class="brand-mark">社</span>
+        <img :src="brandHeart" class="brand-logo" alt="社工工作台" />
         <div>
           <div class="brand-title">社工工作台</div>
-          <div class="brand-sub">v7 三脉冲工作台</div>
+          <div class="brand-sub">温柔陪跑 · 轻松出稿</div>
         </div>
       </div>
 
       <router-link class="nav-item" :class="{ active: route.path === '/dashboard' }" to="/dashboard">
-        <span>🏠</span><span>今日工作台</span>
+        <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 10v10h14V10"/></svg>
+        <span>今日工作台</span>
       </router-link>
 
       <div class="nav-group-label">
@@ -177,7 +180,7 @@ onUnmounted(() => {
           :class="{ active: route.params.projectId === p.id }"
           :to="`/projects/${encodeURIComponent(p.id)}`"
         >
-          <span>📁</span>
+          <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>
           <span class="nav-ellipsis">{{ p.short_name || p.name }}</span>
           <span v-if="p.red_count" class="badge err">{{ p.red_count }}</span>
         </router-link>
@@ -186,24 +189,30 @@ onUnmounted(() => {
 
       <div class="nav-group-label"><span>工作模块</span></div>
       <router-link class="nav-item" :class="{ active: route.path === '/people' }" to="/people">
-        <span>👥</span><span>人员通讯录</span>
+        <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M3 19a6 6 0 0 1 12 0"/><path d="M16 11.5a3 3 0 1 0 0-6"/><path d="M18 19a5 5 0 0 0-3-4.6"/></svg>
+        <span>人员通讯录</span>
       </router-link>
       <router-link class="nav-item" :class="{ active: route.path === '/kb' }" to="/kb">
-        <span>📚</span><span>知识中心</span>
+        <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2Z"/></svg>
+        <span>知识中心</span>
       </router-link>
       <router-link class="nav-item" :class="{ active: route.path === '/templates' }" to="/templates">
-        <span>🧩</span><span>模板与套系</span>
+        <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+        <span>模板与套系</span>
       </router-link>
       <router-link v-if="showMobileEntry" class="nav-item" to="/m/field">
-        <span>📱</span><span>移动外勤模式</span>
+        <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M12 18h.01"/></svg>
+        <span>移动外勤模式</span>
       </router-link>
 
       <div class="nav-group-label"><span>管理与个人</span></div>
       <router-link class="nav-item" :class="{ active: route.path === '/settings' }" to="/settings">
-        <span>⚙️</span><span>个人中心</span>
+        <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M4.9 4.9l2.1 2.1m10 10 2.1 2.1M2 12h3m14 0h3M4.9 19.1 7 17m10-10 2.1-2.1"/></svg>
+        <span>个人中心</span>
       </router-link>
       <router-link v-if="isAdmin" class="nav-item" :class="{ active: route.path === '/admin' }" to="/admin">
-        <span>🛡️</span><span>系统管理</span>
+        <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/></svg>
+        <span>系统管理</span>
       </router-link>
 
       <div class="sidebar-foot">
@@ -228,10 +237,10 @@ onUnmounted(() => {
             type="button"
             @click="session.copilotOpen = !session.copilotOpen"
           >
-            ✦ AI 助手
+            ✦ AI 小搭档
           </button>
-          <button class="btn ghost sm" type="button" @click="toggleTheme">
-            {{ session.theme === 'dark' ? '☀️ 亮色' : '🌙 暗色' }}
+          <button class="btn ghost sm" type="button" title="切换柔白 / 暖纸护眼 / 暗色主题" @click="toggleTheme">
+            {{ themeIcon() }} {{ themeLabel() }}
           </button>
         </div>
       </header>

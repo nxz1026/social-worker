@@ -116,7 +116,7 @@ async function send(preset?: string) {
   messages.value.push(aiMsg);
   sending.value = true;
   statusText.value = '正在思考…';
-  notifyPet('thinking', 'AI 副驾思考中…');
+  notifyPet('thinking', '正在帮你想点子…');
   scrollToBottom();
 
   let hadError = false;
@@ -191,7 +191,7 @@ async function send(preset?: string) {
       }
     }
     if (!hadError) {
-      notifyPet('celebrate', '回答准备好了！');
+      notifyPet('celebrate', '想好啦，快看看 ✨');
     } else {
       notifyPet('idle');
     }

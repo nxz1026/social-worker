@@ -30,7 +30,7 @@ function isOutOfSync(dlv: DeliverableItem | undefined): boolean {
 <template>
   <section class="card stack" style="gap: 12px;">
     <div class="card-head" style="margin: 0;">
-      <h3 class="card-title">🚀 三脉冲打包出稿与交付物清单</h3>
+      <h3 class="card-title">🌸 一键出稿与材料清单</h3>
     </div>
 
     <div v-if="unitKind === 'case'" class="pulse-grid">

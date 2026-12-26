@@ -141,15 +141,15 @@ async function submitNote(text: string) {
 async function handleFiles(files: File[]) {
   if (!ws.value || !files.length) return;
   busy.value = 'inbox';
-  notifyPet('thinking', '正在智能归档材料…');
+  notifyPet('thinking', '正在帮你整理材料…');
   try {
     const res = await v7Api.uploadInbox(ws.value.unit.id, files, '', false);
     toast(`已分拣 ${res.items.length} 项到收件箱`, 'ok');
-    notifyPet('celebrate', '材料归档完成！');
+    notifyPet('celebrate', '材料整理好啦 ✨');
     await load();
   } catch (err) {
     toast(err instanceof Error ? err.message : '上传分拣失败', 'err');
-    notifyPet('rescue', '归档失败，请重试');
+    notifyPet('rescue', '整理遇到点小状况，再试一次吧');
   } finally {
     busy.value = '';
   }
@@ -168,16 +168,16 @@ async function resolveInbox(inboxId: string, decision: 'apply' | 'dismiss') {
 async function runPack(packKind: string) {
   if (!ws.value) return;
   busy.value = packKind;
-  notifyPet('thinking', '正在生成活动文档包…');
+  notifyPet('thinking', '正在帮你出稿，稍等一下下…');
   try {
     const res = await v7Api.runPack(ws.value.unit.id, packKind, { de_ai: true });
     const skipped = (res.result.skipped_wps_edited as string[]) || [];
-    toast(skipped.length ? `已生成，并跳过保护 WPS 精修稿：${skipped.join('、')}` : '阶段材料包已同源生成', skipped.length ? 'warn' : 'ok');
-    notifyPet('celebrate', '文档包生成完成！');
+    toast(skipped.length ? `已生成，并跳过保护 WPS 精修稿：${skipped.join('、')}` : '材料已同源生成好啦', skipped.length ? 'warn' : 'ok');
+    notifyPet('celebrate', '文档包出齐啦，辛苦咯 ✨');
     await load();
   } catch (err) {
     toast(err instanceof Error ? err.message : '生成失败', 'err');
-    notifyPet('rescue', '生成遇到异常，请检查提示');
+    notifyPet('rescue', '出稿遇到小状况，我来陪你看看');
   } finally {
     busy.value = '';
   }
@@ -224,19 +224,19 @@ async function matchPhotos() {
 async function doWorkflow(action: 'submit' | 'approve' | 'reject' | 'reopen', comment = '') {
   if (!ws.value) return;
   if (action === 'submit' && (ws.value.audit?.red_lights || []).length > 0) {
-    notifyPet('scold', '还有红灯未解决，先修完再提交哦');
-    toast('当前存在阻断提交的红灯项，请先修复后再提交', 'warn');
+    notifyPet('scold', '提交前还差几处小核对哦～');
+    toast('提交前还有几处需要核对的小项，处理完就可以啦', 'warn');
     return;
   }
   try {
     await v7Api.workflow(ws.value.unit.id, action, comment);
     showReject.value = false; rejectComment.value = '';
     toast('状态已更新', 'ok');
-    if (action === 'submit' || action === 'approve') notifyPet('celebrate', '流程状态已更新！');
+    if (action === 'submit' || action === 'approve') notifyPet('celebrate', '太棒啦！这一步搞定，记得喝口水～');
     await load();
   } catch (err) {
     toast(err instanceof Error ? err.message : '流转失败', 'err');
-    if ((ws.value.audit?.red_lights || []).length > 0) notifyPet('scold', '还有红灯未解决，先修完再提交哦');
+    if ((ws.value.audit?.red_lights || []).length > 0) notifyPet('scold', '提交前还差几处小核对哦～');
   }
 }
 
@@ -253,7 +253,7 @@ async function openWps(key: string) {
 
 async function rollback(key: string) {
   if (!ws.value) return;
-  try { await v7Api.rollbackDeliverable(ws.value.unit.id, key); toast('已回滚至上一版本', 'ok'); notifyPet('rescue', '已安全回滚到上一版本'); await load(); }
+  try { await v7Api.rollbackDeliverable(ws.value.unit.id, key); toast('已回滚至上一版本', 'ok'); notifyPet('rescue', '已安全回退到上一版，别担心～'); await load(); }
   catch (err) { toast(err instanceof Error ? err.message : '回滚失败', 'err'); }
 }
 

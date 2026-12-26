@@ -2,7 +2,7 @@
 import { ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { authApi } from '@/api/v7';
-import { hydrateSession, session, toggleTheme } from '@/stores/session';
+import { hydrateSession, session, themeIcon, themeLabel, toggleTheme } from '@/stores/session';
 
 const router = useRouter();
 const username = ref('');
@@ -13,6 +13,7 @@ const baseUrl = import.meta.env.BASE_URL || '/app/';
 const splashWebm = `${baseUrl}mascot/splash-solo.webm`;
 const splashMp4 = `${baseUrl}mascot/splash-solo.mp4`;
 const splashPoster = `${baseUrl}mascot/splash-solo-poster.png`;
+const brandHeart = `${baseUrl}mascot/brand-heart.png`;
 
 async function onSubmit() {
   if (!username.value.trim() || !password.value) {
@@ -64,14 +65,14 @@ async function onSubmit() {
 
       <div class="row" style="justify-content: space-between;">
         <div class="row">
-          <span class="brand-mark">社</span>
+          <img :src="brandHeart" class="brand-logo" alt="社工工作台" />
           <div>
-            <div class="brand-title" style="font-size: 18px;">社工工作台 v7</div>
-            <div class="brand-sub">单一真相源 · 三脉冲出稿 · AI 副驾</div>
+            <div class="brand-title" style="font-size: 18px;">社工工作台</div>
+            <div class="brand-sub">少写一点材料，多留一点时间给居民和自己</div>
           </div>
         </div>
-        <button class="btn ghost sm" type="button" @click="toggleTheme">
-          {{ session.theme === 'dark' ? '☀️' : '🌙' }}
+        <button class="btn ghost sm" type="button" :title="`当前主题：${themeLabel()}（点击切换柔白/暖纸/暗色）`" @click="toggleTheme">
+          {{ themeIcon() }}
         </button>
       </div>
 

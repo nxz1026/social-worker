@@ -52,7 +52,7 @@ async function load() {
     projDocs.value = res.project_deliverables || [];
     ledger.value = res.ledger;
     if (project.value && !project.value.has_proposal_doc) {
-      notifyPet('scold', '该项目缺少项目书，记得补传哦');
+      notifyPet('scold', '小本本记好啦，补传项目书就能自动拆活动～');
     }
   } catch (err) {
     toast(err instanceof Error ? err.message : '加载项目失败', 'err');
@@ -115,7 +115,7 @@ async function onUploadProposal(ev: Event) {
     await load();
   } catch (err) {
     toast(err instanceof Error ? err.message : '上传项目书失败', 'err');
-    notifyPet('rescue', '项目书解析失败');
+    notifyPet('rescue', '解析遇到小状况，再试一次看看');
   } finally {
     uploadingProposal.value = false;
   }

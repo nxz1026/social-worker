@@ -48,20 +48,20 @@ function onSubmitNote() {
   >
     <div class="row" style="justify-content: space-between;">
       <div>
-        <strong>📥 统一混合投喂口</strong>
-        <span class="muted" style="margin-left: 8px;">直接拖入现场照片、电子发票 PDF、签字照或录音，系统自动 OCR 分拣</span>
+        <strong>✨ 随手丢材料</strong>
+        <span class="muted" style="margin-left: 8px;">拖入照片、发票、签字照或录音，会自动帮你整理归类</span>
       </div>
       <div class="row">
         <input ref="fileInput" type="file" multiple hidden @change="onPick" />
         <button class="btn primary sm" type="button" :disabled="busy === 'inbox'" @click="fileInput?.click()">
-          {{ busy === 'inbox' ? '正在分拣…' : '+ 选择多文件' }}
+          {{ busy === 'inbox' ? '正在整理…' : '+ 选照片或文件' }}
         </button>
       </div>
     </div>
 
     <form class="row" @submit.prevent="onSubmitNote">
-      <input v-model="noteInput" style="flex: 1;" placeholder="随手记一句现场实到人数、居民反馈或亮点，自动提炼写入事实卡…" />
-      <button class="btn sm" type="submit">投喂速记</button>
+      <input v-model="noteInput" style="flex: 1;" placeholder="随手记一句实到人数、居民反馈或小亮点…" />
+      <button class="btn sm" type="submit">记一笔</button>
     </form>
 
     <div v-if="pending.length" class="stack" style="gap: 6px;">

@@ -3,694 +3,166 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Social Work Workbench · Give Paperwork Hours Back to the Community</title>
-<meta name="description" content="v7 three-client AI workbench for frontline social workers and nonprofits. Proposal-to-activities splitting, unified inbox, three-pulse packs, WPS edit lock, red/amber audit checks, and live budget ledger.">
-<meta property="og:type" content="website">
-<meta property="og:title" content="Social Work Workbench · Give Paperwork Hours Back to the Community">
-<meta property="og:description" content="Web Workbench + Windows Desktop + Feishu Mobile Workspace sharing one PostgreSQL source of truth and one Copilot brain.">
-<meta property="og:url" content="https://shegong.me/en/">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%230f3d32'/%3E%3Cpath fill='none' stroke='%23b8f2d0' stroke-width='2.2' stroke-linejoin='round' d='m6 13 10-5 10 5-10 5Zm0 5 10 5 10-5'/%3E%3C/svg%3E">
+<title>Social Worker Studio · More time for people, less for paperwork</title>
+<meta name="description" content="A calm, warm workspace for community social workers: drop photos and invoices, generate matching reports in one click, with WPS sync and a friendly desktop pet.">
+<link rel="icon" type="image/png" href="../assets/brand-heart.png">
 <style>
 :root{
-  --bg:#faf8f4;--surface:#ffffff;--surface-2:#f2efe8;--forest:#0f3d32;--forest-2:#175243;
-  --mint:#b8f2d0;--mint-soft:#e8f7ee;--coral:#e87040;--coral-soft:#fdf0ea;
-  --ink:#14211d;--muted:#51605b;--line:#e3dfd5;
-  --shadow:0 24px 60px -28px rgba(15,61,50,.28);--shadow-sm:0 10px 28px -18px rgba(15,61,50,.22);
-  --radius:22px;
-  --font:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,"Helvetica Neue",sans-serif;
-  --mono:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;
+  --bg:#faf8f5;--surface:#ffffff;--sage:#2f7d6d;--sage-2:#246658;--mint:#e9f5ef;
+  --peach:#e88b6d;--peach-soft:#fdf1eb;--ink:#1f2a26;--muted:#68716d;--line:rgba(58,49,39,.09);
+  --shadow:0 24px 60px -28px rgba(47,125,109,.20);--shadow-sm:0 12px 30px -20px rgba(58,49,39,.14);
+  --font:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
 }
 *{box-sizing:border-box}
 html{scroll-behavior:smooth;background:var(--bg);color:var(--ink);font-family:var(--font);-webkit-font-smoothing:antialiased}
-body{margin:0;line-height:1.65;overflow-x:hidden;background:
-  radial-gradient(900px 520px at 88% -8%,rgba(184,242,208,.48),transparent 62%),
-  radial-gradient(700px 440px at -6% 18%,rgba(232,112,64,.10),transparent 60%),var(--bg)}
+body{margin:0;line-height:1.6;overflow-x:hidden;background:
+  radial-gradient(880px 520px at 88% -6%,rgba(233,245,239,.95),transparent 62%),
+  radial-gradient(640px 420px at -4% 20%,rgba(232,139,109,.12),transparent 60%),var(--bg)}
 a{color:inherit;text-decoration:none}
-.wrap{max-width:1180px;margin:0 auto;padding:0 22px}
-.skip{position:absolute;left:-9999px;top:8px;z-index:99;padding:10px 14px;border-radius:10px;background:var(--forest);color:#fff}
-.skip:focus{left:12px}
-header{position:sticky;top:0;z-index:40;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);
-  background:rgba(250,248,244,.84);border-bottom:1px solid rgba(227,223,213,.7)}
-.head{display:flex;align-items:center;gap:18px;height:68px}
-.brand{display:inline-flex;align-items:center;gap:10px;font-weight:800;font-size:1.02rem;letter-spacing:-.02em;color:var(--forest)}
-.brand .mark{width:34px;height:34px;border-radius:10px;background:var(--forest);display:grid;place-items:center;box-shadow:0 6px 16px -8px rgba(15,61,50,.5)}
-.brand svg{width:20px;height:20px}
-.nav{display:flex;gap:18px;margin-left:14px;font-size:.9rem;color:var(--muted);font-weight:500}
-.nav a:hover{color:var(--forest)}
+img,video{display:block;max-width:100%}
+.wrap{max-width:1120px;margin:0 auto;padding:0 24px}
+header{position:sticky;top:0;z-index:40;backdrop-filter:blur(14px);background:rgba(250,248,245,.82);border-bottom:1px solid var(--line)}
+.head{display:flex;align-items:center;gap:18px;height:66px}
+.brand{display:inline-flex;align-items:center;gap:10px;font-weight:800;font-size:1.04rem;color:var(--sage-2)}
+.brand img{width:30px;height:30px;object-fit:contain}
 .top-actions{margin-left:auto;display:flex;align-items:center;gap:10px}
-.login{font-size:.9rem;font-weight:600;color:var(--forest);padding:8px 12px;border-radius:10px}
-.login:hover{background:var(--mint-soft)}
-.lang-switch{font-size:.82rem;font-weight:700;padding:6px 10px;border-radius:999px;border:1px solid var(--line);color:var(--muted);background:#fff}
-.lang-switch:hover{border-color:var(--forest);color:var(--forest)}
-.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:11px 18px;border-radius:12px;
-  font-size:.93rem;font-weight:700;cursor:pointer;border:1px solid transparent;transition:transform .16s ease,background .16s ease}
+.lang{font-size:.82rem;font-weight:600;padding:6px 11px;border-radius:999px;border:1px solid var(--line);color:var(--muted);background:#fff}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:12px 22px;border-radius:999px;font-size:.94rem;font-weight:700;cursor:pointer;border:1px solid transparent;transition:transform .16s ease,background .16s ease}
 .btn:hover{transform:translateY(-1px)}
-.btn-primary{background:var(--forest);color:#fff;box-shadow:0 12px 24px -14px rgba(15,61,50,.7)}
-.btn-primary:hover{background:var(--forest-2)}
-.btn-alt{background:#fff;color:var(--forest);border-color:var(--line)}
-.btn-alt:hover{border-color:var(--forest);background:var(--mint-soft)}
-.btn-mint{background:var(--mint);color:var(--forest)}
-.btn-mint:hover{background:#ccf7de}
-.btn-sm{padding:8px 13px;font-size:.85rem;border-radius:10px}
-.hero{padding:58px 0 48px}
-.hero-grid{display:grid;grid-template-columns:1.05fr .95fr;gap:42px;align-items:center}
-.eyebrow{display:inline-flex;align-items:center;gap:8px;padding:6px 13px;border-radius:999px;
-  background:#fff;border:1px solid var(--line);font-size:.82rem;font-weight:700;color:var(--forest);box-shadow:var(--shadow-sm)}
-.eyebrow .dot{width:8px;height:8px;border-radius:50%;background:var(--coral);box-shadow:0 0 0 4px rgba(232,112,64,.2)}
-h1{font-size:clamp(2.45rem,4.9vw,3.9rem);line-height:1.06;letter-spacing:-.04em;margin:18px 0 18px;color:var(--forest);font-weight:900}
-h1 em{font-style:normal;position:relative;display:inline-block;z-index:0}
-h1 em::after{content:"";position:absolute;left:-4px;right:-4px;bottom:4px;height:14px;background:var(--mint);border-radius:6px;z-index:-1}
-.hero-lead{font-size:1.06rem;color:var(--muted);max-width:560px;margin:0 0 26px}
-.hero-cta{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
-.hero-pills{display:flex;flex-wrap:wrap;gap:10px;margin-top:26px;font-size:.82rem;color:var(--muted)}
-.hero-pills span{display:inline-flex;align-items:center;gap:6px;padding:5px 11px;border-radius:999px;background:rgba(255,255,255,.78);border:1px solid var(--line)}
-.sim{background:var(--forest);color:#eef8f2;border-radius:26px;padding:20px;box-shadow:var(--shadow);position:relative;overflow:hidden}
-.sim::before{content:"";position:absolute;inset:-40% -20% auto auto;width:320px;height:320px;border-radius:50%;
-  background:radial-gradient(circle,rgba(184,242,208,.24),transparent 65%);pointer-events:none}
-.sim-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding-bottom:14px;border-bottom:1px solid rgba(255,255,255,.12);font-size:.8rem;color:#c9e6d8}
-.sim-dots{display:flex;gap:6px}
-.sim-dots i{width:9px;height:9px;border-radius:50%;background:rgba(255,255,255,.28)}
-.sim-dots i:first-child{background:#f28b66}
-.sim-dots i:nth-child(2){background:#f7cf6c}
-.sim-dots i:nth-child(3){background:#9ee6ba}
-.sim-prompts{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0}
-.sim-btn{border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.07);color:#f3fbf6;
-  padding:7px 12px;border-radius:999px;font-size:.8rem;font-weight:600;cursor:pointer;transition:.16s}
-.sim-btn:hover,.sim-btn.active{background:var(--mint);color:var(--forest);border-color:var(--mint)}
-.sim-screen{background:rgba(9,36,29,.62);border:1px solid rgba(255,255,255,.1);border-radius:18px;padding:16px}
-.sim-chat{font-size:.88rem;background:rgba(255,255,255,.08);padding:10px 13px;border-radius:12px 12px 4px 12px;margin-bottom:12px;color:#fff}
-.sim-ai{font-size:.86rem;line-height:1.58;color:#d6f2e2;margin-bottom:14px}
-.sim-files{display:grid;gap:8px}
-.sim-file{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 12px;border-radius:11px;background:rgba(255,255,255,.95);color:var(--ink);font-size:.84rem;font-weight:600}
-.sim-file small{font-weight:700;padding:3px 8px;border-radius:999px;background:var(--mint-soft);color:var(--forest);font-size:.73rem;white-space:nowrap}
-.sim-file small.warn{background:var(--coral-soft);color:#b8481d}
-.sim-foot{display:flex;align-items:center;justify-content:space-between;margin-top:12px;font-size:.76rem;color:#b2d7c4;gap:8px}
-.stats-strip{margin:18px 0 10px;background:#fff;border:1px solid var(--line);border-radius:20px;
-  display:grid;grid-template-columns:repeat(4,1fr);overflow:hidden;box-shadow:var(--shadow-sm)}
-.stat{padding:22px 20px;border-right:1px solid var(--line)}
-.stat:last-child{border-right:none}
-.stat b{display:block;font-size:1.75rem;letter-spacing:-.04em;color:var(--forest);line-height:1.15}
-.stat span{font-size:.84rem;color:var(--muted)}
-section{padding:72px 0}
-.sec-head{max-width:740px;margin-bottom:36px}
-.sec-tag{display:inline-block;font-size:.78rem;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:var(--coral);margin-bottom:10px}
-h2{font-size:clamp(1.85rem,3.4vw,2.65rem);line-height:1.12;letter-spacing:-.03em;margin:0 0 12px;color:var(--forest)}
-.sec-lead{font-size:1.02rem;color:var(--muted);margin:0}
-.ba-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:18px}
-.ba-card{background:#fff;border:1px solid var(--line);border-radius:var(--radius);padding:22px;display:grid;gap:14px;box-shadow:var(--shadow-sm)}
-.ba-card h3{margin:0;font-size:1.06rem;color:var(--forest)}
-.ba-row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-.ba-box{border-radius:14px;padding:13px 14px;font-size:.86rem}
-.ba-old{background:#f5f3ee;color:#6c6a63;border:1px dashed #d6d1c5}
-.ba-new{background:var(--mint-soft);color:var(--forest);border:1px solid #bfe7cf;font-weight:600}
-.ba-box small{display:block;font-size:.72rem;font-weight:800;letter-spacing:.04em;margin-bottom:4px;opacity:.85;text-transform:uppercase}
-.tabs-shell{background:#fff;border:1px solid var(--line);border-radius:26px;padding:24px;box-shadow:var(--shadow-sm)}
-.tablist{display:flex;flex-wrap:wrap;gap:8px;border-bottom:1px solid var(--line);padding-bottom:16px;margin-bottom:24px}
-.tab-btn{padding:10px 16px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--muted);
-  font-size:.9rem;font-weight:700;cursor:pointer;transition:.16s}
-.tab-btn[aria-selected="true"]{background:var(--forest);color:#fff;border-color:var(--forest)}
-.tabpanel{display:grid;grid-template-columns:1.08fr .92fr;gap:28px;align-items:center}
-.tabpanel[hidden]{display:none}
-.tp-badge{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:var(--coral-soft);color:#b8481d;font-size:.76rem;font-weight:800;margin-bottom:10px}
-.tabpanel h3{font-size:1.5rem;letter-spacing:-.025em;margin:0 0 10px;color:var(--forest)}
-.tp-list{margin:16px 0 20px;padding:0;list-style:none;display:grid;gap:9px;font-size:.92rem;color:var(--ink)}
-.tp-list li{padding-left:24px;position:relative}
-.tp-list li::before{content:"✓";position:absolute;left:0;top:0;color:var(--forest);font-weight:900}
-.tp-mock{background:var(--surface-2);border:1px solid var(--line);border-radius:20px;padding:20px}
-.mock-card{background:#fff;border:1px solid var(--line);border-radius:15px;padding:14px 16px;margin-bottom:10px;box-shadow:0 8px 18px -14px rgba(15,61,50,.2)}
-.mock-card:last-child{margin-bottom:0}
-.mock-card b{display:block;font-size:.9rem;color:var(--forest);margin-bottom:4px}
-.mock-card span{font-size:.82rem;color:var(--muted)}
-.bento{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
-.bento-card{background:#fff;border:1px solid var(--line);border-radius:var(--radius);padding:24px;box-shadow:var(--shadow-sm);display:flex;flex-direction:column;gap:10px}
-.bento-card.wide{grid-column:span 2;background:var(--forest);color:#f2fbf6;border-color:var(--forest)}
-.bento-card.wide h3{color:#fff}
-.bento-card.wide p{color:#c9e6d8}
-.bento-card.wide .b-tag{background:rgba(184,242,208,.18);color:var(--mint)}
-.b-tag{display:inline-flex;width:fit-content;padding:4px 10px;border-radius:999px;background:var(--mint-soft);color:var(--forest);font-size:.74rem;font-weight:800}
-.bento-card h3{margin:0;font-size:1.15rem;color:var(--forest);letter-spacing:-.02em}
-.bento-card p{margin:0;font-size:.91rem;color:var(--muted)}
-.b-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:auto;padding-top:8px}
-.b-chips span{font-size:.75rem;font-weight:600;padding:4px 9px;border-radius:8px;background:rgba(15,61,50,.06);color:var(--forest)}
-.bento-card.wide .b-chips span{background:rgba(255,255,255,.12);color:#e9f9f0}
-.flow{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
-.step{background:#fff;border:1px solid var(--line);border-radius:20px;padding:22px}
-.step-num{font-family:var(--mono);font-size:.8rem;font-weight:800;color:var(--coral);background:var(--coral-soft);padding:3px 9px;border-radius:999px;display:inline-block;margin-bottom:12px}
-.step h3{margin:0 0 8px;font-size:1.06rem;color:var(--forest)}
-.step p{margin:0;font-size:.88rem;color:var(--muted)}
-.api-box{margin-top:26px;background:#102922;color:#e7f6ee;border-radius:22px;padding:22px 24px}
-.api-box summary{cursor:pointer;font-weight:800;font-size:1rem;list-style:none;display:flex;align-items:center;justify-content:space-between;gap:12px}
-.api-box summary::-webkit-details-marker{display:none}
-.api-box summary small{font-weight:600;font-size:.8rem;color:var(--mint)}
-.api-meta{font-size:.86rem;color:#b7dac8;margin:14px 0 12px}
-pre{margin:0;padding:16px;border-radius:14px;background:#081914;border:1px solid rgba(255,255,255,.1);overflow-x:auto;font-family:var(--mono);font-size:.8rem;line-height:1.58;color:#d6f5e3}
-.api-actions{display:flex;align-items:center;gap:10px;margin-top:12px}
-.price-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
-.price{background:#fff;border:1px solid var(--line);border-radius:var(--radius);padding:26px;display:flex;flex-direction:column;gap:12px;box-shadow:var(--shadow-sm)}
-.price.feat{background:var(--forest);color:#fff;border-color:var(--forest);transform:translateY(-4px)}
-.price.feat p,.price.feat li{color:#cfeadf}
-.price.feat .p-tag{background:var(--mint);color:var(--forest)}
-.p-tag{display:inline-flex;width:fit-content;padding:4px 10px;border-radius:999px;background:var(--mint-soft);color:var(--forest);font-size:.74rem;font-weight:800}
-.price h3{margin:0;font-size:1.22rem}
-.p-num{font-size:2rem;font-weight:900;letter-spacing:-.04em;line-height:1.1}
-.price ul{margin:4px 0 14px;padding:0;list-style:none;display:grid;gap:8px;font-size:.89rem;color:var(--muted)}
-.price li::before{content:"• ";color:var(--coral);font-weight:900}
-.price .btn{margin-top:auto}
-.faq{display:grid;gap:10px;max-width:860px}
-.faq details{background:#fff;border:1px solid var(--line);border-radius:16px;padding:16px 20px}
-.faq summary{cursor:pointer;font-weight:700;color:var(--forest);font-size:.98rem;list-style:none;display:flex;justify-content:space-between;align-items:center}
-.faq summary::after{content:"+";font-size:1.25rem;color:var(--coral);font-weight:500}
-.faq details[open] summary::after{content:"−"}
-.faq p{margin:10px 0 0;font-size:.91rem;color:var(--muted)}
-.cta{padding:26px 0 84px}
-.cta-card{background:linear-gradient(135deg,#0f3d32 0%,#1a5948 65%,#124638 100%);color:#fff;border-radius:30px;padding:46px 42px;
-  display:grid;grid-template-columns:1.2fr .8fr;gap:30px;align-items:center;box-shadow:var(--shadow);position:relative;overflow:hidden}
-.cta-card::after{content:"";position:absolute;right:-60px;bottom:-80px;width:280px;height:280px;border-radius:50%;
-  background:radial-gradient(circle,rgba(184,242,208,.22),transparent 65%);pointer-events:none}
-.cta-card small{color:var(--mint);font-weight:800;font-size:.8rem;letter-spacing:.04em}
-.cta-card h2{color:#fff;margin:8px 0 12px}
-.cta-card p{color:#cfeadf;margin:0;font-size:.98rem}
-.cta-actions{display:flex;flex-direction:column;gap:10px;align-items:stretch}
-.cta-mail{text-align:center;color:var(--mint);font-family:var(--mono);font-size:.88rem;margin-top:4px}
-footer{border-top:1px solid var(--line);padding:28px 0 42px;color:var(--muted);font-size:.86rem}
-.foot{display:flex;flex-wrap:wrap;align-items:center;gap:18px;justify-content:space-between}
-.foot nav{display:flex;flex-wrap:wrap;gap:18px}
-.foot nav a:hover{color:var(--forest)}
-@media(max-width:960px){
-  .hero-grid,.tabpanel,.cta-card{grid-template-columns:1fr}
-  .stats-strip,.flow,.bento,.price-grid{grid-template-columns:repeat(2,1fr)}
-  .bento-card.wide{grid-column:span 2}
-  .stat:nth-child(2){border-right:none}
-  .stat:nth-child(-n+2){border-bottom:1px solid var(--line)}
-  .nav{display:none}
-}
-@media(max-width:620px){
-  .head{height:60px}
-  .stats-strip,.flow,.bento,.price-grid,.ba-grid,.ba-row{grid-template-columns:1fr}
-  .bento-card.wide{grid-column:span 1}
-  .stat{border-right:none;border-bottom:1px solid var(--line)}
-  .stat:last-child{border-bottom:none}
-  .cta-card{padding:32px 22px}
-  .login{display:none}
-}
+.btn-primary{background:var(--sage);color:#fff;box-shadow:0 12px 24px -14px rgba(47,125,109,.7)}
+.btn-primary:hover{background:var(--sage-2)}
+.btn-soft{background:#fff;color:var(--sage-2);border-color:var(--line);box-shadow:var(--shadow-sm)}
+.btn-sm{padding:8px 15px;font-size:.86rem}
+.hero{padding:64px 0 56px}
+.hero-grid{display:grid;grid-template-columns:1.02fr .98fr;gap:48px;align-items:center}
+.pill{display:inline-flex;align-items:center;gap:8px;padding:6px 14px;border-radius:999px;background:#fff;border:1px solid var(--line);font-size:.82rem;font-weight:600;color:var(--sage-2);box-shadow:var(--shadow-sm)}
+.pill i{width:7px;height:7px;border-radius:50%;background:var(--peach);display:inline-block}
+h1{font-size:clamp(2.3rem,4.4vw,3.55rem);line-height:1.12;letter-spacing:-.035em;margin:20px 0 16px;font-weight:800}
+h1 em{font-style:normal;color:var(--sage)}
+.lead{font-size:1.06rem;color:var(--muted);margin:0 0 28px;max-width:440px}
+.cta-row{display:flex;flex-wrap:wrap;gap:12px}
+.hero-stage{background:#fff;border:1px solid var(--line);border-radius:30px;padding:18px;box-shadow:var(--shadow)}
+.hero-video{width:100%;aspect-ratio:420/236;object-fit:cover;border-radius:20px;background:#fff}
+.chip-row{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-top:14px}
+.chip{padding:6px 13px;border-radius:999px;font-size:.8rem;font-weight:600;background:var(--mint);color:var(--sage-2)}
+.chip.warm{background:var(--peach-soft);color:#b8583d}
+section{padding:52px 0}
+.story{display:grid;grid-template-columns:1fr 1fr;gap:48px;align-items:center;margin-bottom:52px}
+.story.rev .story-media{order:2}
+.story-media{border-radius:28px;overflow:hidden;border:1px solid var(--line);box-shadow:var(--shadow-sm)}
+.story-media img{width:100%;aspect-ratio:4/3;object-fit:cover}
+.tag{display:inline-block;font-size:.78rem;font-weight:700;color:var(--peach);background:var(--peach-soft);padding:4px 12px;border-radius:999px;margin-bottom:12px}
+.story h2{font-size:clamp(1.6rem,2.6vw,2.1rem);margin:0 0 12px}
+.story p{margin:0 0 16px;color:var(--muted)}
+.ticks{list-style:none;padding:0;margin:0;display:grid;gap:8px;font-size:.94rem}
+.ticks li{padding-left:20px;position:relative}
+.ticks li::before{content:"";position:absolute;left:0;top:.55em;width:8px;height:8px;border-radius:50%;background:var(--sage)}
+.ends{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
+.end-card{background:#fff;border:1px solid var(--line);border-radius:24px;padding:24px;display:flex;flex-direction:column;align-items:center;text-align:center;gap:10px;box-shadow:var(--shadow-sm)}
+.end-thumb{height:128px;display:flex;align-items:center;justify-content:center}
+.end-thumb img{max-height:120px;width:auto;object-fit:contain}
+.end-card h3{margin:0;font-size:1.1rem}
+.end-card p{margin:0;font-size:.88rem;color:var(--muted)}
+.tp-badge{display:inline-block;padding:3px 10px;border-radius:999px;background:var(--mint);color:var(--sage-2);font-size:.75rem;font-weight:700}
+.end-card .btn{margin-top:auto}
+footer{border-top:1px solid var(--line);padding:24px 0 38px;color:var(--muted);font-size:.85rem;margin-top:32px}
+.foot{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:14px}
+@media(max-width:860px){.hero-grid,.story,.ends{grid-template-columns:1fr}.story.rev .story-media{order:0}}
 </style>
 </head>
-<body id="top">
-<svg width="0" height="0" style="position:absolute" aria-hidden="true">
-  <symbol id="logo" viewBox="0 0 32 32">
-    <path fill="none" stroke="#b8f2d0" stroke-width="2.2" stroke-linejoin="round" d="m6 13 10-5 10 5-10 5Zm0 5 10 5 10-5"/>
-  </symbol>
-</svg>
-<a class="skip" href="#main">Skip to main content</a>
-
+<body>
 <header>
   <div class="wrap head">
-    <a class="brand" href="#top"><span class="mark"><svg aria-hidden="true"><use href="#logo"/></svg></span>Social Work Workbench</a>
-    <nav class="nav" aria-label="Main navigation">
-      <a href="#compare">Time Saved</a>
-      <a href="#clients">3 Clients</a>
-      <a href="#engines">Engines</a>
-      <a href="#flow">Workflow</a>
-      <a href="#price">Beta</a>
-      <a href="#faq">FAQ</a>
-    </nav>
+    <a class="brand" href="#top"><img src="../assets/brand-heart.png" alt="Social Worker Studio">Social Worker Studio</a>
     <div class="top-actions">
-      <a class="login" href="/app/">Open App</a>
-      <a class="lang-switch" href="/?lang=zh" data-set-lang="zh" lang="zh-CN">中文</a>
-      <a class="btn btn-primary btn-sm" href="#apply">Join Beta</a>
+      <a class="lang" href="../">中文</a>
+      <a class="btn btn-primary btn-sm" href="/app/#/login">Open App</a>
     </div>
   </div>
 </header>
-
-<main id="main">
+<main id="top">
   <section class="hero">
     <div class="wrap hero-grid">
       <div>
-        <span class="eyebrow"><span class="dot"></span>v7 Architecture · Web / Windows Desktop / Feishu Mobile Workspace</span>
-        <h1>Give paperwork hours<br><em>back to people.</em></h1>
-        <p class="hero-lead">One single source of truth replaces dozens of copy-pasted Word and Excel files. <strong>Upload a proposal to auto-split service units, drop media into the unified inbox</strong>, generate pre/post/finance packs, and keep manual WPS edits protected with SHA256 optimistic locks.</p>
-        <div class="hero-cta">
-          <a class="btn btn-primary" href="#apply">Try one real project free</a>
-          <a class="btn btn-alt" href="/app/">Open Workbench →</a>
-        </div>
-        <div class="hero-pills">
-          <span>✓ Single source of truth + SHA256 blobs</span>
-          <span>✓ WPS edit lock &amp; conflict guard</span>
-          <span>✓ Red/amber audit lights</span>
-          <span>✓ 98 clean v7 API routes</span>
+        <span class="pill"><i></i>Made for frontline social workers</span>
+        <h1>More time for people,<br>less for <em>paperwork</em></h1>
+        <p class="lead">Drop photos and receipts once. Reports, summaries, and ledgers stay in sync.</p>
+        <div class="cta-row">
+          <a class="btn btn-primary" href="/app/#/login">Start using now</a>
+          <a class="btn btn-soft" href="https://shegong.me/sw-api/api/public/desktop/download/social-worker_0.6.7_x64-setup.exe">Download for Windows</a>
         </div>
       </div>
-
-      <div class="sim" aria-label="v7 Workbench simulator">
-        <div class="sim-bar">
-          <div class="sim-dots"><i></i><i></i><i></i></div>
-          <span>v7 Workbench · Live Demo (Sample Data)</span>
-          <span>Single Source of Truth</span>
-        </div>
-        <div class="sim-prompts" role="tablist" aria-label="Demo scenarios">
-          <button type="button" class="sim-btn active" role="tab" aria-selected="true" data-sim="proposal">Split Proposal</button>
-          <button type="button" class="sim-btn" role="tab" aria-selected="false" data-sim="pack">Inbox + Post Pack</button>
-          <button type="button" class="sim-btn" role="tab" aria-selected="false" data-sim="audit">Audit + De-AI</button>
-        </div>
-        <div class="sim-screen">
-          <div class="sim-chat" id="sim-chat">Upload Annual_Community_Proposal.docx and click Create &amp; Auto-Split.</div>
-          <div class="sim-ai" id="sim-ai">Proposal bound as proj_plan, period &amp; KPI targets extracted, and 4 service units generated automatically. Projects created without a proposal trigger an automatic missing-proposal warning.</div>
-          <div class="sim-files" id="sim-files">
-            <div class="sim-file"><span>Proposal bound (proj_plan)</span><small>KPIs parsed</small></div>
-            <div class="sim-file"><span>4 service units ready</span><small>Activity / Group / Case</small></div>
-            <div class="sim-file"><span>Live budget ledger initialized</span><small>Real-time burn rate</small></div>
-          </div>
-          <div class="sim-foot">
-            <span id="sim-foot-l">Time: ~6s (manual setup ~1 hour)</span>
-            <span id="sim-foot-r">✓ Missing-proposal alert active</span>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <div class="wrap">
-      <div class="stats-strip">
-        <div class="stat"><b>3 Clients</b><span>Web · Windows · Feishu Mobile</span></div>
-        <div class="stat"><b>3-Pulse Packs</b><span>Pre · Post · Finance Packs</span></div>
-        <div class="stat"><b>Red/Amber Audit</b><span>Hard blocks vs. soft reminders</span></div>
-        <div class="stat"><b>98 Routes</b><span>Lean v7 API · Self-hostable</span></div>
-      </div>
-    </div>
-  </section>
-
-  <section id="compare">
-    <div class="wrap">
-      <div class="sec-head">
-        <span class="sec-tag">Before vs After</span>
-        <h2>Stop managing folders. Manage structured facts.</h2>
-        <p class="sec-lead">Focus on community care while ingestion, document generation, audit checks, and fact-locked de-AI rewriting happen automatically behind the scenes.</p>
-      </div>
-      <div class="ba-grid">
-        <article class="ba-card">
-          <h3>📁 Project Setup · Auto-Split Proposals</h3>
-          <div class="ba-row">
-            <div class="ba-box ba-old"><small>Before</small>Creating nested folders manually, copying activity codes, and re-reading proposals for every KPI.</div>
-            <div class="ba-box ba-new"><small>After</small>Upload the proposal docx to create the project and auto-split service units; blank projects warn automatically.</div>
-          </div>
-        </article>
-        <article class="ba-card">
-          <h3>📥 Unified Inbox · Three-Pulse Packs</h3>
-          <div class="ba-row">
-            <div class="ba-box ba-old"><small>Before</small>Photos, invoices, and voice notes scattered everywhere; editing one headcount meant fixing 5 Word files.</div>
-            <div class="ba-box ba-new"><small>After</small>Drop everything into one inbox for auto-triage. Edit the fact card once and regenerate the whole pack.</div>
-          </div>
-        </article>
-        <article class="ba-card">
-          <h3>🔒 WPS Edit Lock · Fact-Locked De-AI</h3>
-          <div class="ba-row">
-            <div class="ba-box ba-old"><small>Before</small>Fear of AI overwriting polished drafts, or altering budgets, dates, and participant counts.</div>
-            <div class="ba-box ba-new"><small>After</small>WPS saves lock the deliverable with SHA256 conflict checks; in-place de-AI rewriting never alters numbers.</div>
-          </div>
-        </article>
-        <article class="ba-card">
-          <h3>🚦 Red/Amber Checks · Live Ledger</h3>
-          <div class="ba-row">
-            <div class="ba-box ba-old"><small>Before</small>All-nighters before audits catching duplicate invoices, overspending, or missing mentions too late.</div>
-            <div class="ba-box ba-new"><small>After</small>Duplicate invoices and overspends trigger red blocks; unmentioned supplies trigger amber reminders with audit trail.</div>
-          </div>
-        </article>
-      </div>
-    </div>
-  </section>
-
-  <section id="clients">
-    <div class="wrap">
-      <div class="sec-head">
-        <span class="sec-tag">Three-Client Harmony</span>
-        <h2>At your desk, on site, or inside Feishu — one v7 workbench</h2>
-        <p class="sec-lead">All three clients share one PostgreSQL source of truth, fine-grained RBAC, and your personal evolving Copilot skill.</p>
-      </div>
-
-      <div class="tabs-shell">
-        <div class="tablist" role="tablist" aria-label="Three clients">
-          <button class="tab-btn" role="tab" aria-selected="true" aria-controls="tp-web" id="tab-web" tabindex="0">🌐 Web Workbench</button>
-          <button class="tab-btn" role="tab" aria-selected="false" aria-controls="tp-win" id="tab-win" tabindex="-1">💻 Windows Desktop</button>
-          <button class="tab-btn" role="tab" aria-selected="false" aria-controls="tp-fs" id="tab-fs" tabindex="-1">💬 Feishu Mobile + Bot</button>
-        </div>
-
-        <div class="tabpanel" role="tabpanel" id="tp-web" aria-labelledby="tab-web">
-          <div>
-            <span class="tp-badge">Zero Install · Vue 3 Rebuilt</span>
-            <h3>Service Unit Workbench + Live Budget Ledger</h3>
-            <p class="sec-lead">Facts, unified inbox, versioned deliverables, and red/amber compliance checks unified in one focused workspace.</p>
-            <ul class="tp-list">
-              <li>Dashboard aggregates burn rate, KPI progress, missing-proposal alerts, and red lights</li>
-              <li>Edit fact cards, resolve inbox proposals, run packs, and roll back 5 versions in one view</li>
-              <li>Context-aware Copilot dock with per-user isolated Skill evolution</li>
-              <li>Secure header-authenticated previews &amp; downloads (no token leaked in URLs)</li>
-            </ul>
-            <a class="btn btn-primary btn-sm" href="/app/">Open Online Workbench →</a>
-          </div>
-          <div class="tp-mock">
-            <div class="mock-card"><b>📊 Executive Dashboard</b><span>Real-time KPI progress &amp; budget burn rate</span></div>
-            <div class="mock-card"><b>🚦 Compliance Panel</b><span>Red lights block submit · Amber lights allow reasoned dismiss</span></div>
-            <div class="mock-card"><b>✨ Isolated User Skill</b><span>Learns each worker's writing tone &amp; preferences</span></div>
-          </div>
-        </div>
-
-        <div class="tabpanel" role="tabpanel" id="tp-win" aria-labelledby="tab-win" hidden>
-          <div>
-            <span class="tp-badge">v0.6.6 · Tauri 2 Pure v7 Shell</span>
-            <h3>Seamless WPS / Word Integration</h3>
-            <p class="sec-lead">Keep editing in WPS while gaining direct inbox uploads, optimistic locking, and safe local ZIP export.</p>
-            <ul class="tp-list">
-              <li>Open any v7 deliverable in WPS; <strong>saving syncs back via `wps-sync` with edit lock</strong></li>
-              <li>SHA256 optimistic locking prevents silent overwrites during concurrent edits</li>
-              <li>Right-click send files directly to a unit's unified inbox or safely export unit ZIPs</li>
-              <li>Strict origin/path allowlist guards, signed auto-updates, and Feishu desktop alerts</li>
-            </ul>
-            <a class="btn btn-primary btn-sm" href="#apply">Request Desktop Installer</a>
-          </div>
-          <div class="tp-mock">
-            <div class="mock-card"><b>🟢 Deliverable Auto-Synced</b><span>Brief.docx (WPS edit protection lock enabled)</span></div>
-            <div class="mock-card"><b>🛡️ Conflict Guard Active</b><span>Pauses upload if a newer remote version exists</span></div>
-            <div class="mock-card"><b>🔔 Real-Time Desktop Alerts</b><span>Supervisor reviews &amp; inbox events via system toast</span></div>
-          </div>
-        </div>
-
-        <div class="tabpanel" role="tabpanel" id="tp-fs" aria-labelledby="tab-fs" hidden>
-          <div>
-            <span class="tp-badge">Pure v7 Long-Connection · SSO Links</span>
-            <h3>Drop photos &amp; voice notes in Feishu, open the mobile view in one tap</h3>
-            <p class="sec-lead">No separate mobile app to install or maintain. Field capture runs right inside Feishu with 60s one-time login cards.</p>
-            <ul class="tp-list">
-              <li>Photos, PDFs, and voice notes feed straight into the unit's unified inbox</li>
-              <li>Local faster-whisper transcription routes directly to the shared server Copilot</li>
-              <li>Multi-photo bursts debounce into a single summary card with invoice totals</li>
-              <li>One-tap cards open the mobile <code>#/m/</code> workbench directly inside Feishu</li>
-            </ul>
-            <a class="btn btn-alt btn-sm" href="#apply">Connect Feishu Bot</a>
-          </div>
-          <div class="tp-mock">
-            <div class="mock-card"><b>📸 Batch Ingested</b><span>3 event photos · 1 supply photo · 1 invoice (¥280.00)</span></div>
-            <div class="mock-card"><b>📋 Audit Card</b><span>0 red · 1 amber · Submit for review in one tap</span></div>
-            <div class="mock-card"><b>🧠 One Shared Brain</b><span>Identical v7 API &amp; isolated Skill across all clients</span></div>
-          </div>
+      <div class="hero-stage">
+        <video class="hero-video" autoplay loop muted playsinline poster="../assets/splash-duo-poster.png">
+          <source src="../assets/splash-duo.webm" type="video/webm">
+        </video>
+        <div class="chip-row">
+          <span class="chip">WPS Auto-sync</span>
+          <span class="chip warm">Drop to Sort</span>
+          <span class="chip">Gentle Checks</span>
         </div>
       </div>
     </div>
   </section>
-
-  <section id="engines">
+  <section>
     <div class="wrap">
-      <div class="sec-head">
-        <span class="sec-tag">Core Engines · v7</span>
-        <h2>Six lean engines built for real social work</h2>
-        <p class="sec-lead">All legacy dual-stack code retired — nearly half the codebase removed while keeping every workflow sharper and safer.</p>
-      </div>
-      <div class="bento">
-        <article class="bento-card wide">
-          <span class="b-tag">Single Source of Truth · 3-Pulse Packs</span>
-          <h3>Edit once, regenerate the pack, keep manual polish</h3>
-          <p>Immutable IDs and structured fact cards drive every document, backed by a SHA256 deduplicated blob pool. Generate <strong>pre_pack</strong>, <strong>post_pack</strong>, and <strong>finance_pack</strong> with 5-version rollback, while <code>wps_edited</code> files stay locked against overwrites.</p>
-          <div class="b-chips">
-            <span>Single Source of Truth</span><span>SHA256 Blob Pool</span><span>WPS Edit Lock</span><span>5-Version Rollback</span>
-          </div>
-        </article>
-        <article class="bento-card">
-          <span class="b-tag">Audit &amp; Live Ledger</span>
-          <h3>Hard blocks vs. soft reminders</h3>
-          <p>Duplicate invoices and overspends trigger <strong>red</strong> blocks; supplies not yet cited in a draft brief trigger <strong>amber</strong> warnings that can be dismissed with a recorded reason.</p>
-          <div class="b-chips"><span>Red Blocks</span><span>Amber Dismiss</span><span>Live Burn Rate</span></div>
-        </article>
-        <article class="bento-card">
-          <span class="b-tag">Copilot · Isolated Skill</span>
-          <h3>Adapts to every worker</h3>
-          <p>Each user has an isolated Copilot Skill capturing preferred tone and phrasing habits, paired with confirmation cards, undo support, and strict PII guardrails.</p>
-          <div class="b-chips"><span>Per-User Isolation</span><span>Confirm &amp; Undo</span><span>Admin Controls</span></div>
-        </article>
-        <article class="bento-card">
-          <span class="b-tag">De-AI Rewrite v2</span>
-          <h3>Natural prose, locked facts</h3>
-          <p>Versioned in-place <code>.docx</code> rewriting across 7 document types. Automatic fact checks revert any paragraph if numbers, dates, amounts, or IDs change.</p>
-          <div class="b-chips"><span>7 Doc Types</span><span>Versioned .docx</span><span>Zero Fact Drift</span></div>
-        </article>
-        <article class="bento-card">
-          <span class="b-tag">Self-Healing Templates</span>
-          <h3>Handles messy agency forms</h3>
-          <p>Supports <code>{{}}</code>, <code>【】</code>, <code>[]</code>, and <code>__field__</code> syntax, synonym mapping, blank-table label filling, dynamic Word rows, and Excel <code>SUM</code> formula extension.</p>
-          <div class="b-chips"><span>Multi-Suite YAML</span><span>Dynamic Rows</span><span>One-Click Inspect</span></div>
-        </article>
-        <article class="bento-card">
-          <span class="b-tag">CRM · KB · Backups</span>
-          <h3>Residents, knowledge &amp; IMA sync</h3>
-          <p>Resident CRM with masked phone numbers and follow-up alerts, public knowledge base search, plus scheduled Google Drive and <strong>IMA one-way backups</strong>.</p>
-          <div class="b-chips"><span>Audited Reveal</span><span>Public KB</span><span>IMA + Drive Backup</span></div>
-        </article>
-      </div>
-
-      <details class="api-box" id="api-example">
-        <summary>
-          <span>Developer &amp; Automation API (98 Lean v7 OpenAPI Routes)</span>
-          <small>Show curl examples ▾</small>
-        </summary>
-        <p class="api-meta">All authenticated endpoints accept <code>Authorization: Bearer &lt;token&gt;</code> (session token or API key).</p>
-        <pre id="code"># 1. Upload a proposal .docx to create a v7 project &amp; auto-split units (editor / admin)
-curl -X POST https://shegong.me/sw-api/api/v7/projects/from-docx \
-  -H "Authorization: Bearer &lt;YOUR_TOKEN&gt;" \
-  -F "file=@proposal.docx"
-
-# 2. Generate post_pack for a service unit (de-AI rewrite + WPS lock protection on by default)
-curl -X POST https://shegong.me/sw-api/api/v7/units/&lt;UNIT_ID&gt;/packs/post_pack \
-  -H "Authorization: Bearer &lt;YOUR_TOKEN&gt;" \
-  -H "Content-Type: application/json" \
-  -d '{"de_ai":true}'</pre>
-        <p class="api-meta" style="margin:10px 0 0">Available to <code>editor / admin</code>; pack generation skips <code>wps_edited</code> deliverables by default.</p>
-        <div class="api-actions">
-          <button type="button" class="btn btn-mint btn-sm" id="copy-code">Copy examples</button>
-          <span id="copy-status" role="status" style="font-size:.84rem;color:var(--mint)"></span>
-          <a href="/sw-api/api/public/api-doc.md" target="_blank" rel="noopener" style="margin-left:auto;font-size:.85rem;color:var(--mint);text-decoration:underline">Full API Docs ↗</a>
-        </div>
-      </details>
-    </div>
-  </section>
-
-  <section id="flow" style="background:var(--surface-2);border-top:1px solid var(--line);border-bottom:1px solid var(--line)">
-    <div class="wrap">
-      <div class="sec-head">
-        <span class="sec-tag">End-to-End Flow</span>
-        <h2>From proposal to audit-ready ZIP in four steps</h2>
-      </div>
-      <div class="flow">
-        <article class="step">
-          <span class="step-num">STEP 01</span>
-          <h3>Split Proposal</h3>
-          <p>Upload the proposal to populate KPIs, budget lines, and service units automatically.</p>
-        </article>
-        <article class="step">
-          <span class="step-num">STEP 02</span>
-          <h3>Build Pre-Pack</h3>
-          <p>Generate <code>pre_pack</code> drafts and refine in WPS with automatic protection locking.</p>
-        </article>
-        <article class="step">
-          <span class="step-num">STEP 03</span>
-          <h3>Feed Inbox</h3>
-          <p>Drop photos, invoices, and voice notes via Feishu or web for automated triage.</p>
-        </article>
-        <article class="step">
-          <span class="step-num">STEP 04</span>
-          <h3>Audit &amp; Export</h3>
-          <p>Generate <code>post_pack</code>, clear red/amber checks, pass review, and export a clean ZIP.</p>
-        </article>
-      </div>
-    </div>
-  </section>
-
-  <section id="price">
-    <div class="wrap">
-      <div class="sec-head">
-        <span class="sec-tag">Beta &amp; Deployment</span>
-        <h2>Start with one real project and measure the hours saved</h2>
-      </div>
-      <div class="price-grid">
-        <article class="price">
-          <span class="p-tag">First 20 Nonprofits</span>
-          <h3>Free Beta</h3>
-          <div class="p-num">¥0</div>
-          <ul>
-            <li>Full Web, Windows desktop, and Feishu access</li>
-            <li>Guided import of 1 active project with auto-split</li>
-            <li>Isolated Copilot Skill &amp; fact-locked de-AI rewrite</li>
-          </ul>
-          <a class="btn btn-alt" href="#apply">Apply for Beta</a>
-        </article>
-        <article class="price feat">
-          <span class="p-tag">Recommended</span>
-          <h3>Team Plan</h3>
-          <div class="p-num">Custom</div>
-          <ul>
-            <li>Unlimited service units &amp; zero-code template suites</li>
-            <li>Per-worker Copilot Skill &amp; live budget ledger</li>
-            <li>Google Drive &amp; IMA scheduled backups + support</li>
-          </ul>
-          <a class="btn btn-mint" href="mailto:nd0104@qq.com?subject=Social%20Work%20Workbench%20Team%20Plan">Email Sales</a>
-        </article>
-        <article class="price">
-          <span class="p-tag">Compliance</span>
-          <h3>Self-Hosted</h3>
-          <div class="p-num">Contact us</div>
-          <ul>
-            <li>Deploy on your own servers or private intranet</li>
-            <li>Switchable self-hosted or local models with full audit logs</li>
-            <li>Optional integration with OA, Feishu, and IMA</li>
-          </ul>
-          <a class="btn btn-alt" href="mailto:nd0104@qq.com?subject=Social%20Work%20Workbench%20Self-Hosted">Discuss Deployment</a>
-        </article>
-      </div>
-    </div>
-  </section>
-
-  <section id="faq" style="padding-top:12px">
-    <div class="wrap">
-      <div class="sec-head">
-        <span class="sec-tag">FAQ</span>
-        <h2>Common questions</h2>
-      </div>
-      <div class="faq">
-        <details open>
-          <summary>How is our data protected?</summary>
-          <p>Files and databases remain under the deployer's control with <code>readonly / write / admin</code> access control and masked phone numbers. Only minimal task context is sent during generation, and operators can switch to <strong>self-hosted or local models</strong> with external egress disabled.</p>
-        </details>
-        <details>
-          <summary>Why use Feishu Mobile instead of a standalone mobile app?</summary>
-          <p>Teams already live in Feishu. Moving field workflows to a bot + in-app mobile workspace eliminates app updates and guarantees one single v7 backend across all three clients.</p>
-        </details>
-        <details>
-          <summary>Will regenerating a pack overwrite my WPS edits?</summary>
-          <p>No. Deliverables synced back from WPS are locked as <code>wps_edited</code> and skipped by default on regeneration, and up to 5 prior versions remain available for instant rollback.</p>
-        </details>
-        <details>
-          <summary>Do unmentioned supplies block submission?</summary>
-          <p>No. Duplicate invoices and overspends trigger hard <strong>red</strong> blocks, while unmentioned supplies only raise <strong>amber</strong> reminders that can be verified and dismissed with a reason.</p>
-        </details>
-      </div>
-    </div>
-  </section>
-
-  <section class="cta" id="apply">
-    <div class="wrap">
-      <div class="cta-card">
+      <div class="story">
+        <div class="story-media"><img src="../assets/scene-field.jpg" alt="On-site photo capture"></div>
         <div>
-          <small>Free Beta · 20 Organizations</small>
-          <h2>Bring us your messiest project.</h2>
-          <p>Send us your team size, active project count, and biggest paperwork bottleneck. We'll help get your v7 workspace running in three business days.</p>
+          <span class="tag">On Site</span>
+          <h2>Snap a photo, send a voice note</h2>
+          <p>Everything files itself under the right activity.</p>
+          <ul class="ticks">
+            <li>Auto-sort photos, invoices, and audio</li>
+            <li>Extract attendance straight from voice notes</li>
+            <li>Catch duplicate receipts before review</li>
+          </ul>
         </div>
-        <div class="cta-actions">
-          <a class="btn btn-mint" href="mailto:nd0104@qq.com?subject=Social%20Work%20Workbench%20Beta%20Application">Send Beta Request</a>
-          <button type="button" class="btn btn-alt" id="copy-template">Copy Email Template</button>
-          <span id="copy-tpl-status" role="status" style="text-align:center;font-size:.84rem;color:var(--mint)"></span>
-          <a class="cta-mail" href="mailto:nd0104@qq.com">nd0104@qq.com</a>
+      </div>
+      <div class="story rev">
+        <div class="story-media"><img src="../assets/scene-desk.jpg" alt="Calm desk reporting"></div>
+        <div>
+          <span class="tag">At Your Desk</span>
+          <h2>Edit once, export the full set</h2>
+          <p>No more updating five Word docs for one number.</p>
+          <ul class="ticks">
+            <li>Prep, brief, summary, and reimbursement packs</li>
+            <li>Safe WPS edits with conflict protection</li>
+            <li>Light, Warm Paper, and Dark themes</li>
+          </ul>
+        </div>
+      </div>
+      <div class="ends">
+        <div class="end-card">
+          <div class="end-thumb"><img src="../assets/mascot-solo.png" alt="Web App"></div>
+          <span class="tp-badge">Instant</span>
+          <h3>Web Studio</h3>
+          <p>Proposals, drafting, review, and live ledger.</p>
+          <a class="btn btn-soft btn-sm" href="/app/#/login">Launch Web</a>
+        </div>
+        <div class="end-card">
+          <div class="end-thumb"><img src="../assets/mascot-duo.png" alt="Windows App"></div>
+          <span class="tp-badge">v0.6.7 · Pure v7 Shell</span>
+          <h3>Windows Desktop</h3>
+          <p>WPS sync, drag-to-pet inbox, water reminders.</p>
+          <a class="btn btn-primary btn-sm" href="https://shegong.me/sw-api/api/public/desktop/download/social-worker_0.6.7_x64-setup.exe">Download</a>
+        </div>
+        <div class="end-card">
+          <div class="end-thumb"><img src="../assets/splash-solo-poster.png" alt="Feishu Mobile" style="border-radius:14px"></div>
+          <span class="tp-badge">Mobile</span>
+          <h3>Feishu Companion</h3>
+          <p>Forward field updates directly from chat.</p>
+          <a class="btn btn-soft btn-sm" href="/app/#/m/field">Open Mobile</a>
         </div>
       </div>
     </div>
   </section>
 </main>
-
 <footer>
   <div class="wrap foot">
-    <a class="brand" href="#top"><span class="mark"><svg aria-hidden="true"><use href="#logo"/></svg></span>Social Work Workbench</a>
-    <nav aria-label="Footer navigation">
-      <a href="#compare">Time Saved</a>
-      <a href="#clients">3 Clients</a>
-      <a href="#faq">FAQ</a>
-      <a href="mailto:nd0104@qq.com">nd0104@qq.com</a>
-      <a href="/app/">Workbench</a>
-      <a href="/?lang=zh" data-set-lang="zh" lang="zh-CN">中文</a>
-    </nav>
-    <small>© 2026 Social Work Workbench · shegong.me</small>
+    <span>© 2026 Social Worker Studio</span>
+    <a href="/sw-api/api/public/api-doc.md">API Docs</a>
   </div>
 </footer>
-
-<script>
-const SIM_DATA={
-  proposal:{
-    chat:'Upload Annual_Community_Proposal.docx and click Create & Auto-Split.',
-    ai:'Proposal bound as proj_plan, period & KPI targets extracted, and 4 service units generated automatically. Projects created without a proposal trigger an automatic missing-proposal warning.',
-    files:[
-      ['Proposal bound (proj_plan)','KPIs parsed',''],
-      ['4 service units ready','Activity / Group / Case',''],
-      ['Live budget ledger initialized','Real-time burn rate','']
-    ],
-    fl:'Time: ~6s (manual setup ~1 hour)',
-    fr:'✓ Missing-proposal alert active'
-  },
-  pack:{
-    chat:'(Feishu just ingested 5 photos + 1 invoice PDF + 1 voice note) "Generate post_pack."',
-    ai:'Inbox compressed, triaged, and mapped to facts. Generated brief, summary, and supervision drafts from one source of truth while respecting WPS edit locks.',
-    files:[
-      ['07-Brief.docx (post_pack)','With images · rollback ready',''],
-      ['12-Invoice.pdf','Posted to live ledger',''],
-      ['WPS edit lock','Manual edits preserved','']
-    ],
-    fl:'Time: ~20s (manual layout ~2 hours)',
-    fr:'✓ SHA256 deduplicated storage'
-  },
-  audit:{
-    chat:'"Run compliance checks and de-AI the summary before supervisor review."',
-    ai:'Audit finished: 0 red blocks, 1 amber reminder (supply not yet cited in brief — dismissible with reason). Summary rewritten in-place with zero fact drift.',
-    files:[
-      ['06-Summary.docx','Versioned de-AI rewrite',''],
-      ['Red blocks: dup invoice / overspend','0 items (ready)',''],
-      ['Amber: supply citation check','1 item · non-blocking','warn']
-    ],
-    fl:'Time: ~9s (manual QA ~1 hour)',
-    fr:'✓ 5 versions kept for rollback'
-  }
-};
-document.querySelectorAll('.sim-btn').forEach(btn=>{
-  btn.addEventListener('click',()=>{
-    document.querySelectorAll('.sim-btn').forEach(b=>{b.classList.remove('active');b.setAttribute('aria-selected','false');});
-    btn.classList.add('active');btn.setAttribute('aria-selected','true');
-    const d=SIM_DATA[btn.dataset.sim];
-    document.getElementById('sim-chat').textContent=d.chat;
-    document.getElementById('sim-ai').textContent=d.ai;
-    document.getElementById('sim-files').innerHTML=d.files.map(f=>`<div class="sim-file"><span>${f[0]}</span><small class="${f[2]}">${f[1]}</small></div>`).join('');
-    document.getElementById('sim-foot-l').textContent=d.fl;
-    document.getElementById('sim-foot-r').textContent=d.fr;
-  });
-});
-document.querySelectorAll('[role=tablist]').forEach(group=>{
-  const items=Array.from(group.querySelectorAll('[role=tab][aria-controls]'));
-  if(!items.length)return;
-  const select=(idx,focus)=>{
-    items.forEach((it,i)=>{
-      const on=i===idx;
-      it.setAttribute('aria-selected',String(on));
-      it.tabIndex=on?0:-1;
-      document.getElementById(it.getAttribute('aria-controls')).hidden=!on;
-    });
-    if(focus)items[idx].focus();
-  };
-  items.forEach((it,i)=>it.addEventListener('click',()=>select(i,false)));
-  group.addEventListener('keydown',e=>{
-    const i=items.indexOf(e.target);if(i<0)return;
-    let next=null;
-    if(e.key==='ArrowRight')next=(i+1)%items.length;
-    if(e.key==='ArrowLeft')next=(i+items.length-1)%items.length;
-    if(e.key==='Home')next=0;
-    if(e.key==='End')next=items.length-1;
-    if(next!==null){e.preventDefault();select(next,true);}
-  });
-});
-document.querySelectorAll('[data-set-lang]').forEach(el=>{
-  el.addEventListener('click',()=>{document.cookie='sw_lang='+el.dataset.setLang+'; path=/; max-age=31536000; SameSite=Lax';});
-});
-document.getElementById('copy-code').addEventListener('click',async()=>{
-  const code=document.getElementById('code'),status=document.getElementById('copy-status');
-  try{await navigator.clipboard.writeText(code.textContent);status.textContent='Copied';setTimeout(()=>{status.textContent='';},3000);}
-  catch{status.textContent='Select and copy manually';}
-});
-document.getElementById('copy-template').addEventListener('click',async()=>{
-  const tpl='Organization:\nActive projects:\nBiggest paperwork bottleneck:\nCurrent workflow:';
-  const status=document.getElementById('copy-tpl-status');
-  try{await navigator.clipboard.writeText(tpl);status.textContent='Copied! Paste into your email to nd0104@qq.com';setTimeout(()=>{status.textContent='';},4500);}
-  catch{status.textContent='Email us directly at nd0104@qq.com';}
-});
-</script>
 </body>
 </html>

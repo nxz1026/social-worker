@@ -4,7 +4,9 @@ import App from './App.vue';
 import router from './router';
 import { registerUnauthorizedHandler } from './api/http';
 import { handleFeishuParams } from './api/feishuAuth';
-import { clearSession, hydrateSession, toast } from './stores/session';
+import { applyTheme, clearSession, hydrateSession, toast } from './stores/session';
+
+applyTheme();
 
 registerUnauthorizedHandler(() => {
   clearSession('登录已失效，请重新登录');

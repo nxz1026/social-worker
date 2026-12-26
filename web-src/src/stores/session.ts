@@ -10,12 +10,20 @@ export interface ToastItem {
 
 let toastSeq = 0;
 
+export type ThemeMode = 'light' | 'warm' | 'dark';
+
+function readInitialTheme(): ThemeMode {
+  if (typeof localStorage === 'undefined') return 'light';
+  const saved = localStorage.getItem('sw_theme');
+  return saved === 'warm' || saved === 'dark' ? saved : 'light';
+}
+
 export const session = reactive({
   token: getStoredToken(),
   user: null as UserInfo | null,
   ready: false,
   loginError: '',
-  theme: (typeof localStorage !== 'undefined' && localStorage.getItem('sw_theme') === 'dark' ? 'dark' : 'light') as 'light' | 'dark',
+  theme: readInitialTheme() as ThemeMode,
   projects: [] as ProjectSummary[],
   copilotOpen: typeof window !== 'undefined' ? window.innerWidth >= 1280 : false,
   copilotWide: false,
@@ -37,18 +45,36 @@ export function toast(message: string, kind: ToastItem['kind'] = 'info'): void {
   }, 3600);
 }
 
-export function toggleTheme(): void {
-  session.theme = session.theme === 'dark' ? 'light' : 'dark';
-  if (session.theme === 'dark') {
-    document.documentElement.setAttribute('data-theme', 'dark');
-  } else {
+export function applyTheme(mode: ThemeMode = session.theme): void {
+  session.theme = mode;
+  if (mode === 'light') {
     document.documentElement.removeAttribute('data-theme');
+  } else {
+    document.documentElement.setAttribute('data-theme', mode);
   }
   try {
-    localStorage.setItem('sw_theme', session.theme);
+    localStorage.setItem('sw_theme', mode);
   } catch {
     /* ignore */
   }
+}
+
+export function toggleTheme(): void {
+  const order: ThemeMode[] = ['light', 'warm', 'dark'];
+  const next = order[(order.indexOf(session.theme) + 1) % order.length];
+  applyTheme(next);
+}
+
+export function themeLabel(): string {
+  if (session.theme === 'warm') return '暖纸';
+  if (session.theme === 'dark') return '暗色';
+  return '柔白';
+}
+
+export function themeIcon(): string {
+  if (session.theme === 'warm') return '📖';
+  if (session.theme === 'dark') return '🌙';
+  return '☀️';
 }
 
 export function bumpUnitRefresh(unitId: string): void {
