@@ -175,6 +175,7 @@ def build_fill_data_from_facts(
         "活动编号": str(unit.get("code") or ""),
         "活动名称": str(unit.get("title") or ""),
         "活动时间": act_time,
+        "活动时间_cn": date_cn,
         "年月日": date_cn,
         "填表日期": date_cn,
         "活动地点": str(facts.get("location") or ""),
