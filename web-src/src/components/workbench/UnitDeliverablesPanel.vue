@@ -81,6 +81,33 @@ function isOutOfSync(dlv: DeliverableItem | undefined): boolean {
   return dlv.based_on_facts_rev < props.factsRev;
 }
 
+function formatBjt(raw?: string | null): string {
+  if (!raw) return '—';
+  let s = String(raw).trim();
+  // 若后端返回无时区的 UTC 时间字符串（如 "2026-12-28 01:22:00"），按 UTC 解析再转 BJT
+  if (/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2})?(\.\d+)?$/.test(s)) {
+    s = s.replace(' ', 'T') + 'Z';
+  }
+  const d = new Date(s);
+  if (Number.isNaN(d.getTime())) return '—';
+  return d.toLocaleString('zh-CN', {
+    timeZone: 'Asia/Shanghai',
+    hour12: false,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+function lastGeneratedAt(key: string): string {
+  const dlv = props.dlvByKey[key];
+  if (!dlv) return '—';
+  const asset = dlv.current_asset_id ? props.assetById[dlv.current_asset_id] : undefined;
+  return formatBjt(asset?.created_at || dlv.updated_at || dlv.created_at);
+}
+
 function toggleMenu(key: string) {
   openMenuKey.value = openMenuKey.value === key ? '' : key;
 }
@@ -171,7 +198,7 @@ onUnmounted(() => window.removeEventListener('click', onDocClick));
 
     <table class="tbl">
       <thead>
-        <tr><th>材料名称</th><th>进度</th><th style="width: 170px;">操作</th></tr>
+        <tr><th>材料名称</th><th>进度</th><th style="width: 150px;">上次生成时间 (BJT)</th><th style="width: 170px;">操作</th></tr>
       </thead>
       <tbody>
         <tr
@@ -192,6 +219,9 @@ onUnmounted(() => window.removeEventListener('click', onDocClick));
             <span v-else-if="dlvByKey[String(sp.key)]?.signed_asset_id" class="badge ok">已传签字件</span>
             <span v-else class="badge">待生成</span>
             <span v-if="dlvByKey[String(sp.key)]?.current_asset_id && dlvByKey[String(sp.key)]?.signed_asset_id" class="badge ok" style="margin-left: 4px;">含签字件</span>
+          </td>
+          <td class="muted mono" style="font-size: 12px; white-space: nowrap;">
+            {{ lastGeneratedAt(String(sp.key)) }}
           </td>
           <td>
             <div
@@ -294,7 +324,7 @@ onUnmounted(() => window.removeEventListener('click', onDocClick));
           </td>
         </tr>
         <tr v-if="!visibleSpecs.length">
-          <td colspan="3" class="muted">本步骤暂无对应文档，可切换其他步骤或点「全部展开」。</td>
+          <td colspan="4" class="muted">本步骤暂无对应文档，可切换其他步骤或点「全部展开」。</td>
         </tr>
       </tbody>
     </table>

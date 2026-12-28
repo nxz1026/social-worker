@@ -132,6 +132,7 @@ export interface AssetItem {
   sha256: string;
   invoice_no: string;
   ocr_text: string;
+  created_at?: string;
   extracted_meta: {
     collection_key?: string;
     matched_items?: string[];
@@ -148,6 +149,8 @@ export interface DeliverableItem {
   source: string;
   based_on_facts_rev: number | null;
   history_asset_ids: string[];
+  updated_at?: string;
+  created_at?: string;
 }
 
 export interface AuditFinding {
