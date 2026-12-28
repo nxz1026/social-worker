@@ -464,13 +464,19 @@ def _render_and_store(
         out_path.unlink(missing_ok=True)
 
 
-def default_llm_writer(task: str, facts: dict[str, Any], *, context_block: str = "") -> dict[str, Any]:
+def default_llm_writer(
+    task: str,
+    facts: dict[str, Any],
+    *,
+    context_block: str = "",
+    style: str = "务实",
+) -> dict[str, Any]:
     """生产默认 LLM 写作适配器；未配置 API Key 时安全降级为空字典，绝不中断出稿。"""
     try:
         data = dict(facts or {})
         if context_block:
             data["__context_block"] = context_block
-        res = _llm.write(task, data)
+        res = _llm.write(task, data, style=(style or "务实"))
         return res if isinstance(res, dict) else {}
     except Exception as exc:
         log.warning("v7 LLM 写作跳过 (%s): %s", task, exc)
@@ -730,6 +736,36 @@ def generate_post_pack(
     skipped_missing: list[str] = []
 
     act_photos, mat_photos = select_unit_photos_for_doc(conn, unit_id, doc_key="brief")
+
+    # 问题1：活动后生成简报/总结前，若既无活动内容（实到人数/亮点/随手记/满意度）又无活动照片，禁止生成
+    needs_post_content = (wanted is None) or bool(wanted & {"brief", "summary"})
+    if needs_post_content:
+        notes = _repo.list_unit_notes(conn, unit_id) if hasattr(_repo, "list_unit_notes") else []
+        highlights = [str(x).strip() for x in (facts.get("highlights") or []) if str(x).strip()]
+        has_content = bool(
+            facts.get("actual_count")
+            or facts.get("questionnaire_count")
+            or facts.get("satisfaction_score")
+            or highlights
+            or notes
+        )
+        if not has_content and not act_photos:
+            raise ValueError("活动后缺少有效内容（实到人数/亮点/随手记）和活动照片，暂不允许生成简报和总结，请先补充后再试。")
+
+    # 问题3：对齐项目书/计划书核心口径（地点/服务对象/项目要求）
+    align_parts = []
+    if proj.get("name"):
+        align_parts.append(f"项目名称：{proj.get('name')}")
+    if facts.get("location"):
+        align_parts.append(f"计划/核定地点：{facts.get('location')}")
+    if facts.get("target_audience"):
+        align_parts.append(f"服务对象：{facts.get('target_audience')}")
+    if facts.get("occurred_date"):
+        align_parts.append(f"举办日期：{facts.get('occurred_date')}")
+    if align_parts:
+        align_block = "【项目与计划书对齐口径（严禁偏离场地/服务对象/上级主题）】\n" + "\n".join(align_parts)
+        ctx_block = f"{align_block}\n\n{ctx_block}" if ctx_block else align_block
+
     if act_photos:
         base_data["图注"] = [p["caption"] for p in act_photos]
         for idx, p in enumerate(act_photos, start=1):

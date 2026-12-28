@@ -269,6 +269,9 @@ def test_p0_2_and_p1_3_pack_dry_run_and_selective_keys(v7_ctx, monkeypatch):
     assert "brief" not in d["llm_calls"]
     assert llm_called is False
 
+    # 问题1：生成简报/总结前需有有效活动内容或活动照片
+    repo.update_unit_facts(conn, uid, {"actual_count": 20})
+
     # 选择性生成 summary 且 use_llm=False -> 不调 LLM、不碰 brief
     r_run = client.post(
         f"/api/v7/units/{uid}/packs/post_pack",

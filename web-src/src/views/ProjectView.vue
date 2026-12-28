@@ -121,7 +121,41 @@ async function onUploadProposal(ev: Event) {
   }
 }
 
+const localProjectDir = ref('');
+
+function localDirKey(pid: string) {
+  return `sw_project_local_dir:${pid}`;
+}
+
+function loadLocalDir() {
+  if (!project.value) {
+    localProjectDir.value = '';
+    return;
+  }
+  try {
+    localProjectDir.value = localStorage.getItem(localDirKey(project.value.id)) || '';
+  } catch {
+    localProjectDir.value = '';
+  }
+}
+
+function bindLocalDir() {
+  if (!project.value) return;
+  const val = window.prompt('请输入 Windows 本地项目目录（文件夹/文件以服务端规范为准，少了新建/拉取，多了不管）：', localProjectDir.value || '');
+  if (val === null) return;
+  const trimmed = val.trim();
+  localProjectDir.value = trimmed;
+  try {
+    if (trimmed) localStorage.setItem(localDirKey(project.value.id), trimmed);
+    else localStorage.removeItem(localDirKey(project.value.id));
+  } catch {
+    // ignore storage errors
+  }
+  toast(trimmed ? `已绑定本地项目目录：${trimmed}` : '已取消本地项目目录绑定', 'ok');
+}
+
 watch(() => route.params.projectId, load);
+watch(() => project.value?.id, loadLocalDir);
 onMounted(load);
 </script>
 
@@ -137,6 +171,14 @@ onMounted(load);
           <input ref="proposalInput" type="file" accept=".docx,.doc,.pdf,.md" hidden @change="onUploadProposal" />
           <button v-if="canWrite && !project.has_proposal_doc" class="btn sm" type="button" :disabled="uploadingProposal" @click="proposalInput?.click()">
             {{ uploadingProposal ? '解析拆分中…' : '上传项目书并拆活动' }}
+          </button>
+          <button
+            class="btn sm"
+            type="button"
+            :title="localProjectDir ? `已绑定：${localProjectDir}` : '指定 Windows 本地项目目录（按服务端规范补齐缺失文件夹和文件）'"
+            @click="bindLocalDir"
+          >
+            {{ localProjectDir ? '📁 已指定目录' : '📁 指定项目目录' }}
           </button>
           <button v-if="canWrite" class="btn primary sm" type="button" @click="showNewUnit = true">+ 新建活动</button>
           <button class="btn sm" type="button" @click="exportPack">导出整项目验收包 (.zip)</button>

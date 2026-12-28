@@ -17,14 +17,35 @@ const props = defineProps<{
   busy: string;
   stage?: WorkbenchStep;
   highlightKey?: string;
+  canGeneratePost?: boolean;
+  postBlockReason?: string;
 }>();
 
 const emit = defineEmits<{
-  (e: 'run-pack', packKind: string): void;
+  (e: 'run-pack', packKind: string, style: string): void;
+  (e: 'run-single', packKind: string, docKey: string, style: string): void;
   (e: 'preview', asset: AssetItem): void;
   (e: 'open-wps', key: string): void;
   (e: 'rollback', key: string): void;
 }>();
+
+const STYLE_OPTIONS = [
+  { value: '务实', label: '务实风（默认）' },
+  { value: '平实', label: '平实风' },
+  { value: '党建', label: '党建风' },
+  { value: '轻松活泼', label: '轻松活泼' },
+];
+const selectedStyle = ref('务实');
+
+function packKindForDocKey(key: string): string {
+  if (PRE_KEYS.has(key)) return 'pre_pack';
+  if (POST_KEYS.has(key)) return 'post_pack';
+  return 'finance_pack';
+}
+
+function isPostBlocked(packKind: string): boolean {
+  return packKind === 'post_pack' && props.canGeneratePost === false;
+}
 
 const PRE_KEYS = new Set(['plan', 'notice', 'signin', 'satisfaction_raw']);
 const POST_KEYS = new Set(['brief', 'supervision', 'summary']);
@@ -103,11 +124,19 @@ onUnmounted(() => window.removeEventListener('click', onDocClick));
 
 <template>
   <section ref="panelEl" class="card stack" style="gap: 12px;">
-    <div class="card-head" style="margin: 0;">
+    <div class="card-head" style="margin: 0; gap: 8px; flex-wrap: wrap;">
       <h3 class="card-title">🌸 生成与材料清单</h3>
-      <span v-if="unitKind !== 'case' && (stage || 'all') !== 'all'" class="muted" style="font-size: 12px;">
-        当前仅显示本步骤需要的文件
-      </span>
+      <div class="row" style="gap: 8px;">
+        <label v-if="unitKind !== 'case'" class="row" style="gap: 4px; font-size: 12px;">
+          <span class="muted">生成风格</span>
+          <select v-model="selectedStyle" style="padding: 3px 6px; font-size: 12px;">
+            <option v-for="opt in STYLE_OPTIONS" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
+          </select>
+        </label>
+        <span v-if="unitKind !== 'case' && (stage || 'all') !== 'all'" class="muted" style="font-size: 12px;">
+          当前仅显示本步骤需要的文件
+        </span>
+      </div>
     </div>
 
     <div v-if="unitKind === 'case'" class="pulse-grid">
@@ -117,7 +146,7 @@ onUnmounted(() => window.removeEventListener('click', onDocClick));
         data-guide-key="pack"
         type="button"
         :disabled="Boolean(busy)"
-        @click="emit('run-pack', 'case_pack')"
+        @click="emit('run-pack', 'case_pack', selectedStyle)"
       >
         <strong>一键生成脱敏个案包</strong>
         <span class="muted">化名：{{ casePseudonym || '案主（化名）' }}</span>
@@ -131,11 +160,12 @@ onUnmounted(() => window.removeEventListener('click', onDocClick));
         :class="{ 'guide-spotlight': highlightKey === 'pack' }"
         data-guide-key="pack"
         type="button"
-        :disabled="Boolean(busy)"
-        @click="emit('run-pack', pk.key)"
+        :disabled="Boolean(busy) || isPostBlocked(pk.key)"
+        :title="isPostBlocked(pk.key) ? (postBlockReason || '请先录入活动内容或上传活动照片') : ''"
+        @click="emit('run-pack', pk.key, selectedStyle)"
       >
         <strong>{{ busy === pk.key ? '正在生成…' : pk.title }}</strong>
-        <span class="muted">{{ pk.desc }}</span>
+        <span class="muted">{{ isPostBlocked(pk.key) ? (postBlockReason || '请先补充内容或照片') : pk.desc }}</span>
       </button>
     </div>
 
@@ -212,6 +242,16 @@ onUnmounted(() => window.removeEventListener('click', onDocClick));
                       下载文件
                     </button>
                     <button
+                      v-if="canWrite"
+                      class="more-menu-item"
+                      type="button"
+                      :disabled="isPostBlocked(packKindForDocKey(String(sp.key))) || Boolean(busy)"
+                      :title="isPostBlocked(packKindForDocKey(String(sp.key))) ? (postBlockReason || '请先录入内容或上传活动照片') : ''"
+                      @click="closeMenu(); emit('run-single', packKindForDocKey(String(sp.key)), String(sp.key), selectedStyle)"
+                    >
+                      重新生成此文件
+                    </button>
+                    <button
                       v-if="(dlvByKey[String(sp.key)].history_asset_ids || []).length && canWrite"
                       class="more-menu-item danger"
                       type="button"
@@ -240,6 +280,16 @@ onUnmounted(() => window.removeEventListener('click', onDocClick));
                 </div>
               </div>
             </div>
+            <button
+              v-else-if="canWrite"
+              class="btn sm"
+              type="button"
+              :disabled="isPostBlocked(packKindForDocKey(String(sp.key))) || Boolean(busy)"
+              :title="isPostBlocked(packKindForDocKey(String(sp.key))) ? (postBlockReason || '请先录入内容或上传活动照片') : ''"
+              @click="emit('run-single', packKindForDocKey(String(sp.key)), String(sp.key), selectedStyle)"
+            >
+              {{ busy === String(sp.key) ? '生成中…' : '单独生成' }}
+            </button>
             <span v-else class="muted">—</span>
           </td>
         </tr>

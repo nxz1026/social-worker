@@ -217,7 +217,12 @@ def api_v7_run_pack(
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from None
 
-    llm_fn = pack_generator.default_llm_writer if use_llm else None
+    style = str(b.style or "务实").strip() or "务实"
+    llm_fn = (
+        (lambda task, facts, context_block="": pack_generator.default_llm_writer(task, facts, context_block=context_block, style=style))
+        if use_llm
+        else None
+    )
     llm_ov = None
     if use_llm and user.get("id") is not None:
         try:
@@ -226,22 +231,25 @@ def api_v7_run_pack(
             llm_ov = None
 
     with _llm_client.llm_override_ctx(llm_ov):
-        if pk == "pre_pack":
-            res = pack_generator.generate_pre_pack(
-                conn, unit_id, keys=b.keys, force_overwrite_keys=forced, llm_fn=llm_fn, de_ai=de_ai, blobs_root=broot, uploaded_by=username
-            )
-        elif pk == "post_pack":
-            res = pack_generator.generate_post_pack(
-                conn, unit_id, keys=b.keys, force_overwrite_keys=forced, llm_fn=llm_fn, de_ai=de_ai, blobs_root=broot, uploaded_by=username
-            )
-        elif pk == "finance_pack":
-            res = pack_generator.generate_finance_pack(
-                conn, unit_id, keys=b.keys, force_overwrite_keys=forced, blobs_root=broot, uploaded_by=username
-            )
-        elif pk == "case_pack":
-            res = series_and_case.generate_case_deliverables(conn, unit_id, keys=b.keys, blobs_root=broot)
-        else:
-            raise HTTPException(400, f"不支持的打包类型：{pack_kind}")
+        try:
+            if pk == "pre_pack":
+                res = pack_generator.generate_pre_pack(
+                    conn, unit_id, keys=b.keys, force_overwrite_keys=forced, llm_fn=llm_fn, de_ai=de_ai, blobs_root=broot, uploaded_by=username
+                )
+            elif pk == "post_pack":
+                res = pack_generator.generate_post_pack(
+                    conn, unit_id, keys=b.keys, force_overwrite_keys=forced, llm_fn=llm_fn, de_ai=de_ai, blobs_root=broot, uploaded_by=username
+                )
+            elif pk == "finance_pack":
+                res = pack_generator.generate_finance_pack(
+                    conn, unit_id, keys=b.keys, force_overwrite_keys=forced, blobs_root=broot, uploaded_by=username
+                )
+            elif pk == "case_pack":
+                res = series_and_case.generate_case_deliverables(conn, unit_id, keys=b.keys, blobs_root=broot)
+            else:
+                raise HTTPException(400, f"不支持的打包类型：{pack_kind}")
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from None
 
     invalidate_v7_dashboard_cache()
     try:

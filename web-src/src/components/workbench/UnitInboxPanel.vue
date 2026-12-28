@@ -5,6 +5,7 @@ import type { AssetItem, InboxItem } from '@/api/v7';
 defineProps<{
   pending: InboxItem[];
   assetById: Record<string, AssetItem>;
+  previewUrls?: Record<string, string>;
   busy: string;
   hint?: string;
 }>();
@@ -71,13 +72,35 @@ function onSubmitNote() {
         v-for="item in pending"
         :key="item.id"
         class="row"
-        style="justify-content: space-between; background: var(--surface); padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border);"
+        style="justify-content: space-between; background: var(--surface); padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border); gap: 10px;"
       >
-        <div>
-          <span class="badge brand">{{ item.detected_kind }}</span>
-          <span style="margin-left: 6px;">{{ item.raw_text || assetById[item.asset_id || '']?.orig_filename || item.id }}</span>
+        <div class="row" style="gap: 10px; min-width: 0; flex: 1;">
+          <img
+            v-if="item.asset_id && previewUrls?.[item.asset_id] && assetById[item.asset_id]?.media_kind === 'photo'"
+            :src="previewUrls[item.asset_id]"
+            alt=""
+            style="width: 44px; height: 44px; object-fit: cover; border-radius: 6px; border: 1px solid var(--border); flex-shrink: 0;"
+          />
+          <div style="min-width: 0; flex: 1;">
+            <div class="row" style="gap: 6px; flex-wrap: wrap;">
+              <span class="badge brand">{{ item.detected_kind }}</span>
+              <span style="word-break: break-all;">{{ item.raw_text || assetById[item.asset_id || '']?.orig_filename || item.id }}</span>
+            </div>
+            <div
+              v-if="item.asset_id && (assetById[item.asset_id]?.ocr_text || (assetById[item.asset_id]?.extracted_meta?.matched_items || []).length)"
+              class="muted"
+              style="font-size: 12px; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;"
+            >
+              <span v-if="(assetById[item.asset_id]?.extracted_meta?.matched_items || []).length">
+                识别物品：{{ (assetById[item.asset_id]?.extracted_meta?.matched_items || []).join('、') }} ·
+              </span>
+              <span v-if="assetById[item.asset_id]?.ocr_text">
+                OCR：{{ String(assetById[item.asset_id]?.ocr_text || '').slice(0, 60) }}
+              </span>
+            </div>
+          </div>
         </div>
-        <div class="row" style="gap: 6px;">
+        <div class="row" style="gap: 6px; flex-shrink: 0;">
           <button class="btn primary sm" type="button" @click="emit('resolve', item.id, 'apply')">确认填入</button>
           <button class="btn sm" type="button" @click="emit('resolve', item.id, 'dismiss')">忽略</button>
         </div>

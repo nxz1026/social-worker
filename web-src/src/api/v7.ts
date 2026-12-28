@@ -337,6 +337,7 @@ export const v7Api = {
       de_ai?: boolean;
       use_llm?: boolean;
       dry_run?: boolean;
+      style?: string;
       keys?: string[];
     } = {},
   ) {

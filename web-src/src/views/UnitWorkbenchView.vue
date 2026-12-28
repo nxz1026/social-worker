@@ -203,14 +203,39 @@ async function resolveInbox(inboxId: string, decision: 'apply' | 'dismiss') {
   }
 }
 
-async function runPack(packKind: string) {
+const hasPostContentOrPhotos = computed(() => {
+  if (!ws.value) return false;
+  const f = ws.value.facts;
+  const hasContent = Boolean(
+    f.actual_count
+    || f.questionnaire_count
+    || f.satisfaction_score
+    || (f.highlights || []).some((x) => String(x || '').trim())
+    || (ws.value.notes || []).length > 0,
+  );
+  const hasPhotos = (ws.value.assets || []).some(
+    (a) => a.media_kind === 'photo' && (a.extracted_meta?.collection_key || 'photos_activity') !== 'photos_material',
+  );
+  return hasContent || hasPhotos;
+});
+
+async function runPack(packKind: string, style = '务实', keys?: string[]) {
   if (!ws.value) return;
-  busy.value = packKind;
+  if (packKind === 'post_pack' && (!keys || keys.some((k) => k === 'brief' || k === 'summary')) && !hasPostContentOrPhotos.value) {
+    toast('活动后缺少有效内容和活动照片，请先录入实到人数/随手记或上传照片后再生成简报和总结', 'warn');
+    notifyPet('scold', '先补一点活动内容或照片再写简报哦～');
+    return;
+  }
+  busy.value = keys?.length === 1 ? keys[0] : packKind;
   notifyPet('thinking', '正在帮你出稿，稍等一下下…');
   try {
-    const res = await v7Api.runPack(ws.value.unit.id, packKind, { de_ai: true });
+    const res = await v7Api.runPack(ws.value.unit.id, packKind, {
+      de_ai: true,
+      style,
+      ...(keys?.length ? { keys } : {}),
+    });
     const skipped = (res.result.skipped_wps_edited as string[]) || [];
-    toast(skipped.length ? `已生成，并跳过保护 WPS 精修稿：${skipped.join('、')}` : '材料已同源生成好啦', skipped.length ? 'warn' : 'ok');
+    toast(skipped.length ? `已生成，并跳过保护 WPS 精修稿：${skipped.join('、')}` : (keys?.length === 1 ? '已单独重新生成' : '材料已同源生成好啦'), skipped.length ? 'warn' : 'ok');
     notifyPet('celebrate', '文档包出齐啦，辛苦咯 ✨');
     await load();
   } catch (err) {
@@ -219,6 +244,10 @@ async function runPack(packKind: string) {
   } finally {
     busy.value = '';
   }
+}
+
+async function runSingle(packKind: string, docKey: string, style = '务实') {
+  await runPack(packKind, style, [docKey]);
 }
 
 async function togglePhotoTag(asset: AssetItem, tag: string) {
@@ -465,7 +494,7 @@ onUnmounted(() => {
       <AuditLightsBar :red-lights="ws.audit.red_lights" :amber-lights="ws.audit.amber_lights" :busy="busy" @match-photos="matchPhotos" @open-wps="openWps" @dismiss="dismissAmber" />
     </section>
 
-    <UnitInboxPanel v-if="canWrite && step !== 'pre'" :pending="ws.inbox_pending" :asset-by-id="assetById" :busy="busy" :hint="inboxHint" @submit-note="submitNote" @upload-files="handleFiles" @resolve="resolveInbox" />
+    <UnitInboxPanel v-if="canWrite && step !== 'pre'" :pending="ws.inbox_pending" :asset-by-id="assetById" :preview-urls="previewUrls" :busy="busy" :hint="inboxHint" @submit-note="submitNote" @upload-files="handleFiles" @resolve="resolveInbox" />
 
     <UnitFactsCard
       ref="factsCardRef"
@@ -499,7 +528,10 @@ onUnmounted(() => {
       :busy="busy"
       :stage="step"
       :highlight-key="activeHighlight"
+      :can-generate-post="hasPostContentOrPhotos"
+      post-block-reason="请先录入活动内容或上传活动照片"
       @run-pack="runPack"
+      @run-single="runSingle"
       @preview="(a) => previewAsset = a"
       @open-wps="openWps"
       @rollback="rollback"

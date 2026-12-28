@@ -167,6 +167,7 @@ class RunPackBody(_StrictModel):
     keys: list[str] | None = Field(default=None, description="仅生成指定交付物 key（如 [\"brief\"]）")
     use_llm: bool = Field(default=True, description="为 false 时走纯模板确定性填充，不调用 LLM")
     de_ai: bool = Field(default=True, description="启用去 AI 味改写（不影响是否调用 LLM，关 LLM 请传 use_llm:false）")
+    style: str = Field(default="务实", description="写作风格：务实 / 平实 / 党建 / 轻松活泼")
     force_overwrite_keys: list[str] = Field(default_factory=list, description="允许强制覆盖 WPS 精修锁的 key 列表")
 
 
