@@ -378,6 +378,23 @@ export const v7Api = {
     fd.append('file', file, filename);
     return apiFetch<{ ok: boolean; text: string }>('/sw/transcribe', { method: 'POST', body: fd });
   },
+  getFeatures(): Promise<{ ppt_enabled: boolean; ai_tone_enabled: boolean }> {
+    return apiFetch('/features');
+  },
+  previewPpt(projectId: string, body: Record<string, unknown>) {
+    return apiFetch(`/v7/projects/${encodeURIComponent(projectId)}/ppt/preview`, { method: 'POST', body });
+  },
+  submitPptJob(projectId: string, body: Record<string, unknown>) {
+    return apiFetch<{ job_id: string; status: string }>(`/v7/projects/${encodeURIComponent(projectId)}/ppt/jobs`, { method: 'POST', body });
+  },
+  getPptJob(jobId: string) {
+    return apiFetch<Record<string, unknown>>(`/v7/ppt/jobs/${encodeURIComponent(jobId)}`);
+  },
+  uploadDeliverableOverride(unitId: string, docKey: string, file: File) {
+    const fd = new FormData();
+    fd.append('file', file, file.name);
+    return apiFetch(`/v7/units/${encodeURIComponent(unitId)}/deliverables/${encodeURIComponent(docKey)}/wps-sync`, { method: 'POST', body: fd });
+  },
 };
 
 export const miscApi = {

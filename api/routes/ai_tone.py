@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 
 from api.deps import current_user, db, require_admin, require_write
 from engine import ai_tone as _ai_tone
+from engine.feature_flags import is_ai_tone_enabled
 from engine.llm_client import LLMError
 
 logger = logging.getLogger(__name__)
@@ -59,6 +60,8 @@ class MaterialAdoptRequest(BaseModel):
 
 @router.post("/api/materials/ai-tone/detect")
 def api_materials_ai_tone_detect(body: MaterialDetectRequest, _user=Depends(current_user)):
+    if not is_ai_tone_enabled():
+        raise HTTPException(status_code=503, detail="说人话（去 AI 味）模块已关闭")
     try:
         report = _ai_tone.detect_ai_tone(body.text, body.doc_type, use_decision=body.use_decision)
         report["project"] = body.project
@@ -73,6 +76,8 @@ def api_materials_ai_tone_detect(body: MaterialDetectRequest, _user=Depends(curr
 
 @router.post("/api/materials/ai-tone/rewrite")
 def api_materials_ai_tone_rewrite(body: MaterialRewriteRequest, _user=Depends(require_write)):
+    if not is_ai_tone_enabled():
+        raise HTTPException(status_code=503, detail="说人话（去 AI 味）模块已关闭")
     try:
         res = _ai_tone.rewrite_ai_tone(
             body.text, body.doc_type, body.findings, enforce_facts=body.enforce_facts
@@ -95,6 +100,8 @@ def api_materials_ai_tone_rewrite_docx(
     body: MaterialRewriteDocxRequest, user=Depends(require_write), conn=Depends(db)
 ):
     """对 v7 交付物 .docx 去 AI 味改写并写入新版本 blob（保留旧版本历史）。"""
+    if not is_ai_tone_enabled():
+        raise HTTPException(status_code=503, detail="说人话（去 AI 味）模块已关闭")
     from api.routes.v7_common import require_v7_unit, v7_blobs_root
     from engine.v7 import blob_store, repo as v7_repo
 
@@ -160,6 +167,8 @@ def api_materials_ai_tone_rewrite_docx(
 
 @router.post("/api/materials/ai-tone/adopt")
 def api_materials_ai_tone_adopt(body: MaterialAdoptRequest, _user=Depends(require_write)):
+    if not is_ai_tone_enabled():
+        raise HTTPException(status_code=503, detail="说人话（去 AI 味）模块已关闭")
     choice = (body.choice or "").strip().lower()
     if choice not in {"original", "rewritten"}:
         raise HTTPException(status_code=400, detail="choice 必须是 original 或 rewritten")
@@ -192,4 +201,6 @@ def api_materials_ai_tone_adopt(body: MaterialAdoptRequest, _user=Depends(requir
 @router.get("/api/admin/ai-tone/feedback")
 def api_admin_ai_tone_feedback(days: int = 30, _admin=Depends(require_admin)):
     """管理员查看去 AI 味采纳率与高误报候选规则（受控进化审批依据）。"""
+    if not is_ai_tone_enabled():
+        raise HTTPException(status_code=503, detail="说人话（去 AI 味）模块已关闭")
     return _ai_tone.summarize_feedback(days=days)

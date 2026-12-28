@@ -514,7 +514,33 @@ def generate_project_ppt_bytes(
             photo = act["photos"][0]
             try:
                 raw = _blobs.read_blob(photo["blob_rel_path"], blobs_root=blobs_root)
-                sa.shapes.add_picture(io.BytesIO(raw), Inches(6.9), Inches(1.85), width=Inches(5.7))
+                max_w, max_h = 5.7, 4.3
+                pic_w, pic_h = max_w, None
+                pic_left, pic_top = 6.9, 1.85
+                try:
+                    from PIL import Image
+
+                    with Image.open(io.BytesIO(raw)) as im:
+                        iw, ih = im.size
+                    if iw > 0 and ih > 0:
+                        scale = min(max_w / iw, max_h / ih)
+                        pic_w = iw * scale
+                        pic_h = ih * scale
+                        pic_left = 6.9 + (5.7 - pic_w) / 2
+                        pic_top = 1.85 + (4.1 - pic_h) / 2
+                except Exception as exc:  # noqa: BLE001 - Pillow 读取失败回退固定宽度
+                    log.debug("PPT 照片尺寸读取失败，回退固定宽度 (%s): %s", photo.get("orig_filename"), exc)
+                    pic_w, pic_h = max_w, None
+                if pic_h is None:
+                    sa.shapes.add_picture(io.BytesIO(raw), Inches(6.9), Inches(1.85), width=Inches(max_w))
+                else:
+                    sa.shapes.add_picture(
+                        io.BytesIO(raw),
+                        Inches(pic_left),
+                        Inches(pic_top),
+                        width=Inches(pic_w),
+                        height=Inches(pic_h),
+                    )
                 _add_rect(sa, 7.1, 6.05, 4.0, 0.36, RGBColor(0x1F, 0x29, 0x37), rounded=True)
                 cap = (act["title"] + " · 现场记录")[:24]
                 _add_tb(sa, 7.18, 6.09, 3.84, 0.28, cap, size=10, color=_WHITE, align=PP_ALIGN.CENTER)

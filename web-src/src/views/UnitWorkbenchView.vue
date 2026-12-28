@@ -266,18 +266,7 @@ async function uploadOverride(docKey: string, file: File) {
   if (!ws.value) return;
   busy.value = docKey;
   try {
-    const fd = new FormData();
-    fd.append('file', file, file.name);
-    const tok = localStorage.getItem('sw_token') || '';
-    const resp = await fetch(`/sw-api/api/v7/units/${encodeURIComponent(ws.value.unit.id)}/deliverables/${encodeURIComponent(docKey)}/wps-sync`, {
-      method: 'POST',
-      headers: tok ? { 'x-token': tok } : {},
-      body: fd,
-    });
-    if (!resp.ok) {
-      const txt = await resp.text().catch(() => '');
-      throw new Error(txt || `上传失败 (${resp.status})`);
-    }
+    await v7Api.uploadDeliverableOverride(ws.value.unit.id, docKey, file);
     toast('已上传覆盖并标记为手动定稿', 'ok');
     notifyPet('celebrate', '手动定稿已上传锁定 ✨');
     await load();
@@ -350,8 +339,10 @@ async function openWps(key: string) {
   const aid = dlvByKey.value[key]?.current_asset_id;
   if (!aid) { toast('该材料尚未生成，请先点击对应脉冲包按钮', 'warn'); return; }
   const asset = assetById.value[aid];
+  const seqPrefix = ws.value.unit.seq_no ? String(ws.value.unit.seq_no).padStart(2, '0') + '-' : '';
+  const activitySubdir = `${seqPrefix}${ws.value.unit.title || ws.value.unit.id}`.replace(/[\\/:*?"<>|]/g, '_');
   try {
-    await openDeliverableInWps({ unitId: ws.value.unit.id, projectId: ws.value.project.id, deliverableKey: key, assetId: aid, filename: asset?.orig_filename || `${key}.docx`, expectedSha256: asset?.sha256 });
+    await openDeliverableInWps({ unitId: ws.value.unit.id, projectId: ws.value.project.id, deliverableKey: key, assetId: aid, filename: asset?.orig_filename || `${key}.docx`, expectedSha256: asset?.sha256, activitySubdir });
     toast('已拉起本地 WPS（保存后自动回传并上精修锁）', 'ok');
   } catch (err) { toast(err instanceof Error ? err.message : '当前为浏览器模式，可点预览或下载', 'warn'); }
 }

@@ -1,4 +1,5 @@
 import { API_BASE } from './http';
+import { getStored, projectLocalDirKey } from '@/stores/storage';
 
 export function hasSwHost(): boolean {
   return typeof window !== 'undefined' && Boolean(window.SW_HOST);
@@ -35,18 +36,13 @@ export async function openDeliverableInWps(opts: {
   assetId: string;
   filename: string;
   expectedSha256?: string;
+  activitySubdir?: string;
 }): Promise<unknown> {
   const host = window.SW_HOST;
   const downloadUrl = absApiUrl(`/v7/assets/${encodeURIComponent(opts.assetId)}/download`);
   const syncUrl = absApiUrl(`/v7/units/${encodeURIComponent(opts.unitId)}/deliverables/${encodeURIComponent(opts.deliverableKey)}/wps-sync`);
 
-  const localProjectDir = (() => {
-    try {
-      return localStorage.getItem(`sw_project_local_dir:${opts.projectId}`) || '';
-    } catch {
-      return '';
-    }
-  })();
+  const localProjectDir = getStored(projectLocalDirKey(opts.projectId));
 
   if (host?.openDeliverable) {
     return host.openDeliverable({
@@ -59,6 +55,7 @@ export async function openDeliverableInWps(opts: {
       filename: opts.filename,
       expectedSha256: opts.expectedSha256 || '',
       localProjectDir,
+      activitySubdir: opts.activitySubdir || '',
     });
   }
   if (host) {

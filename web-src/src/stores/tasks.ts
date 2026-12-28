@@ -1,4 +1,7 @@
 import { computed, ref } from 'vue';
+import { v7Api } from '@/api/v7';
+import { ApiError } from '@/api/http';
+import { STORAGE_KEYS, getStored, setStored } from '@/stores/storage';
 
 export type GenTaskStatus = 'running' | 'done' | 'error';
 
@@ -16,12 +19,11 @@ export interface GenTask {
   unread: boolean;
 }
 
-const STORAGE_KEY = 'sw_gen_tasks_v1';
 const MAX_TASKS = 20;
 
 function loadInitial(): GenTask[] {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = getStored(STORAGE_KEYS.TASKS);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
@@ -48,7 +50,7 @@ function persist() {
       }
       return t;
     });
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(serializable));
+    setStored(STORAGE_KEYS.TASKS, JSON.stringify(serializable));
   } catch {
     // ignore storage quota errors
   }
@@ -87,21 +89,7 @@ export function pollServerPptJob(taskId: string, jobId: string, onDone?: (ok: bo
 
   const tick = async () => {
     try {
-      const tok = localStorage.getItem('sw_token') || '';
-      const r = await fetch(`/sw-api/api/v7/ppt/jobs/${encodeURIComponent(jobId)}`, {
-        headers: tok ? { 'x-token': tok } : {},
-      });
-      if (!r.ok) {
-        if (r.status === 404) {
-          finishGenTask(taskId, { status: 'error', message: '服务端未找到该任务（可能已清理）' });
-          activePolls.delete(jobId);
-          onDone?.(false, '任务不存在');
-          return;
-        }
-        setTimeout(tick, 3000);
-        return;
-      }
-      const meta = await r.json();
+      const meta = await v7Api.getPptJob(jobId);
       if (meta.status === 'done') {
         const msg = String(meta.message || 'PPT 已生成完成');
         finishGenTask(taskId, {
@@ -122,7 +110,13 @@ export function pollServerPptJob(taskId: string, jobId: string, onDone?: (ok: bo
         return;
       }
       setTimeout(tick, 2500);
-    } catch {
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) {
+        finishGenTask(taskId, { status: 'error', message: '服务端未找到该任务（可能已清理）' });
+        activePolls.delete(jobId);
+        onDone?.(false, '任务不存在');
+        return;
+      }
       setTimeout(tick, 3500);
     }
   };

@@ -41,6 +41,7 @@ from api.routes import people as _r_people  # noqa: E402
 from api.routes import templates as _r_templates  # noqa: E402
 from api.routes import v7_assets as _r_v7_assets  # noqa: E402
 from api.routes import v7_inbox_and_packs as _r_v7_inbox  # noqa: E402
+from api.routes import v7_ppt as _r_v7_ppt  # noqa: E402
 from api.routes import v7_projects as _r_v7_projects  # noqa: E402
 from api.routes import v7_units as _r_v7_units  # noqa: E402
 
@@ -72,6 +73,14 @@ app.add_middleware(
 )
 
 
+@app.get("/api/features")
+def api_features():
+    """公开只读：返回独立模块开关状态。"""
+    from engine.feature_flags import get_feature_flags
+
+    return get_feature_flags()
+
+
 @app.get("/api/public/api-doc.md")
 def api_docs_markdown():
     doc = ROOT / "docs" / "API-使用说明.md"
@@ -95,6 +104,7 @@ for _router in (
     _r_v7_projects.router,
     _r_v7_units.router,
     _r_v7_inbox.router,
+    _r_v7_ppt.router,
     _r_v7_assets.router,
     _r_v7_assets.sw_router,
     _r_templates.router,

@@ -21,6 +21,7 @@ from typing import Any
 
 import yaml
 
+from .feature_flags import is_ai_tone_enabled
 from .llm_client import _chat
 
 log = logging.getLogger("socialwork.ai_tone")
@@ -393,6 +394,8 @@ def polish_generated_fields(
     doc_type: str = "summary",
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """生成落盘前轻度去 AI 味后处理：仅处理命中规则的长文本字段，异常静默回退原文。"""
+    if not is_ai_tone_enabled():
+        return generated, {"checked": 0, "rewritten": 0, "reverted": 0, "errors": 0, "skipped_disabled": True}
     stats = {"checked": 0, "rewritten": 0, "reverted": 0, "errors": 0}
     if not isinstance(generated, dict):
         return generated, stats

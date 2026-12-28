@@ -1,0 +1,286 @@
+"""PPT 与说人话模块开关、PPT 路由 IDOR 修复、PPT 材料过滤与任务清理测试。"""
+from __future__ import annotations
+
+import asyncio
+import json as _json
+import os
+import sqlite3
+import time
+import urllib.parse
+from pathlib import Path
+
+import pytest
+
+from api import deps, state as api_state
+from api.app import app
+from api.routes import v7_common, v7_projects
+from engine import ai_tone, feature_flags
+from engine.v7 import db as v7_db, ppt_builder, ppt_jobs, repo
+
+
+class _Resp:
+    def __init__(self, status: int, headers: list[tuple[bytes, bytes]], body: bytes):
+        self.status_code = status
+        self.headers = {k.decode("latin1").lower(): v.decode("latin1") for k, v in headers}
+        self.content = body
+
+    @property
+    def text(self) -> str:
+        return self.content.decode("utf-8", "replace")
+
+    def json(self):
+        return _json.loads(self.text)
+
+
+class _AsgiClient:
+    def __init__(self, asgi_app):
+        self.app = asgi_app
+
+    def request(self, method: str, path: str, params=None, json=None):
+        headers = [(b"host", b"testserver")]
+        body = b""
+        if json is not None:
+            body = _json.dumps(json, ensure_ascii=False).encode("utf-8")
+            headers.append((b"content-type", b"application/json"))
+        qs = urllib.parse.urlencode(params or {})
+        raw_path = urllib.parse.quote(path, safe="/:")
+        scope = {
+            "type": "http",
+            "asgi": {"version": "3.0"},
+            "http_version": "1.1",
+            "method": method.upper(),
+            "scheme": "http",
+            "path": path,
+            "raw_path": raw_path.encode("latin1"),
+            "query_string": qs.encode("latin1"),
+            "root_path": "",
+            "headers": headers,
+            "client": ("127.0.0.1", 5000),
+            "server": ("testserver", 80),
+        }
+        out = {"status": 0, "headers": [], "body": b""}
+
+        async def _run():
+            sent = False
+            hold = asyncio.Event()
+
+            async def _receive():
+                nonlocal sent
+                if not sent:
+                    sent = True
+                    return {"type": "http.request", "body": body, "more_body": False}
+                await hold.wait()
+                return {"type": "http.disconnect"}
+
+            async def _send(msg):
+                if msg["type"] == "http.response.start":
+                    out["status"] = msg["status"]
+                    out["headers"] = msg["headers"]
+                elif msg["type"] == "http.response.body":
+                    out["body"] += msg.get("body", b"")
+
+            await self.app(scope, _receive, _send)
+
+        asyncio.run(_run())
+        return _Resp(out["status"], out["headers"], out["body"])
+
+    def get(self, path: str, **kw):
+        return self.request("GET", path, **kw)
+
+    def post(self, path: str, **kw):
+        return self.request("POST", path, **kw)
+
+
+@pytest.fixture()
+def v7_ctx(tmp_path: Path, monkeypatch):
+    conn = sqlite3.connect(":memory:", check_same_thread=False)
+    v7_db.init_sqlite_v7(conn)
+    monkeypatch.setattr(api_state, "ROOT", tmp_path)
+    monkeypatch.setattr(v7_projects, "_EXPORT_JOBS_DIR", tmp_path / "export-jobs")
+    v7_common.invalidate_v7_dashboard_cache()
+
+    active_user = {
+        "id": 1,
+        "username": "admin_user",
+        "role": "admin",
+        "auth_type": "session",
+        "projects": {},
+    }
+
+    def _override_db():
+        yield conn
+
+    def _override_user():
+        return active_user
+
+    app.dependency_overrides[deps.db] = _override_db
+    app.dependency_overrides[deps.current_user] = _override_user
+    try:
+        yield _AsgiClient(app), conn, active_user, tmp_path
+    finally:
+        app.dependency_overrides.clear()
+        v7_common.invalidate_v7_dashboard_cache()
+        conn.close()
+
+
+def test_feature_flags_env_switches(monkeypatch):
+    monkeypatch.delenv("SW_ENABLE_PPT", raising=False)
+    monkeypatch.delenv("SW_ENABLE_AI_TONE", raising=False)
+    assert feature_flags.is_ppt_enabled() is True
+    assert feature_flags.is_ai_tone_enabled() is True
+    assert feature_flags.get_feature_flags() == {"ppt_enabled": True, "ai_tone_enabled": True}
+
+    for off in ("0", "false", "FALSE", "No", "off", " Off "):
+        monkeypatch.setenv("SW_ENABLE_PPT", off)
+        monkeypatch.setenv("SW_ENABLE_AI_TONE", off)
+        assert feature_flags.is_ppt_enabled() is False
+        assert feature_flags.is_ai_tone_enabled() is False
+        assert feature_flags.get_feature_flags() == {"ppt_enabled": False, "ai_tone_enabled": False}
+
+    for on in ("1", "true", "yes", "on", ""):
+        monkeypatch.setenv("SW_ENABLE_PPT", on)
+        monkeypatch.setenv("SW_ENABLE_AI_TONE", on)
+        assert feature_flags.is_ppt_enabled() is True
+        assert feature_flags.is_ai_tone_enabled() is True
+
+
+def test_ai_tone_disabled_polish_passthrough_without_llm(monkeypatch):
+    monkeypatch.setenv("SW_ENABLE_AI_TONE", "0")
+
+    def _boom(_prompt):
+        raise AssertionError("模块关闭时不应调用 LLM")
+
+    monkeypatch.setattr(ai_tone, "_chat", _boom)
+    generated = {
+        "brief": "值得一提的是，本次活动现场气氛热烈非凡，大家纷纷表示受益匪浅，效果很好。",
+        "count": 12,
+    }
+    out, stats = ai_tone.polish_generated_fields(generated, "brief")
+    assert out == generated
+    assert stats == {"checked": 0, "rewritten": 0, "reverted": 0, "errors": 0, "skipped_disabled": True}
+
+
+def test_ppt_disabled_routes_return_503(v7_ctx, monkeypatch):
+    client, conn, _user, tmp_path = v7_ctx
+    p = repo.create_project(conn, slug="PPT0", name="PPT 关闭测试项目")
+    monkeypatch.setenv("SW_ENABLE_PPT", "0")
+    monkeypatch.setenv("SW_PPT_JOBS_DIR", str(tmp_path / "ppt_jobs"))
+
+    r_prev = client.post(f"/api/v7/projects/{p['id']}/ppt/preview", json={})
+    assert r_prev.status_code == 503
+    assert "PPT 模块已关闭" in r_prev.text
+
+    r_gen = client.post(f"/api/v7/projects/{p['id']}/ppt/generate", json={})
+    assert r_gen.status_code == 503
+
+    r_jobs = client.post(f"/api/v7/projects/{p['id']}/ppt/jobs", json={})
+    assert r_jobs.status_code == 503
+
+    r_status = client.get("/api/v7/ppt/jobs/ppt_x")
+    assert r_status.status_code == 503
+
+    r_dl = client.get("/api/v7/ppt/jobs/ppt_x/download")
+    assert r_dl.status_code == 503
+
+    r_feat = client.get("/api/features")
+    assert r_feat.status_code == 200
+    assert r_feat.json()["ppt_enabled"] is False
+
+
+def test_ppt_job_status_and_download_enforce_project_rbac(v7_ctx, monkeypatch):
+    client, conn, user_box, tmp_path = v7_ctx
+    p = repo.create_project(conn, slug="PPTSEC", name="权限校验项目")
+    jobs_dir = tmp_path / "ppt_jobs"
+    monkeypatch.setenv("SW_PPT_JOBS_DIR", str(jobs_dir))
+    monkeypatch.delenv("SW_ENABLE_PPT", raising=False)
+
+    ppt_jobs._write_meta(
+        "job_ok",
+        {"job_id": "job_ok", "project_id": p["id"], "status": "done", "filename": "测试.pptx"},
+    )
+    (jobs_dir / "job_ok.pptx").write_bytes(b"PK-dummy")
+    ppt_jobs._write_meta("job_noproj", {"job_id": "job_noproj", "status": "done"})
+
+    # 无权用户（editor 但未授权任何项目）
+    user_box.update({"id": 2, "username": "outsider", "role": "editor", "projects": {}})
+    assert client.get("/api/v7/ppt/jobs/job_ok").status_code == 403
+    assert client.get("/api/v7/ppt/jobs/job_ok/download").status_code == 403
+    assert client.get("/api/v7/ppt/jobs/job_noproj").status_code == 404
+    assert client.get("/api/v7/ppt/jobs/job_noproj/download").status_code == 404
+
+    # 管理员可正常访问与下载
+    user_box.update({"id": 1, "username": "admin_user", "role": "admin", "projects": {}})
+    r_st = client.get("/api/v7/ppt/jobs/job_ok")
+    assert r_st.status_code == 200
+    assert r_st.json()["project_id"] == p["id"]
+    r_dl = client.get("/api/v7/ppt/jobs/job_ok/download")
+    assert r_dl.status_code == 200
+    assert r_dl.content == b"PK-dummy"
+
+
+def test_ppt_materials_double_filter_skips_unconducted_and_out_of_range(v7_ctx):
+    _client, conn, _user, _tmp = v7_ctx
+    p = repo.create_project(conn, slug="PPTM", name="PPT 材料过滤项目")
+
+    u_ok = repo.create_unit(
+        conn,
+        project_id=p["id"],
+        title="已开展且在范围内",
+        seq_no=1,
+        initial_facts={"occurred_date": "2026-06-10", "actual_count": 20},
+    )
+    u_pending = repo.create_unit(
+        conn,
+        project_id=p["id"],
+        title="未开展活动",
+        seq_no=2,
+        initial_facts={"occurred_date": "2026-06-11"},
+    )
+    u_old = repo.create_unit(
+        conn,
+        project_id=p["id"],
+        title="超期活动",
+        seq_no=3,
+        initial_facts={"occurred_date": "2026-01-01", "actual_count": 15},
+    )
+
+    mat = ppt_builder.collect_project_ppt_materials(
+        conn,
+        p["id"],
+        date_start="2026-06-01",
+        date_end="2026-06-30",
+    )
+    assert mat["included_count"] == 1
+    assert [x["id"] for x in mat["included"]] == [u_ok["id"]]
+    assert mat["skipped_count"] == 2
+    assert [x["id"] for x in mat["pending_units"]] == [u_pending["id"]]
+    assert u_old["id"] not in {x["id"] for x in mat["included"]}
+
+
+def test_ppt_jobs_cleanup_expired_keeps_new_files(tmp_path, monkeypatch):
+    jobs_dir = tmp_path / "ppt_jobs"
+    jobs_dir.mkdir()
+    monkeypatch.setenv("SW_PPT_JOBS_DIR", str(jobs_dir))
+
+    old_ts = time.time() - 8 * 86400
+    old_files = []
+    for name in ("old.json", "old.pptx", "old.json.tmp"):
+        f = jobs_dir / name
+        f.write_text("old", encoding="utf-8")
+        os.utime(f, (old_ts, old_ts))
+        old_files.append(f)
+
+    new_json = jobs_dir / "new.json"
+    new_pptx = jobs_dir / "new.pptx"
+    new_json.write_text("new", encoding="utf-8")
+    new_pptx.write_text("new", encoding="utf-8")
+    other = jobs_dir / "keep.txt"
+    other.write_text("keep", encoding="utf-8")
+    os.utime(other, (old_ts, old_ts))
+
+    removed = ppt_jobs._cleanup_expired_jobs(max_age_days=7)
+    assert removed == 3
+    for f in old_files:
+        assert not f.exists()
+    assert new_json.exists() and new_pptx.exists()
+    assert other.exists()

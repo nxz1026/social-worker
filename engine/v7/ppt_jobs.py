@@ -4,13 +4,16 @@ from __future__ import annotations
 import json
 import logging
 import os
-import threading
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
 log = logging.getLogger("social-work.v7.ppt_jobs")
+
+_PPT_EXECUTOR = ThreadPoolExecutor(max_workers=2, thread_name_prefix="ppt-job")
+_CLEANUP_SUFFIXES = {".json", ".pptx", ".tmp"}
 
 
 def _jobs_dir() -> Path:
@@ -56,6 +59,25 @@ def get_ppt_job_file(job_id: str) -> Path | None:
     return p if p.is_file() else None
 
 
+def _cleanup_expired_jobs(max_age_days: int = 7) -> int:
+    """清理修改时间超过 max_age_days 天的任务 .json / .pptx / .tmp 文件，异常不阻塞提交。"""
+    removed = 0
+    try:
+        cutoff = time.time() - max(0, int(max_age_days)) * 86400
+        for p in _jobs_dir().iterdir():
+            try:
+                if not p.is_file() or p.suffix not in _CLEANUP_SUFFIXES:
+                    continue
+                if p.stat().st_mtime < cutoff:
+                    p.unlink()
+                    removed += 1
+            except Exception as exc:  # noqa: BLE001
+                log.debug("PPT 过期任务文件清理跳过 (%s): %s", p, exc)
+    except Exception as exc:  # noqa: BLE001
+        log.debug("PPT 过期任务清理失败：%s", exc)
+    return removed
+
+
 def submit_ppt_job(
     *,
     dsn: str,
@@ -63,6 +85,7 @@ def submit_ppt_job(
     blobs_root: Path | str | None,
     params: dict[str, Any],
 ) -> dict[str, Any]:
+    _cleanup_expired_jobs()
     job_id = f"ppt_{int(time.time())}_{uuid.uuid4().hex[:8]}"
     now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     meta: dict[str, Any] = {
@@ -122,6 +145,5 @@ def submit_ppt_job(
             })
             _write_meta(job_id, meta)
 
-    t = threading.Thread(target=_worker, name=f"ppt-job-{job_id}", daemon=True)
-    t.start()
+    _PPT_EXECUTOR.submit(_worker)
     return meta
