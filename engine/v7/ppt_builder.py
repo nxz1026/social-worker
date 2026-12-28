@@ -110,13 +110,9 @@ def collect_project_ppt_materials(
 
         notes = _repo.list_unit_notes(conn, uid)
         expenses = _repo.list_unit_expenses(conn, uid)
-        deliverables = _repo.list_deliverables(conn, uid)
-        assets = _repo.list_unit_assets(conn, uid)
-        photos = [
-            a for a in assets
-            if a.get("media_kind") == "photo"
-            and (a.get("extracted_meta") or {}).get("collection_key", "photos_activity") != "photos_material"
-        ]
+        deliverables = _repo.list_deliverables(conn, project_id, unit_id=uid)
+        from engine.v7 import pack_generator as _pack
+        photos, _mat_photos = _pack.select_unit_photos_for_doc(conn, uid, doc_key="brief", max_activity=4, max_material=0)
 
         if not _is_unit_conducted(facts, notes, photos, expenses, deliverables, u):
             skipped_count += 1
