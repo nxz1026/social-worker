@@ -172,6 +172,84 @@ async function bindLocalDir() {
   toast(trimmed ? `已绑定本地项目目录：${trimmed}` : '已取消本地项目目录绑定', 'ok');
 }
 
+const showPptModal = ref(false);
+const pptBusy = ref(false);
+const pptPreviewText = ref('');
+const pptForm = ref({
+  date_start: '',
+  date_end: '',
+  purpose: 'evaluation',
+  style: '务实',
+  compact_max_10: false,
+  hide_expense_detail: false,
+  highlight_stories: false,
+  include_pending_slide: false,
+  custom_prompt: '',
+  title: '',
+});
+
+async function refreshPptPreview() {
+  if (!project.value) return;
+  pptPreviewText.value = '正在筛选已开展活动…';
+  try {
+    const tok = localStorage.getItem('sw_token') || '';
+    const r = await fetch(`/sw-api/api/v7/projects/${encodeURIComponent(project.value.id)}/ppt/preview`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...(tok ? { 'x-token': tok } : {}) },
+      body: JSON.stringify({
+        date_start: pptForm.value.date_start || null,
+        date_end: pptForm.value.date_end || null,
+      }),
+    });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const d = await r.json();
+    pptPreviewText.value = `将纳入 ${d.included_count} 场已开展活动（已自动跳过 ${d.skipped_count} 场未开展/范围外活动）`;
+  } catch {
+    pptPreviewText.value = '暂无法预览筛选数量';
+  }
+}
+
+function openPptModal() {
+  showPptModal.value = true;
+  void refreshPptPreview();
+}
+
+async function generatePpt() {
+  if (!project.value) return;
+  pptBusy.value = true;
+  try {
+    const tok = localStorage.getItem('sw_token') || '';
+    const r = await fetch(`/sw-api/api/v7/projects/${encodeURIComponent(project.value.id)}/ppt/generate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...(tok ? { 'x-token': tok } : {}) },
+      body: JSON.stringify({
+        ...pptForm.value,
+        date_start: pptForm.value.date_start || null,
+        date_end: pptForm.value.date_end || null,
+      }),
+    });
+    if (!r.ok) {
+      const txt = await r.text().catch(() => '');
+      throw new Error(txt || `生成失败 (${r.status})`);
+    }
+    const blob = await r.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${project.value.short_name || project.value.name || '项目'}-汇报.pptx`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    showPptModal.value = false;
+    toast('原生可编辑 PPT 已生成并开始下载', 'ok');
+  } catch (err) {
+    toast(err instanceof Error ? err.message : '生成 PPT 失败', 'err');
+  } finally {
+    pptBusy.value = false;
+  }
+}
+
 watch(() => route.params.projectId, load);
 watch(() => project.value?.id, loadLocalDir);
 onMounted(load);
@@ -198,6 +276,7 @@ onMounted(load);
           >
             {{ localProjectDir ? '📁 已指定目录' : '📁 指定项目目录' }}
           </button>
+          <button class="btn sm" type="button" @click="openPptModal">📊 生成汇报 PPT</button>
           <button v-if="canWrite" class="btn primary sm" type="button" @click="showNewUnit = true">+ 新建活动</button>
           <button class="btn sm" type="button" @click="exportPack">导出整项目验收包 (.zip)</button>
         </div>
@@ -371,6 +450,68 @@ onMounted(load);
         <div class="row" style="justify-content: flex-end;">
           <button class="btn" type="button" @click="showNewUnit = false">取消</button>
           <button class="btn primary" type="button" @click="createUnit">创建并进入</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div v-if="showPptModal" class="modal-mask" @click.self="showPptModal = false">
+    <div class="modal-box" style="max-width: 520px; width: 92vw;">
+      <h3 class="card-title" style="margin: 0 0 8px;">📊 生成汇报 PPT（原生可编辑 .pptx）</h3>
+      <div class="stack" style="gap: 10px;">
+        <div class="row" style="gap: 8px;">
+          <label class="field" style="flex: 1;">
+            <span>开始日期</span>
+            <input v-model="pptForm.date_start" type="date" @change="refreshPptPreview" />
+          </label>
+          <label class="field" style="flex: 1;">
+            <span>结束日期</span>
+            <input v-model="pptForm.date_end" type="date" @change="refreshPptPreview" />
+          </label>
+        </div>
+        <div class="muted" style="font-size: 12px; padding: 6px 8px; background: var(--surface); border-radius: 6px; border: 1px solid var(--border);">
+          {{ pptPreviewText || '不填日期默认覆盖全部已开展活动' }}
+        </div>
+        <div class="row" style="gap: 8px;">
+          <label class="field" style="flex: 1;">
+            <span>会议目的 / 用途</span>
+            <select v-model="pptForm.purpose">
+              <option value="evaluation">中期 / 末期评估汇报</option>
+              <option value="publicity">宣传展示 / 对外宣讲</option>
+              <option value="progress">工作推进 / 内部复盘</option>
+              <option value="party">党建 / 上级督导汇报</option>
+            </select>
+          </label>
+          <label class="field" style="flex: 1;">
+            <span>写作风格</span>
+            <select v-model="pptForm.style">
+              <option value="务实">务实风</option>
+              <option value="平实">平实风</option>
+              <option value="党建">党建风</option>
+              <option value="轻松活泼">轻松活泼</option>
+            </select>
+          </label>
+        </div>
+        <label class="field">
+          <span>自定义标题（可选）</span>
+          <input v-model="pptForm.title" placeholder="留空则按项目名 + 用途自动生成" />
+        </label>
+        <div class="stack" style="gap: 4px; font-size: 13px;">
+          <span class="muted" style="font-size: 12px;">常见补充要求：</span>
+          <label class="row" style="gap: 6px;"><input v-model="pptForm.compact_max_10" type="checkbox" /> 控制在 10 页以内（精简版）</label>
+          <label class="row" style="gap: 6px;"><input v-model="pptForm.hide_expense_detail" type="checkbox" /> 隐藏经费明细</label>
+          <label class="row" style="gap: 6px;"><input v-model="pptForm.highlight_stories" type="checkbox" /> 突出居民反馈与暖心故事</label>
+          <label class="row" style="gap: 6px;"><input v-model="pptForm.include_pending_slide" type="checkbox" /> 末尾附「待开展活动排期」页</label>
+        </div>
+        <label class="field">
+          <span>自由补充要求（可选）</span>
+          <textarea v-model="pptForm.custom_prompt" rows="2" placeholder="如：给街道领导看，重点突出青少年共治亮点" />
+        </label>
+        <div class="row" style="justify-content: flex-end; gap: 8px;">
+          <button class="btn" type="button" @click="showPptModal = false">取消</button>
+          <button class="btn primary" type="button" :disabled="pptBusy" @click="generatePpt">
+            {{ pptBusy ? '正在生成…' : '生成并下载 .pptx' }}
+          </button>
         </div>
       </div>
     </div>

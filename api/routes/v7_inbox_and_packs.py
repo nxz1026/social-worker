@@ -49,6 +49,92 @@ class _InboxJsonBody(BaseModel):
     auto_apply: bool = False
 
 
+class _PptRequestBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    unit_ids: list[str] | None = None
+    date_start: str | None = None
+    date_end: str | None = None
+    purpose: str = "evaluation"
+    style: str = "务实"
+    compact_max_10: bool = False
+    hide_expense_detail: bool = False
+    highlight_stories: bool = False
+    include_pending_slide: bool = False
+    custom_prompt: str = ""
+    title: str = ""
+
+
+@router.post("/projects/{project_id}/ppt/preview")
+def api_v7_ppt_preview(
+    project_id: str,
+    body: _PptRequestBody,
+    user=Depends(current_user),
+    conn=Depends(db),
+):
+    """预览 PPT 即将纳入的已开展活动数量与被自动跳过的未开展/范围外数量。"""
+    require_v7_project(conn, user, project_id)
+    from engine.v7 import ppt_builder
+    mat = ppt_builder.collect_project_ppt_materials(
+        conn,
+        project_id,
+        unit_ids=body.unit_ids,
+        date_start=body.date_start,
+        date_end=body.date_end,
+    )
+    return {
+        "included_count": mat["included_count"],
+        "skipped_count": mat["skipped_count"],
+        "included_titles": [u["title"] for u in mat["included"]],
+        "stats": mat["stats"],
+    }
+
+
+@router.post("/projects/{project_id}/ppt/generate")
+def api_v7_ppt_generate(
+    project_id: str,
+    body: _PptRequestBody,
+    user=Depends(current_user),
+    conn=Depends(db),
+):
+    """按时间范围 + 已开展硬校验生成原生可编辑 .pptx 汇报文件并直接下载。"""
+    from urllib.parse import quote
+    from fastapi.responses import Response
+    from engine.v7 import ppt_builder
+
+    require_v7_project(conn, user, project_id)
+    try:
+        data, filename, meta = ppt_builder.generate_project_ppt_bytes(
+            conn,
+            project_id,
+            unit_ids=body.unit_ids,
+            date_start=body.date_start,
+            date_end=body.date_end,
+            purpose=body.purpose,
+            style=body.style,
+            compact_max_10=body.compact_max_10,
+            hide_expense_detail=body.hide_expense_detail,
+            highlight_stories=body.highlight_stories,
+            include_pending_slide=body.include_pending_slide,
+            custom_prompt=body.custom_prompt,
+            title=body.title,
+            blobs_root=v7_blobs_root(),
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+
+    encoded = quote(filename)
+    return Response(
+        content=data,
+        media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        headers={
+            "Content-Disposition": f"attachment; filename=\"report.pptx\"; filename*=UTF-8''{encoded}",
+            "X-PPT-Included": str(meta["included_count"]),
+            "X-PPT-Skipped": str(meta["skipped_count"]),
+            "X-PPT-Slides": str(meta["slide_count"]),
+        },
+    )
+
+
 @router.get("/units/{unit_id}/inbox")
 def api_v7_list_inbox(
     unit_id: str,
