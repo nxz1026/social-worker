@@ -5,6 +5,7 @@ import { authApi, miscApi, v7Api } from '@/api/v7';
 import { hasSwHost, notifyPet } from '@/api/swHost';
 import { canWrite, clearSession, isAdmin, refreshProjects, session, setMoreToolsOpen, themeIcon, themeLabel, toast, toggleTheme } from '@/stores/session';
 import { executeLocatorItem, locateFeaturesAndDocs, searchFeaturesSync, type LocatorItem } from '@/utils/featureLocator';
+import { apiDownloadUrl } from '@/api/http';
 import { clearFinishedTasks, genTasks, markAllTasksRead, runningTaskCount, unreadTaskCount } from '@/stores/tasks';
 import CopilotDock from './CopilotDock.vue';
 
@@ -20,21 +21,22 @@ function fmtTaskTime(iso?: string) {
   return d.toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
 }
 const downloadedTaskIds = ref<Record<string, boolean>>({});
-function downloadTaskFile(taskId: string, url?: string, name?: string) {
+async function downloadTaskFile(taskId: string, url?: string, name?: string) {
   if (!url) return;
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = name || 'download';
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  downloadedTaskIds.value = { ...downloadedTaskIds.value, [taskId]: true };
-  toast(`已开始下载：${name || '文件'}（默认保存至浏览器「下载」目录）`, 'ok');
-  setTimeout(() => {
-    const next = { ...downloadedTaskIds.value };
-    delete next[taskId];
-    downloadedTaskIds.value = next;
-  }, 4000);
+  try {
+    // 去掉 /sw-api/api 前缀以复用 apiDownloadUrl（自动携带 x-token）
+    const rel = url.startsWith('/sw-api/api') ? url.slice('/sw-api/api'.length) : url;
+    await apiDownloadUrl(rel, name || 'download');
+    downloadedTaskIds.value = { ...downloadedTaskIds.value, [taskId]: true };
+    toast(`已下载：${name || '文件'}（默认保存至系统 Downloads 文件夹）`, 'ok');
+    setTimeout(() => {
+      const next = { ...downloadedTaskIds.value };
+      delete next[taskId];
+      downloadedTaskIds.value = next;
+    }, 4000);
+  } catch (err) {
+    toast(err instanceof Error ? err.message : '下载失败，请稍后重试', 'err');
+  }
 }
 
 function openDownloadsFolder() {
