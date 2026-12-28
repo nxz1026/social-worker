@@ -40,6 +40,14 @@ export async function openDeliverableInWps(opts: {
   const downloadUrl = absApiUrl(`/v7/assets/${encodeURIComponent(opts.assetId)}/download`);
   const syncUrl = absApiUrl(`/v7/units/${encodeURIComponent(opts.unitId)}/deliverables/${encodeURIComponent(opts.deliverableKey)}/wps-sync`);
 
+  const localProjectDir = (() => {
+    try {
+      return localStorage.getItem(`sw_project_local_dir:${opts.projectId}`) || '';
+    } catch {
+      return '';
+    }
+  })();
+
   if (host?.openDeliverable) {
     return host.openDeliverable({
       unitId: opts.unitId,
@@ -50,6 +58,7 @@ export async function openDeliverableInWps(opts: {
       syncUrl,
       filename: opts.filename,
       expectedSha256: opts.expectedSha256 || '',
+      localProjectDir,
     });
   }
   if (host) {

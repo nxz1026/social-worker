@@ -250,6 +250,32 @@ async function runSingle(packKind: string, docKey: string, style = '务实') {
   await runPack(packKind, style, [docKey]);
 }
 
+async function uploadOverride(docKey: string, file: File) {
+  if (!ws.value) return;
+  busy.value = docKey;
+  try {
+    const fd = new FormData();
+    fd.append('file', file, file.name);
+    const tok = localStorage.getItem('sw_token') || '';
+    const resp = await fetch(`/sw-api/api/v7/units/${encodeURIComponent(ws.value.unit.id)}/deliverables/${encodeURIComponent(docKey)}/wps-sync`, {
+      method: 'POST',
+      headers: tok ? { 'x-token': tok } : {},
+      body: fd,
+    });
+    if (!resp.ok) {
+      const txt = await resp.text().catch(() => '');
+      throw new Error(txt || `上传失败 (${resp.status})`);
+    }
+    toast('已上传覆盖并标记为手动定稿', 'ok');
+    notifyPet('celebrate', '手动定稿已上传锁定 ✨');
+    await load();
+  } catch (err) {
+    toast(err instanceof Error ? err.message : '上传覆盖失败', 'err');
+  } finally {
+    busy.value = '';
+  }
+}
+
 async function togglePhotoTag(asset: AssetItem, tag: string) {
   const cur = new Set(asset.extracted_meta?.matched_items || []);
   if (cur.has(tag)) cur.delete(tag); else cur.add(tag);
@@ -532,6 +558,7 @@ onUnmounted(() => {
       post-block-reason="请先录入活动内容或上传活动照片"
       @run-pack="runPack"
       @run-single="runSingle"
+      @upload-override="uploadOverride"
       @preview="(a) => previewAsset = a"
       @open-wps="openWps"
       @rollback="rollback"

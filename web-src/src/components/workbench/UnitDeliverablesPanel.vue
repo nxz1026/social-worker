@@ -24,10 +24,29 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'run-pack', packKind: string, style: string): void;
   (e: 'run-single', packKind: string, docKey: string, style: string): void;
+  (e: 'upload-override', docKey: string, file: File): void;
   (e: 'preview', asset: AssetItem): void;
   (e: 'open-wps', key: string): void;
   (e: 'rollback', key: string): void;
 }>();
+
+const overrideInput = ref<HTMLInputElement | null>(null);
+const overrideTargetKey = ref('');
+
+function triggerUploadOverride(key: string) {
+  overrideTargetKey.value = key;
+  closeMenu();
+  overrideInput.value?.click();
+}
+
+function onOverridePicked(ev: Event) {
+  const inp = ev.target as HTMLInputElement;
+  const f = inp.files?.[0];
+  const k = overrideTargetKey.value;
+  inp.value = '';
+  overrideTargetKey.value = '';
+  if (f && k) emit('upload-override', k, f);
+}
 
 const STYLE_OPTIONS = [
   { value: '务实', label: '务实风（默认）' },
@@ -151,6 +170,7 @@ onUnmounted(() => window.removeEventListener('click', onDocClick));
 
 <template>
   <section ref="panelEl" class="card stack" style="gap: 12px;">
+    <input ref="overrideInput" type="file" accept=".docx,.doc,.xlsx,.xls,.pdf" hidden @change="onOverridePicked" />
     <div class="card-head" style="margin: 0; gap: 8px; flex-wrap: wrap;">
       <h3 class="card-title">🌸 生成与材料清单</h3>
       <div class="row" style="gap: 8px;">
@@ -270,6 +290,14 @@ onUnmounted(() => window.removeEventListener('click', onDocClick));
                       @click="closeMenu(); apiDownloadUrl(`/v7/assets/${dlvByKey[String(sp.key)].current_asset_id}/download`, assetById[dlvByKey[String(sp.key)].current_asset_id!]?.orig_filename)"
                     >
                       下载文件
+                    </button>
+                    <button
+                      v-if="canWrite"
+                      class="more-menu-item"
+                      type="button"
+                      @click="triggerUploadOverride(String(sp.key))"
+                    >
+                      上传覆盖（定稿）
                     </button>
                     <button
                       v-if="canWrite"
