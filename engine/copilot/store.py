@@ -329,8 +329,8 @@ def append_message(
                         session_id,
                         str(role),
                         str(content or ""),
-                        json.dumps(cards_clean, ensure_ascii=False),
-                        json.dumps(tc_clean, ensure_ascii=False),
+                        json.dumps(cards_clean, ensure_ascii=False, default=str),
+                        json.dumps(tc_clean, ensure_ascii=False, default=str),
                     ),
                 )
                 mid, ca = cur.fetchone()

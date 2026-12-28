@@ -195,7 +195,7 @@ def _execute_tool_calls(
         messages.append({
             "role": "tool",
             "tool_call_id": str(tc.get("id") or ""),
-            "content": json.dumps(result, ensure_ascii=False),
+            "content": json.dumps(result, ensure_ascii=False, default=str),
         })
 
 

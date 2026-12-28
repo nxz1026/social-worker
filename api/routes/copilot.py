@@ -48,7 +48,7 @@ def _handle_store_err(exc: CopilotStoreError) -> None:
 
 
 def _sse_frame(event: str, payload: dict[str, Any]) -> str:
-    data = json.dumps(payload, ensure_ascii=False)
+    data = json.dumps(payload, ensure_ascii=False, default=str)
     return f"event: {event}\ndata: {data}\n\n"
 
 
