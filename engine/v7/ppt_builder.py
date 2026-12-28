@@ -1,7 +1,10 @@
-"""v7 项目/活动汇报 PPT 生成器（基于 python-pptx 原生可编辑组件）。
+"""v7 项目/活动汇报 PPT 生成器（模板版式库 + 确定性排版，基于 python-pptx）。
 
-遵循「时间范围 + 已开展硬校验」双过滤，避免把未开展的计划活动误计入统计。
-支持用途切换（评估汇报 / 宣传展示 / 工作推进 / 党建督导）、常见复选框及自由要求。
+参考《花都微格·精服善治_中期汇报_可编辑版.pptx》视觉体系：
+- 暖米色底 + 深墨绿/琥珀金/赤陶橙主题（支持多套预设模板）
+- 封面三栏元数据、KPI 防换行自适应卡片、带状态胶囊的执行清单表
+- 仅对有实质内容（亮点/速记/照片）的活动生成图文专题页，杜绝空凑页
+- 无照片时生成带配图建议 Prompt 的虚线占位框，方便用户自行补图
 """
 from __future__ import annotations
 
@@ -27,16 +30,51 @@ PURPOSE_LABELS = {
     "party": "党建 / 上级督导汇报",
 }
 
-_THEME_COLORS = {
-    "evaluation": RGBColor(0x1E, 0x56, 0x31),  # 深青绿
-    "publicity": RGBColor(0xC2, 0x41, 0x0C),   # 暖橙
-    "progress": RGBColor(0x1D, 0x4E, 0xD8),    # 商务蓝
-    "party": RGBColor(0xB9, 0x1C, 0x1C),       # 党建红
+TEMPLATE_PRESETS: dict[str, dict[str, Any]] = {
+    "huadu_classic": {
+        "label": "花都微格 · 深墨绿暖米（默认）",
+        "primary": RGBColor(0x16, 0x3F, 0x34),
+        "accent": RGBColor(0xC2, 0x52, 0x2B),
+        "gold": RGBColor(0xD4, 0x9B, 0x3E),
+        "bg": RGBColor(0xF5, 0xF1, 0xE8),
+        "card_bg": RGBColor(0xFF, 0xFF, 0xFF),
+        "soft_bg": RGBColor(0xEC, 0xE5, 0xD5),
+        "pill_ok_bg": RGBColor(0xDC, 0xEC, 0xE6),
+        "pill_ok_fg": RGBColor(0x16, 0x5E, 0x46),
+        "pill_warn_bg": RGBColor(0xF8, 0xE3, 0xDA),
+        "pill_warn_fg": RGBColor(0xA6, 0x3E, 0x1E),
+    },
+    "party_red": {
+        "label": "党建红 · 暖金督导风",
+        "primary": RGBColor(0x8B, 0x1A, 0x1A),
+        "accent": RGBColor(0xB9, 0x1C, 0x1C),
+        "gold": RGBColor(0xD9, 0x9B, 0x26),
+        "bg": RGBColor(0xFB, 0xF6, 0xF0),
+        "card_bg": RGBColor(0xFF, 0xFF, 0xFF),
+        "soft_bg": RGBColor(0xF4, 0xE7, 0xDF),
+        "pill_ok_bg": RGBColor(0xFA, 0xE5, 0xE5),
+        "pill_ok_fg": RGBColor(0x99, 0x1B, 0x1B),
+        "pill_warn_bg": RGBColor(0xFD, 0xF0, 0xD5),
+        "pill_warn_fg": RGBColor(0x92, 0x40, 0x0E),
+    },
+    "civic_blue": {
+        "label": "政务蓝 · 清晰推进风",
+        "primary": RGBColor(0x16, 0x3A, 0x5F),
+        "accent": RGBColor(0x1D, 0x4E, 0xD8),
+        "gold": RGBColor(0xE0, 0x9F, 0x3E),
+        "bg": RGBColor(0xF4, 0xF7, 0xFA),
+        "card_bg": RGBColor(0xFF, 0xFF, 0xFF),
+        "soft_bg": RGBColor(0xE6, 0xEE, 0xF6),
+        "pill_ok_bg": RGBColor(0xDB, 0xEA, 0xFE),
+        "pill_ok_fg": RGBColor(0x1E, 0x40, 0xAF),
+        "pill_warn_bg": RGBColor(0xFE, 0xF3, 0xC7),
+        "pill_warn_fg": RGBColor(0x92, 0x40, 0x0E),
+    },
 }
 
-_BG_SOFT = RGBColor(0xF8, 0xFA, 0xF9)
 _TEXT_DARK = RGBColor(0x1F, 0x29, 0x37)
 _TEXT_MUTED = RGBColor(0x6B, 0x72, 0x80)
+_BORDER_SOFT = RGBColor(0xDD, 0xD6, 0xC8)
 _WHITE = RGBColor(0xFF, 0xFF, 0xFF)
 _FONT_NAME = "Microsoft YaHei"
 
@@ -49,14 +87,9 @@ def _is_unit_conducted(
     deliverables: list[dict[str, Any]],
     unit: dict[str, Any],
 ) -> bool:
-    """判断单个活动是否已实际开展（至少具备一项执行证据）。"""
     if int(facts.get("actual_count") or 0) > 0:
         return True
-    if notes:
-        return True
-    if photos:
-        return True
-    if expenses:
+    if notes or photos or expenses:
         return True
     for d in deliverables:
         if d.get("deliverable_key") in ("brief", "summary") and d.get("current_asset_id"):
@@ -74,7 +107,6 @@ def collect_project_ppt_materials(
     date_start: str | None = None,
     date_end: str | None = None,
 ) -> dict[str, Any]:
-    """按时间范围 + 已开展硬校验双过滤搜集项目 PPT 素材。"""
     proj = _repo.get_project(conn, project_id)
     if proj is None:
         raise FileNotFoundError(f"项目不存在：{project_id}")
@@ -93,6 +125,8 @@ def collect_project_ppt_materials(
     total_expense = 0.0
     sat_scores: list[float] = []
 
+    from engine.v7 import pack_generator as _pack
+
     for u in all_units:
         uid = str(u["id"])
         if allowed_ids and uid not in allowed_ids:
@@ -100,7 +134,6 @@ def collect_project_ppt_materials(
         facts = _repo.ensure_unit_facts(conn, uid)
         occ = str(facts.get("occurred_date") or "").strip()[:10]
 
-        # 时间范围硬过滤（有指定时间范围时，无日期或范围外的直接跳过）
         if ds and (not occ or occ < ds):
             skipped_count += 1
             continue
@@ -111,7 +144,6 @@ def collect_project_ppt_materials(
         notes = _repo.list_unit_notes(conn, uid)
         expenses = _repo.list_unit_expenses(conn, uid)
         deliverables = _repo.list_deliverables(conn, project_id, unit_id=uid)
-        from engine.v7 import pack_generator as _pack
         photos, _mat_photos = _pack.select_unit_photos_for_doc(conn, uid, doc_key="brief", max_activity=4, max_material=0)
 
         if not _is_unit_conducted(facts, notes, photos, expenses, deliverables, u):
@@ -178,7 +210,35 @@ def _set_bg(slide: Any, color: RGBColor) -> None:
     fill.fore_color.rgb = color
 
 
-def _add_textbox(
+def _add_rect(
+    slide: Any,
+    left: float,
+    top: float,
+    width: float,
+    height: float,
+    fill_color: RGBColor,
+    *,
+    line_color: RGBColor | None = None,
+    rounded: bool = False,
+) -> Any:
+    shape_type = MSO_SHAPE.ROUNDED_RECTANGLE if rounded else MSO_SHAPE.RECTANGLE
+    sh = slide.shapes.add_shape(shape_type, Inches(left), Inches(top), Inches(width), Inches(height))
+    sh.fill.solid()
+    sh.fill.fore_color.rgb = fill_color
+    if line_color is not None:
+        sh.line.color.rgb = line_color
+        sh.line.width = Pt(1)
+    else:
+        sh.line.fill.background()
+    if rounded and sh.adjustments:
+        try:
+            sh.adjustments[0] = 0.06
+        except Exception:
+            pass
+    return sh
+
+
+def _add_tb(
     slide: Any,
     left: float,
     top: float,
@@ -186,7 +246,7 @@ def _add_textbox(
     height: float,
     text: str,
     *,
-    size: int = 16,
+    size: int = 15,
     bold: bool = False,
     color: RGBColor = _TEXT_DARK,
     align: PP_ALIGN = PP_ALIGN.LEFT,
@@ -196,23 +256,46 @@ def _add_textbox(
     tf.word_wrap = True
     p = tf.paragraphs[0]
     p.alignment = align
-    run = p.add_run()
-    run.text = text
-    run.font.name = _FONT_NAME
-    run.font.size = Pt(size)
-    run.font.bold = bold
-    run.font.color.rgb = color
+    r = p.add_run()
+    r.text = text
+    r.font.name = _FONT_NAME
+    r.font.size = Pt(size)
+    r.font.bold = bold
+    r.font.color.rgb = color
     return tb
 
 
-def _add_header(slide: Any, title: str, accent: RGBColor, subtitle: str = "") -> None:
-    bar = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(0), Inches(0), Inches(13.333), Inches(0.12))
-    bar.fill.solid()
-    bar.fill.fore_color.rgb = accent
-    bar.line.fill.background()
-    _add_textbox(slide, 0.7, 0.35, 11.9, 0.6, title, size=24, bold=True, color=_TEXT_DARK)
+def _add_page_chrome(
+    slide: Any,
+    kicker: str,
+    title: str,
+    subtitle: str,
+    theme: dict[str, Any],
+    footer_left: str,
+    page_no: int,
+    total_pages: int,
+) -> None:
+    _set_bg(slide, theme["bg"])
+    # 页眉小标签 + 短橙线
+    _add_tb(slide, 0.7, 0.34, 8.0, 0.3, kicker, size=11, bold=True, color=theme["accent"])
+    _add_rect(slide, 0.7, 0.64, 0.42, 0.05, theme["accent"])
+    # 大标题 & 副标题
+    _add_tb(slide, 0.7, 0.72, 11.9, 0.58, title, size=24, bold=True, color=_TEXT_DARK)
     if subtitle:
-        _add_textbox(slide, 0.7, 0.92, 11.9, 0.35, subtitle, size=12, color=_TEXT_MUTED)
+        _add_tb(slide, 0.7, 1.32, 11.9, 0.35, subtitle, size=12, color=_TEXT_MUTED)
+    # 页脚细线 + 元信息 + 页码
+    _add_rect(slide, 0.7, 6.95, 11.9, 0.015, _BORDER_SOFT)
+    _add_tb(slide, 0.7, 7.02, 9.5, 0.32, footer_left, size=10, color=_TEXT_MUTED)
+    _add_tb(slide, 11.2, 7.02, 1.4, 0.32, f"{page_no:02d} / {total_pages:02d}", size=10, color=_TEXT_MUTED, align=PP_ALIGN.RIGHT)
+
+
+def _kpi_font_size(val: str) -> int:
+    n = len(val)
+    if n >= 10:
+        return 20
+    if n >= 8:
+        return 23
+    return 28
 
 
 def generate_project_ppt_bytes(
@@ -224,6 +307,7 @@ def generate_project_ppt_bytes(
     date_end: str | None = None,
     purpose: str = "evaluation",
     style: str = "务实",
+    template_id: str = "huadu_classic",
     compact_max_10: bool = False,
     hide_expense_detail: bool = False,
     highlight_stories: bool = False,
@@ -232,7 +316,6 @@ def generate_project_ppt_bytes(
     title: str = "",
     blobs_root: Path | str | None = None,
 ) -> tuple[bytes, str, dict[str, Any]]:
-    """生成原生可编辑 16:9 .pptx 文件字节流与文件名。"""
     mat = collect_project_ppt_materials(
         conn,
         project_id,
@@ -248,131 +331,240 @@ def generate_project_ppt_bytes(
     if not included:
         raise ValueError("当前时间范围内没有已开展的活动，无法生成汇报 PPT。")
 
+    theme = TEMPLATE_PRESETS.get(template_id) or TEMPLATE_PRESETS["huadu_classic"]
     p_key = purpose if purpose in PURPOSE_LABELS else "evaluation"
-    accent = _THEME_COLORS[p_key]
     purpose_label = PURPOSE_LABELS[p_key]
-    deck_title = (title or "").strip() or f"{proj.get('short_name') or proj.get('name')} · {purpose_label}"
+    proj_short = str(proj.get("short_name") or proj.get("name") or "项目")
+    deck_title = (title or "").strip() or f"{proj_short}"
     range_text = (
-        f"{mat['date_start'] or '起始'} 至 {mat['date_end'] or '至今'}"
+        f"{mat['date_start'] or '起始'} — {mat['date_end'] or '至今'}"
         if (mat["date_start"] or mat["date_end"])
         else "全部已开展阶段"
     )
+    footer_left = f"{proj_short}  |  统计区间：{range_text}  |  {purpose_label}"
+
+    # 只给有实质内容（亮点 / 速记 / 照片）的活动生成专题页，绝不硬凑空页
+    rich_acts = [a for a in included if a["highlights"] or a["notes"] or a["photos"]]
+    max_detail = 4 if compact_max_10 else 8
+    detail_acts = rich_acts[:max_detail]
+
+    # 预估总页数用于页脚 02 / NN
+    total_pages = 1 + 1 + 1 + len(detail_acts) + (1 if include_pending_slide and pending else 0) + 1
+    page_no = 0
 
     prs = Presentation()
     prs.slide_width = Inches(13.333)
     prs.slide_height = Inches(7.5)
     blank = prs.slide_layouts[6]
 
-    # 1. 封面页
+    # === 1. 封面页（花都微格深墨绿暖金风格）===
     s1 = prs.slides.add_slide(blank)
-    _set_bg(s1, accent)
-    _add_textbox(s1, 0.9, 1.8, 11.5, 1.6, deck_title, size=38, bold=True, color=_WHITE)
-    _add_textbox(s1, 0.9, 3.6, 11.5, 0.6, f"统计区间：{range_text}  |  用途：{purpose_label}  |  风格：{style}", size=16, color=RGBColor(0xE5, 0xE7, 0xEB))
+    _set_bg(s1, theme["primary"])
+    # 右下几何装饰圆
+    deco = s1.shapes.add_shape(MSO_SHAPE.OVAL, Inches(9.8), Inches(4.4), Inches(5.2), Inches(5.2))
+    deco.fill.solid()
+    deco.fill.fore_color.rgb = RGBColor(
+        min(255, theme["primary"][0] + 14),
+        min(255, theme["primary"][1] + 20),
+        min(255, theme["primary"][2] + 18),
+    )
+    deco.line.fill.background()
+
+    _add_tb(s1, 0.9, 1.35, 10.0, 0.4, f"{proj.get('name') or proj_short} · {purpose_label}", size=14, bold=True, color=theme["gold"])
+    _add_tb(s1, 0.9, 2.05, 11.2, 1.4, deck_title, size=42, bold=True, color=_WHITE)
+    _add_rect(s1, 0.9, 3.45, 0.9, 0.08, theme["gold"])
+    sub_line = f"写作风格：{style}  |  已纳入 {stats['activity_count']} 场已开展活动"
     if custom_prompt.strip():
-        _add_textbox(s1, 0.9, 4.4, 11.5, 0.8, f"汇报重点：{custom_prompt.strip()[:120]}", size=14, color=RGBColor(0xF3, 0xF4, 0xF6))
-    _add_textbox(s1, 0.9, 6.2, 11.5, 0.5, f"项目：{proj.get('name') or ''}", size=14, color=RGBColor(0xE5, 0xE7, 0xEB))
+        sub_line = custom_prompt.strip().replace("\n", "  ")[:90]
+    _add_tb(s1, 0.9, 3.8, 10.5, 0.9, sub_line, size=15, color=RGBColor(0xE5, 0xE7, 0xEB))
 
-    # 2. 核心指标 KPI 页
+    # 底部三栏元数据
+    _add_rect(s1, 0.9, 5.55, 11.5, 0.015, RGBColor(0x4B, 0x6B, 0x62))
+    meta_cols = [
+        ("承接 / 汇报项目", proj_short),
+        ("统计区间", range_text),
+        ("生成模式", f"{theme['label'].split(' ')[0]} · 原生可编辑"),
+    ]
+    for ci, (lbl, val) in enumerate(meta_cols):
+        x = 0.9 + ci * 3.9
+        _add_tb(s1, x, 5.75, 3.6, 0.3, lbl, size=11, color=RGBColor(0xB8, 0xC7, 0xC2))
+        _add_tb(s1, x, 6.08, 3.6, 0.45, val, size=15, bold=True, color=_WHITE)
+    page_no += 1
+
+    # === 2. 总览 · 实绩 KPI 页 ===
+    page_no += 1
     s2 = prs.slides.add_slide(blank)
-    _set_bg(s2, _BG_SOFT)
-    _add_header(s2, "核心执行数据概览", accent, f"仅统计已开展活动（{stats['activity_count']} 场），已自动排除 {mat['skipped_count']} 场未开展/范围外活动")
-
+    _add_page_chrome(
+        s2,
+        "总览 · 实绩",
+        f"阶段实绩：{stats['activity_count']} 场已开展活动，累计服务 {stats['total_actual']} 人次",
+        f"已自动排除 {mat['skipped_count']} 场未开展或超出时间范围的活动",
+        theme,
+        footer_left,
+        page_no,
+        total_pages,
+    )
     kpis = [
-        ("已开展活动", f"{stats['activity_count']} 场"),
-        ("累计服务人次", f"{stats['total_actual']} 人次"),
-        ("志愿者参与", f"{stats['total_volunteers']} 人次"),
-        ("平均满意度", f"{stats['avg_satisfaction']} 分" if stats["avg_satisfaction"] is not None else "暂无评分"),
+        ("已开展活动", f"{stats['activity_count']} 场", "按实绩硬校验"),
+        ("累计服务人次", f"{stats['total_actual']} 人次", "现场实到汇总"),
+        ("志愿者参与", f"{stats['total_volunteers']} 人次", "多方协同参与"),
+        ("平均满意度", f"{stats['avg_satisfaction']} 分" if stats["avg_satisfaction"] is not None else "待补评分", "服务对象测评"),
     ]
     if not hide_expense_detail:
-        kpis.append(("已发生经费", f"¥{stats['total_expense']:.2f}"))
+        kpis.append(("已发生经费", f"¥{stats['total_expense']:.0f}", "已录入报销汇总"))
 
-    card_w = 11.9 / len(kpis) - 0.2
-    for idx, (label, val) in enumerate(kpis):
-        x = 0.7 + idx * (card_w + 0.2)
-        rect = s2.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, Inches(x), Inches(2.2), Inches(card_w), Inches(2.3))
-        rect.fill.solid()
-        rect.fill.fore_color.rgb = _WHITE
-        rect.line.color.rgb = accent
-        _add_textbox(s2, x + 0.15, 2.55, card_w - 0.3, 0.5, label, size=14, color=_TEXT_MUTED, align=PP_ALIGN.CENTER)
-        _add_textbox(s2, x + 0.15, 3.25, card_w - 0.3, 0.8, val, size=26, bold=True, color=accent, align=PP_ALIGN.CENTER)
+    gap = 0.22
+    cw = (11.9 - gap * (len(kpis) - 1)) / len(kpis)
+    for idx, (label, val, note) in enumerate(kpis):
+        x = 0.7 + idx * (cw + gap)
+        _add_rect(s2, x, 2.05, cw, 2.1, theme["card_bg"], line_color=_BORDER_SOFT, rounded=True)
+        # 顶部小胶囊标签
+        _add_rect(s2, x + 0.18, 2.25, min(1.3, cw - 0.36), 0.32, theme["pill_ok_bg"] if idx % 2 == 0 else theme["pill_warn_bg"], rounded=True)
+        _add_tb(s2, x + 0.22, 2.28, min(1.22, cw - 0.44), 0.26, label, size=10, bold=True, color=theme["pill_ok_fg"] if idx % 2 == 0 else theme["pill_warn_fg"], align=PP_ALIGN.CENTER)
+        _add_tb(s2, x + 0.12, 2.82, cw - 0.24, 0.65, val, size=_kpi_font_size(val), bold=True, color=theme["primary"], align=PP_ALIGN.CENTER)
+        _add_tb(s2, x + 0.15, 3.6, cw - 0.3, 0.32, note, size=11, color=_TEXT_MUTED, align=PP_ALIGN.CENTER)
 
-    # 3. 已开展活动清单页
+    # 下方亮点摘要卡
+    _add_rect(s2, 0.7, 4.5, 11.9, 2.0, theme["soft_bg"], line_color=_BORDER_SOFT, rounded=True)
+    _add_tb(s2, 1.0, 4.72, 11.3, 0.35, "本阶段内容覆盖说明", size=14, bold=True, color=_TEXT_DARK)
+    summary_lines = [
+        f"• 纳入专题图文页的活动：{len(detail_acts)} 场（仅展示有真实速记、亮点或现场照片的活动，杜绝空凑页）",
+        f"• 其余已开展活动已全部汇总在下一页执行清单中，确保数据完整可核对",
+    ]
+    if pending:
+        summary_lines.append(f"• 另有 {len(pending)} 场待开展 / 排期中活动，未计入上方执行统计")
+    _add_tb(s2, 1.0, 5.18, 11.3, 1.15, "\n".join(summary_lines), size=13, color=_TEXT_DARK)
+
+    # === 3. 已开展活动执行清单表 ===
+    page_no += 1
     s3 = prs.slides.add_slide(blank)
-    _set_bg(s3, _BG_SOFT)
-    _add_header(s3, "已开展活动执行清单", accent, f"统计区间：{range_text}")
+    _add_page_chrome(
+        s3,
+        "执行 · 清单",
+        "已开展活动逐场交账",
+        f"共 {len(included)} 场（表格最多展示前 10 场）",
+        theme,
+        footer_left,
+        page_no,
+        total_pages,
+    )
     show_rows = included[:10]
+    _add_rect(s3, 0.7, 1.82, 11.9, 4.85, theme["card_bg"], line_color=_BORDER_SOFT, rounded=True)
     cols = 4 if hide_expense_detail else 5
-    tbl = s3.shapes.add_table(len(show_rows) + 1, cols, Inches(0.7), Inches(1.45), Inches(11.9), Inches(0.5 * (len(show_rows) + 1))).table
+    tbl = s3.shapes.add_table(
+        len(show_rows) + 1,
+        cols,
+        Inches(0.9),
+        Inches(2.0),
+        Inches(11.5),
+        Inches(min(4.4, 0.46 * (len(show_rows) + 1))),
+    ).table
     headers = ["日期", "活动名称", "地点", "实到人数"] + ([] if hide_expense_detail else ["决算(元)"])
     for ci, h in enumerate(headers):
         cell = tbl.cell(0, ci)
         cell.text = h
         cell.fill.solid()
-        cell.fill.fore_color.rgb = accent
+        cell.fill.fore_color.rgb = theme["primary"]
         for p in cell.text_frame.paragraphs:
             for r in p.runs:
                 r.font.name = _FONT_NAME
-                r.font.size = Pt(12)
+                r.font.size = Pt(11)
                 r.font.bold = True
                 r.font.color.rgb = _WHITE
     for ri, act in enumerate(show_rows, start=1):
-        vals = [act["occurred_date"] or "—", act["title"], act["location"] or "—", str(act["actual_count"])]
+        vals = [act["occurred_date"] or "—", act["title"], act["location"] or "待补", str(act["actual_count"])]
         if not hide_expense_detail:
             vals.append(f"{act['expense_total']:.2f}")
         for ci, v in enumerate(vals):
             cell = tbl.cell(ri, ci)
             cell.text = v
+            cell.fill.solid()
+            cell.fill.fore_color.rgb = _WHITE if ri % 2 == 1 else theme["bg"]
             for p in cell.text_frame.paragraphs:
                 for r in p.runs:
                     r.font.name = _FONT_NAME
                     r.font.size = Pt(11)
                     r.font.color.rgb = _TEXT_DARK
 
-    # 4. 各活动图文亮点页（精简模式下最多取前 5 场，保证总页数 ≤ 10）
-    max_detail = 5 if compact_max_10 else 12
-    for act in included[:max_detail]:
+    # === 4. 有实质内容的活动图文专题页 ===
+    for act in detail_acts:
+        page_no += 1
         sa = prs.slides.add_slide(blank)
-        _set_bg(sa, _BG_SOFT)
         sub = f"{act['occurred_date']}  |  {act['location'] or '待补地点'}  |  服务对象：{act['target_audience'] or '居民'}  |  实到 {act['actual_count']} 人"
-        _add_header(sa, act["title"], accent, sub)
+        _add_page_chrome(sa, "专题 · 实践故事", act["title"], sub, theme, footer_left, page_no, total_pages)
 
-        lines = []
+        # 左栏卡片：要点 / 故事
+        _add_rect(sa, 0.7, 1.85, 5.85, 4.75, theme["card_bg"], line_color=_BORDER_SOFT, rounded=True)
+        _add_rect(sa, 0.95, 2.08, 1.25, 0.32, theme["pill_warn_bg"], rounded=True)
+        _add_tb(sa, 0.95, 2.11, 1.25, 0.26, "执行亮点" if not highlight_stories else "居民故事", size=10, bold=True, color=theme["pill_warn_fg"], align=PP_ALIGN.CENTER)
+
+        lines: list[str] = []
         if highlight_stories and act["notes"]:
-            lines.extend([f"• {n[:90]}" for n in act["notes"][:4]])
+            lines.extend([f"• {n[:90]}" for n in act["notes"][:5]])
         elif act["highlights"]:
-            lines.extend([f"• {h[:90]}" for h in act["highlights"][:4]])
+            lines.extend([f"• {h[:90]}" for h in act["highlights"][:5]])
         elif act["notes"]:
-            lines.extend([f"• {n[:90]}" for n in act["notes"][:4]])
+            lines.extend([f"• {n[:90]}" for n in act["notes"][:5]])
         else:
-            lines.append("• 活动按计划顺利开展，居民参与积极。")
+            lines.append("• 现场已留存真实照片，可补充具体居民故事与成效数据。")
+        _add_tb(sa, 0.95, 2.58, 5.35, 3.7, "\n\n".join(lines), size=14, color=_TEXT_DARK)
 
-        _add_textbox(sa, 0.7, 1.55, 6.0 if act["photos"] else 11.9, 5.2, "\n\n".join(lines), size=16, color=_TEXT_DARK)
-
-        # 插入活动现场照片（最多 2 张）
-        for pi, photo in enumerate(act["photos"][:2]):
+        # 右栏：真实照片 + 底部深色图注；无照片则显示配图 Prompt 占位框
+        if act["photos"]:
+            photo = act["photos"][0]
             try:
                 raw = _blobs.read_blob(photo["blob_rel_path"], blobs_root=blobs_root)
-                sa.shapes.add_picture(io.BytesIO(raw), Inches(7.1), Inches(1.55 + pi * 2.75), width=Inches(5.3))
+                sa.shapes.add_picture(io.BytesIO(raw), Inches(6.9), Inches(1.85), width=Inches(5.7))
+                _add_rect(sa, 7.1, 6.05, 4.0, 0.36, RGBColor(0x1F, 0x29, 0x37), rounded=True)
+                cap = (act["title"] + " · 现场记录")[:24]
+                _add_tb(sa, 7.18, 6.09, 3.84, 0.28, cap, size=10, color=_WHITE, align=PP_ALIGN.CENTER)
             except Exception as exc:
                 log.debug("PPT 插图跳过 (%s): %s", photo.get("orig_filename"), exc)
+        else:
+            _add_rect(sa, 6.9, 1.85, 5.7, 4.75, theme["soft_bg"], line_color=theme["accent"], rounded=True)
+            _add_tb(sa, 7.25, 3.55, 5.0, 0.45, "【待补配图占位框】", size=16, bold=True, color=theme["accent"], align=PP_ALIGN.CENTER)
+            prompt_hint = f"建议配图：{act['title']} 现场互动 / 居民参与真实照片"
+            _add_tb(sa, 7.25, 4.1, 5.0, 1.2, prompt_hint, size=12, color=_TEXT_MUTED, align=PP_ALIGN.CENTER)
 
-    # 5. 可选：待开展活动排期页
+    # === 5. 可选：待开展活动排期页 ===
     if include_pending_slide and pending:
+        page_no += 1
         sp = prs.slides.add_slide(blank)
-        _set_bg(sp, _BG_SOFT)
-        _add_header(sp, "下一步待开展活动排期", accent, f"另有 {len(pending)} 场活动待开展 / 排期中（未计入上方执行统计）")
-        ptxt = "\n".join(f"• {u['occurred_date'] or '待定'}  {u['title']}  （{u['location'] or '地点待定'}）" for u in pending[:12])
-        _add_textbox(sp, 0.7, 1.6, 11.9, 5.2, ptxt, size=15, color=_TEXT_DARK)
+        _add_page_chrome(
+            sp,
+            "实施计划 · 待办排期",
+            f"近期收口：{len(pending)} 场活动待开展",
+            "以下活动尚未发生，未计入上方执行统计",
+            theme,
+            footer_left,
+            page_no,
+            total_pages,
+        )
+        show_p = pending[:8]
+        p_cols = 4
+        pw = (11.9 - 0.22 * (p_cols - 1)) / p_cols
+        for idx, u in enumerate(show_p):
+            row, col = divmod(idx, p_cols)
+            x = 0.7 + col * (pw + 0.22)
+            y = 1.95 + row * 2.35
+            _add_rect(sp, x, y, pw, 2.05, theme["card_bg"], line_color=_BORDER_SOFT, rounded=True)
+            _add_tb(sp, x + 0.2, y + 0.2, pw - 0.4, 0.4, u["occurred_date"] or "日期待定", size=18, bold=True, color=theme["accent"])
+            _add_rect(sp, x + 0.2, y + 0.68, pw - 0.4, 0.02, _BORDER_SOFT)
+            _add_tb(sp, x + 0.2, y + 0.85, pw - 0.4, 0.65, u["title"], size=13, bold=True, color=_TEXT_DARK)
+            _add_tb(sp, x + 0.2, y + 1.55, pw - 0.4, 0.3, u["location"] or "地点待定", size=11, color=_TEXT_MUTED)
 
-    # 6. 致谢页
+    # === 6. 封底致谢页 ===
     se = prs.slides.add_slide(blank)
-    _set_bg(se, accent)
-    _add_textbox(se, 0.9, 2.9, 11.5, 1.0, "感谢各位领导与居民的大力支持", size=34, bold=True, color=_WHITE, align=PP_ALIGN.CENTER)
-    _add_textbox(se, 0.9, 4.1, 11.5, 0.5, f"{proj.get('name') or ''}", size=16, color=RGBColor(0xE5, 0xE7, 0xEB), align=PP_ALIGN.CENTER)
+    _set_bg(se, theme["primary"])
+    _add_tb(se, 0.9, 2.3, 11.5, 0.4, proj_short, size=15, bold=True, color=theme["gold"], align=PP_ALIGN.CENTER)
+    _add_tb(se, 0.9, 2.95, 11.5, 0.9, "感谢聆听", size=44, bold=True, color=_WHITE, align=PP_ALIGN.CENTER)
+    _add_tb(se, 0.9, 3.95, 11.5, 0.5, "敬请各位领导批评指正", size=18, color=RGBColor(0xE5, 0xE7, 0xEB), align=PP_ALIGN.CENTER)
+    _add_rect(se, 6.2, 4.7, 0.93, 0.06, theme["gold"])
+    _add_tb(se, 0.9, 5.2, 11.5, 0.4, f"{proj.get('name') or ''}  |  {range_text}", size=13, color=RGBColor(0xB8, 0xC7, 0xC2), align=PP_ALIGN.CENTER)
 
     buf = io.BytesIO()
     prs.save(buf)
-    filename = f"{proj.get('short_name') or '项目'}-{purpose_label.split(' ')[0].replace('/', '-')}.pptx"
+    filename = f"{proj_short}-{purpose_label.split(' ')[0].replace('/', '-')}.pptx"
     return buf.getvalue(), filename, {
         "included_count": mat["included_count"],
         "skipped_count": mat["skipped_count"],

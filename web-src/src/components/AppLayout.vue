@@ -19,7 +19,8 @@ function fmtTaskTime(iso?: string) {
   if (Number.isNaN(d.getTime())) return '';
   return d.toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
 }
-function downloadTaskFile(url?: string, name?: string) {
+const downloadedTaskIds = ref<Record<string, boolean>>({});
+function downloadTaskFile(taskId: string, url?: string, name?: string) {
   if (!url) return;
   const a = document.createElement('a');
   a.href = url;
@@ -27,6 +28,13 @@ function downloadTaskFile(url?: string, name?: string) {
   document.body.appendChild(a);
   a.click();
   a.remove();
+  downloadedTaskIds.value = { ...downloadedTaskIds.value, [taskId]: true };
+  toast(`已开始下载：${name || '文件'}（默认保存至浏览器「下载」目录）`, 'ok');
+  setTimeout(() => {
+    const next = { ...downloadedTaskIds.value };
+    delete next[taskId];
+    downloadedTaskIds.value = next;
+  }, 4000);
 }
 import OnboardingGuide from './OnboardingGuide.vue';
 
@@ -424,12 +432,13 @@ onUnmounted(() => {
                 <span class="muted mono" style="font-size: 11px;">{{ fmtTaskTime(t.finishedAt || t.startedAt) }} BJT</span>
                 <button
                   v-if="t.status === 'done' && t.downloadUrl"
-                  class="btn primary sm"
+                  class="btn sm"
+                  :class="downloadedTaskIds[t.id] ? '' : 'primary'"
                   type="button"
                   style="padding: 2px 8px; font-size: 11px;"
-                  @click="downloadTaskFile(t.downloadUrl, t.filename)"
+                  @click="downloadTaskFile(t.id, t.downloadUrl, t.filename)"
                 >
-                  下载
+                  {{ downloadedTaskIds[t.id] ? '已触发下载 ✓' : '下载' }}
                 </button>
               </div>
             </div>

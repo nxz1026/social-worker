@@ -181,6 +181,7 @@ const pptForm = ref({
   date_end: '',
   purpose: 'evaluation',
   style: '务实',
+  template_id: 'huadu_classic',
   compact_max_10: false,
   hide_expense_detail: false,
   highlight_stories: false,
@@ -495,6 +496,14 @@ onMounted(load);
         <div class="muted" style="font-size: 12px; padding: 6px 8px; background: var(--surface); border-radius: 6px; border: 1px solid var(--border);">
           {{ pptPreviewText || '不填日期默认覆盖全部已开展活动' }}
         </div>
+        <label class="field">
+          <span>PPT 模板</span>
+          <select v-model="pptForm.template_id">
+            <option value="huadu_classic">花都微格 · 深墨绿暖米（默认）</option>
+            <option value="party_red">党建红 · 暖金督导风</option>
+            <option value="civic_blue">政务蓝 · 清晰推进风</option>
+          </select>
+        </label>
         <div class="row" style="gap: 8px;">
           <label class="field" style="flex: 1;">
             <span>会议目的 / 用途</span>

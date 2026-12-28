@@ -56,6 +56,7 @@ class _PptRequestBody(BaseModel):
     date_end: str | None = None
     purpose: str = "evaluation"
     style: str = "务实"
+    template_id: str = "huadu_classic"
     compact_max_10: bool = False
     hide_expense_detail: bool = False
     highlight_stories: bool = False
@@ -111,6 +112,7 @@ def api_v7_ppt_generate(
             date_end=body.date_end,
             purpose=body.purpose,
             style=body.style,
+            template_id=body.template_id,
             compact_max_10=body.compact_max_10,
             hide_expense_detail=body.hide_expense_detail,
             highlight_stories=body.highlight_stories,
