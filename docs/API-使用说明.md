@@ -1,7 +1,7 @@
 # 社工工作台 v7 API 使用说明
 
-> **版本基线**：2026-12-26（纯 v7 架构 · 严格请求契约版）  
-> **线上规模**：**101 个路径 / 121 个 OpenAPI 操作**（其中 **29 个 `/api/v7/*` 核心路径**）  
+> **版本基线**：2026-12-28（纯 v7 架构 · 独立模块开关版）  
+> **线上规模**：**107 个路由**（含独立 `v7_ppt` 路由与 `/api/features` 开关查询）  
 > **主机占位**：文中统一使用 `<host>` 表示部署域名，线上入口为 `https://<host>/sw-api`（本机回环 `http://127.0.0.1:8001`）。
 
 本文件为全站唯一 API 文档，`GET /api/public/api-doc.md` 直接返回本文件原文，**不要另建副本**。
@@ -106,7 +106,20 @@
 
 > **跨活动照片查重说明**：标准化表单与票据扫描件（签到表、满意度调查表、物资领取表、排查记录表、发票、签字件等）版式天然雷同，仅比对 `sha256` 同字节重复，不做感知哈希 `dHash` 误报；真实活动现场照片保留 `dHash <= 4` 查重。
 
-### 3.4 常用请求示例
+### 3.4 异步汇报 PPT（独立可开关：`SW_ENABLE_PPT`）
+
+| 方法 | 路径 | 权限 | 说明 |
+| --- | --- | --- | --- |
+| `POST` | `/api/v7/projects/{project_id}/ppt/preview` | 登录（项目可读） | 预演筛选结果：时间范围 + 已开展硬校验双过滤，返回 `{included_count, skipped_count, included_titles, stats}` |
+| `POST` | `/api/v7/projects/{project_id}/ppt/jobs` | 登录（项目可读） | 异步提交 `.pptx` 生成任务（`202`），返回 `job_id`；刷新页面不中断（线程池 `max_workers=2`，产物保留 7 天） |
+| `GET` | `/api/v7/ppt/jobs/{job_id}` | 登录（校验项目权限） | 查询任务状态（`running \| done \| error`） |
+| `GET` | `/api/v7/ppt/jobs/{job_id}/download` | 登录（校验项目权限） | 下载已完成的 `.pptx` 文件 |
+| `POST` | `/api/v7/projects/{project_id}/ppt/generate` | 登录（项目可读） | 同步生成并流式返回 `.pptx`（兼容旧调用；推荐走异步 `/ppt/jobs`） |
+
+> 模块开关：`SW_ENABLE_PPT=0` 时上述接口统一返回 `503 PPT 模块已关闭`，不影响主线业务。  
+> 打包参数补充：`POST /api/v7/units/{unit_id}/packs/{pack_kind}` 支持 `style`（默认 `"务实"`，可选 `"平实" \| "党建" \| "轻松活泼"`）；`post_pack` 若既无活动内容（实到/满意度/亮点/速记）又无活动照片则返回 `400`。
+
+### 3.5 常用请求示例
 
 ```bash
 # 1) 上传项目书建项并自动拆活动（editor / admin）
@@ -189,6 +202,8 @@ curl -X POST "https://<host>/sw-api/api/v7/units/<UNIT_ID>/deliverables/brief/wp
 | `POST` | `/api/materials/ai-tone/rewrite-docx` | 登录 | 对 `.docx` 文档执行去 AI 味改写 |
 | `POST` | `/api/materials/ai-tone/adopt` | 登录 | 采纳改写反馈（用于文风迭代） |
 
+> 模块开关：`SW_ENABLE_AI_TONE=0` 时上述 `ai-tone` 接口返回 `503`，文档生成管线 `polish_generated_fields` 自动跳过且不调用 LLM，不影响主线。
+
 ---
 
 ## 6. 人员通讯录与公共知识库
@@ -269,5 +284,6 @@ curl -X POST "https://<host>/sw-api/api/v7/units/<UNIT_ID>/deliverables/brief/wp
 | `GET` | `/api/sw/skill` | 登录 | 读取本系统 Skill 文档（Markdown） |
 | `GET` | `/api/public/api-doc.md` | 公开 | 免鉴权读取本文件（Markdown） |
 | `GET` | `/api/public/skill.md` | 公开 | 免鉴权读取 `docs/SKILL.md`（Markdown） |
-| `GET` | `/api/public/desktop/latest.json` | 公开 | Windows Tauri 更新器清单（当前 `0.6.7`） |
+| `GET` | `/api/features` | 公开 | 查询独立模块开关：`{"ppt_enabled": bool, "ai_tone_enabled": bool}` |
+| `GET` | `/api/public/desktop/latest.json` | 公开 | Windows Tauri 更新器清单（当前 `0.6.11`） |
 | `GET` | `/api/public/desktop/download/{filename}` | 公开 | 下载已签名 Windows 安装包（仅 `GET`） |

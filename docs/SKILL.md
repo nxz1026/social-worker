@@ -9,7 +9,9 @@
 3. **鉴权头**：使用 `Authorization: Bearer <token>` 或 `x-token: <session_token>`；绝不把 token 拼进 URL 查询参数。
 4. **时序与保护**：
    - `post_pack` 不把计划书预算拟购物资塞进简报。
-   - **打包前先预演**：调用 `POST .../packs/{pack_kind}` 前先传 `{"dry_run":true}` 检查 `keys`、`templates`、`lock_conflicts`、`llm_calls`；仅改单份时传 `keys:["brief"]`，不需要 LLM 时显式传 `use_llm:false`（`de_ai` 只控制去 AI 味，不关 LLM）。
+   - **打包前先预演**：调用 `POST .../packs/{pack_kind}` 前先传 `{"dry_run":true}` 检查 `keys`、`templates`、`lock_conflicts`、`llm_calls`；仅改单份时传 `keys:["brief"]`，可传 `style`（默认 `"务实"`），不需要 LLM 时显式传 `use_llm:false`（`de_ai` 只控制去 AI 味，不关 LLM）。
+   - **活动后空内容拦截**：`post_pack` 在既无活动内容（实到/满意度/亮点/速记）又无活动照片时返回 `400`，避免生成空内容简报/总结。
+   - **独立模块开关**：调用 PPT 或 `ai-tone` 前可先查 `GET /api/features`（`SW_ENABLE_PPT` / `SW_ENABLE_AI_TONE`）；关闭时返回 `503`，不影响主线。
    - **严禁盲目覆盖精修锁**：`source='wps_edited'` 的交付物受精修锁保护，重新打包需显式 `force_overwrite_keys`；回滚 `wps_edited` 默认返回 `409 WPS_LOCK_ROLLBACK`，未经用户确认绝不传 `force:true`。
    - **严格字段契约**：全部 v7 写端点开启 `extra="forbid"`，拼错字段会返回 `422`；先查 `/openapi.json` 或 `docs/API-使用说明.md`，切勿猜字段（如收件箱用 `raw_text`、速记用 `content`、参与者用非空 `items` 或顶层 `person_id`）。
    - **大包走异步导出**：整项目包优先用 `POST /api/v7/projects/{project_id}/export-pack/jobs` 轮询下载，避免同步长连接中断。
@@ -36,6 +38,8 @@
 | 审阅状态流转 | `POST /api/v7/units/{unit_id}/workflow` |
 | 导出单元 / 项目包（含异步任务） | `GET /api/v7/units/{unit_id}/export-zip` · `POST /api/v7/projects/{project_id}/export-pack/jobs` |
 | 对话式 AI 副驾 | `POST /api/copilot/chat` |
+| 异步汇报 PPT（预演/提交/状态/下载） | `POST /api/v7/projects/{project_id}/ppt/preview` · `POST .../ppt/jobs` · `GET /api/v7/ppt/jobs/{job_id}` · `GET .../download` |
+| 模块开关状态查询 | `GET /api/features` |
 | 文风检测 / 去 AI 味 | `POST /api/materials/ai-tone/detect` · `POST /api/materials/ai-tone/rewrite` |
 | 人员通讯录 / 知识库检索 | `GET /api/people` · `GET /api/kb/public/search?q=...` |
 | 模板套系清单 | `GET /api/template-suites` · `GET /api/templates?suite=...` |

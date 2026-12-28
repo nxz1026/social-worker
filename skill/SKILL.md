@@ -15,9 +15,10 @@ description: 操作社工工作台 v7（项目建项拆分、三脉冲生成文�
 3. **补料与事实**：
    - 把照片、发票、音频、文字速记统一丢进 `POST /api/v7/units/{unit_id}/inbox`；
    - 或直接 `PATCH /api/v7/units/{unit_id}/facts` / `POST /api/v7/units/{unit_id}/notes`。
-4. **三脉冲生成**：`POST /api/v7/units/{unit_id}/packs/{pre_pack|post_pack|finance_pack|case_pack}`（默认尊重 WPS 精修锁）。
-5. **体检与交付**：`GET /api/v7/units/{unit_id}/audit`；无红灯后 `POST /api/v7/units/{unit_id}/workflow` 提交审阅；通过 `GET /api/v7/units/{unit_id}/export-zip` 或 `GET /api/v7/projects/{project_id}/export-pack` 导出归档包。
-6. **辅助能力**：`POST /api/copilot/chat`（业务副驾）、`POST /api/materials/ai-tone/{detect|rewrite|rewrite-docx}`（文风克隆与去 AI 味）、`GET /api/people`（通讯录）、`GET /api/kb/public/search`（知识库）。
+4. **三脉冲生成**：`POST /api/v7/units/{unit_id}/packs/{pre_pack|post_pack|finance_pack|case_pack}`（支持 `keys` 单独生成、`style` 默认 `务实`，尊重 WPS 精修锁；`post_pack` 无内容且无照片返回 `400`）。
+5. **汇报 PPT（异步）**：`POST /api/v7/projects/{project_id}/ppt/preview` 预演筛选（时间范围 + 已开展双过滤），`POST .../ppt/jobs` 提交后轮询 `GET /api/v7/ppt/jobs/{job_id}` 并经 `.../download` 下载（均校验项目权限）。
+6. **体检与交付**：`GET /api/v7/units/{unit_id}/audit`；无红灯后 `POST /api/v7/units/{unit_id}/workflow` 提交审阅；通过 `GET /api/v7/units/{unit_id}/export-zip` 或 `GET /api/v7/projects/{project_id}/export-pack` 导出归档包。
+7. **辅助能力与开关**：先查 `GET /api/features`（`SW_ENABLE_PPT` / `SW_ENABLE_AI_TONE`，关闭返回 `503` 且不阻塞主线）；`POST /api/copilot/chat`、`POST /api/materials/ai-tone/{detect|rewrite|rewrite-docx}`、`GET /api/people`、`GET /api/kb/public/search`。
 
 ## 红线
 
