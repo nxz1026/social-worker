@@ -7,7 +7,7 @@
 | 终端 | 形态 | 说明 |
 | --- | --- | --- |
 | **Web 工作台** | Vue 3.5 + TypeScript + Vite（`web-src/` → `web/`） | 宽屏三脉冲工作台、项目活账本、模板套系、管理员用户/Token 管理 |
-| **Windows 桌面端** | Tauri 2 轻壳（`social-worker-desktop` **`v0.6.7`**） | 在线复用 `/app/`，提供 WPS 精修回传（乐观锁冲突保护）、收件箱直传、本地导出、自动更新 |
+| **Windows 桌面端** | Tauri 2 轻壳（`social-worker-desktop` **`v0.6.11`**） | 在线复用 `/app/`，提供 WPS 精修回传（乐观锁冲突保护）、受控项目目录 + 活动子目录隔离、收件箱直传、本地导出、自动更新 |
 | **飞书移动端 & 机器人** | `#/m/` 轻应用 + `sw-bridge` v7 薄适配层 | 现场采集、一键免登审阅卡片、语音转写与 Copilot 转发 |
 
 ## 核心特性
@@ -17,16 +17,20 @@
 - **红黄灯合规体检**：跨活动重复发票号、合同期越界、三表不平、真实活动照 `dHash` 重复亮红灯阻断提交；报销物资未见简报亮黄灯（支持按指纹忽略），表单/签字扫描件排除 `dHash` 误报。
 - **WPS 精修锁 & 历史回滚**：人工精修回传打标 `wps_edited` 默认不被重新生成覆盖；支持 `expected_sha256` 并发冲突保护与 5 版本历史回滚。
 - **保留能力**：文风克隆（`ai_tone`）、用户隔离个性化 Copilot 技能（`user_copilot_skills`）、IMA 知识库单向备份、Google Drive 异地备份（含 PG `pg_dump` + `blobs/`）。
+- **独立可开关模块**：`SW_ENABLE_PPT`（异步汇报 PPT 生成，时间+已开展双过滤、多套模板、任务中心轮询与 `job_id` 越权校验）与 `SW_ENABLE_AI_TONE`（说人话/去 AI 味）通过 `engine/feature_flags.py` 与 `GET /api/features` 独立开关，关闭任一模块不影响主线。
+- **活动工作台增强**：单文件单独/重新生成与写作风格选择（默认务实风）、上次生成时间（BJT）、空内容/空照片禁生成简报与总结、上传覆盖（定稿）、收件箱图片缩略图与 OCR 摘要、常驻异步任务中心。
 
 ## 代码结构
 
 ```
-api/                FastAPI 后端（98 个路径 / 118 个 OpenAPI 操作）
-  routes/           v7_projects / v7_units / v7_inbox_and_packs / v7_assets /
+api/                FastAPI 后端（107 个路由）
+  routes/           v7_projects / v7_units / v7_inbox_and_packs / v7_ppt / v7_assets /
                     copilot / ai_tone / people / kb / templates / client_ops / backup
 engine/             业务引擎
+  feature_flags.py  独立模块开关（SW_ENABLE_PPT / SW_ENABLE_AI_TONE）
   v7/               PG+Blob 单一真相源（repo / blob_store / inbox_pipeline /
-                    pack_generator / audit_engine / contact_sheet_matcher / ledger / exporter）
+                    pack_generator / ppt_builder / ppt_jobs / audit_engine /
+                    contact_sheet_matcher / ledger / exporter）
   suites.py         声明式套系加载器（config/suites/*.yaml）
   fill.py           docx/xlsx 模板填充
   ai_tone.py        文风克隆与去 AI 味
