@@ -139,11 +139,29 @@ function loadLocalDir() {
   }
 }
 
-function bindLocalDir() {
+async function bindLocalDir() {
   if (!project.value) return;
-  const val = window.prompt('请输入 Windows 本地项目目录（文件夹/文件以服务端规范为准，少了新建/拉取，多了不管）：', localProjectDir.value || '');
-  if (val === null) return;
-  const trimmed = val.trim();
+  const host = (window as unknown as { SW_HOST?: { pickFiles?: (opts: { mode: string }) => Promise<{ files?: Array<{ path?: string }> }> } }).SW_HOST;
+  let nextPath: string | null = null;
+
+  if (typeof host?.pickFiles === 'function') {
+    try {
+      const res = await host.pickFiles({ mode: 'folder' });
+      const picked = res?.files?.[0]?.path;
+      if (!picked) return;
+      nextPath = picked;
+    } catch {
+      // 桌面端原生弹窗异常时回退到手动输入
+    }
+  }
+
+  if (nextPath === null) {
+    const val = window.prompt('请输入 Windows 本地项目目录（文件夹/文件以服务端规范为准，少了新建/拉取，多了不管）：', localProjectDir.value || '');
+    if (val === null) return;
+    nextPath = val;
+  }
+
+  const trimmed = nextPath.trim();
   localProjectDir.value = trimmed;
   try {
     if (trimmed) localStorage.setItem(localDirKey(project.value.id), trimmed);
