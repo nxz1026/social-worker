@@ -5,7 +5,29 @@ import { authApi, miscApi, v7Api } from '@/api/v7';
 import { hasSwHost, notifyPet } from '@/api/swHost';
 import { canWrite, clearSession, isAdmin, refreshProjects, session, setMoreToolsOpen, themeIcon, themeLabel, toast, toggleTheme } from '@/stores/session';
 import { executeLocatorItem, locateFeaturesAndDocs, searchFeaturesSync, type LocatorItem } from '@/utils/featureLocator';
+import { clearFinishedTasks, genTasks, markAllTasksRead, runningTaskCount, unreadTaskCount } from '@/stores/tasks';
 import CopilotDock from './CopilotDock.vue';
+
+const showTasks = ref(false);
+function toggleTasks() {
+  showTasks.value = !showTasks.value;
+  if (showTasks.value) markAllTasksRead();
+}
+function fmtTaskTime(iso?: string) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+}
+function downloadTaskFile(url?: string, name?: string) {
+  if (!url) return;
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name || 'download';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
 import OnboardingGuide from './OnboardingGuide.vue';
 
 const brandHeart = `${import.meta.env.BASE_URL || '/app/'}mascot/brand-heart.png`;
@@ -354,7 +376,64 @@ onUnmounted(() => {
         <form class="row" style="flex: 0 1 320px;" @submit.prevent="onSearch">
           <input v-model="searchText" type="search" placeholder="检索知识库 / 政策法规…" />
         </form>
-        <div class="topbar-actions">
+        <div class="topbar-actions" style="position: relative;">
+          <button
+            class="btn sm"
+            :class="{ primary: runningTaskCount > 0 }"
+            type="button"
+            title="生成任务中心（PPT / 文档生成状态与下载）"
+            @click="toggleTasks"
+          >
+            {{ runningTaskCount > 0 ? `⏳ 生成中 (${runningTaskCount})` : '🔔 任务' }}
+            <span v-if="unreadTaskCount > 0" class="badge warn" style="margin-left: 4px; padding: 0 5px; font-size: 10px;">
+              {{ unreadTaskCount }}
+            </span>
+          </button>
+          <div
+            v-if="showTasks"
+            style="position: absolute; top: 38px; right: 0; width: 340px; max-height: 420px; overflow-y: auto; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 8px 28px rgba(0,0,0,.12); padding: 10px; z-index: 60;"
+            class="stack"
+          >
+            <div class="row" style="justify-content: space-between;">
+              <strong style="font-size: 13px;">生成任务中心</strong>
+              <div class="row" style="gap: 4px;">
+                <button class="btn ghost sm" type="button" @click="clearFinishedTasks">清空已完成</button>
+                <button class="btn ghost sm" type="button" @click="showTasks = false">×</button>
+              </div>
+            </div>
+            <div v-if="!genTasks.length" class="muted" style="font-size: 12px; padding: 12px 0; text-align: center;">
+              暂无生成任务记录
+            </div>
+            <div
+              v-for="t in genTasks"
+              :key="t.id"
+              style="padding: 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); font-size: 12px;"
+              class="stack"
+            >
+              <div class="row" style="justify-content: space-between; gap: 6px;">
+                <strong style="word-break: break-all;">{{ t.title }}</strong>
+                <span
+                  class="badge"
+                  :class="t.status === 'done' ? 'ok' : (t.status === 'error' ? 'warn' : 'brand')"
+                >
+                  {{ t.status === 'done' ? '已完成' : (t.status === 'error' ? '失败' : '生成中') }}
+                </span>
+              </div>
+              <div class="muted">{{ t.message }}</div>
+              <div class="row" style="justify-content: space-between; align-items: center;">
+                <span class="muted mono" style="font-size: 11px;">{{ fmtTaskTime(t.finishedAt || t.startedAt) }} BJT</span>
+                <button
+                  v-if="t.status === 'done' && t.downloadUrl"
+                  class="btn primary sm"
+                  type="button"
+                  style="padding: 2px 8px; font-size: 11px;"
+                  @click="downloadTaskFile(t.downloadUrl, t.filename)"
+                >
+                  下载
+                </button>
+              </div>
+            </div>
+          </div>
           <button
             class="btn sm"
             :class="{ primary: session.copilotOpen }"

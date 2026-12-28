@@ -6,6 +6,7 @@ import { UNIT_KIND_LABELS, WF_LABELS } from '@/api/constants';
 import { notifyPet } from '@/api/swHost';
 import { v7Api, type BudgetLine, type IndicatorItem, type ProjectLedger, type ProjectSummary, type ServiceUnit } from '@/api/v7';
 import { canWrite, toast } from '@/stores/session';
+import { finishGenTask, isTaskRunning, startGenTask } from '@/stores/tasks';
 
 const route = useRoute();
 const router = useRouter();
@@ -216,7 +217,16 @@ function openPptModal() {
 
 async function generatePpt() {
   if (!project.value) return;
+  const taskKey = `ppt:${project.value.id}`;
+  if (isTaskRunning(taskKey) || pptBusy.value) {
+    toast('当前项目正在生成 PPT，请等待完成后再试', 'warn');
+    return;
+  }
+  const fname = `${project.value.short_name || project.value.name || '项目'}-汇报.pptx`;
+  const tid = startGenTask(`PPT：${fname}`, taskKey);
   pptBusy.value = true;
+  showPptModal.value = false;
+  toast('已加入生成任务，完成后可在右上角「🔔 任务」查看并下载', 'ok');
   try {
     const tok = localStorage.getItem('sw_token') || '';
     const r = await fetch(`/sw-api/api/v7/projects/${encodeURIComponent(project.value.id)}/ppt/generate`, {
@@ -234,17 +244,23 @@ async function generatePpt() {
     }
     const blob = await r.blob();
     const url = URL.createObjectURL(blob);
+    finishGenTask(tid, {
+      status: 'done',
+      message: '已生成完成，点击「下载」保存到浏览器默认「下载」目录',
+      filename: fname,
+      downloadUrl: url,
+    });
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${project.value.short_name || project.value.name || '项目'}-汇报.pptx`;
+    a.download = fname;
     document.body.appendChild(a);
     a.click();
     a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 10000);
-    showPptModal.value = false;
-    toast('原生可编辑 PPT 已生成并开始下载', 'ok');
+    toast('PPT 已生成完成并开始下载', 'ok');
   } catch (err) {
-    toast(err instanceof Error ? err.message : '生成 PPT 失败', 'err');
+    const msg = err instanceof Error ? err.message : '生成 PPT 失败';
+    finishGenTask(tid, { status: 'error', message: msg });
+    toast(msg, 'err');
   } finally {
     pptBusy.value = false;
   }
@@ -276,7 +292,14 @@ onMounted(load);
           >
             {{ localProjectDir ? '📁 已指定目录' : '📁 指定项目目录' }}
           </button>
-          <button class="btn sm" type="button" @click="openPptModal">📊 生成汇报 PPT</button>
+          <button
+            class="btn sm"
+            type="button"
+            :disabled="isTaskRunning(project ? `ppt:${project.id}` : '')"
+            @click="openPptModal"
+          >
+            {{ isTaskRunning(project ? `ppt:${project.id}` : '') ? '⏳ PPT 生成中…' : '📊 生成汇报 PPT' }}
+          </button>
           <button v-if="canWrite" class="btn primary sm" type="button" @click="showNewUnit = true">+ 新建活动</button>
           <button class="btn sm" type="button" @click="exportPack">导出整项目验收包 (.zip)</button>
         </div>

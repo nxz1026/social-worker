@@ -7,6 +7,7 @@ import { UNIT_KIND_LABELS, WF_LABELS } from '@/api/constants';
 import { exportUnitToLocal, hasSwHost, notifyPet, openDeliverableInWps } from '@/api/swHost';
 import { v7Api, type AssetItem, type DeliverableItem, type UnitExpense, type UnitWorkspace } from '@/api/v7';
 import { canWrite, isAdmin, session, toast, type WorkbenchStep } from '@/stores/session';
+import { finishGenTask, isTaskRunning, startGenTask } from '@/stores/tasks';
 import AuditLightsBar from '@/components/workbench/AuditLightsBar.vue';
 import UnitInboxPanel from '@/components/workbench/UnitInboxPanel.vue';
 import UnitFactsCard, { type FactsFormState } from '@/components/workbench/UnitFactsCard.vue';
@@ -221,11 +222,18 @@ const hasPostContentOrPhotos = computed(() => {
 
 async function runPack(packKind: string, style = '务实', keys?: string[]) {
   if (!ws.value) return;
+  const taskKey = keys?.length === 1 ? `doc:${ws.value.unit.id}:${keys[0]}` : `pack:${ws.value.unit.id}:${packKind}`;
+  if (busy.value || isTaskRunning(taskKey)) {
+    toast('当前正在生成中，请等待完成后再试', 'warn');
+    return;
+  }
   if (packKind === 'post_pack' && (!keys || keys.some((k) => k === 'brief' || k === 'summary')) && !hasPostContentOrPhotos.value) {
     toast('活动后缺少有效内容和活动照片，请先录入实到人数/随手记或上传照片后再生成简报和总结', 'warn');
     notifyPet('scold', '先补一点活动内容或照片再写简报哦～');
     return;
   }
+  const label = keys?.length === 1 ? `${ws.value.unit.title} · ${keys[0]}` : `${ws.value.unit.title} · ${packKind}`;
+  const tid = startGenTask(`文档：${label}`, taskKey);
   busy.value = keys?.length === 1 ? keys[0] : packKind;
   notifyPet('thinking', '正在帮你出稿，稍等一下下…');
   try {
@@ -235,11 +243,15 @@ async function runPack(packKind: string, style = '务实', keys?: string[]) {
       ...(keys?.length ? { keys } : {}),
     });
     const skipped = (res.result.skipped_wps_edited as string[]) || [];
-    toast(skipped.length ? `已生成，并跳过保护 WPS 精修稿：${skipped.join('、')}` : (keys?.length === 1 ? '已单独重新生成' : '材料已同源生成好啦'), skipped.length ? 'warn' : 'ok');
+    const doneMsg = skipped.length ? `已生成，跳过保护定稿：${skipped.join('、')}` : (keys?.length === 1 ? '已单独重新生成，可在材料清单打开' : '材料已同源生成完成');
+    finishGenTask(tid, { status: 'done', message: doneMsg });
+    toast(doneMsg, skipped.length ? 'warn' : 'ok');
     notifyPet('celebrate', '文档包出齐啦，辛苦咯 ✨');
     await load();
   } catch (err) {
-    toast(err instanceof Error ? err.message : '生成失败', 'err');
+    const msg = err instanceof Error ? err.message : '生成失败';
+    finishGenTask(tid, { status: 'error', message: msg });
+    toast(msg, 'err');
     notifyPet('rescue', '出稿遇到小状况，我来陪你看看');
   } finally {
     busy.value = '';
