@@ -12,7 +12,9 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from api import user_creds as _user_creds
 from api.deps import current_user, db
 from api.shared import audit as _audit_mod
+from engine import ai_tone as _ai_tone
 from engine import llm_client as _llm_client
+from engine.feature_flags import is_ai_tone_enabled
 from engine.v7 import (
     audit_engine,
     blob_store,
@@ -339,6 +341,15 @@ async def api_v7_wps_sync_deliverable(
                 },
             )
 
+    old_bytes: bytes | None = None
+    if existing and existing.get("current_asset_id"):
+        try:
+            old_asset = blob_store.get_asset(conn, existing["current_asset_id"])
+            if old_asset and old_asset.get("blob_rel_path"):
+                old_bytes = blob_store.read_blob(old_asset["blob_rel_path"], blobs_root=broot)
+        except Exception as exc:  # noqa: BLE001 - 旧文件读取失败不影响回传
+            log.debug("读取旧交付物 bytes 失败，跳过 diff 采集: %s", exc)
+
     raw = await read_upload_bounded(file)
     if not raw:
         raise HTTPException(400, "上传文件内容为空")
@@ -385,6 +396,12 @@ async def api_v7_wps_sync_deliverable(
     except Exception:
         pass
     aud = audit_engine.run_unit_audit(conn, unit_id, blobs_root=broot)
+    try:
+        if is_ai_tone_enabled() and old_bytes and fname.lower().endswith(".docx"):
+            dt = key if key in _ai_tone.VALID_DOC_TYPES else "brief"
+            _ai_tone.harvest_wps_diff_candidates(old_bytes, raw, doc_type=dt)
+    except Exception as exc:  # noqa: BLE001 - 语料采集失败绝不影响 wps-sync 返回
+        log.debug("WPS 回传差异语料采集跳过: %s", exc)
     return {
         "deliverable": dlv,
         "asset": asset,

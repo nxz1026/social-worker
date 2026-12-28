@@ -201,8 +201,15 @@ curl -X POST "https://<host>/sw-api/api/v7/units/<UNIT_ID>/deliverables/brief/wp
 | `POST` | `/api/materials/ai-tone/rewrite` | 登录 | 按机构文风改写去 AI 味 |
 | `POST` | `/api/materials/ai-tone/rewrite-docx` | 登录 | 对 `.docx` 文档执行去 AI 味改写 |
 | `POST` | `/api/materials/ai-tone/adopt` | 登录 | 采纳改写反馈（用于文风迭代） |
+| `GET` | `/api/materials/ai-tone/corpus` | 登录 | 查看语料库（对比样例、禁用/偏好规则、范文画像、版本快照） |
+| `POST` | `/api/materials/ai-tone/feed/example` | `editor` / `admin` | 投喂「改前 → 改后」对比样例（支持动态 Top-4 检索） |
+| `POST` | `/api/materials/ai-tone/feed/rule` | `editor` / `admin` | 投喂自定义禁用词（`ban`）或偏好表达（`prefer`） |
+| `POST` | `/api/materials/ai-tone/feed/exemplar` | `editor` / `admin` | 投喂优秀范文，自动提取句长/段落/动词画像 |
+| `POST` | `/api/materials/ai-tone/corpus/review` | `editor` / `admin` | 审核采纳/归档样例（含 WPS 定稿自动提取的 `wps_diff`）或启停规则 |
+| `POST` | `/api/materials/ai-tone/corpus/rollback` | `editor` / `admin` | 按 `snapshot_id` 回滚语料库快照（保留最近 20 份） |
+| `POST` | `/api/materials/ai-tone/eval` | 登录 | 运行 10 题黄金评测集（默认 `run_llm=false` 0 Token 规则评测） |
 
-> 模块开关：`SW_ENABLE_AI_TONE=0` 时上述 `ai-tone` 接口返回 `503`，文档生成管线 `polish_generated_fields` 自动跳过且不调用 LLM，不影响主线。
+> 模块开关：`SW_ENABLE_AI_TONE=0` 时上述 `ai-tone` 接口返回 `503`，文档生成管线 `polish_generated_fields` 与 `wps-sync` 自动 Diff 采集均自动跳过，不影响主线。
 
 ---
 

@@ -215,7 +215,7 @@ def detect_ai_tone(
             "demoted_rules": [],
             "findings": [],
             "fingerprints": {"dash_per_1k": 0.0, "semicolon_per_1k": 0.0},
-            "metrics": {},
+            "metrics": {"avg_sent_len": 0.0, "long_sent_count": 0},
         }
 
     cfg = _load_rules_config()
@@ -224,6 +224,17 @@ def detect_ai_tone(
     rules = cfg.get("rules") or []
     demoted_set = _high_reject_rules() if apply_feedback_demotion else set()
     demoted_hit: set[str] = set()
+
+    try:
+        from . import ai_tone_corpus as _corpus
+
+        custom_ban_rules = [
+            r for r in (_corpus.load_corpus().get("custom_rules") or [])
+            if isinstance(r, dict) and r.get("kind") == "ban" and r.get("enabled")
+        ]
+    except Exception as exc:  # noqa: BLE001 - 语料库异常不影响基础检测
+        log.debug("读取自定义禁用规则跳过：%s", exc)
+        custom_ban_rules = []
 
     lines = content.splitlines()
     findings: list[dict[str, Any]] = []
@@ -272,6 +283,37 @@ def detect_ai_tone(
             except re.error as exc:
                 log.warning("去 AI 味规则正则非法 (%s): %s", rname, exc)
 
+        for cr in custom_ban_rules:
+            allowed_types = cr.get("doc_types")
+            if allowed_types and dt not in allowed_types:
+                continue
+            cr_name = str(cr.get("name") or cr.get("id") or "自定义禁用词").strip()
+            cr_pattern = str(cr.get("pattern") or "")
+            if not cr_name or not cr_pattern:
+                continue
+            try:
+                cr_compiled = re.compile(cr_pattern)
+            except re.error as exc:
+                log.warning("自定义禁用规则正则非法 (%s): %s", cr_name, exc)
+                continue
+            try:
+                cr_weight = float(cr.get("weight", 1.0)) * dt_weight
+            except (TypeError, ValueError):
+                cr_weight = dt_weight
+            cr_advice = str(cr.get("advice") or "")
+            for m in cr_compiled.finditer(stripped):
+                start = max(0, m.start() - 6)
+                end = min(len(stripped), m.end() + 18)
+                findings.append({
+                    "rule": cr_name,
+                    "level": "B",
+                    "weight": round(cr_weight, 2),
+                    "line": line_no,
+                    "excerpt": stripped[start:end],
+                    "advice": cr_advice,
+                })
+                weighted_score += cr_weight
+
     hanzi_count = len(_HANZI_RE.findall(content))
     k = max(hanzi_count / 1000.0, 0.001)
     dash_count = content.count("——") + content.count("—")
@@ -304,6 +346,8 @@ def detect_ai_tone(
             "sect_cv": _cv(para_lens),
             "head_per_1k": round(head_cnt / k, 2),
             "iso2_per_100p": 0.0,
+            "avg_sent_len": round(sum(sent_lens) / len(sent_lens), 2) if sent_lens else 0.0,
+            "long_sent_count": sum(1 for n in sent_lens if n > 35),
         },
     }
 
@@ -334,14 +378,77 @@ def rewrite_ai_tone(
 
     cfg = _load_rules_config()
     ex_list = cfg.get("few_shot_examples") or []
-    ex_block = ""
-    if ex_list:
-        ex_lines = []
-        for ex in ex_list[:4]:
+    corpus: dict[str, Any] = {}
+    dynamic_examples: list[dict[str, Any]] = []
+    try:
+        from . import ai_tone_corpus as _corpus
+
+        corpus = _corpus.load_corpus()
+        dynamic_examples = _corpus.select_dynamic_examples(original, dt, top_k=4)
+    except Exception as exc:  # noqa: BLE001 - 语料库异常降级为静态样例
+        log.debug("读取动态语料样例跳过：%s", exc)
+
+    example_pairs: list[tuple[str, str]] = []
+    for ex in dynamic_examples:
+        if isinstance(ex, dict) and ex.get("before") and ex.get("after"):
+            example_pairs.append((str(ex["before"]), str(ex["after"])))
+        if len(example_pairs) >= 4:
+            break
+    if len(example_pairs) < 4:
+        for ex in ex_list:
+            if len(example_pairs) >= 4:
+                break
             if isinstance(ex, dict) and ex.get("before") and ex.get("after"):
-                ex_lines.append(f"  改前：{ex['before']}\n  改后：{ex['after']}")
-        if ex_lines:
-            ex_block = "\n参考改写风格（改前 → 改后）：\n" + "\n".join(ex_lines) + "\n"
+                pair = (str(ex["before"]), str(ex["after"]))
+                if pair not in example_pairs:
+                    example_pairs.append(pair)
+    example_pairs = example_pairs[:4]
+
+    ex_block = ""
+    if example_pairs:
+        ex_lines = [f"  改前：{b}\n  改后：{a}" for b, a in example_pairs]
+        ex_block = "\n参考改写风格（改前 → 改后）：\n" + "\n".join(ex_lines) + "\n"
+
+    prefer_lines: list[str] = []
+    for cr in corpus.get("custom_rules") or []:
+        if not isinstance(cr, dict):
+            continue
+        if cr.get("kind") != "prefer" or not cr.get("enabled"):
+            continue
+        allowed_types = cr.get("doc_types")
+        if allowed_types and dt not in allowed_types:
+            continue
+        pat = str(cr.get("pattern") or "").strip()
+        adv = str(cr.get("advice") or "").strip()
+        if pat or adv:
+            line = f"- 偏好表达：{pat}"
+            if adv:
+                line += f"（{adv}）"
+            prefer_lines.append(line)
+
+    style_lines: list[str] = []
+    profiles = [
+        p for p in (corpus.get("style_profiles") or [])
+        if isinstance(p, dict) and p.get("doc_type") == dt
+    ]
+    if profiles:
+        latest = sorted(profiles, key=lambda p: str(p.get("created_at") or ""))[-1]
+        avg_len = latest.get("avg_sent_len")
+        verbs = latest.get("preferred_verbs") or []
+        line = f"- 均句长约 {avg_len} 字"
+        if verbs:
+            line += f"，高频动词：{'、'.join(str(v) for v in verbs[:8])}"
+        style_lines.append(line)
+        notes = str(latest.get("structure_notes") or "").strip()
+        if notes:
+            style_lines.append(f"- 结构概要：{notes}")
+
+    aux_parts: list[str] = []
+    if prefer_lines:
+        aux_parts.append("用户偏好表达（自然融入，不改变事实）：\n" + "\n".join(prefer_lines[:10]))
+    if style_lines:
+        aux_parts.append("优秀范文风格画像：\n" + "\n".join(style_lines))
+    aux_block = ("\n" + "\n".join(aux_parts) + "\n") if aux_parts else ""
 
     doc_label = DOC_TYPE_LABELS[dt]
     prompt = f"""你是一位资深社工督导兼文字编辑。请对下面这篇【{doc_label}】做「最小去 AI 味改写」。
@@ -352,7 +459,7 @@ def rewrite_ai_tone(
 3. 尊重文体与结构：保留原文的公文结构与「一、二、三」等小标题，不得擅自删减段落、口语化正式术语或打乱结构。
 4. 最小修改：下列检查点只是线索而非词语黑名单；本来通顺、准确的句子直接原样保留，不要为了体现改动而强行重写。
 5. 直接输出改写后的完整正文，不要加任何开场白、解释、命中清单或总结。
-{ex_block}
+{ex_block}{aux_block}
 检测出的问题：
 {issue_lines}
 
@@ -387,6 +494,56 @@ def rewrite_ai_tone(
         "before_report": before_report,
         "after_report": after_report,
     }
+
+
+def harvest_wps_diff_candidates(
+    old_docx_bytes: bytes,
+    new_docx_bytes: bytes,
+    doc_type: str = "brief",
+) -> list[dict[str, Any]]:
+    """对比 WPS 回传前后 .docx 段落差异，将事实未变的改写对作为待审样例入库。"""
+    try:
+        import difflib
+        import io
+
+        from docx import Document
+
+        if not old_docx_bytes or not new_docx_bytes:
+            return []
+        old_doc = Document(io.BytesIO(old_docx_bytes))
+        new_doc = Document(io.BytesIO(new_docx_bytes))
+        old_paras = [p.text.strip() for p in old_doc.paragraphs if (p.text or "").strip()]
+        new_paras = [p.text.strip() for p in new_doc.paragraphs if (p.text or "").strip()]
+
+        matcher = difflib.SequenceMatcher(None, old_paras, new_paras)
+        from . import ai_tone_corpus as _corpus
+
+        added: list[dict[str, Any]] = []
+        for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+            if tag != "replace":
+                continue
+            for old_p, new_p in zip(old_paras[i1:i2], new_paras[j1:j2]):
+                if old_p == new_p:
+                    continue
+                if not (15 <= len(old_p) <= 300 and 15 <= len(new_p) <= 300):
+                    continue
+                ok, _reasons = _verify_fact_preservation(old_p, new_p)
+                if not ok:
+                    continue
+                item = _corpus.add_example(
+                    doc_type=doc_type,
+                    before=old_p,
+                    after=new_p,
+                    source="wps_diff",
+                    status="pending",
+                )
+                added.append(item)
+                if len(added) >= 5:
+                    return added
+        return added
+    except Exception as exc:  # noqa: BLE001 - 采集失败不得影响主线
+        log.debug("WPS 差异语料采集跳过：%s", exc)
+        return []
 
 
 def polish_generated_fields(

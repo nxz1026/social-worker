@@ -11,6 +11,7 @@ import KbView from '@/views/KbView.vue';
 import TemplatesView from '@/views/TemplatesView.vue';
 import SettingsView from '@/views/SettingsView.vue';
 import AdminView from '@/views/AdminView.vue';
+import AiToneView from '@/views/AiToneView.vue';
 import MobileFieldView from '@/views/mobile/MobileFieldView.vue';
 import MobileCopilotView from '@/views/mobile/MobileCopilotView.vue';
 import MobilePeopleView from '@/views/mobile/MobilePeopleView.vue';
@@ -34,6 +35,7 @@ const router = createRouter({
         { path: 'templates', component: TemplatesView, meta: { title: '模板与套系' } },
         { path: 'settings', component: SettingsView, meta: { title: '个人中心' } },
         { path: 'admin', component: AdminView, meta: { title: '系统管理', requiresAdmin: true } },
+        { path: 'ai-tone', component: AiToneView, meta: { title: '说人话 · 文风工坊' } },
       ],
     },
     {
