@@ -1,0 +1,73 @@
+# PPT 模块声明式叙事 Skill 约束库（4 层框架：collector → skill → planner → renderer）
+#
+# 每套 purpose 约束叙事主线、版式序列、故事页侧重与硬性内容上限，
+# 供 planner 生成纯 JSON DeckSpec，再由 renderer 确定性渲染为原生可编辑 .pptx。
+version: 1
+
+purposes:
+  evaluation:
+    label: "中期 / 末期评估汇报"
+    narrative_goal: "以已开展活动的真实实绩为主线，用可核对的数据与执行清单交账，突出服务成效与居民获得感。"
+    default_sequence:
+      - cover
+      - kpi_overview
+      - table_list
+      - story_case
+      - pending_schedule
+      - closing
+    story_focus: outcome
+    max_bullet_chars: 90
+    max_bullets_per_slide: 5
+    allow_empty_story_slide: false
+    hide_expense_by_default: false
+    missing_photo_prompt: "建议配图：{title} 现场互动 / 居民参与真实照片"
+
+  publicity:
+    label: "宣传展示 / 对外宣讲"
+    narrative_goal: "用有温度的故事与现场画面讲清项目价值，弱化经费细节，强化居民声音与品牌记忆点。"
+    default_sequence:
+      - cover
+      - kpi_overview
+      - table_list
+      - story_case
+      - closing
+    story_focus: resident_voice
+    max_bullet_chars: 80
+    max_bullets_per_slide: 4
+    allow_empty_story_slide: false
+    hide_expense_by_default: true
+    missing_photo_prompt: "建议配图：{title} 居民互动 / 活动现场抓拍（突出人物表情与场景氛围）"
+
+  progress:
+    label: "工作推进 / 内部复盘"
+    narrative_goal: "聚焦阶段推进节奏、待办排期与风险收口，让团队快速对齐进度与下一步动作。"
+    default_sequence:
+      - cover
+      - kpi_overview
+      - table_list
+      - story_case
+      - pending_schedule
+      - closing
+    story_focus: progress
+    max_bullet_chars: 90
+    max_bullets_per_slide: 5
+    allow_empty_story_slide: false
+    hide_expense_by_default: false
+    missing_photo_prompt: "建议配图：{title} 推进节点 / 团队协作现场照片"
+
+  party:
+    label: "党建 / 上级督导汇报"
+    narrative_goal: "突出党建引领与组织统筹，以规范台账、实绩数据和典型做法接受上级督导检查。"
+    default_sequence:
+      - cover
+      - kpi_overview
+      - table_list
+      - story_case
+      - pending_schedule
+      - closing
+    story_focus: party_lead
+    max_bullet_chars: 90
+    max_bullets_per_slide: 5
+    allow_empty_story_slide: false
+    hide_expense_by_default: false
+    missing_photo_prompt: "建议配图：{title} 党建引领 / 党员志愿服务现场照片"

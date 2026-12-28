@@ -284,3 +284,120 @@ def test_ppt_jobs_cleanup_expired_keeps_new_files(tmp_path, monkeypatch):
         assert not f.exists()
     assert new_json.exists() and new_pptx.exists()
     assert other.exists()
+
+
+def test_ppt_skill_loads_yaml_constraints():
+    from engine.v7.ppt.skill import get_purpose_skill, list_available_skills
+
+    skills = list_available_skills()
+    assert {"evaluation", "publicity", "progress", "party"}.issubset(set(skills))
+
+    pub = get_purpose_skill("publicity")
+    assert pub["hide_expense_by_default"] is True
+    assert pub["allow_empty_story_slide"] is False
+    assert pub["story_focus"] == "resident_voice"
+    assert isinstance(pub["max_bullet_chars"], int) and pub["max_bullet_chars"] > 0
+    assert isinstance(pub["max_bullets_per_slide"], int) and pub["max_bullets_per_slide"] > 0
+    assert "cover" in pub["default_sequence"] and "closing" in pub["default_sequence"]
+
+    ev = get_purpose_skill("evaluation")
+    assert ev["hide_expense_by_default"] is False
+    assert ev["label"] == "中期 / 末期评估汇报"
+
+
+def test_ppt_build_deck_spec_empty_story_and_custom_prompt_in_brief(v7_ctx):
+    _client, conn, _user, _tmp = v7_ctx
+    p = repo.create_project(conn, slug="PPTSPEC", name="DeckSpec 测试项目")
+    repo.create_unit(
+        conn,
+        project_id=p["id"],
+        title="只有实到人数无素材活动",
+        seq_no=1,
+        initial_facts={"occurred_date": "2026-06-10", "actual_count": 18},
+    )
+
+    mat = ppt_builder.collect_project_ppt_materials(conn, p["id"])
+    custom = "请重点突出居民参与感与后续计划"
+    spec = ppt_builder.build_deck_spec(mat, purpose="evaluation", custom_prompt=custom)
+
+    assert spec["purpose"] == "evaluation"
+    assert spec["template_id"] == "huadu_classic"
+    assert custom in spec["narrative_brief"]
+
+    layouts = [s["layout"] for s in spec["slides"]]
+    assert layouts[0] == "cover"
+    assert layouts[-1] == "closing"
+    assert "story_case" not in layouts
+    assert layouts.count("kpi_overview") == 1
+    assert layouts.count("table_list") == 1
+
+    cover = spec["slides"][0]
+    assert custom not in cover["subtitle"]
+    assert cover["subtitle"].startswith("写作风格：")
+
+    # 有实质内容时才生成 story_case，且 llm_plan_fn 不篡改真实事实字段
+    repo.create_unit(
+        conn,
+        project_id=p["id"],
+        title="有亮点活动",
+        seq_no=2,
+        initial_facts={
+            "occurred_date": "2026-06-12",
+            "actual_count": 33,
+            "location": "花都广场",
+            "highlights": ["现场居民积极参与互动"],
+        },
+    )
+    mat2 = ppt_builder.collect_project_ppt_materials(conn, p["id"])
+    spec2 = ppt_builder.build_deck_spec(mat2, purpose="publicity")
+    story_slides = [s for s in spec2["slides"] if s["layout"] == "story_case"]
+    assert len(story_slides) == 1
+
+    def _fake_plan(deck_spec, narrative_brief):
+        out = _json.loads(_json.dumps(deck_spec, ensure_ascii=False))
+        for s in out["slides"]:
+            if s["layout"] == "story_case":
+                s["title"] = "优化后的故事标题"
+                s["payload"]["bullets"] = ["优化要点一"]
+                s["payload"]["actual_count"] = 999999
+                s["payload"]["occurred_date"] = "1999-01-01"
+        return out
+
+    spec3 = ppt_builder.build_deck_spec(mat2, purpose="publicity", llm_plan_fn=_fake_plan)
+    st3 = [s for s in spec3["slides"] if s["layout"] == "story_case"][0]
+    assert st3["title"] == "优化后的故事标题"
+    assert st3["payload"]["bullets"] == ["优化要点一"]
+    assert st3["payload"]["actual_count"] == 33
+    assert st3["payload"]["occurred_date"] == "2026-06-12"
+
+
+def test_ppt_generate_via_four_layer_framework_valid_pptx(v7_ctx):
+    import zipfile
+
+    _client, conn, _user, _tmp = v7_ctx
+    p = repo.create_project(conn, slug="PPTGEN", name="四层框架生成项目")
+    repo.create_unit(
+        conn,
+        project_id=p["id"],
+        title="框架生成活动",
+        seq_no=1,
+        initial_facts={
+            "occurred_date": "2026-06-15",
+            "actual_count": 25,
+            "location": "社区中心",
+            "highlights": ["居民满意度高"],
+        },
+    )
+
+    data, filename, meta = ppt_builder.generate_project_ppt_bytes(conn, p["id"])
+    assert isinstance(data, bytes) and len(data) > 0
+    assert zipfile.is_zipfile(__import__("io").BytesIO(data)) is True
+    assert filename.endswith(".pptx")
+    assert meta["included_count"] == 1
+    assert meta["slide_count"] >= 4
+    assert meta["skipped_count"] == 0
+
+    # plan_project_ppt 可先预览大纲再渲染
+    outline = ppt_builder.plan_project_ppt(conn, p["id"], purpose="party")
+    assert outline["purpose"] == "party"
+    assert any(s["layout"] == "story_case" for s in outline["slides"])

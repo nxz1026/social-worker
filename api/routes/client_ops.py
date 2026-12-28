@@ -9,13 +9,17 @@ from __future__ import annotations
 
 import copy
 import json
+import logging
+import os
 import re
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
+from urllib.parse import parse_qs, urlparse
+from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
@@ -24,6 +28,8 @@ from api.deps import current_user, require_admin
 from api.state import PG_DSN, ROOT
 
 router = APIRouter()
+
+log = logging.getLogger(__name__)
 
 _ALLOWED_LEVELS = {"debug", "info", "warn", "warning", "error"}
 _ALLOWED_DL_SUFFIXES = {".exe", ".msi", ".sig", ".zip"}
@@ -521,3 +527,87 @@ def api_client_events_poll(limit: int = 10, user=Depends(current_user)):
                 if len(events) >= lim:
                     break
     return {"ok": True, "events": events}
+
+
+# ---------- 官网公开访问记录 ----------
+
+_LANDING_VISIT_LOCK = threading.Lock()
+_LANDING_VISIT_HEADER = "time_bjt\tip\tsource\tpath\treferrer\tua\n"
+
+
+class LandingVisitBody(BaseModel):
+    path: str = "/"
+    referrer: str = ""
+    query: str = ""
+    lang: str = "zh"
+
+
+def _tsv_clean(value: Any, limit: int | None = None) -> str:
+    text = str(value if value is not None else "")
+    text = text.replace("\t", " ").replace("\r", " ").replace("\n", " ")
+    text = " ".join(text.split())
+    if limit is not None:
+        text = text[:limit]
+    return text
+
+
+def _landing_visit_ip(request: Request) -> str:
+    cf = (request.headers.get("cf-connecting-ip") or "").strip()
+    if cf:
+        return cf
+    xff = (request.headers.get("x-forwarded-for") or "").strip()
+    if xff:
+        first = xff.split(",")[0].strip()
+        if first:
+            return first
+    client = getattr(request, "client", None)
+    host = getattr(client, "host", None) if client else None
+    if host:
+        return str(host)
+    return "unknown"
+
+
+def _landing_visit_source(query: str, referrer: str) -> str:
+    raw_q = str(query or "").strip().lstrip("?")
+    if raw_q:
+        try:
+            vals = parse_qs(raw_q).get("utm_source") or []
+            if vals and str(vals[0]).strip():
+                return str(vals[0]).strip()
+        except Exception:
+            pass
+    ref = str(referrer or "").strip()
+    if ref:
+        try:
+            netloc = urlparse(ref).netloc.strip()
+            if netloc:
+                return netloc
+        except Exception:
+            pass
+    return "direct"
+
+
+@router.post("/api/public/landing-visit")
+async def api_public_landing_visit(request: Request, body: Optional[LandingVisitBody] = None):
+    """记录官网访问（公开、非阻塞、任何失败都不影响官网）。"""
+    payload = body or LandingVisitBody()
+    try:
+        now = datetime.now(ZoneInfo("Asia/Shanghai")).strftime("%Y-%m-%d %H:%M:%S")
+        ip = _tsv_clean(_landing_visit_ip(request))
+        source = _tsv_clean(_landing_visit_source(payload.query, payload.referrer))
+        path = _tsv_clean(payload.path or "/")
+        referrer = _tsv_clean(payload.referrer)
+        ua = _tsv_clean(request.headers.get("user-agent") or "", limit=160)
+        line = "\t".join([now, ip, source, path, referrer, ua]) + "\n"
+        target = Path(os.environ.get("SW_LANDING_VISITS_LOG") or "/home/ubuntu/DSH/landing-visits.txt")
+        with _LANDING_VISIT_LOCK:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            need_header = (not target.is_file()) or target.stat().st_size == 0
+            with target.open("a", encoding="utf-8") as fh:
+                if need_header:
+                    fh.write(_LANDING_VISIT_HEADER)
+                fh.write(line)
+        return {"ok": True}
+    except Exception as exc:  # noqa: BLE001
+        log.warning("landing visit log failed: %s", exc)
+        return {"ok": False}

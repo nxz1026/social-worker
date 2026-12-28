@@ -198,6 +198,38 @@ footer{border-top:1px solid var(--line);padding:24px 0 38px;color:var(--muted);f
     </div>
   </section>
 
+
+  <section id="capabilities">
+    <div class="wrap">
+      <div class="ends-head">
+        <h2>v7 新能力，写材料更省心</h2>
+        <p>按需生成、越用越像你，桌面端也更安心。</p>
+      </div>
+      <div class="ends">
+        <div class="end-card">
+          <span class="tp-badge">单文件重生成</span>
+          <h3>单文件单独/重新生成与风格选择</h3>
+          <p>哪份不满意就单独重出，风格可选，默认务实风。</p>
+        </div>
+        <div class="end-card">
+          <span class="tp-badge">说人话工坊 v2</span>
+          <h3>投喂语料，越写越顺口</h3>
+          <p>投喂语料 + WPS Diff 自动沉淀 + 10 题黄金评测，持续校准表达。</p>
+        </div>
+        <div class="end-card">
+          <span class="tp-badge">异步汇报 PPT</span>
+          <h3>异步生成汇报 PPT</h3>
+          <p>时间范围与已开展双过滤，模板化生成，可独立开关。</p>
+        </div>
+        <div class="end-card">
+          <span class="tp-badge">Windows 桌面端</span>
+          <h3>受控项目目录与活动子目录隔离</h3>
+          <p>桌面端限定受控项目目录，活动子目录彼此隔离，减少误放误改。</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <section id="apps">
     <div class="wrap">
       <div class="ends-head">
@@ -214,7 +246,7 @@ footer{border-top:1px solid var(--line);padding:24px 0 38px;color:var(--muted);f
         </div>
         <div class="end-card">
           <div class="end-thumb"><img src="media/mascot-duo.png" alt="Windows 桌面端与桌宠"></div>
-          <span class="tp-badge">v0.6.7 · 含可爱桌宠</span>
+          <span class="tp-badge">v0.6.11 · 含可爱桌宠</span>
           <h3>Windows 桌面端</h3>
           <p>WPS 自动回传、拖文件给桌宠归档、喝水提醒。</p>
           <a class="btn btn-primary btn-sm" href="https://shegong.me/sw-api/api/public/desktop/download/social-worker_0.6.7_x64-setup.exe">下载安装包</a>
@@ -265,9 +297,24 @@ curl -X POST https://shegong.me/sw-api/api/v7/units/$UNIT_ID/packs/post_pack \
     <nav>
       <a href="/app/#/login">工作台</a>
       <a href="/sw-api/api/public/api-doc.md">API 文档</a>
+      <a href="/privacy/">隐私权政策</a>
+      <a href="/terms/">服务条款</a>
       <a href="en/">English</a>
     </nav>
   </div>
 </footer>
+<script>
+(function () {
+  try {
+    var payload = JSON.stringify({ path: location.pathname, referrer: document.referrer || '', query: location.search || '', lang: 'zh' });
+    var url = '/sw-api/api/public/landing-visit';
+    if (navigator.sendBeacon) {
+      navigator.sendBeacon(url, new Blob([payload], { type: 'application/json' }));
+    } else if (window.fetch) {
+      fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: payload, keepalive: true }).catch(function () {});
+    }
+  } catch (e) {}
+})();
+</script>
 </body>
 </html>

@@ -142,7 +142,7 @@ footer{border-top:1px solid var(--line);padding:24px 0 38px;color:var(--muted);f
         </div>
         <div class="end-card">
           <div class="end-thumb"><img src="../media/mascot-duo.png" alt="Windows App"></div>
-          <span class="tp-badge">v0.6.7 · Pure v7 Shell</span>
+          <span class="tp-badge">v0.6.11 · Pure v7 Shell</span>
           <h3>Windows Desktop</h3>
           <p>WPS sync, drag-to-pet inbox, water reminders.</p>
           <a class="btn btn-primary btn-sm" href="https://shegong.me/sw-api/api/public/desktop/download/social-worker_0.6.7_x64-setup.exe">Download</a>
@@ -162,7 +162,22 @@ footer{border-top:1px solid var(--line);padding:24px 0 38px;color:var(--muted);f
   <div class="wrap foot">
     <span>© 2026 Social Worker Studio</span>
     <a href="/sw-api/api/public/api-doc.md">API Docs</a>
+    <a href="/privacy/">Privacy</a>
+    <a href="/terms/">Terms</a>
   </div>
 </footer>
+<script>
+(function () {
+  try {
+    var payload = JSON.stringify({ path: location.pathname, referrer: document.referrer || '', query: location.search || '', lang: 'en' });
+    var url = '/sw-api/api/public/landing-visit';
+    if (navigator.sendBeacon) {
+      navigator.sendBeacon(url, new Blob([payload], { type: 'application/json' }));
+    } else if (window.fetch) {
+      fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: payload, keepalive: true }).catch(function () {});
+    }
+  } catch (e) {}
+})();
+</script>
 </body>
 </html>
