@@ -36,6 +36,17 @@ function downloadTaskFile(taskId: string, url?: string, name?: string) {
     downloadedTaskIds.value = next;
   }, 4000);
 }
+
+function openDownloadsFolder() {
+  const host = (window as unknown as { SW_HOST?: { revealInExplorer?: (opts: { path?: string; openFile?: boolean }) => Promise<unknown> } }).SW_HOST;
+  if (typeof host?.revealInExplorer === 'function') {
+    void host.revealInExplorer({ path: 'downloads', openFile: false }).catch(() => {
+      toast('打开文件夹失败，请按 Ctrl + J 查看下载记录', 'warn');
+    });
+    return;
+  }
+  toast('浏览器安全限制无法直接拉起资源管理器，请按 Ctrl + J 打开下载目录', 'warn');
+}
 import OnboardingGuide from './OnboardingGuide.vue';
 
 const brandHeart = `${import.meta.env.BASE_URL || '/app/'}mascot/brand-heart.png`;
@@ -430,16 +441,28 @@ onUnmounted(() => {
               <div class="muted">{{ t.message }}</div>
               <div class="row" style="justify-content: space-between; align-items: center;">
                 <span class="muted mono" style="font-size: 11px;">{{ fmtTaskTime(t.finishedAt || t.startedAt) }} BJT</span>
-                <button
-                  v-if="t.status === 'done' && t.downloadUrl"
-                  class="btn sm"
-                  :class="downloadedTaskIds[t.id] ? '' : 'primary'"
-                  type="button"
-                  style="padding: 2px 8px; font-size: 11px;"
-                  @click="downloadTaskFile(t.id, t.downloadUrl, t.filename)"
-                >
-                  {{ downloadedTaskIds[t.id] ? '已触发下载 ✓' : '下载' }}
-                </button>
+                <div class="row" style="gap: 4px;">
+                  <button
+                    v-if="t.status === 'done' && t.downloadUrl"
+                    class="btn sm"
+                    :class="downloadedTaskIds[t.id] ? '' : 'primary'"
+                    type="button"
+                    style="padding: 2px 8px; font-size: 11px;"
+                    @click="downloadTaskFile(t.id, t.downloadUrl, t.filename)"
+                  >
+                    {{ downloadedTaskIds[t.id] ? '已触发下载 ✓' : '下载' }}
+                  </button>
+                  <button
+                    v-if="t.status === 'done' && t.downloadUrl"
+                    class="btn ghost sm"
+                    type="button"
+                    style="padding: 2px 6px; font-size: 11px;"
+                    title="打开下载所在文件夹"
+                    @click="openDownloadsFolder"
+                  >
+                    打开文件夹
+                  </button>
+                </div>
               </div>
             </div>
           </div>
