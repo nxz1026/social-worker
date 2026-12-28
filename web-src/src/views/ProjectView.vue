@@ -6,7 +6,7 @@ import { UNIT_KIND_LABELS, WF_LABELS } from '@/api/constants';
 import { notifyPet } from '@/api/swHost';
 import { v7Api, type BudgetLine, type IndicatorItem, type ProjectLedger, type ProjectSummary, type ServiceUnit } from '@/api/v7';
 import { canWrite, toast } from '@/stores/session';
-import { finishGenTask, isTaskRunning, startGenTask } from '@/stores/tasks';
+import { finishGenTask, isTaskRunning, pollServerPptJob, startGenTask } from '@/stores/tasks';
 
 const route = useRoute();
 const router = useRouter();
@@ -223,14 +223,12 @@ async function generatePpt() {
     toast('当前项目正在生成 PPT，请等待完成后再试', 'warn');
     return;
   }
-  const fname = `${project.value.short_name || project.value.name || '项目'}-汇报.pptx`;
-  const tid = startGenTask(`PPT：${fname}`, taskKey);
+  const label = `${project.value.short_name || project.value.name || '项目'}-汇报.pptx`;
   pptBusy.value = true;
   showPptModal.value = false;
-  toast('已加入生成任务，完成后可在右上角「🔔 任务」查看并下载', 'ok');
   try {
     const tok = localStorage.getItem('sw_token') || '';
-    const r = await fetch(`/sw-api/api/v7/projects/${encodeURIComponent(project.value.id)}/ppt/generate`, {
+    const r = await fetch(`/sw-api/api/v7/projects/${encodeURIComponent(project.value.id)}/ppt/jobs`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...(tok ? { 'x-token': tok } : {}) },
       body: JSON.stringify({
@@ -241,25 +239,17 @@ async function generatePpt() {
     });
     if (!r.ok) {
       const txt = await r.text().catch(() => '');
-      throw new Error(txt || `生成失败 (${r.status})`);
+      throw new Error(txt || `提交失败 (${r.status})`);
     }
-    const blob = await r.blob();
-    const url = URL.createObjectURL(blob);
-    finishGenTask(tid, {
-      status: 'done',
-      message: '已生成完成，点击「下载」保存到浏览器默认「下载」目录',
-      filename: fname,
-      downloadUrl: url,
+    const job = await r.json();
+    const tid = startGenTask(`PPT：${label}`, taskKey, String(job.job_id));
+    toast('已提交后台生成，刷新页面不会中断，完成后可在右上角「🔔 任务」下载', 'ok');
+    pollServerPptJob(tid, String(job.job_id), (ok, msg) => {
+      toast(ok ? `PPT 已生成完成：${msg}` : `PPT 生成失败：${msg}`, ok ? 'ok' : 'err');
     });
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = fname;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    toast('PPT 已生成完成并开始下载', 'ok');
   } catch (err) {
-    const msg = err instanceof Error ? err.message : '生成 PPT 失败';
+    const msg = err instanceof Error ? err.message : '提交 PPT 任务失败';
+    const tid = startGenTask(`PPT：${label}`, taskKey);
     finishGenTask(tid, { status: 'error', message: msg });
     toast(msg, 'err');
   } finally {

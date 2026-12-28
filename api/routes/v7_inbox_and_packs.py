@@ -137,6 +137,70 @@ def api_v7_ppt_generate(
     )
 
 
+@router.post("/projects/{project_id}/ppt/jobs", status_code=202)
+def api_v7_ppt_job_submit(
+    project_id: str,
+    body: _PptRequestBody,
+    user=Depends(current_user),
+    conn=Depends(db),
+):
+    """异步提交 PPT 生成任务，立即返回 job_id（刷新页面不中断）。"""
+    from api.settings import SETTINGS
+    from engine.v7 import ppt_jobs
+
+    require_v7_project(conn, user, project_id)
+    meta = ppt_jobs.submit_ppt_job(
+        dsn=SETTINGS.db_dsn,
+        project_id=project_id,
+        blobs_root=v7_blobs_root(),
+        params=body.model_dump(),
+    )
+    return meta
+
+
+@router.get("/ppt/jobs/{job_id}")
+def api_v7_ppt_job_status(
+    job_id: str,
+    user=Depends(current_user),
+):
+    """查询异步 PPT 任务状态。"""
+    from engine.v7 import ppt_jobs
+
+    meta = ppt_jobs.get_ppt_job(job_id)
+    if meta is None:
+        raise HTTPException(404, f"任务不存在：{job_id}")
+    return meta
+
+
+@router.get("/ppt/jobs/{job_id}/download")
+def api_v7_ppt_job_download(
+    job_id: str,
+    user=Depends(current_user),
+):
+    """下载已完成的异步 PPT 文件。"""
+    from urllib.parse import quote
+    from fastapi.responses import FileResponse
+    from engine.v7 import ppt_jobs
+
+    meta = ppt_jobs.get_ppt_job(job_id)
+    if meta is None:
+        raise HTTPException(404, f"任务不存在：{job_id}")
+    if meta.get("status") != "done":
+        raise HTTPException(409, f"任务尚未完成：{meta.get('status')}")
+    fpath = ppt_jobs.get_ppt_job_file(job_id)
+    if fpath is None:
+        raise HTTPException(404, "PPT 文件不存在或已被清理")
+    fname = str(meta.get("filename") or "report.pptx")
+    encoded = quote(fname)
+    return FileResponse(
+        path=str(fpath),
+        media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        headers={
+            "Content-Disposition": f"attachment; filename=\"report.pptx\"; filename*=UTF-8''{encoded}",
+        },
+    )
+
+
 @router.get("/units/{unit_id}/inbox")
 def api_v7_list_inbox(
     unit_id: str,
