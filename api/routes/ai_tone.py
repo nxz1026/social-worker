@@ -277,7 +277,7 @@ def api_materials_ai_tone_feed_example(
 
 @router.post("/api/materials/ai-tone/feed/rule")
 def api_materials_ai_tone_feed_rule(
-    body: FeedRuleRequest, _user=Depends(require_write)
+    body: FeedRuleRequest, _admin=Depends(require_admin)
 ):
     """投喂自定义禁用词或偏好表达规则。"""
     _require_ai_tone_enabled()
@@ -297,7 +297,7 @@ def api_materials_ai_tone_feed_rule(
 
 @router.post("/api/materials/ai-tone/feed/exemplar")
 def api_materials_ai_tone_feed_exemplar(
-    body: FeedExemplarRequest, _user=Depends(require_write)
+    body: FeedExemplarRequest, _admin=Depends(require_admin)
 ):
     """投喂优秀范文并自动生成风格画像。"""
     _require_ai_tone_enabled()
@@ -311,7 +311,7 @@ def api_materials_ai_tone_feed_exemplar(
 
 @router.post("/api/materials/ai-tone/corpus/review")
 def api_materials_ai_tone_corpus_review(
-    body: CorpusReviewRequest, _user=Depends(require_write)
+    body: CorpusReviewRequest, _admin=Depends(require_admin)
 ):
     """审核语料样例状态或启停自定义规则。"""
     _require_ai_tone_enabled()
@@ -331,7 +331,7 @@ def api_materials_ai_tone_corpus_review(
 
 @router.post("/api/materials/ai-tone/corpus/rollback")
 def api_materials_ai_tone_corpus_rollback(
-    body: CorpusRollbackRequest, _user=Depends(require_write)
+    body: CorpusRollbackRequest, _admin=Depends(require_admin)
 ):
     """回滚语料库到指定历史快照。"""
     _require_ai_tone_enabled()

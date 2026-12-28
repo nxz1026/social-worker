@@ -364,19 +364,19 @@ def test_new_ai_tone_routes_return_503_when_disabled(tmp_path, monkeypatch):
         ),
         lambda: ai_tone_routes.api_materials_ai_tone_feed_rule(
             ai_tone_routes.FeedRuleRequest(name="禁用", kind="ban", pattern="赋能"),
-            _user=user,
+            _admin=user,
         ),
         lambda: ai_tone_routes.api_materials_ai_tone_feed_exemplar(
             ai_tone_routes.FeedExemplarRequest(name="范文", doc_type="brief", text="社工上门走访。"),
-            _user=user,
+            _admin=user,
         ),
         lambda: ai_tone_routes.api_materials_ai_tone_corpus_review(
             ai_tone_routes.CorpusReviewRequest(target="example", id="ex_x", status="active"),
-            _user=user,
+            _admin=user,
         ),
         lambda: ai_tone_routes.api_materials_ai_tone_corpus_rollback(
             ai_tone_routes.CorpusRollbackRequest(snapshot_id="snap_x"),
-            _user=user,
+            _admin=user,
         ),
         lambda: ai_tone_routes.api_materials_ai_tone_eval(
             ai_tone_routes.EvalRequest(run_llm=False),
@@ -387,3 +387,21 @@ def test_new_ai_tone_routes_return_503_when_disabled(tmp_path, monkeypatch):
         with pytest.raises(HTTPException) as ei:
             call()
         assert ei.value.status_code == 503
+
+
+def test_ai_tone_governance_routes_require_admin():
+    from api.deps import require_admin
+
+    admin_paths = {
+        "/api/materials/ai-tone/feed/rule",
+        "/api/materials/ai-tone/feed/exemplar",
+        "/api/materials/ai-tone/corpus/review",
+        "/api/materials/ai-tone/corpus/rollback",
+    }
+    found = set()
+    for route in ai_tone_routes.router.routes:
+        if getattr(route, "path", None) in admin_paths:
+            dep_calls = {d.call for d in route.dependant.dependencies}
+            assert require_admin in dep_calls, f"{route.path} 必须绑定 require_admin"
+            found.add(route.path)
+    assert found == admin_paths

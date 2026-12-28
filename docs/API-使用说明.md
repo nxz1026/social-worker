@@ -1,7 +1,7 @@
 # 社工工作台 v7 API 使用说明
 
 > **版本基线**：2026-12-28（纯 v7 架构 · 独立模块开关版）  
-> **线上规模**：**107 个路由**（含独立 `v7_ppt` 路由与 `/api/features` 开关查询）  
+> **线上规模**：**114 个路由**（含独立 `v7_ppt` 路由、`ai_tone` v2 工坊与 `/api/features` 开关查询）  
 > **主机占位**：文中统一使用 `<host>` 表示部署域名，线上入口为 `https://<host>/sw-api`（本机回环 `http://127.0.0.1:8001`）。
 
 本文件为全站唯一 API 文档，`GET /api/public/api-doc.md` 直接返回本文件原文，**不要另建副本**。
@@ -19,10 +19,18 @@
 
 > **请求契约**：全部 `/api/v7/*` JSON 写端点均为具名 Pydantic v2 模型且开启 `extra="forbid"`，传入拼错或未声明的字段一律返回 `422`（不再静默忽略）。
 
-角色矩阵：
-- `admin`：全部项目、用户与系统管理权限。
-- `editor`：对已授权项目拥有读写、打包生成、WPS 同步、收件箱确认权限。
-- `viewer`：只读查看与下载。
+### 功能范围与角色权限矩阵
+
+| 能力范围 | `viewer` | `editor` | `admin` | 说明 |
+| --- | :---: | :---: | :---: | --- |
+| 查看总览 / 授权项目 / 预览下载 / PPT 预演与生成 / 知识库检索 | ✅ | ✅ | ✅ | 仅限已授权项目 |
+| **新建项目（含上传项目书拆活动）** | ❌ | **✅** | ✅ | 创建后自动授予创建者该项目写权限 |
+| 活动读写 / 收件箱确认 / 三脉冲生成 / 单文件重生成 / WPS 同步 | ❌ | ✅ | ✅ | 含上传覆盖定稿 |
+| 说人话日常使用（检测 / 改写 / 采纳 / 投喂对比样例 / 10 题评测） | 只读评测 | ✅ | ✅ | `feed/example` 对 `editor` 开放 |
+| **说人话全局治理（禁用偏好规则 / 范文画像 / 审核生效 / 回滚快照）** | ❌ | ❌ | **✅** | `feed/rule` · `feed/exemplar` · `corpus/review` · `corpus/rollback` |
+| **删除项目** | ❌ | ❌ | **✅** | `DELETE /api/v7/projects/{project_id}` |
+| **模板套系增改 / 人员全量导入导出 / LLM 与反馈指标** | ❌ | ❌ | **✅** | 含 `/api/admin/*` |
+| **用户与 API Key 管理 / 异地备份 / 客户端日志排查** | ❌ | ❌ | **✅** | 仅限 Web 登录会话（API Key 一律 `403`） |
 
 错误响应统一返回 JSON：`{"detail": "..."}`（或 `{"code": "...", "detail": "..."}`）。
 
@@ -203,10 +211,10 @@ curl -X POST "https://<host>/sw-api/api/v7/units/<UNIT_ID>/deliverables/brief/wp
 | `POST` | `/api/materials/ai-tone/adopt` | 登录 | 采纳改写反馈（用于文风迭代） |
 | `GET` | `/api/materials/ai-tone/corpus` | 登录 | 查看语料库（对比样例、禁用/偏好规则、范文画像、版本快照） |
 | `POST` | `/api/materials/ai-tone/feed/example` | `editor` / `admin` | 投喂「改前 → 改后」对比样例（支持动态 Top-4 检索） |
-| `POST` | `/api/materials/ai-tone/feed/rule` | `editor` / `admin` | 投喂自定义禁用词（`ban`）或偏好表达（`prefer`） |
-| `POST` | `/api/materials/ai-tone/feed/exemplar` | `editor` / `admin` | 投喂优秀范文，自动提取句长/段落/动词画像 |
-| `POST` | `/api/materials/ai-tone/corpus/review` | `editor` / `admin` | 审核采纳/归档样例（含 WPS 定稿自动提取的 `wps_diff`）或启停规则 |
-| `POST` | `/api/materials/ai-tone/corpus/rollback` | `editor` / `admin` | 按 `snapshot_id` 回滚语料库快照（保留最近 20 份） |
+| `POST` | `/api/materials/ai-tone/feed/rule` | `admin` | 投喂全局自定义禁用词（`ban`）或偏好表达（`prefer`） |
+| `POST` | `/api/materials/ai-tone/feed/exemplar` | `admin` | 投喂全局优秀范文，自动提取句长/段落/动词画像 |
+| `POST` | `/api/materials/ai-tone/corpus/review` | `admin` | 审核采纳/归档样例（含 `wps_diff`）或启停规则 |
+| `POST` | `/api/materials/ai-tone/corpus/rollback` | `admin` | 按 `snapshot_id` 回滚全局语料库快照（保留最近 20 份） |
 | `POST` | `/api/materials/ai-tone/eval` | 登录 | 运行 10 题黄金评测集（默认 `run_llm=false` 0 Token 规则评测） |
 
 > 模块开关：`SW_ENABLE_AI_TONE=0` 时上述 `ai-tone` 接口返回 `503`，文档生成管线 `polish_generated_fields` 与 `wps-sync` 自动 Diff 采集均自动跳过，不影响主线。

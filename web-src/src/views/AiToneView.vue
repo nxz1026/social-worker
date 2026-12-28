@@ -7,7 +7,7 @@ import {
   type AiToneDetectResult,
   type AiToneRewriteResult,
 } from '@/api/aiTone';
-import { toast } from '@/stores/session';
+import { isAdmin, toast } from '@/stores/session';
 
 const featureState = ref<'checking' | 'enabled' | 'disabled' | 'error'>('checking');
 const activeTab = ref<'feed' | 'corpus' | 'trial' | 'snapshots'>('feed');
@@ -150,7 +150,7 @@ async function loadCorpus() {
 async function reviewExample(id: string, status: 'approved' | 'archived') {
   try {
     await aiToneApi.reviewCorpus({ target: 'example', id, status });
-    toast(status === 'approved' ? '样例已采纳生效' : '样例已归档忽略', 'ok');
+    toast(status === 'active' ? '样例已采纳生效' : '样例已归档忽略', 'ok');
     await loadCorpus();
   } catch (err) {
     toast(err instanceof Error ? err.message : '操作失败', 'err');
@@ -413,8 +413,11 @@ onMounted(async () => {
               <div><strong>改后：</strong><span style="white-space: pre-wrap;">{{ ex.after }}</span></div>
             </div>
             <div class="row" style="gap: 8px; margin-top: 8px; justify-content: flex-end;">
-              <button class="btn sm primary" type="button" @click="reviewExample(ex.id, 'approved')">采纳生效</button>
-              <button class="btn sm ghost" type="button" @click="reviewExample(ex.id, 'archived')">归档忽略</button>
+              <template v-if="isAdmin">
+                <button class="btn sm primary" type="button" @click="reviewExample(ex.id, 'active')">采纳生效</button>
+                <button class="btn sm ghost" type="button" @click="reviewExample(ex.id, 'archived')">归档忽略</button>
+              </template>
+              <span v-else class="muted" style="font-size: 12px;">全局规则审核与回滚仅限管理员</span>
             </div>
           </div>
         </div>
@@ -580,6 +583,7 @@ onMounted(async () => {
       </div>
 
       <!-- 版本快照与回滚 -->
+      <div v-if="!isAdmin" class="muted" style="font-size: 12px; margin-bottom: 8px;">全局规则审核与回滚仅限管理员</div>
       <div v-show="activeTab === 'snapshots'" class="stack">
         <div class="card stack" style="gap: 10px;">
           <div class="card-head" style="margin: 0;">
@@ -596,9 +600,10 @@ onMounted(async () => {
                 样例 {{ snap.example_count ?? '?' }} 条 · 规则 {{ snap.rule_count ?? '?' }} 条
               </div>
               <div class="row" style="justify-content: flex-end;">
-                <button class="btn sm ghost" type="button" :disabled="rollbackRunning" @click="rollback(snap.id, snap.reason)">
+                <button v-if="isAdmin" class="btn sm ghost" type="button" :disabled="rollbackRunning" @click="rollback(snap.id, snap.reason)">
                   回滚到此版本
                 </button>
+                <span v-else class="muted" style="font-size: 12px;">仅管理员</span>
               </div>
             </div>
           </div>
