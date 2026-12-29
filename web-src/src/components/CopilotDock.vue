@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, onUnmounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { API_BASE, apiFetch, getStoredToken } from '@/api/http';
 import { absApiUrl, openDeliverableInWps, sanitizeDownloadFilename, swHostCapabilities } from '@/api/swHost';
@@ -107,6 +107,118 @@ const bodyEl = ref<HTMLElement | null>(null);
 const messages = ref<ChatMsg[]>([]);
 let activeController: AbortController | null = null;
 let unmounted = false;
+
+interface CopilotSessionSummary {
+  id: string;
+  title?: string;
+  updated_at?: string;
+  created_at?: string;
+  active_unit_id?: string;
+  context?: { active_unit_id?: string };
+}
+
+const sessions = ref<CopilotSessionSummary[]>([]);
+const sessionsOpen = ref(false);
+const suggestions = ref<Array<{ label: string; prompt: string }>>([]);
+const loadingSession = ref(false);
+
+const currentSessionTitle = computed(() => {
+  const hit = sessions.value.find((s) => s.id === sessionId.value);
+  return hit?.title || '会话';
+});
+
+async function loadSessions() {
+  try {
+    const res = await apiFetch<{ items?: CopilotSessionSummary[] } | CopilotSessionSummary[]>('/copilot/sessions');
+    sessions.value = Array.isArray(res) ? res : (res.items || []);
+  } catch {
+    /* ignore session list failure */
+  }
+}
+
+async function loadSuggestions() {
+  try {
+    const res = await apiFetch<{ items?: Array<{ label?: string; prompt?: string }> }>('/copilot/suggestions');
+    suggestions.value = (res.items || [])
+      .filter((s) => Boolean(s.prompt))
+      .map((s) => ({ label: String(s.label || s.prompt || ''), prompt: String(s.prompt || '') }));
+  } catch {
+    /* ignore suggestions failure */
+  }
+}
+
+function newSession() {
+  abortActiveStream();
+  sessionId.value = '';
+  messages.value = [];
+  statusText.value = '';
+  sessionsOpen.value = false;
+  void (async () => {
+    try {
+      const created = await apiFetch<CopilotSessionSummary>('/copilot/sessions', { method: 'POST', body: {} });
+      if (created?.id) {
+        sessionId.value = created.id;
+        await loadSessions();
+      }
+    } catch {
+      /* 允许离线时先保留空会话，首次发送再创建 */
+    }
+  })();
+}
+
+async function switchSession(id: string) {
+  if (!id) return;
+  sessionsOpen.value = false;
+  if (id === sessionId.value) return;
+  abortActiveStream();
+  loadingSession.value = true;
+  try {
+    const res = await apiFetch<
+      CopilotSessionSummary & {
+        messages?: Array<{ role: string; content?: string; cards?: Array<Record<string, unknown>> }>;
+      }
+    >(`/copilot/sessions/${encodeURIComponent(id)}`);
+    sessionId.value = res.id || id;
+    messages.value = (res.messages || [])
+      .filter((m) => m.role === 'user' || m.role === 'assistant')
+      .map((m) => ({
+        role: m.role as 'user' | 'assistant',
+        content: m.content || '',
+        cards: Array.isArray(m.cards) ? m.cards : [],
+      }));
+    const ctxUnit = res.context?.active_unit_id || res.active_unit_id || '';
+    if (ctxUnit) session.activeUnitId = ctxUnit;
+    statusText.value = '';
+    scrollToBottom();
+  } catch (err) {
+    toast(err instanceof Error ? err.message : '加载历史会话失败', 'err');
+  } finally {
+    loadingSession.value = false;
+  }
+}
+
+async function deleteSession(id: string) {
+  if (!id) return;
+  if (!window.confirm('确定删除该会话？')) return;
+  try {
+    await apiFetch(`/copilot/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    if (id === sessionId.value) {
+      abortActiveStream();
+      sessionId.value = '';
+      messages.value = [];
+      statusText.value = '';
+    }
+    await loadSessions();
+    toast('会话已删除', 'ok');
+  } catch (err) {
+    toast(err instanceof Error ? err.message : '删除会话失败', 'err');
+  }
+}
+
+onMounted(() => {
+  void loadSessions();
+  void loadSuggestions();
+});
 
 function abortActiveStream() {
   if (activeController) {
@@ -335,6 +447,7 @@ async function send(preset?: string, forceLlm = false) {
         sending.value = false;
         statusText.value = '';
         scrollToBottom();
+        void loadSessions();
       }
     }
   }
@@ -349,6 +462,31 @@ async function send(preset?: string, forceLlm = false) {
         <span v-if="session.activeUnitId" class="badge brand">当前活动</span>
       </div>
       <div class="row" style="gap: 4px;">
+        <div class="more-menu-wrap">
+          <button class="btn ghost sm" type="button" title="切换会话" @click="sessionsOpen = !sessionsOpen">
+            {{ currentSessionTitle }} ▾
+          </button>
+          <div
+            v-if="sessionsOpen"
+            class="more-menu-pop"
+            style="min-width: 240px; max-height: 320px; overflow-y: auto;"
+          >
+            <button class="more-menu-item" type="button" @click="newSession">＋ 新建会话</button>
+            <div v-if="!sessions.length" class="muted" style="padding: 6px 10px; font-size: 12px;">暂无历史会话</div>
+            <div v-for="s in sessions" :key="s.id" class="row" style="gap: 2px;">
+              <button
+                class="more-menu-item"
+                :style="{ flex: 1, fontWeight: s.id === sessionId ? 600 : 400 }"
+                type="button"
+                @click="switchSession(s.id)"
+              >
+                <span class="nav-ellipsis" style="max-width: 170px;">{{ s.title || '未命名会话' }}</span>
+                <span v-if="s.id === sessionId" class="badge brand" style="font-size: 10px;">当前</span>
+              </button>
+              <button class="btn ghost sm" type="button" title="删除会话" @click="deleteSession(s.id)">×</button>
+            </div>
+          </div>
+        </div>
         <button class="btn ghost sm" type="button" @click="session.copilotWide = !session.copilotWide">
           {{ session.copilotWide ? '收窄' : '加宽' }}
         </button>
@@ -357,17 +495,32 @@ async function send(preset?: string, forceLlm = false) {
     </div>
 
     <div ref="bodyEl" class="cp-body">
+      <div v-if="loadingSession" class="muted">正在加载历史会话…</div>
       <div v-if="!messages.length" class="stack" style="gap: 8px; padding-top: 16px;">
         <div class="muted">找不到功能直接问我，也能帮你改人数、出简报或查提醒：</div>
-        <button class="btn sm" style="justify-content: flex-start;" type="button" @click="send('写简报和传照片在哪里？')">
-          写简报和传照片在哪里？
-        </button>
-        <button class="btn sm" style="justify-content: flex-start;" type="button" @click="send('我今天有哪些红灯或待处理事项？')">
-          查看今日待办与提醒
-        </button>
-        <button v-if="session.activeUnitId" class="btn sm" style="justify-content: flex-start;" type="button" @click="send('帮我出一套活动后交差包')">
-          一键生成当前活动简报与总结
-        </button>
+        <template v-if="suggestions.length">
+          <button
+            v-for="(s, si) in suggestions"
+            :key="si"
+            class="btn sm"
+            style="justify-content: flex-start; text-align: left;"
+            type="button"
+            @click="send(s.prompt)"
+          >
+            {{ s.label }}
+          </button>
+        </template>
+        <template v-else>
+          <button class="btn sm" style="justify-content: flex-start;" type="button" @click="send('写简报和传照片在哪里？')">
+            写简报和传照片在哪里？
+          </button>
+          <button class="btn sm" style="justify-content: flex-start;" type="button" @click="send('我今天有哪些红灯或待处理事项？')">
+            查看今日待办与提醒
+          </button>
+          <button v-if="session.activeUnitId" class="btn sm" style="justify-content: flex-start;" type="button" @click="send('帮我出一套活动后交差包')">
+            一键生成当前活动简报与总结
+          </button>
+        </template>
       </div>
 
       <div v-for="(m, i) in messages" :key="i" class="cp-msg" :class="m.role">

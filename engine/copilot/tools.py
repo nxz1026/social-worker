@@ -16,7 +16,7 @@ from api.errors import ApiError
 from engine import llm_guardrails as _guardrails
 from . import store as _store
 
-_CONFIRM_ACTION_TYPES = {"submit_review", "delete_asset"}
+_CONFIRM_ACTION_TYPES = {"submit_review", "delete_asset", "v7_create_unit"}
 
 TOOL_SCHEMAS: list[dict[str, Any]] = [
     {
@@ -113,14 +113,62 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "query_people",
-            "description": "查询人员通讯录（受 RBAC 与脱敏规则保护，电话仅返回脱敏值）。",
+            "description": "查询人员通讯录（支持待回访 follow_due / 逾期 overdue_days 筛选，电话仅返回脱敏值）。",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "query": {"type": "string", "description": "姓名、楼栋、标签或关键词"},
+                    "query": {"type": "string", "description": "姓名、楼栋、标签或关键词（查待回访时可留空）"},
+                    "follow_due": {"type": "boolean", "description": "为 true 时仅筛选到期待回访人员"},
+                    "overdue_days": {"type": "integer", "description": "可选，筛选逾期天数"},
                     "limit": {"type": "integer", "description": "返回条数，默认 10"},
                 },
-                "required": ["query"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "add_person_note",
+            "description": "为指定居民/志愿者新增一条走访或跟进记录（敏感证件/卡号自动脱敏）。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "person_id": {"type": "integer", "description": "人员通讯录 ID"},
+                    "content": {"type": "string", "description": "走访/跟进内容"},
+                    "next_follow_at": {"type": "string", "description": "可选，下次跟进日期 YYYY-MM-DD"},
+                },
+                "required": ["person_id", "content"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "v7_add_note",
+            "description": "向当前或指定 v7 服务单元追加一条现场速记（敏感证件/卡号自动脱敏）。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "unit_id": {"type": "string", "description": "服务单元 ID（省略则用当前活跃单元）"},
+                    "content": {"type": "string", "description": "现场速记内容"},
+                },
+                "required": ["content"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "ai_tone_polish_deliverable",
+            "description": "对指定 v7 交付物（.docx）执行去 AI 味说人话润色并生成新版本（保留数字事实）。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "unit_id": {"type": "string", "description": "服务单元 ID（省略则用当前活跃单元）"},
+                    "deliverable_key": {"type": "string", "description": "交付物 key，如 brief / summary / plan"},
+                    "doc_type": {"type": "string", "description": "文书类型：brief / summary / plan 等"},
+                },
+                "required": ["deliverable_key"],
             },
         },
     },
@@ -128,15 +176,15 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "propose_confirm_action",
-            "description": "针对高风险操作（submit_review 提交督导审阅、delete_asset 解绑资产）生成确认卡片，由用户点击确认后才执行。",
+            "description": "针对高风险操作（submit_review 提交督导审阅、v7_create_unit 新建服务单元、delete_asset 解绑资产）生成确认卡片，由用户点击确认后才执行。",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "action_type": {"type": "string", "enum": ["submit_review", "delete_asset"]},
+                    "action_type": {"type": "string", "enum": ["submit_review", "v7_create_unit", "delete_asset"]},
                     "summary": {"type": "string", "description": "用人话概括即将执行的操作与影响"},
                     "payload": {
                         "type": "object",
-                        "description": "submit_review={unit_id,comment?}；delete_asset={unit_id,asset_id}",
+                        "description": "submit_review={unit_id,comment?}；v7_create_unit={project_id,title,unit_kind?,occurred_date?}；delete_asset={unit_id,asset_id}",
                     },
                 },
                 "required": ["action_type", "summary", "payload"],
@@ -164,8 +212,11 @@ LOCAL_FS_TOOL_SCHEMAS: list[dict[str, Any]] = [
 
 _TOOL_STATUS_LABEL = {
     "get_my_todos": "正在整理你的待办与预警…",
-    "search_kb": "正在检索公共知识库…",
+    "search_kb": "正在检索机构资料库…",
     "query_people": "正在查询人员通讯录…",
+    "add_person_note": "正在记录居民走访跟进…",
+    "v7_add_note": "正在保存现场速记…",
+    "ai_tone_polish_deliverable": "正在为你润色文稿去 AI 味…",
     "propose_confirm_action": "正在准备确认卡片…",
     "local_list_dir": "正在请求桌面端列出本机目录…",
     "v7_resolve_unit": "正在定位服务单元…",
@@ -255,7 +306,10 @@ class CopilotToolbox:
         if not query:
             return {"ok": False, "error": "检索关键词不能为空"}
         limit = max(1, min(int(args.get("limit") or 6), 15))
-        res = kb_search(q=query, limit=limit, user=self.user)
+        if self.conn is not None:
+            res = kb_search(q=query, limit=limit, user=self.user, conn=self.conn)
+        else:
+            res = kb_search(q=query, limit=limit, user=self.user)
         return {"ok": True, **(res if isinstance(res, dict) else {"items": res})}
 
     def _tool_query_people(self, args: dict[str, Any]) -> dict[str, Any]:
@@ -263,12 +317,71 @@ class CopilotToolbox:
         from engine import people as _people
 
         query = str(args.get("query") or "").strip()
+        follow_due = bool(args.get("follow_due", False))
+        overdue_days = int(args.get("overdue_days") or 0)
         limit = max(1, min(int(args.get("limit") or 10), 20))
         if self.conn is None:
             return {"ok": False, "error": "当前环境未连接通讯录数据库"}
         actor = _actor(self.conn, self.user)
-        res = _people.list_people(self.conn, actor, q=query, limit=limit)
+        kwargs: dict[str, Any] = {"q": query, "limit": limit}
+        if follow_due:
+            kwargs["follow_due"] = True
+        if overdue_days > 0:
+            kwargs["overdue"] = True
+        try:
+            res = _people.list_people(self.conn, actor, **kwargs)
+        except TypeError:
+            res = _people.list_people(self.conn, actor, q=query, limit=limit)
         return {"ok": True, "total": int(res.get("total") or 0), "items": res.get("items") or []}
+
+    def _tool_add_person_note(self, args: dict[str, Any]) -> dict[str, Any]:
+        from api.routes.people import _actor
+        from engine import people as _people
+        from engine.v7 import inbox_pipeline as _v7_inb
+
+        if self.conn is None:
+            return {"ok": False, "error": "当前环境未连接通讯录数据库"}
+        pid = int(args.get("person_id") or 0)
+        content = _v7_inb.mask_high_risk_pii(str(args.get("content") or "").strip())
+        if pid <= 0 or not content:
+            return {"ok": False, "error": "需提供有效 person_id 与非空 content"}
+        actor = _actor(self.conn, self.user)
+        next_at = str(args.get("next_follow_at") or "").strip() or None
+        note = _people.add_note(self.conn, actor, pid, {"content": content, "kind": "visit", "next_follow_at": next_at})
+        return {"ok": True, "note": note}
+
+    def _tool_v7_add_note(self, args: dict[str, Any]) -> dict[str, Any]:
+        from api.routes.v7_common import require_v7_unit
+        from engine.v7 import inbox_pipeline as _v7_inb, repo as _v7_repo
+
+        uid = self._v7_ctx_unit_id(args)
+        require_v7_unit(self.conn, self.user, uid, write=True)
+        content = _v7_inb.mask_high_risk_pii(str(args.get("content") or "").strip())
+        if not content:
+            return {"ok": False, "error": "速记内容不能为空"}
+        note = _v7_repo.add_unit_note(
+            self.conn, uid, content, source="copilot", author=str(self.user.get("username") or "")
+        )
+        self._add_card({"type": "ui_refresh", "unit_id": uid, "note_added": True})
+        return {"ok": True, "unit_id": uid, "note": note}
+
+    def _tool_ai_tone_polish_deliverable(self, args: dict[str, Any]) -> dict[str, Any]:
+        from api.routes.ai_tone import MaterialRewriteDocxRequest, api_materials_ai_tone_rewrite_docx
+
+        uid = self._v7_ctx_unit_id(args)
+        dkey = str(args.get("deliverable_key") or "").strip()
+        if not dkey:
+            return {"ok": False, "error": "请提供 deliverable_key"}
+        doc_type = str(args.get("doc_type") or dkey or "summary").strip()
+        if doc_type not in {"plan", "brief", "summary", "supervision", "case_record", "notice", "report"}:
+            doc_type = "summary"
+        res = api_materials_ai_tone_rewrite_docx(
+            MaterialRewriteDocxRequest(unit_id=uid, deliverable_key=dkey, doc_type=doc_type),
+            user=self.user,
+            conn=self.conn,
+        )
+        self._add_card({"type": "ui_refresh", "unit_id": uid, "polished_key": dkey})
+        return {"ok": True, **res}
 
     def _tool_propose_confirm_action(self, args: dict[str, Any]) -> dict[str, Any]:
         action_type = str(args.get("action_type") or "").strip()
@@ -474,6 +587,25 @@ def execute_confirmed_action(
         return api_v7_workflow_transition(
             uid,
             WorkflowBody(action="submit", comment=str(payload.get("comment") or "")),
+            user=user,
+            conn=conn,
+        )
+
+    if atype == "v7_create_unit":
+        from api.routes.v7_schemas import CreateUnitBody
+        from api.routes.v7_units import api_v7_create_unit
+
+        pid = str(payload.get("project_id") or "").strip()
+        title = str(payload.get("title") or "").strip()
+        if not pid or not title:
+            raise ApiError(400, "VALIDATION", "缺少 project_id 或 title")
+        ukind = str(payload.get("unit_kind") or "activity").strip()
+        if ukind not in ("activity", "group", "group_session", "case"):
+            ukind = "activity"
+        init_facts = {"occurred_date": str(payload["occurred_date"])} if payload.get("occurred_date") else None
+        return api_v7_create_unit(
+            pid,
+            CreateUnitBody(title=title, unit_kind=ukind, initial_facts=init_facts),
             user=user,
             conn=conn,
         )

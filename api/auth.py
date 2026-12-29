@@ -518,3 +518,35 @@ def api_revoke_key(key_id: int, request: Request, conn=Depends(db),
     audit(conn, user["id"], "revoke_api_key", target=f"api_key:{key_id}",
           detail={"name": row[1], "changed": changed}, ip=_client_ip(request))
     return {"ok": True, "id": key_id, "revoked": bool(changed)}
+
+
+@router.post("/api/me/password")
+def api_me_change_password(
+    body: dict,
+    request: Request,
+    conn=Depends(db),
+    user=Depends(require_web_session),
+):
+    """当前登录用户自助修改密码（仅 Web 会话，校验旧密码并吊销其他端会话）。"""
+    _require_web_session(user)
+    old_pw = str((body or {}).get("old_password") or "")
+    new_pw = str((body or {}).get("new_password") or "")
+    if not old_pw or not new_pw:
+        raise HTTPException(400, "请输入旧密码和新密码")
+    if len(new_pw.encode("utf-8")) < 6 or len(new_pw.encode("utf-8")) > 72:
+        raise HTTPException(400, "新密码长度需在 6–72 字节之间")
+    with conn.cursor() as cur:
+        cur.execute("SELECT password_hash FROM users WHERE id = %s", (user["id"],))
+        row = cur.fetchone()
+    if not row or not check_pw(old_pw, row[0]):
+        raise HTTPException(400, "旧密码不正确")
+    cur_token = str(request.headers.get("x-token") or "").strip()
+    with conn.cursor() as cur:
+        cur.execute("UPDATE users SET password_hash = %s WHERE id = %s", (hash_pw(new_pw), user["id"]))
+        if cur_token:
+            cur.execute("DELETE FROM sessions WHERE user_id = %s AND token <> %s", (user["id"], cur_token))
+        else:
+            cur.execute("DELETE FROM sessions WHERE user_id = %s", (user["id"],))
+    conn.commit()
+    audit(conn, user["id"], "change_my_password", target=str(user["id"]), ip=_client_ip(request))
+    return {"ok": True}

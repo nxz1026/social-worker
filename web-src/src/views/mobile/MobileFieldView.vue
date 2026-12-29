@@ -52,6 +52,9 @@ const loadedPreviewIds = new Set<string>();
 
 const noteText = ref('');
 const uploading = ref(false);
+const uploadProgressText = ref('');
+const watermarkEnabled = ref(readWatermarkEnabled());
+const previewPhoto = ref<AssetItem | null>(null);
 const submittingNote = ref(false);
 const recording = ref(false);
 const lastReceipts = ref<InboxItem[]>([]);
@@ -351,6 +354,93 @@ async function onCreateUnit() {
   }
 }
 
+const WATERMARK_KEY = 'sw_mobile_watermark';
+
+function readWatermarkEnabled(): boolean {
+  try {
+    return localStorage.getItem('sw_mobile_watermark') !== '0';
+  } catch {
+    return true;
+  }
+}
+
+function pad2(n: number): string {
+  return String(n).padStart(2, '0');
+}
+
+function formatWatermarkTime(d: Date): string {
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+
+function loadImageFromFile(file: File): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      resolve(img);
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error('图片解码失败'));
+    };
+    img.src = url;
+  });
+}
+
+async function processImageFile(file: File): Promise<File> {
+  if (!file.type.startsWith('image/')) return file;
+  try {
+    const img = await loadImageFromFile(file);
+    const srcW = img.naturalWidth || img.width;
+    const srcH = img.naturalHeight || img.height;
+    const maxSide = 1600;
+    const ratio = Math.min(1, maxSide / Math.max(srcW, srcH));
+    const w = Math.max(1, Math.round(srcW * ratio));
+    const h = Math.max(1, Math.round(srcH * ratio));
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return file;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, w, h);
+    ctx.drawImage(img, 0, 0, w, h);
+
+    if (watermarkEnabled.value) {
+      const unitTitle = currentUnitTitle.value || '活动现场';
+      const loc = String(workspace.value?.facts?.location || factsForm.location || '').trim();
+      const text = `${unitTitle} · ${formatWatermarkTime(new Date())}${loc ? ` · ${loc}` : ''}`;
+      const fontSize = Math.max(14, Math.round(w * 0.032));
+      ctx.font = `600 ${fontSize}px -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif`;
+      const padding = Math.round(fontSize * 0.5);
+      const metrics = ctx.measureText(text);
+      const barW = Math.min(w - padding * 2, Math.ceil(metrics.width) + padding * 2);
+      const barH = fontSize + padding * 2;
+      const x = padding;
+      const y = Math.max(padding, h - barH - padding);
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
+      ctx.fillRect(x, y, barW, barH);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.94)';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(text, x + padding, y + barH / 2, Math.max(10, barW - padding * 2));
+    }
+
+    const blob = await new Promise<Blob | null>((resolve) => {
+      canvas.toBlob((b) => resolve(b), 'image/jpeg', 0.82);
+    });
+    if (!blob) return file;
+    const base = file.name.replace(/\.[^.]+$/, '') || 'photo';
+    return new File([blob], `${base}.jpg`, { type: 'image/jpeg', lastModified: Date.now() });
+  } catch {
+    return file;
+  }
+}
+
+function openPhotoPreview(asset: AssetItem) {
+  previewPhoto.value = asset;
+}
+
 async function handlePickedFiles(ev: Event) {
   const input = ev.target as HTMLInputElement;
   const files = input.files ? Array.from(input.files) : [];
@@ -361,39 +451,73 @@ async function handlePickedFiles(ev: Event) {
     return;
   }
   uploading.value = true;
+  const unitId = selectedUnitId.value;
   const unitTitle = currentUnitTitle.value;
+  const total = files.length;
+  let okCount = 0;
+  let queuedCount = 0;
+  let failCount = 0;
+  const receipts: InboxItem[] = [];
+  const uploadedIds: string[] = [];
   try {
-    if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      throw new TypeError('offline');
-    }
-    const res = await v7Api.uploadInbox(selectedUnitId.value, files, '', true);
-    lastReceipts.value = res.items || [];
-    lastUploadedAssetIds.value = (res.items || []).map((it) => it.asset_id || '').filter(Boolean);
-    audit.value = res.audit || audit.value;
-    await loadUnitWorkspace(selectedUnitId.value);
-    saveCtx();
-    toast(`已上传并整理 ${res.items.length} 项`, 'ok');
-  } catch (err) {
-    if (isLikelyNetworkError(err)) {
-      const msg = err instanceof Error ? err.message : '网络不可用';
-      for (const f of files) {
-        await enqueueOfflineFile({
-          projectId: selectedProjectId.value,
-          unitId: selectedUnitId.value,
-          unitTitle,
-          file: f,
-          lastError: msg,
-        });
+    for (let i = 0; i < total; i += 1) {
+      const rawFile = files[i];
+      uploadProgressText.value = `正在上传 ${i + 1}/${total}…`;
+      let processed: File = rawFile;
+      try {
+        processed = await processImageFile(rawFile);
+      } catch {
+        processed = rawFile;
       }
+      try {
+        if (typeof navigator !== 'undefined' && !navigator.onLine) {
+          throw new TypeError('offline');
+        }
+        const res = await v7Api.uploadInbox(unitId, [processed], '', true);
+        receipts.push(...(res.items || []));
+        uploadedIds.push(...(res.items || []).map((it) => it.asset_id || '').filter(Boolean));
+        audit.value = res.audit || audit.value;
+        okCount += 1;
+      } catch (err) {
+        if (isLikelyNetworkError(err)) {
+          const msg = err instanceof Error ? err.message : '网络不可用';
+          await enqueueOfflineFile({
+            projectId: selectedProjectId.value,
+            unitId,
+            unitTitle,
+            file: processed,
+            lastError: msg,
+          });
+          queuedCount += 1;
+        } else {
+          failCount += 1;
+          toast(`${rawFile.name || '文件'}：${err instanceof Error ? err.message : '上传失败'}`, 'err');
+        }
+      }
+    }
+    if (receipts.length) {
+      lastReceipts.value = receipts;
+      lastUploadedAssetIds.value = Array.from(new Set(uploadedIds));
+    }
+    if (okCount > 0) {
+      await loadUnitWorkspace(unitId);
+      saveCtx();
+    }
+    if (queuedCount > 0) {
       await refreshOffline();
       offlineExpanded.value = true;
       saveCtx();
-      toast(`网络不佳，${files.length} 个文件已存离线队列`, 'warn');
-    } else {
-      toast(err instanceof Error ? err.message : '上传失败', 'err');
+    }
+    if (okCount > 0 || queuedCount > 0 || failCount > 0) {
+      const parts: string[] = [];
+      if (okCount) parts.push(`已上传 ${okCount} 张`);
+      if (queuedCount) parts.push(`离线暂存 ${queuedCount} 张`);
+      if (failCount) parts.push(`失败 ${failCount} 张`);
+      toast(parts.join('，'), queuedCount || failCount ? 'warn' : 'ok');
     }
   } finally {
     uploading.value = false;
+    uploadProgressText.value = '';
   }
 }
 
@@ -591,10 +715,18 @@ watch(selectedUnitId, (uid) => {
   }
 });
 
+watch(watermarkEnabled, (on) => {
+  try {
+    localStorage.setItem(WATERMARK_KEY, on ? '1' : '0');
+  } catch {
+    /* ignore */
+  }
+});
+
 onMounted(async () => {
   await refreshOffline();
   if (!session.projects.length) await refreshProjects();
-  const routeUid = String(route.params.unitId || '');
+  const routeUid = String(route.params.unitId || route.query.unit || '');
   suppressNextUnitWatch = true;
   try {
     if (routeUid) {
@@ -773,7 +905,7 @@ onUnmounted(() => {
           @click="cameraInput?.click()"
         >
           <span class="mobile-capture-btn-ico">📷</span>
-          <span>{{ uploading ? '正在整理…' : '现场拍照' }}</span>
+          <span>{{ uploading ? (uploadProgressText || '正在整理…') : '现场拍照' }}</span>
         </button>
         <button
           class="btn mobile-capture-btn secondary"
@@ -785,8 +917,13 @@ onUnmounted(() => {
           <span>相册多选 / 票据</span>
         </button>
       </div>
+      <label class="row" style="gap: 6px; font-size: 12px; cursor: pointer;">
+        <input v-model="watermarkEnabled" type="checkbox" style="width: auto;" />
+        <span>活动水印（活动名称 · 时间 · 地点）</span>
+      </label>
+      <div v-if="uploading && uploadProgressText" class="muted" style="font-size: 12px;">{{ uploadProgressText }}</div>
       <div class="muted" style="font-size: 12px;">
-        自动压缩转正、OCR 识别横幅/票据/签到表并归入「{{ currentUnitTitle || '当前活动' }}」；弱网自动暂存不丢料。
+        自动压缩转正、{{ watermarkEnabled ? '叠加活动水印、' : '' }}OCR 识别横幅/票据/签到表并归入「{{ currentUnitTitle || '当前活动' }}」；弱网自动暂存不丢料。
       </div>
 
       <!-- 本次分拣回执 -->
@@ -917,6 +1054,8 @@ onUnmounted(() => {
             class="mobile-photo-thumb"
             :src="previewUrls[ph.id] || ''"
             :alt="ph.orig_filename"
+            style="cursor: zoom-in;"
+            @click="openPhotoPreview(ph)"
           />
           <button
             v-if="canWrite"
@@ -962,5 +1101,60 @@ onUnmounted(() => {
         </div>
       </div>
     </section>
+
+    <!-- 全屏照片预览 -->
+    <div v-if="previewPhoto" class="mobile-photo-preview-mask" @click.self="previewPhoto = null">
+      <button class="mobile-photo-preview-close" type="button" @click="previewPhoto = null">×</button>
+      <img
+        class="mobile-photo-preview-img"
+        :src="previewUrls[previewPhoto.id] || ''"
+        :alt="previewPhoto.orig_filename"
+      />
+      <div class="mobile-photo-preview-caption">{{ previewPhoto.orig_filename }}</div>
+    </div>
   </div>
 </template>
+
+<style scoped>
+.mobile-photo-preview-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: rgba(8, 12, 11, 0.92);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  gap: 12px;
+}
+.mobile-photo-preview-img {
+  max-width: 100%;
+  max-height: 82vh;
+  object-fit: contain;
+  border-radius: 10px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+}
+.mobile-photo-preview-caption {
+  color: rgba(255, 255, 255, 0.82);
+  font-size: 12px;
+  max-width: 90vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mobile-photo-preview-close {
+  position: absolute;
+  top: 14px;
+  right: 16px;
+  width: 36px;
+  height: 36px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+}
+</style>

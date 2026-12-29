@@ -1,9 +1,14 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { authApi } from '@/api/v7';
+import { authApi, v7Api } from '@/api/v7';
 import { clearSession, session, themeIcon, themeLabel, toggleTheme, toast } from '@/stores/session';
-import { mobileOfflineCount, refreshOfflineCount } from '@/utils/mobileOfflineQueue';
+import {
+  flushOfflineDrafts,
+  mobileOfflineCount,
+  refreshOfflineCount,
+  type MobileOfflineDraft,
+} from '@/utils/mobileOfflineQueue';
 
 const route = useRoute();
 const router = useRouter();
@@ -24,14 +29,37 @@ const roleText = computed(() => {
   return '只读';
 });
 
-function onOnline() {
-  refreshOfflineCount().then((cnt) => {
-    if (cnt > 0) {
-      toast(`网络已恢复，还有 ${cnt} 条离线材料待续传`, 'ok');
-    } else {
-      toast('网络已恢复', 'info');
-    }
-  });
+let autoFlushing = false;
+
+async function uploadOfflineDraft(d: MobileOfflineDraft): Promise<void> {
+  if (d.kind === 'file' && d.blob) {
+    const f = new File([d.blob], d.fileName || 'offline.jpg', { type: d.fileType || 'image/jpeg' });
+    await v7Api.uploadInbox(d.unitId, [f], '', true);
+  } else if (d.kind === 'note' && d.rawText) {
+    await v7Api.uploadInbox(d.unitId, [], d.rawText, true);
+  }
+}
+
+async function onOnline() {
+  const cnt = await refreshOfflineCount();
+  if (cnt <= 0) {
+    toast('网络已恢复', 'info');
+    return;
+  }
+  if (autoFlushing) return;
+  autoFlushing = true;
+  try {
+    const res = await flushOfflineDrafts(uploadOfflineDraft);
+    await refreshOfflineCount();
+    toast(
+      `网络已恢复，已自动续传 ${res.sent} 项${res.failed ? `，失败 ${res.failed} 项` : ''}`,
+      res.failed ? 'warn' : 'ok',
+    );
+  } catch (err) {
+    toast(err instanceof Error ? err.message : '离线材料自动续传失败', 'warn');
+  } finally {
+    autoFlushing = false;
+  }
 }
 
 async function doLogout() {

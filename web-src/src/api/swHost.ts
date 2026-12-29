@@ -92,6 +92,25 @@ export async function exportUnitToLocal(unitId: string, destDir = 'desktop'): Pr
   throw new Error('桌面端未就绪，请直接使用「导出活动包 (.zip)」');
 }
 
+export interface HostDesktopEvent {
+  id?: string;
+  kind?: string;
+  title?: string;
+  body?: string;
+  route?: string;
+}
+
+export function onHostDesktopEvent(handler: (ev: HostDesktopEvent) => void): () => void {
+  if (typeof window === 'undefined') return () => undefined;
+  const listener = (raw: Event) => {
+    const detail = (raw as CustomEvent<HostDesktopEvent>).detail;
+    if (!detail || typeof detail !== 'object') return;
+    handler(detail);
+  };
+  window.addEventListener('sw-host:desktop-event', listener as EventListener);
+  return () => window.removeEventListener('sw-host:desktop-event', listener as EventListener);
+}
+
 export async function uploadLocalPathsToInbox(opts: {
   projectId: string;
   unitId: string;

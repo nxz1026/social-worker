@@ -6,7 +6,7 @@ import { fetchAuthenticatedPreviewUrl, revokeAllPreviewUrls, revokePreviewUrl } 
 import { UNIT_KIND_LABELS, WF_LABELS } from '@/api/constants';
 import { exportUnitToLocal, hasSwHost, openDeliverableInWps } from '@/api/swHost';
 import { aiToneApi, type AiToneDocType } from '@/api/aiTone';
-import { v7Api, type AssetItem, type AuditFinding, type DeliverableItem, type UnitExpense, type UnitWorkspace } from '@/api/v7';
+import { v7Api, miscApi, type AssetItem, type AuditFinding, type DeliverableItem, type UnitExpense, type UnitWorkspace } from '@/api/v7';
 import { canReview, canWrite, session, toast, type WorkbenchStep } from '@/stores/session';
 import { finishGenTask, isTaskRunning, startGenTask } from '@/stores/tasks';
 import AuditLightsBar from '@/components/workbench/AuditLightsBar.vue';
@@ -73,6 +73,75 @@ const rejectComment = ref('');
 const showReject = ref(false);
 const newComment = ref('');
 const postingComment = ref(false);
+
+const participantsExpanded = ref(true);
+const peopleQuery = ref('');
+const peopleOptions = ref<Array<Record<string, unknown>>>([]);
+const peopleLoading = ref(false);
+const participantBusy = ref('');
+const participantNames = ref<Record<number, string>>({});
+
+async function loadPeopleOptions(keyword = '') {
+  peopleLoading.value = true;
+  try {
+    const res = await miscApi.peopleList(keyword.trim(), '');
+    const list = res.items || [];
+    peopleOptions.value = list;
+    const nextNames = { ...participantNames.value };
+    for (const p of list) {
+      const id = Number(p.id);
+      if (Number.isFinite(id) && p.name) nextNames[id] = String(p.name);
+    }
+    participantNames.value = nextNames;
+  } catch {
+    /* 通讯录加载失败不影响工作台 */
+  } finally {
+    peopleLoading.value = false;
+  }
+}
+
+function participantName(pid: number): string {
+  return participantNames.value[pid] || `居民 #${pid}`;
+}
+
+function isParticipantAdded(pid: number): boolean {
+  return (ws.value?.participants || []).some((p) => Number(p.person_id) === pid);
+}
+
+async function addParticipant(p: Record<string, unknown>) {
+  if (!ws.value) return;
+  const pid = Number(p.id);
+  if (!Number.isFinite(pid)) return;
+  if (isParticipantAdded(pid)) {
+    toast('该人员已在名单中', 'info');
+    return;
+  }
+  participantBusy.value = `add:${pid}`;
+  try {
+    await v7Api.putParticipants(ws.value.unit.id, [{ person_id: pid, role: 'participant', attended: true }]);
+    participantNames.value = { ...participantNames.value, [pid]: String(p.name || '') };
+    toast(`已添加 ${String(p.name || '人员')} 到参与名单`, 'ok');
+    await load();
+  } catch (err) {
+    toast(err instanceof Error ? err.message : '添加参与人员失败', 'err');
+  } finally {
+    participantBusy.value = '';
+  }
+}
+
+async function removeParticipant(pid: number) {
+  if (!ws.value) return;
+  participantBusy.value = `del:${pid}`;
+  try {
+    await v7Api.removeParticipant(ws.value.unit.id, pid);
+    toast('已从参与名单移除', 'ok');
+    await load();
+  } catch (err) {
+    toast(err instanceof Error ? err.message : '移除参与人员失败', 'err');
+  } finally {
+    participantBusy.value = '';
+  }
+}
 
 const unitId = computed(() => String(route.params.unitId || ''));
 const photos = computed(() => (ws.value?.assets || []).filter((a) => a.media_kind === 'photo'));
@@ -620,6 +689,7 @@ watch(ws, (data) => {
 });
 onMounted(() => {
   load();
+  loadPeopleOptions();
   window.addEventListener('click', onExportMenuOutside);
   window.addEventListener('sw-host:file-auto-synced', onHostAutoSynced);
   window.addEventListener('sw-host:deliverable-conflict', onHostDeliverableConflict);
@@ -731,6 +801,7 @@ onUnmounted(() => {
         <UnitInboxPanel
           v-if="canWrite"
           data-jump-key="inbox"
+          :unit-id="ws.unit.id"
           :pending="ws.inbox_pending"
           :asset-by-id="assetById"
           :preview-urls="previewUrls"
@@ -762,6 +833,82 @@ onUnmounted(() => {
           @delete-asset="deleteAsset"
           @toggle-tag="togglePhotoTag"
         />
+
+        <section class="card stack" style="gap: 10px;">
+          <div class="row" style="justify-content: space-between; gap: 8px; cursor: pointer;" @click="participantsExpanded = !participantsExpanded">
+            <div>
+              <strong>参与人员 / 出勤名单</strong>
+              <span class="muted" style="margin-left: 6px; font-size: 12px;">
+                {{ (ws.participants || []).length }} 人 · 出勤 {{ (ws.participants || []).filter((p) => p.attended).length }} 人
+              </span>
+            </div>
+            <button class="btn ghost sm" type="button">{{ participantsExpanded ? '收起 ▲' : '展开 ▼' }}</button>
+          </div>
+          <template v-if="participantsExpanded">
+            <div v-if="!(ws.participants || []).length" class="muted" style="font-size: 12px;">尚未添加参与人员，可从通讯录搜索选择。</div>
+            <div v-else class="stack" style="gap: 6px;">
+              <div
+                v-for="pt in ws.participants"
+                :key="pt.person_id"
+                class="row"
+                style="justify-content: space-between; gap: 8px; padding: 6px 8px; border-radius: 8px; background: var(--surface-2);"
+              >
+                <div class="row" style="gap: 6px; min-width: 0; flex: 1;">
+                  <span class="nav-ellipsis" style="font-size: 12.5px; font-weight: 600;">{{ participantName(Number(pt.person_id)) }}</span>
+                  <span class="badge" :class="pt.attended ? 'ok' : 'muted'" style="font-size: 10.5px;">
+                    {{ pt.attended ? '已出勤' : '未出勤' }}
+                  </span>
+                  <span v-if="pt.role && pt.role !== 'participant'" class="badge" style="font-size: 10.5px;">{{ pt.role }}</span>
+                </div>
+                <button
+                  v-if="canWrite"
+                  class="btn ghost sm"
+                  type="button"
+                  style="color: var(--err);"
+                  :disabled="participantBusy === `del:${pt.person_id}`"
+                  @click="removeParticipant(Number(pt.person_id))"
+                >
+                  移除
+                </button>
+              </div>
+            </div>
+            <div v-if="canWrite" class="stack" style="gap: 6px; border-top: 1px solid var(--border); padding-top: 8px;">
+              <div class="row" style="gap: 6px;">
+                <input
+                  v-model="peopleQuery"
+                  style="flex: 1;"
+                  placeholder="搜索通讯录姓名 / 楼栋 / 电话尾号…"
+                  @keyup.enter="loadPeopleOptions(peopleQuery)"
+                />
+                <button class="btn sm" type="button" :disabled="peopleLoading" @click="loadPeopleOptions(peopleQuery)">
+                  {{ peopleLoading ? '搜索中…' : '搜索' }}
+                </button>
+              </div>
+              <div v-if="peopleOptions.length" class="stack" style="gap: 4px; max-height: 180px; overflow-y: auto;">
+                <div
+                  v-for="p in peopleOptions.slice(0, 12)"
+                  :key="String(p.id)"
+                  class="row"
+                  style="justify-content: space-between; gap: 8px; padding: 4px 6px; border-radius: 6px; border: 1px solid var(--border);"
+                >
+                  <span class="nav-ellipsis" style="font-size: 12px;">
+                    {{ p.name }} · {{ p.category_label || p.category || '居民' }} · {{ p.address_building || '—' }}
+                  </span>
+                  <button
+                    class="btn sm"
+                    :class="isParticipantAdded(Number(p.id)) ? 'ghost' : 'primary'"
+                    type="button"
+                    :disabled="isParticipantAdded(Number(p.id)) || participantBusy === `add:${p.id}`"
+                    @click="addParticipant(p)"
+                  >
+                    {{ isParticipantAdded(Number(p.id)) ? '已添加' : '添加' }}
+                  </button>
+                </div>
+              </div>
+              <div v-else-if="!peopleLoading" class="muted" style="font-size: 12px;">没有匹配的人员</div>
+            </div>
+          </template>
+        </section>
       </div>
 
       <div class="wb-right stack">
@@ -775,6 +922,7 @@ onUnmounted(() => {
         />
 
         <UnitDeliverablesPanel
+          :unit-id="ws.unit.id"
           :unit-kind="ws.unit.unit_kind"
           :case-pseudonym="ws.unit.case_pseudonym"
           :facts-rev="ws.facts.facts_rev"

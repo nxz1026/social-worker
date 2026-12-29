@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
-import { apiDownloadUrl } from '@/api/http';
+import { apiDownloadUrl, apiFetch } from '@/api/http';
 import { PULSE_PACKS } from '@/api/constants';
 import { hasSwHost } from '@/api/swHost';
 import type { AssetItem, DeliverableItem } from '@/api/v7';
@@ -8,6 +8,7 @@ import type { WorkbenchStep } from '@/stores/session';
 import { toast } from '@/stores/session';
 
 const props = defineProps<{
+  unitId?: string;
   unitKind: string;
   casePseudonym?: string;
   factsRev: number;
@@ -40,6 +41,27 @@ const overrideTargetKey = ref('');
 const deliverableUploadInput = ref<HTMLInputElement | null>(null);
 const uploadTargetKey = ref('');
 const uploadSlot = ref<'primary' | 'signed'>('primary');
+const archivingKey = ref('');
+
+async function archiveToKb(key: string) {
+  if (!props.unitId) {
+    toast('缺少活动标识，无法收入机构范例库', 'err');
+    return;
+  }
+  if (archivingKey.value) return;
+  archivingKey.value = key;
+  try {
+    await apiFetch('/kb/public/from-deliverable', {
+      method: 'POST',
+      body: { unit_id: props.unitId, deliverable_key: key, category: '机构范例' },
+    });
+    toast('已收入机构范例库', 'ok');
+  } catch (err) {
+    toast(err instanceof Error ? err.message : '收入机构范例库失败', 'err');
+  } finally {
+    archivingKey.value = '';
+  }
+}
 
 function triggerUpload(key: string, slot: 'primary' | 'signed') {
   uploadTargetKey.value = key;
@@ -352,6 +374,15 @@ onUnmounted(() => window.removeEventListener('click', onDocClick));
                         @click="closeMenu(); emit('ai-tone', String(sp.key))"
                       >
                         去 AI 味润色
+                      </button>
+                      <button
+                        v-if="canWrite"
+                        class="more-menu-item"
+                        type="button"
+                        :disabled="archivingKey === String(sp.key)"
+                        @click="closeMenu(); archiveToKb(String(sp.key))"
+                      >
+                        {{ archivingKey === String(sp.key) ? '正在收入…' : '收入机构范例库' }}
                       </button>
                       <button
                         v-if="canWrite"

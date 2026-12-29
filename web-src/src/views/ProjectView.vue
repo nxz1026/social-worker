@@ -5,6 +5,7 @@ import { apiDownloadUrl } from '@/api/http';
 import { UNIT_KIND_LABELS, WF_LABELS } from '@/api/constants';
 import { hasSwHost } from '@/api/swHost';
 import {
+  miscApi,
   v7Api,
   type AssetItem,
   type BudgetLine,
@@ -50,6 +51,11 @@ const nuSessions = ref(5);
 const nuDate = ref('');
 const nuPseudo = ref('');
 const nuIndicator = ref('');
+const nuPeopleQuery = ref('');
+const nuPeopleOptions = ref<Array<Record<string, unknown>>>([]);
+const nuPeopleLoading = ref(false);
+const nuSelectedMembers = ref<Array<{ id: number; name: string }>>([]);
+const nuCasePerson = ref<{ id: number; name: string } | null>(null);
 
 const pptEnabled = ref(true);
 
@@ -247,6 +253,54 @@ async function restoreUnitRow(u: ServiceUnit) {
   }
 }
 
+async function searchNuPeople() {
+  nuPeopleLoading.value = true;
+  try {
+    const res = await miscApi.peopleList(nuPeopleQuery.value.trim(), '');
+    nuPeopleOptions.value = res.items || [];
+  } catch (err) {
+    toast(err instanceof Error ? err.message : '搜索通讯录失败', 'err');
+  } finally {
+    nuPeopleLoading.value = false;
+  }
+}
+
+function openNewUnitModal() {
+  nuTitle.value = '';
+  nuDate.value = '';
+  nuPseudo.value = '';
+  nuIndicator.value = '';
+  nuPeopleQuery.value = '';
+  nuPeopleOptions.value = [];
+  nuSelectedMembers.value = [];
+  nuCasePerson.value = null;
+  showNewUnit.value = true;
+  void searchNuPeople();
+}
+
+function closeNewUnitModal() {
+  showNewUnit.value = false;
+}
+
+function isNuMemberSelected(id: number): boolean {
+  return nuSelectedMembers.value.some((m) => m.id === id);
+}
+
+function pickNuPerson(p: Record<string, unknown>) {
+  const id = Number(p.id);
+  if (!Number.isFinite(id)) return;
+  const name = String(p.name || `居民 #${id}`);
+  if (nuKind.value === 'group') {
+    if (isNuMemberSelected(id)) {
+      nuSelectedMembers.value = nuSelectedMembers.value.filter((m) => m.id !== id);
+    } else {
+      nuSelectedMembers.value = [...nuSelectedMembers.value, { id, name }];
+    }
+  } else if (nuKind.value === 'case') {
+    nuCasePerson.value = nuCasePerson.value?.id === id ? null : { id, name };
+  }
+}
+
 async function createUnit() {
   if (!project.value || !nuTitle.value.trim()) {
     toast('请输入标题', 'warn');
@@ -259,13 +313,23 @@ async function createUnit() {
       indicator_id: nuIndicator.value || null,
       initial_facts: nuDate.value ? { occurred_date: nuDate.value } : undefined,
     };
-    if (nuKind.value === 'group') payload.session_count = Number(nuSessions.value || 5);
-    if (nuKind.value === 'case') payload.case_pseudonym = nuPseudo.value.trim() || '案主（化名）';
+    if (nuKind.value === 'group') {
+      payload.session_count = Number(nuSessions.value || 5);
+      payload.member_person_ids = nuSelectedMembers.value.map((m) => m.id);
+    }
+    if (nuKind.value === 'case') {
+      payload.case_pseudonym = nuPseudo.value.trim() || '案主（化名）';
+      if (nuCasePerson.value) payload.case_person_id = nuCasePerson.value.id;
+    }
     const res = await v7Api.createUnit(project.value.id, payload);
     showNewUnit.value = false;
     nuTitle.value = '';
     nuDate.value = '';
     nuPseudo.value = '';
+    nuSelectedMembers.value = [];
+    nuCasePerson.value = null;
+    nuPeopleOptions.value = [];
+    nuPeopleQuery.value = '';
     toast('创建成功', 'ok');
     await load();
     const targetId = res.unit?.id || res.group?.id;
@@ -598,7 +662,7 @@ onMounted(async () => {
           >
             {{ isTaskRunning(project ? `ppt:${project.id}` : '') ? '⏳ PPT 生成中…' : '📊 生成汇报 PPT' }}
           </button>
-          <button v-if="canWrite" class="btn primary sm" type="button" @click="showNewUnit = true">+ 新建活动</button>
+          <button v-if="canWrite" class="btn primary sm" type="button" @click="openNewUnitModal">+ 新建活动</button>
           <button class="btn sm" type="button" @click="showExportModal = true">
             导出验收包 (.zip)
           </button>
@@ -949,11 +1013,11 @@ onMounted(async () => {
     </section>
 
     <!-- 新建服务单元 -->
-    <div v-if="showNewUnit" class="modal-mask" @click.self="showNewUnit = false">
+    <div v-if="showNewUnit" class="modal-mask" @click.self="closeNewUnitModal">
       <div class="modal-box">
         <div class="card-head" style="margin: 0;">
           <h3 class="card-title">新建服务单元</h3>
-          <button class="btn ghost sm" type="button" @click="showNewUnit = false">×</button>
+          <button class="btn ghost sm" type="button" @click="closeNewUnitModal">×</button>
         </div>
         <div class="form-grid">
           <label class="field">
@@ -978,8 +1042,64 @@ onMounted(async () => {
           <label v-if="nuKind === 'group'" class="field"><span>小组节数</span><input v-model.number="nuSessions" type="number" min="1" max="20" /></label>
           <label v-if="nuKind === 'case'" class="field"><span>案主化名</span><input v-model="nuPseudo" placeholder="例如：王阿姨（化名）" /></label>
         </div>
+
+        <div v-if="nuKind === 'group' || nuKind === 'case'" class="stack" style="gap: 6px;">
+          <div class="muted" style="font-size: 12px;">
+            {{ nuKind === 'group' ? '从通讯录选择小组成员（可多选）' : '从通讯录关联案主（单选）' }}
+          </div>
+          <div class="row" style="gap: 6px;">
+            <input
+              v-model="nuPeopleQuery"
+              style="flex: 1;"
+              placeholder="搜姓名 / 楼栋 / 电话尾号…"
+              @keyup.enter="searchNuPeople"
+            />
+            <button class="btn sm" type="button" :disabled="nuPeopleLoading" @click="searchNuPeople">
+              {{ nuPeopleLoading ? '搜索中…' : '搜索' }}
+            </button>
+          </div>
+          <div v-if="nuKind === 'group' && nuSelectedMembers.length" class="row" style="gap: 4px; flex-wrap: wrap;">
+            <span v-for="m in nuSelectedMembers" :key="m.id" class="badge brand" style="gap: 4px;">
+              {{ m.name }}
+              <button
+                type="button"
+                style="border: none; background: transparent; color: inherit; cursor: pointer; padding: 0 2px;"
+                @click="nuSelectedMembers = nuSelectedMembers.filter((x) => x.id !== m.id)"
+              >×</button>
+            </span>
+          </div>
+          <div v-if="nuKind === 'case' && nuCasePerson" class="row" style="gap: 6px;">
+            <span class="badge brand">案主：{{ nuCasePerson.name }}</span>
+            <button class="btn ghost sm" type="button" style="padding: 0 4px;" @click="nuCasePerson = null">清除</button>
+          </div>
+          <div
+            v-if="nuPeopleOptions.length"
+            class="stack"
+            style="gap: 4px; max-height: 150px; overflow-y: auto; border: 1px solid var(--border); border-radius: 8px; padding: 6px;"
+          >
+            <button
+              v-for="p in nuPeopleOptions.slice(0, 20)"
+              :key="String(p.id)"
+              class="btn ghost sm"
+              type="button"
+              style="justify-content: space-between; width: 100%;"
+              @click="pickNuPerson(p)"
+            >
+              <span class="nav-ellipsis">{{ p.name }} · {{ p.category_label || p.category || '居民' }} · {{ p.address_building || '—' }}</span>
+              <span class="badge brand">
+                {{
+                  nuKind === 'group'
+                    ? (isNuMemberSelected(Number(p.id)) ? '已选' : '选择')
+                    : (nuCasePerson?.id === Number(p.id) ? '已选' : '选择')
+                }}
+              </span>
+            </button>
+          </div>
+          <div v-else-if="!nuPeopleLoading" class="muted" style="font-size: 12px;">没有匹配的人员</div>
+        </div>
+
         <div class="row" style="justify-content: flex-end;">
-          <button class="btn" type="button" @click="showNewUnit = false">取消</button>
+          <button class="btn" type="button" @click="closeNewUnitModal">取消</button>
           <button class="btn primary" type="button" @click="createUnit">创建并进入</button>
         </div>
       </div>

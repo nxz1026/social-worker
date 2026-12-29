@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
+import { apiFetch } from '@/api/http';
 import { authApi, miscApi, v7Api } from '@/api/v7';
-import { hasSwHost } from '@/api/swHost';
-import { applyTheme, canWrite, clearSession, isAdmin, refreshProjects, session, themeLabel, toast, type ThemeMode } from '@/stores/session';
+import { hasSwHost, onHostDesktopEvent, uploadLocalPathsToInbox, type HostDesktopEvent } from '@/api/swHost';
+import { applyTheme, bumpUnitRefresh, canWrite, clearSession, isAdmin, refreshProjects, session, themeLabel, toast, type ThemeMode } from '@/stores/session';
 import { executeLocatorItem, locateFeaturesAndDocs, searchFeaturesSync, type LocatorItem } from '@/utils/featureLocator';
 import CopilotDock from './CopilotDock.vue';
 import TaskCenterPopover from './TaskCenterPopover.vue';
@@ -25,8 +26,171 @@ const suiteOptions = ref<string[]>(['益嘉仁']);
 const newProjBudget = ref(0);
 const creatingProj = ref(false);
 const pendingFiles = ref<string[]>([]);
+const feedingPending = ref(false);
 const isNarrowViewport = ref(typeof window !== 'undefined' ? window.innerWidth <= 768 : false);
 const showMobileEntry = computed(() => !hasSwHost() && isNarrowViewport.value);
+const activeUnitId = computed(() => String(route.params.unitId || ''));
+
+interface DesktopNoticeItem {
+  id: string;
+  kind: string;
+  title: string;
+  body: string;
+  route: string;
+}
+const desktopNotices = ref<DesktopNoticeItem[]>([]);
+let noticeSeq = 0;
+let offDesktopEvent: (() => void) | null = null;
+
+function pushDesktopNotice(ev: HostDesktopEvent) {
+  const id = ev.id ? String(ev.id) : `notice-${++noticeSeq}`;
+  if (desktopNotices.value.some((n) => n.id === id)) return;
+  desktopNotices.value = [
+    ...desktopNotices.value,
+    {
+      id,
+      kind: String(ev.kind || 'info'),
+      title: String(ev.title || '桌面通知'),
+      body: String(ev.body || ''),
+      route: String(ev.route || ''),
+    },
+  ].slice(-5);
+}
+
+function dismissDesktopNotice(id: string) {
+  desktopNotices.value = desktopNotices.value.filter((n) => n.id !== id);
+}
+
+function goDesktopNotice(n: DesktopNoticeItem) {
+  dismissDesktopNotice(n.id);
+  let target = String(n.route || '').trim();
+  if (!target) return;
+  if (target.startsWith('#')) target = target.slice(1);
+  if (/^https?:\/\//i.test(target)) {
+    try {
+      const parsed = new URL(target);
+      target = (parsed.hash || '').replace(/^#/, '') || `${parsed.pathname}${parsed.search}`;
+    } catch {
+      /* ignore malformed url */
+    }
+  }
+  if (!target.startsWith('/')) target = `/${target}`;
+  void router.push(target).catch(() => undefined);
+}
+
+async function feedPendingToActiveUnit() {
+  if (!activeUnitId.value || !pendingFiles.value.length || feedingPending.value) return;
+  if (!hasSwHost()) {
+    toast('请在桌面客户端使用一键投喂', 'warn');
+    return;
+  }
+  const count = pendingFiles.value.length;
+  const unitId = activeUnitId.value;
+  feedingPending.value = true;
+  try {
+    const ws = await v7Api.getUnit(unitId);
+    const projectId = ws.project?.id || '';
+    if (!projectId) throw new Error('未找到当前活动所属项目');
+    await uploadLocalPathsToInbox({
+      projectId,
+      unitId,
+      localPaths: [...pendingFiles.value],
+    });
+    await clearPending();
+    bumpUnitRefresh(unitId);
+    toast(`已投喂 ${count} 个文件到当前活动收件箱`, 'ok');
+  } catch (err) {
+    toast(err instanceof Error ? err.message : '投喂失败', 'err');
+  } finally {
+    feedingPending.value = false;
+  }
+}
+
+// ---------------- 个人改密与飞书绑定 ----------------
+const showAccountModal = ref(false);
+const accountTab = ref<'password' | 'feishu'>('password');
+const pwdForm = reactive({ old_password: '', new_password: '', confirm: '' });
+const changingPwd = ref(false);
+const feishuBindings = ref<Array<Record<string, unknown>>>([]);
+const feishuLoading = ref(false);
+const unbindingOpenId = ref('');
+
+function openAccountModal() {
+  pwdForm.old_password = '';
+  pwdForm.new_password = '';
+  pwdForm.confirm = '';
+  accountTab.value = 'password';
+  showAccountModal.value = true;
+}
+
+async function loadFeishuBindings() {
+  feishuLoading.value = true;
+  try {
+    const res = await apiFetch<{ items?: Array<Record<string, unknown>> } | Array<Record<string, unknown>>>('/feishu/binding');
+    feishuBindings.value = Array.isArray(res) ? res : (res.items || []);
+  } catch (err) {
+    toast(err instanceof Error ? err.message : '加载飞书绑定失败', 'err');
+    feishuBindings.value = [];
+  } finally {
+    feishuLoading.value = false;
+  }
+}
+
+function bindingOpenId(b: Record<string, unknown>): string {
+  return String(b.open_id || b.openId || '');
+}
+
+function bindingMeta(b: Record<string, unknown>): string {
+  const parts: string[] = [];
+  if (b.tenant_key) parts.push(String(b.tenant_key));
+  if (b.bound_at) parts.push(String(b.bound_at).slice(0, 19).replace('T', ' '));
+  return parts.join(' · ');
+}
+
+async function submitPasswordChange() {
+  if (changingPwd.value) return;
+  if (!pwdForm.old_password || !pwdForm.new_password) {
+    toast('请填写原密码和新密码', 'warn');
+    return;
+  }
+  if (pwdForm.new_password !== pwdForm.confirm) {
+    toast('两次输入的新密码不一致', 'warn');
+    return;
+  }
+  changingPwd.value = true;
+  try {
+    await apiFetch('/me/password', {
+      method: 'POST',
+      body: { old_password: pwdForm.old_password, new_password: pwdForm.new_password },
+    });
+    toast('密码已修改，请妥善保管新密码', 'ok');
+    pwdForm.old_password = '';
+    pwdForm.new_password = '';
+    pwdForm.confirm = '';
+    showAccountModal.value = false;
+  } catch (err) {
+    toast(err instanceof Error ? err.message : '修改密码失败', 'err');
+  } finally {
+    changingPwd.value = false;
+  }
+}
+
+async function unbindFeishu(item: Record<string, unknown>) {
+  const openId = bindingOpenId(item);
+  const label = openId || '该飞书绑定';
+  if (!window.confirm(`确定解除飞书绑定「${label}」？`)) return;
+  unbindingOpenId.value = openId || '*';
+  try {
+    const qs = openId ? `?open_id=${encodeURIComponent(openId)}` : '';
+    await apiFetch(`/feishu/binding${qs}`, { method: 'DELETE' });
+    toast('已解除飞书绑定', 'ok');
+    await loadFeishuBindings();
+  } catch (err) {
+    toast(err instanceof Error ? err.message : '解除飞书绑定失败', 'err');
+  } finally {
+    unbindingOpenId.value = '';
+  }
+}
 
 const ROLE_LABELS: Record<string, string> = { admin: '管理员', supervisor: '项目督导', editor: '社工', viewer: '只读' };
 const roleLabel = computed(() => ROLE_LABELS[String(session.user?.role || '')] || '成员');
@@ -237,12 +401,17 @@ watch(finderQuery, (val) => {
 onMounted(() => {
   refreshPending();
   loadSuites();
+  offDesktopEvent = onHostDesktopEvent((ev) => pushDesktopNotice(ev));
   window.addEventListener('sw-host:external-files', onExternalFiles);
   window.addEventListener('resize', onResize);
   window.addEventListener('click', onFinderOutside);
   window.addEventListener('keydown', onGlobalKeydown);
 });
 onUnmounted(() => {
+  if (offDesktopEvent) {
+    offDesktopEvent();
+    offDesktopEvent = null;
+  }
   window.removeEventListener('sw-host:external-files', onExternalFiles);
   window.removeEventListener('resize', onResize);
   window.removeEventListener('click', onFinderOutside);
@@ -333,6 +502,7 @@ onUnmounted(() => {
               {{ t.label }}
             </button>
           </div>
+          <button class="more-menu-item" type="button" @click="userMenuOpen = false; openAccountModal()">修改密码与飞书绑定</button>
           <button class="more-menu-item" type="button" @click="userMenuOpen = false; session.showOnboarding = true">新手引导</button>
           <button class="more-menu-item danger" type="button" @click="logout">退出登录</button>
         </div>
@@ -387,8 +557,21 @@ onUnmounted(() => {
       </header>
 
       <div v-if="pendingFiles.length" style="padding: 8px 18px; background: var(--warn-bg); border-bottom: 1px solid var(--border);" class="row">
-        <span>桌面右键有 <b>{{ pendingFiles.length }}</b> 个待归档文件，进入任意活动后可直接投喂收件箱。</span>
-        <button class="btn sm" type="button" @click="clearPending">清除提示</button>
+        <span style="flex: 1; min-width: 200px;">
+          桌面右键有 <b>{{ pendingFiles.length }}</b> 个待归档文件<span v-if="activeUnitId">，可一键投喂到当前活动收件箱。</span><span v-else>，进入任意活动后可直接投喂收件箱。</span>
+        </span>
+        <div class="row" style="gap: 6px;">
+          <button
+            v-if="activeUnitId"
+            class="btn primary sm"
+            type="button"
+            :disabled="feedingPending"
+            @click="feedPendingToActiveUnit"
+          >
+            {{ feedingPending ? '投喂中…' : '一键投喂到当前活动' }}
+          </button>
+          <button class="btn sm" type="button" @click="clearPending">清除提示</button>
+        </div>
       </div>
 
       <main class="view-scroll">
@@ -453,8 +636,123 @@ onUnmounted(() => {
       </div>
     </div>
 
+    <div v-if="showAccountModal" class="modal-mask" @click.self="showAccountModal = false">
+      <div class="modal-box">
+        <div class="card-head" style="margin: 0;">
+          <h3 class="card-title">账号与飞书绑定</h3>
+          <button class="btn ghost sm" type="button" @click="showAccountModal = false">×</button>
+        </div>
+        <div class="tabs" style="margin-bottom: 0;">
+          <button class="tab-btn" :class="{ active: accountTab === 'password' }" type="button" @click="accountTab = 'password'">
+            修改密码
+          </button>
+          <button
+            class="tab-btn"
+            :class="{ active: accountTab === 'feishu' }"
+            type="button"
+            @click="accountTab = 'feishu'; loadFeishuBindings()"
+          >
+            飞书绑定
+          </button>
+        </div>
+        <template v-if="accountTab === 'password'">
+          <label class="field">
+            <span>原密码</span>
+            <input v-model="pwdForm.old_password" type="password" autocomplete="current-password" />
+          </label>
+          <label class="field">
+            <span>新密码</span>
+            <input v-model="pwdForm.new_password" type="password" autocomplete="new-password" />
+          </label>
+          <label class="field">
+            <span>确认新密码</span>
+            <input v-model="pwdForm.confirm" type="password" autocomplete="new-password" @keyup.enter="submitPasswordChange" />
+          </label>
+          <div class="row" style="justify-content: flex-end;">
+            <button class="btn" type="button" @click="showAccountModal = false">取消</button>
+            <button class="btn primary" type="button" :disabled="changingPwd" @click="submitPasswordChange">
+              {{ changingPwd ? '提交中…' : '确认修改' }}
+            </button>
+          </div>
+        </template>
+        <template v-else>
+          <div class="muted" style="font-size: 12px;">在飞书中向机器人发送消息获取绑定链接后打开，即可绑定当前工作台账号。</div>
+          <div v-if="feishuLoading" class="muted">正在加载飞书绑定…</div>
+          <div v-else-if="!feishuBindings.length" class="muted">当前账号尚未绑定飞书</div>
+          <div v-else class="stack" style="gap: 6px;">
+            <div
+              v-for="(b, i) in feishuBindings"
+              :key="i"
+              class="row"
+              style="justify-content: space-between; gap: 8px; padding: 6px 8px; border-radius: 8px; background: var(--surface-2);"
+            >
+              <div style="min-width: 0; flex: 1;">
+                <div class="mono nav-ellipsis" style="font-size: 12px;">{{ bindingOpenId(b) || '未知 open_id' }}</div>
+                <div class="muted" style="font-size: 11px;">{{ bindingMeta(b) }}</div>
+              </div>
+              <button
+                class="btn sm"
+                type="button"
+                :disabled="unbindingOpenId !== ''"
+                @click="unbindFeishu(b)"
+              >
+                {{ unbindingOpenId !== '' ? '处理中…' : '解除绑定' }}
+              </button>
+            </div>
+          </div>
+        </template>
+      </div>
+    </div>
+
+    <div v-if="desktopNotices.length" class="desktop-notice-stack">
+      <div
+        v-for="n in desktopNotices"
+        :key="n.id"
+        class="desktop-notice"
+        :class="{ clickable: Boolean(n.route) }"
+        @click="goDesktopNotice(n)"
+      >
+        <div style="min-width: 0; flex: 1;">
+          <div style="font-weight: 650; font-size: 12.5px;">{{ n.title }}</div>
+          <div v-if="n.body" class="muted" style="font-size: 11.5px;">{{ n.body }}</div>
+          <div v-if="n.route" style="font-size: 11px; color: var(--brand); margin-top: 2px;">点击查看 →</div>
+        </div>
+        <button class="btn ghost sm" type="button" @click.stop="dismissDesktopNotice(n.id)">×</button>
+      </div>
+    </div>
+
     <div class="toasts">
       <div v-for="t in session.toasts" :key="t.id" class="toast" :class="t.kind">{{ t.message }}</div>
     </div>
   </div>
 </template>
+
+<style scoped>
+.desktop-notice-stack {
+  position: fixed;
+  top: 12px;
+  right: 16px;
+  z-index: 85;
+  width: min(360px, 92vw);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.desktop-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: 0 12px 30px rgba(15, 23, 42, 0.18);
+}
+.desktop-notice.clickable {
+  cursor: pointer;
+  border-color: rgba(47, 125, 109, 0.35);
+}
+.desktop-notice.clickable:hover {
+  background: var(--brand-soft);
+}
+</style>

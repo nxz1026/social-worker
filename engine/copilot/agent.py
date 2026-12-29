@@ -151,13 +151,6 @@ def _check_turn_guardrails(
     history: list[dict[str, Any]] | None,
     skills_cfg: dict[str, Any],
 ) -> tuple[str, str] | None:
-    pii = _guardrails.detect_pii(clean_msg)
-    if pii["has_high_risk"]:
-        return (
-            "检测到你的消息中可能包含居民或个人敏感信息（如身份证号、银行卡号）。\n"
-            "为保护服务对象隐私，请先将证件号、银行卡号等脱敏（例如保留后 4 位或直接删除）后再发送。",
-            f"pii:{','.join(pii['types'])}",
-        )
     inj_hits = _guardrails.detect_prompt_injection(clean_msg)
     if inj_hits:
         return (
@@ -228,7 +221,15 @@ def run_copilot_turn(
                 log.debug("Copilot SSE 事件回调失败 (%s): %s", event, exc)
 
     t0 = time.monotonic()
-    clean_msg = str(message or "").strip()
+    raw_msg = str(message or "").strip()
+    pii_info = _guardrails.detect_pii(raw_msg)
+    pii_masked_notice = ""
+    if pii_info.get("has_high_risk"):
+        from engine.v7.inbox_pipeline import mask_high_risk_pii
+        clean_msg = mask_high_risk_pii(raw_msg)
+        pii_masked_notice = "（已自动隐藏证件/卡号以保护居民隐私。）\n\n"
+    else:
+        clean_msg = raw_msg
     toolbox = CopilotToolbox(
         user=user, conn=conn, session=session, client_ip=client_ip,
         emit_card=lambda c: _emit("card", c),
@@ -288,7 +289,7 @@ def run_copilot_turn(
         _emit("error", {"message": reply})
 
     if reply:
-        reply = _guardrails.validate_copilot_output(reply)
+        reply = pii_masked_notice + _guardrails.validate_copilot_output(reply)
         _emit("delta", {"text": reply})
     _record_copilot_metric(toolbox, t0, status_for_metric, err_for_metric)
 

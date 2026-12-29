@@ -24,4 +24,20 @@ async function bootstrap() {
   app.mount('#app');
 }
 
+function registerServiceWorker(): void {
+  if (!import.meta.env.PROD) return;
+  if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+  const isSecure =
+    location.protocol === 'https:' ||
+    location.hostname === 'localhost' ||
+    location.hostname === '127.0.0.1';
+  if (!isSecure) return;
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/app/sw.js', { scope: '/app/' }).catch(() => {
+      /* 离线壳注册失败不影响主流程 */
+    });
+  });
+}
+
+registerServiceWorker();
 bootstrap();

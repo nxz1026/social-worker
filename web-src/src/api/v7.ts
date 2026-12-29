@@ -411,6 +411,12 @@ export const v7Api = {
   putParticipants(unitId: string, items: Array<{ person_id: number; role?: string; attended?: boolean }>) {
     return apiFetch(`/v7/units/${encodeURIComponent(unitId)}/participants`, { method: 'PUT', body: { items } });
   },
+  removeParticipant(unitId: string, personId: number) {
+    return apiFetch<{ ok: boolean }>(
+      `/v7/units/${encodeURIComponent(unitId)}/participants/${encodeURIComponent(String(personId))}`,
+      { method: 'DELETE' },
+    );
+  },
   workflow(unitId: string, action: 'submit' | 'approve' | 'reject' | 'reopen', comment = '') {
     return apiFetch<{ unit: ServiceUnit; audit?: AuditReport }>(
       `/v7/units/${encodeURIComponent(unitId)}/workflow`,
@@ -623,6 +629,39 @@ export const v7Api = {
   },
 };
 
+export interface PeopleImportReport {
+  total?: number;
+  created?: number;
+  skipped?: number;
+  dry_run?: boolean;
+  errors?: Array<{ row?: number; name?: string; message?: string }>;
+  duplicates?: Array<{ row?: number; name?: string }>;
+  preview?: Array<{
+    row?: number;
+    name?: string;
+    category?: string;
+    phone_masked?: string;
+    building?: string;
+    projects?: string[];
+  }>;
+}
+
+export interface KbDocItem {
+  token: string;
+  name: string;
+  category: string;
+  source_kind?: string;
+  summary?: string;
+  archived_at?: string;
+  filename?: string;
+}
+
+export interface KbDocDetail extends KbDocItem {
+  body: string;
+  uploaded_by?: string;
+  created_at?: string;
+}
+
 export const miscApi = {
   peopleList(q = '', filter = '') {
     const p = new URLSearchParams();
@@ -633,16 +672,56 @@ export const miscApi = {
     p.set('limit', '50');
     return apiFetch<{ items: Array<Record<string, unknown>>; total?: number }>(`/people?${p.toString()}`);
   },
+  peopleDetail(personId: number) {
+    return apiFetch<Record<string, unknown>>(`/people/${personId}`);
+  },
+  peopleCreate(body: Record<string, unknown>) {
+    return apiFetch<Record<string, unknown>>('/people', { method: 'POST', body });
+  },
+  peopleUpdate(personId: number, body: Record<string, unknown>) {
+    return apiFetch<Record<string, unknown>>(`/people/${personId}`, { method: 'PATCH', body });
+  },
+  peopleImport(
+    file: File,
+    opts: { projects?: string; dry_run?: boolean; on_duplicate?: 'skip' | 'create' } = {},
+  ) {
+    const fd = new FormData();
+    fd.append('file', file);
+    if (opts.projects) fd.append('projects', opts.projects);
+    fd.append('dry_run', opts.dry_run === false ? 'false' : 'true');
+    fd.append('on_duplicate', opts.on_duplicate || 'skip');
+    return apiFetch<PeopleImportReport>('/people/import', { method: 'POST', body: fd });
+  },
   revealPhone(personId: number) {
     return apiFetch<{ phone: string }>(`/people/${personId}/reveal`, { method: 'POST' });
   },
-  addPersonNote(personId: number, content: string) {
-    return apiFetch(`/people/${personId}/notes`, { method: 'POST', body: { content } });
+  addPersonNote(personId: number, content: string, extra: Record<string, unknown> = {}) {
+    return apiFetch(`/people/${personId}/notes`, { method: 'POST', body: { content, ...extra } });
   },
   kbSearch(q: string) {
     return apiFetch<{ items?: Array<Record<string, unknown>>; results?: Array<Record<string, unknown>> }>(
       `/kb/public/search?q=${encodeURIComponent(q)}`,
     );
+  },
+  kbPublicDocs(params: { category?: string; source_kind?: string; q?: string; limit?: number } = {}) {
+    const p = new URLSearchParams();
+    if (params.category) p.set('category', params.category);
+    if (params.source_kind) p.set('source_kind', params.source_kind);
+    if (params.q) p.set('q', params.q);
+    p.set('limit', String(params.limit || 50));
+    return apiFetch<{ total: number; items: KbDocItem[] }>(`/kb/public/docs?${p.toString()}`);
+  },
+  kbPublicDoc(token: string) {
+    return apiFetch<KbDocDetail>(`/kb/public/doc/${encodeURIComponent(token)}`);
+  },
+  kbPublicUpload(file: File, category: string) {
+    const fd = new FormData();
+    fd.append('file', file);
+    fd.append('category', category);
+    return apiFetch<Record<string, unknown>>('/kb/public/upload', { method: 'POST', body: fd });
+  },
+  kbPublicDelete(token: string) {
+    return apiFetch<{ ok?: boolean }>(`/kb/public/doc/${encodeURIComponent(token)}`, { method: 'DELETE' });
   },
   listTemplates(suite?: string) {
     const qs = suite ? `?suite=${encodeURIComponent(suite)}` : '';

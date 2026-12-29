@@ -16,6 +16,8 @@ from api.deps import current_user, db
 from api.shared.audit import audit
 from api.state import ROOT
 from engine.common import manifest_file as _common_manifest_file
+from engine.v7 import db as _v7_db
+from pydantic import BaseModel, Field
 
 def _manifest_file() -> Path:
     return _common_manifest_file(ROOT)
@@ -25,6 +27,74 @@ router = APIRouter()
 
 SHARED = "共享参考资料"
 _HTTP_LINK = re.compile(r"https?://[^\s)\]>\"']+")
+
+
+class FromDeliverableBody(BaseModel):
+    unit_id: str = Field(..., min_length=1)
+    deliverable_key: str = Field(..., min_length=1)
+    category: str = "机构范例"
+
+
+def _extract_doc_text(data: bytes, filename: str) -> str:
+    """从上传文件字节抽取纯文本（支持 md/txt/csv/docx/pdf）。"""
+    import io
+    ext = Path(filename or "").suffix.lower()
+    if ext in (".md", ".txt", ".csv"):
+        return data.decode("utf-8", errors="replace").strip()
+    if ext == ".docx":
+        try:
+            from docx import Document
+            doc = Document(io.BytesIO(data))
+            parts = [p.text.strip() for p in doc.paragraphs if (p.text or "").strip()]
+            for tbl in doc.tables:
+                for row in tbl.rows:
+                    line = " | ".join((c.text or "").strip() for c in row.cells if (c.text or "").strip())
+                    if line:
+                        parts.append(line)
+            return "\n".join(parts).strip()
+        except Exception:
+            return ""
+    if ext == ".pdf":
+        try:
+            from pypdf import PdfReader
+            reader = PdfReader(io.BytesIO(data))
+            return "\n".join((page.extract_text() or "").strip() for page in reader.pages).strip()
+        except Exception:
+            return ""
+    return ""
+
+
+def _make_summary(text: str, limit: int = 160) -> str:
+    cleaned = re.sub(r"\s+", " ", _plain(text or "")).strip()
+    return cleaned[:limit]
+
+
+def _insert_kb_doc(
+    conn,
+    *,
+    title: str,
+    category: str,
+    source_kind: str = "shared",
+    project_id: str | None = None,
+    unit_id: str | None = None,
+    asset_id: str | None = None,
+    filename: str = "",
+    content_text: str = "",
+    uploaded_by: str = "",
+) -> dict:
+    doc_id = _v7_db.new_id("kbd")
+    summary = _make_summary(content_text)
+    _v7_db.execute_write(
+        conn,
+        """
+        INSERT INTO kb_documents
+            (id, title, category, source_kind, project_id, unit_id, asset_id, filename, content_text, summary, uploaded_by)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+        """,
+        (doc_id, title[:200], category[:80], source_kind, project_id, unit_id, asset_id, filename[:200], content_text[:200000], summary, uploaded_by),
+    )
+    conn.commit()
+    return {"id": doc_id, "token": doc_id, "title": title, "category": category, "source_kind": source_kind, "summary": summary, "filename": filename}
 
 
 # ---------- 台账 / md ----------
@@ -146,24 +216,81 @@ def kb_stats(user=Depends(current_user)):
 
 
 @router.get("/api/kb/public/docs")
-def kb_docs(category: str = "", q: str = "",
-            limit: int = Query(20, ge=1, le=100),
+def kb_docs(category: str = "", source_kind: str = "", q: str = "",
+            limit: int = Query(50, ge=1, le=100),
             offset: int = Query(0, ge=0),
-            user=Depends(current_user)):
-    entries = _sorted(_shared_entries())
-    if category:
-        entries = [(t, e) for t, e in entries if e.get("category") == category]
-    if q:
-        needle = q.casefold()
-        entries = [(t, e) for t, e in entries
-                   if needle in str(e.get("name") or "").casefold()]
-    total = len(entries)
-    items = [_item(t, e) for t, e in entries[offset:offset + limit]]
-    return {"total": total, "items": items}
+            user=Depends(current_user),
+            conn=Depends(db)):
+    items: list[dict] = []
+    seen_names: set[str] = set()
+    if conn is not None:
+        try:
+            clauses: list[str] = []
+            params: list = []
+            if category:
+                clauses.append("category = %s")
+                params.append(category)
+            if source_kind:
+                clauses.append("source_kind = %s")
+                params.append(source_kind)
+            if q:
+                clauses.append("(title LIKE %s OR content_text LIKE %s OR category LIKE %s)")
+                like = f"%{q}%"
+                params.extend([like, like, like])
+            where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+            rows = _v7_db.fetchall_dict(
+                conn,
+                f"SELECT id, title, category, source_kind, filename, summary, uploaded_by, created_at FROM kb_documents {where} ORDER BY created_at DESC",
+                tuple(params),
+            )
+            for r in rows:
+                seen_names.add(str(r.get("title") or ""))
+                items.append({
+                    "token": r["id"],
+                    "name": r.get("title") or "",
+                    "category": r.get("category") or "",
+                    "source_kind": r.get("source_kind") or "shared",
+                    "filename": r.get("filename") or "",
+                    "summary": r.get("summary") or "",
+                    "uploaded_by": r.get("uploaded_by") or "",
+                    "archived_at": str(r.get("created_at") or ""),
+                    "status": "indexed",
+                })
+        except Exception:
+            pass
+    if not source_kind or source_kind == "shared":
+        entries = _sorted(_shared_entries())
+        if category:
+            entries = [(t, e) for t, e in entries if e.get("category") == category]
+        if q:
+            needle = q.casefold()
+            entries = [(t, e) for t, e in entries if needle in str(e.get("name") or "").casefold()]
+        for t, e in entries:
+            if str(e.get("name") or "") in seen_names:
+                continue
+            items.append({**_item(t, e), "source_kind": "shared"})
+    total = len(items)
+    return {"total": total, "items": items[offset:offset + limit]}
 
 
 @router.get("/api/kb/public/doc/{token}")
-def kb_doc(token: str, user=Depends(current_user)):
+def kb_doc(token: str, user=Depends(current_user), conn=Depends(db)):
+    if token.startswith("kbd_") and conn is not None:
+        row = _v7_db.fetchone_dict(conn, "SELECT * FROM kb_documents WHERE id = %s", (token,))
+        if not row:
+            raise HTTPException(404, "文档不存在")
+        return {
+            "token": row["id"],
+            "name": row.get("title") or "",
+            "category": row.get("category") or "",
+            "source_kind": row.get("source_kind") or "shared",
+            "filename": row.get("filename") or "",
+            "uploaded_by": row.get("uploaded_by") or "",
+            "created_at": str(row.get("created_at") or ""),
+            "archived_at": str(row.get("created_at") or ""),
+            "summary": row.get("summary") or "",
+            "body": row.get("content_text") or "",
+        }
     e = _load_files().get(token)
     if not isinstance(e, dict) or e.get("project") != SHARED:
         raise HTTPException(404, "文档不存在")
@@ -184,13 +311,65 @@ def kb_doc(token: str, user=Depends(current_user)):
     }
 
 
+@router.delete("/api/kb/public/doc/{token}")
+def kb_delete_doc(token: str, user=Depends(current_user), conn=Depends(db)):
+    if is_readonly_key(user) or user.get("role") not in ("admin", "supervisor", "editor"):
+        raise HTTPException(403, "无写权限（需 editor/supervisor/admin 且非只读 Key）")
+    if not token.startswith("kbd_"):
+        raise HTTPException(400, "仅支持删除通过资料中心入库的文档")
+    rc = _v7_db.execute_write(conn, "DELETE FROM kb_documents WHERE id = %s", (token,))
+    conn.commit()
+    if int(rc or 0) <= 0:
+        raise HTTPException(404, "文档不存在")
+    audit(conn, user.get("id"), "kb_delete", SHARED, token, {})
+    return {"ok": True, "deleted": token}
+
+
 @router.get("/api/kb/public/search")
 def kb_search(q: str, limit: int = Query(10, ge=1, le=50),
-              user=Depends(current_user)):
-    from engine import kb_backend as _kb
+              user=Depends(current_user), conn=Depends(db)):
+    items: list[dict] = []
+    q_clean = str(q or "").strip()
+    if conn is not None and q_clean:
+        tokens = [t for t in re.split(r"\s+", q_clean) if t][:6]
+        try:
+            like = f"%{tokens[0]}%"
+            rows = _v7_db.fetchall_dict(
+                conn,
+                """
+                SELECT id, title, category, source_kind, content_text, summary
+                FROM kb_documents
+                WHERE title LIKE %s OR content_text LIKE %s OR category LIKE %s
+                ORDER BY updated_at DESC
+                LIMIT %s
+                """,
+                (like, like, like, limit),
+            )
+            for r in rows:
+                body = str(r.get("content_text") or "")
+                low = body.lower()
+                pos = low.find(tokens[0].lower())
+                if pos >= 0:
+                    start = max(0, pos - 40)
+                    snippet = body[start:start + 180].replace("\n", " ")
+                else:
+                    snippet = str(r.get("summary") or body[:180])
+                items.append({
+                    "token": r["id"],
+                    "dataset": r.get("category") or SHARED,
+                    "source_kind": r.get("source_kind") or "shared",
+                    "title": str(r.get("title") or ""),
+                    "text": snippet,
+                    "score": 1.0 if all(t.lower() in (str(r.get("title") or "") + " " + body).lower() for t in tokens) else 0.7,
+                })
+        except Exception:
+            pass
 
-    res = _kb.search_kb(q, project=SHARED, root=ROOT, top_k=limit)
-    items = []
+    if items:
+        return {"items": items[:limit], "backend": "pg_index", "degraded": False}
+
+    from engine import kb_backend as _kb
+    res = _kb.search_kb(q_clean, project=SHARED, root=ROOT, top_k=limit)
     for hit in (res.get("hits") or [])[:limit]:
         items.append({
             "dataset": SHARED,
@@ -199,6 +378,46 @@ def kb_search(q: str, limit: int = Query(10, ge=1, le=50),
             "score": hit.get("score"),
         })
     return {"items": items, "backend": res.get("backend"), "degraded": res.get("degraded", False)}
+
+
+@router.post("/api/kb/public/from-deliverable")
+def kb_from_deliverable(
+    body: FromDeliverableBody,
+    user=Depends(current_user),
+    conn=Depends(db),
+):
+    """将已有的 v7 服务单元交付物沉淀为机构范例库文档（立即解析入库可检索）。"""
+    if is_readonly_key(user) or user.get("role") not in ("admin", "supervisor", "editor"):
+        raise HTTPException(403, "无写权限（需 editor/supervisor/admin 且非只读 Key）")
+    from api.routes.v7_common import require_v7_unit, v7_blobs_root
+    from engine.v7 import blob_store, repo as v7_repo
+
+    unit, proj = require_v7_unit(conn, user, body.unit_id, write=False)
+    dlv = v7_repo.get_deliverable(conn, proj["id"], body.deliverable_key, unit_id=body.unit_id)
+    if not dlv or not dlv.get("current_asset_id"):
+        raise HTTPException(404, "交付物不存在或尚未生成")
+    asset = blob_store.get_asset(conn, dlv["current_asset_id"])
+    if not asset:
+        raise HTTPException(404, "交付物资产不存在")
+    raw = blob_store.read_blob(asset["blob_rel_path"], blobs_root=v7_blobs_root())
+    fname = str(asset.get("orig_filename") or f"{body.deliverable_key}.docx")
+    content_text = _extract_doc_text(raw, fname)
+    title = f"{proj.get('short_name') or proj['slug']} · {unit.get('title')} · {Path(fname).stem}"
+    cat = str(body.category or "机构范例").strip() or "机构范例"
+    rec = _insert_kb_doc(
+        conn,
+        title=title,
+        category=cat,
+        source_kind="exemplar",
+        project_id=proj["id"],
+        unit_id=body.unit_id,
+        asset_id=asset["id"],
+        filename=fname,
+        content_text=content_text,
+        uploaded_by=str(user.get("username") or ""),
+    )
+    audit(conn, user.get("id"), "kb_from_deliverable", proj["slug"], rec["id"], {"key": body.deliverable_key})
+    return {"ok": True, **rec}
 
 
 @router.post("/api/kb/public/upload")
@@ -210,8 +429,8 @@ def kb_upload(
     conn=Depends(db),
 ):
     """直接上传文档归档入公共知识库（共享参考资料），不再依赖旧 archive.py 子进程。"""
-    if is_readonly_key(user) or user.get("role") not in ("admin", "editor"):
-        raise HTTPException(403, "无写权限（需 editor/admin 且非只读 Key）")
+    if is_readonly_key(user) or user.get("role") not in ("admin", "supervisor", "editor"):
+        raise HTTPException(403, "无写权限（需 editor/supervisor/admin 且非只读 Key）")
 
     import hashlib
     from datetime import datetime
@@ -262,6 +481,20 @@ def kb_upload(
     sha = h.hexdigest()
     token = f"local-{sha[:16]}"
     if conn is not None:
+        try:
+            content_text = _extract_doc_text(target_path.read_bytes(), target_path.name)
+            rec = _insert_kb_doc(
+                conn,
+                title=Path(target_path.name).stem,
+                category=cat,
+                source_kind="shared",
+                filename=target_path.name,
+                content_text=content_text,
+                uploaded_by=str(user.get("username") or ""),
+            )
+            token = rec["id"]
+        except Exception:
+            pass
         audit(conn, user.get("id"), "kb_upload", SHARED, target_path.name,
               {"sha256": sha, "size": size, "token": token, "category": cat},
               request.client.host if request.client else "")

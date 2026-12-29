@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import type { AssetItem, InboxItem } from '@/api/v7';
+import { toast } from '@/stores/session';
 
-defineProps<{
+const props = defineProps<{
+  unitId?: string;
   pending: InboxItem[];
   assetById: Record<string, AssetItem>;
   previewUrls?: Record<string, string>;
@@ -20,6 +22,40 @@ const emit = defineEmits<{
 const dragging = ref(false);
 const noteInput = ref('');
 const fileInput = ref<HTMLInputElement | null>(null);
+const showMobileLink = ref(false);
+const mobileLinkInput = ref<HTMLInputElement | null>(null);
+
+const mobileLink = computed(
+  () => `${location.origin}/app/#/m/field?unit=${encodeURIComponent(props.unitId || '')}`,
+);
+
+async function copyMobileLink() {
+  const text = mobileLink.value;
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      toast('已复制手机传照直链', 'ok');
+      return;
+    }
+    throw new Error('clipboard unavailable');
+  } catch {
+    try {
+      const el = mobileLinkInput.value;
+      if (el) {
+        el.focus();
+        el.select();
+        const ok = document.execCommand('copy');
+        if (ok) {
+          toast('已复制手机传照直链', 'ok');
+          return;
+        }
+      }
+    } catch {
+      /* ignore */
+    }
+    toast('复制失败，请手动选择链接复制', 'warn');
+  }
+}
 
 function kindLabel(kind: string): string {
   switch (kind) {
@@ -68,9 +104,29 @@ function onSubmitNote() {
       </div>
       <div class="row">
         <input ref="fileInput" type="file" multiple hidden @change="onPick" />
+        <button class="btn sm" type="button" @click="showMobileLink = true">📱 手机传照</button>
         <button class="btn primary sm" type="button" :disabled="busy === 'inbox'" @click="fileInput?.click()">
           {{ busy === 'inbox' ? '正在整理…' : '+ 选照片或文件' }}
         </button>
+      </div>
+    </div>
+
+    <div v-if="showMobileLink" class="modal-mask" @click.self="showMobileLink = false">
+      <div class="modal-box" style="max-width: 520px;">
+        <div class="card-head" style="margin: 0;">
+          <h3 class="card-title">📱 手机传照</h3>
+          <button class="btn ghost sm" type="button" @click="showMobileLink = false">×</button>
+        </div>
+        <div class="muted" style="font-size: 12.5px;">
+          复制下方活动采集直链，在手机浏览器打开即可拍照上传并自动归入当前活动。
+        </div>
+        <div class="row" style="gap: 6px;">
+          <input ref="mobileLinkInput" readonly :value="mobileLink" style="flex: 1;" @focus="($event.target as HTMLInputElement).select()" />
+          <button class="btn primary sm" type="button" @click="copyMobileLink">复制链接</button>
+        </div>
+        <div class="row" style="justify-content: flex-end;">
+          <button class="btn sm" type="button" @click="showMobileLink = false">关闭</button>
+        </div>
       </div>
     </div>
 
