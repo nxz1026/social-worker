@@ -304,7 +304,7 @@ def main() -> int:
         spec = importlib.util.spec_from_file_location("notify", SCRIPT_DIR / "notify.py")
         m = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(m)
-        masked = text if is_v7 else render(s, date, mask=True)
+        masked = text
         ok = m.send(f"【社工工作台 {date}】\n{masked}", a.root)
         print("飞书：已发送" if ok else "飞书：发送失败（见上面日志）")
         return 0 if ok else 1
