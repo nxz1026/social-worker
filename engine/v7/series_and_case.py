@@ -347,3 +347,124 @@ def generate_case_deliverables(
         "skipped_wps_edited": skipped_locked,
         "fill_data": fill_data,
     }
+
+
+def add_group_session(
+    conn: Any,
+    group_unit_id: str,
+    *,
+    title: str = "",
+    occurred_date: str = "",
+) -> dict[str, Any]:
+    """为连续小组动态新增一节 group_session 并自动同步固定组员名单。"""
+    group = _repo.get_unit(conn, group_unit_id)
+    if group is None or group.get("unit_kind") != "group":
+        raise ValueError("仅支持向连续小组（group）新增节次")
+    pid = group["project_id"]
+    siblings = [u for u in _repo.list_units(conn, pid, parent_unit_id=group_unit_id) if u.get("unit_kind") == "group_session"]
+    next_session_no = max((int(s.get("session_no") or 0) for s in siblings), default=0) + 1
+    all_units = _repo.list_units(conn, pid)
+    next_seq = max((int(u.get("seq_no") or 0) for u in all_units), default=0) + 1
+    s_title = str(title or "").strip() or f"{group.get('title') or '小组'}·第{next_session_no}节"
+    init_facts = {"occurred_date": str(occurred_date).strip()} if str(occurred_date or "").strip() else None
+    sess = _repo.create_unit(
+        conn,
+        project_id=pid,
+        title=s_title,
+        unit_kind="group_session",
+        indicator_id=group.get("indicator_id"),
+        parent_unit_id=group_unit_id,
+        seq_no=next_seq,
+        session_no=next_session_no,
+        initial_facts=init_facts,
+    )
+    synced = 0
+    for p in _repo.list_participants(conn, group_unit_id):
+        _repo.upsert_participant(conn, sess["id"], int(p["person_id"]), role=str(p.get("role") or "participant"), attended=False, note="")
+        synced += 1
+    return {"session": sess, "synced_members": synced}
+
+
+def build_group_attendance_matrix(conn: Any, group_unit_id: str) -> dict[str, Any]:
+    """构建连续小组「固定组员 × 各节次」考勤矩阵与平均出席率。"""
+    group = _repo.get_unit(conn, group_unit_id)
+    if group is None or group.get("unit_kind") != "group":
+        raise ValueError("目标不是连续小组（group）")
+    pid = group["project_id"]
+    sessions = sorted(
+        [u for u in _repo.list_units(conn, pid, parent_unit_id=group_unit_id) if u.get("unit_kind") == "group_session"],
+        key=lambda x: (int(x.get("session_no") or 0), int(x.get("seq_no") or 0)),
+    )
+    base_members = _repo.list_participants(conn, group_unit_id)
+    member_ids: list[int] = [int(m["person_id"]) for m in base_members]
+    member_names: dict[int, str] = {}
+    if _table_exists(conn, "people") and member_ids:
+        for mid in member_ids:
+            row = _db.fetchone_dict(conn, "SELECT name FROM people WHERE id = %s", (mid,))
+            member_names[mid] = str((row or {}).get("name") or f"组员#{mid}")
+    sess_att: dict[str, dict[int, bool]] = {}
+    for s in sessions:
+        ps = _repo.list_participants(conn, s["id"])
+        sess_att[s["id"]] = {int(p["person_id"]): bool(p.get("attended")) for p in ps}
+        for p in ps:
+            mid = int(p["person_id"])
+            if mid not in member_ids:
+                member_ids.append(mid)
+                member_names.setdefault(mid, f"组员#{mid}")
+
+    matrix: list[dict[str, Any]] = []
+    total_cells = 0
+    present_cells = 0
+    for mid in member_ids:
+        marks: list[bool] = []
+        for s in sessions:
+            att = bool(sess_att.get(s["id"], {}).get(mid, False))
+            marks.append(att)
+            total_cells += 1
+            if att:
+                present_cells += 1
+        rate = round(sum(1 for x in marks if x) / len(marks) * 100, 1) if marks else 0.0
+        matrix.append({
+            "person_id": mid,
+            "name": member_names.get(mid, f"组员#{mid}"),
+            "marks": marks,
+            "present_count": sum(1 for x in marks if x),
+            "attendance_rate": rate,
+        })
+
+    avg_rate = round(present_cells / total_cells * 100, 1) if total_cells > 0 else 0.0
+    return {
+        "group_unit_id": group_unit_id,
+        "group_title": group.get("title") or "",
+        "sessions": [
+            {"id": s["id"], "session_no": int(s.get("session_no") or 0), "title": s.get("title") or ""}
+            for s in sessions
+        ],
+        "members": [{"person_id": m["person_id"], "name": m["name"]} for m in matrix],
+        "matrix": matrix,
+        "avg_attendance_rate": avg_rate,
+    }
+
+
+def render_group_attendance_xlsx(matrix_data: dict[str, Any]) -> bytes:
+    """将小组考勤矩阵导出为 Excel 字节。"""
+    import io
+    import openpyxl
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "小组考勤矩阵"
+    title = str(matrix_data.get("group_title") or "连续小组")
+    sessions = list(matrix_data.get("sessions") or [])
+    ws.append([f"{title} · 固定组员出勤汇总表"])
+    ws.append([f"平均出席率：{matrix_data.get('avg_attendance_rate', 0)}%"])
+    ws.append([])
+    header = ["组员姓名"] + [f"第{s.get('session_no') or i+1}节" for i, s in enumerate(sessions)] + ["出席节数", "出席率"]
+    ws.append(header)
+    for row in matrix_data.get("matrix") or []:
+        marks = ["✓" if m else "—" for m in (row.get("marks") or [])]
+        ws.append([row.get("name") or "", *marks, row.get("present_count", 0), f"{row.get('attendance_rate', 0)}%"])
+    buf = io.BytesIO()
+    wb.save(buf)
+    wb.close()
+    return buf.getvalue()

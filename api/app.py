@@ -39,6 +39,7 @@ from api.routes import kb as _r_kb  # noqa: E402
 from api.routes import people as _r_people  # noqa: E402
 from api.routes import templates as _r_templates  # noqa: E402
 from api.routes import v7_assets as _r_v7_assets  # noqa: E402
+from api.routes import v7_calendar as _r_v7_calendar  # noqa: E402
 from api.routes import v7_inbox_and_packs as _r_v7_inbox  # noqa: E402
 from api.routes import v7_ppt as _r_v7_ppt  # noqa: E402
 from api.routes import v7_projects as _r_v7_projects  # noqa: E402
@@ -104,6 +105,7 @@ for _router in (
     _r_v7_units.router,
     _r_v7_inbox.router,
     _r_v7_ppt.router,
+    _r_v7_calendar.router,
     _r_v7_assets.router,
     _r_v7_assets.sw_router,
     _r_templates.router,

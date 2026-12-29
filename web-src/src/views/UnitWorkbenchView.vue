@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
-import { ApiError, apiDownloadUrl } from '@/api/http';
+import { ApiError, apiDownloadUrl, downloadBlob } from '@/api/http';
 import { fetchAuthenticatedPreviewUrl, revokeAllPreviewUrls, revokePreviewUrl } from '@/api/blobPreview';
 import { UNIT_KIND_LABELS, WF_LABELS } from '@/api/constants';
 import { exportUnitToLocal, hasSwHost, openDeliverableInWps } from '@/api/swHost';
 import { aiToneApi, type AiToneDocType } from '@/api/aiTone';
-import { v7Api, miscApi, type AssetItem, type AuditFinding, type DeliverableItem, type UnitExpense, type UnitWorkspace } from '@/api/v7';
+import { v7Api, miscApi, type AssetItem, type AuditFinding, type CaseStage, type DeliverableItem, type UnitExpense, type UnitWorkspace } from '@/api/v7';
 import { canReview, canWrite, session, toast, type WorkbenchStep } from '@/stores/session';
 import { finishGenTask, isTaskRunning, startGenTask } from '@/stores/tasks';
 import AuditLightsBar from '@/components/workbench/AuditLightsBar.vue';
@@ -29,6 +29,83 @@ const stepInitializedFor = ref('');
 const showExportMenu = ref(false);
 const activeHighlight = ref('');
 let highlightTimer: number | null = null;
+
+// 连续小组：新增节次与考勤矩阵
+const showNewSession = ref(false);
+const newSessionTitle = ref('');
+const newSessionDate = ref('');
+const addingSession = ref(false);
+const exportingMatrix = ref(false);
+
+function openNewSessionModal() {
+  newSessionTitle.value = '';
+  newSessionDate.value = '';
+  showNewSession.value = true;
+}
+
+async function addGroupSession() {
+  if (!ws.value || addingSession.value) return;
+  addingSession.value = true;
+  try {
+    const body: { title?: string; occurred_date?: string } = {};
+    if (newSessionTitle.value.trim()) body.title = newSessionTitle.value.trim();
+    if (newSessionDate.value) body.occurred_date = newSessionDate.value;
+    await v7Api.createUnitSession(ws.value.unit.id, body);
+    toast('已新增小组节次，并同步固定组员名单', 'ok');
+    showNewSession.value = false;
+    await load();
+  } catch (err) {
+    toast(err instanceof Error ? err.message : '新增节次失败', 'err');
+  } finally {
+    addingSession.value = false;
+  }
+}
+
+async function exportAttendanceMatrix() {
+  if (!ws.value || exportingMatrix.value) return;
+  exportingMatrix.value = true;
+  try {
+    const res = await v7Api.downloadAttendanceMatrix(ws.value.unit.id);
+    const fallback = `${ws.value.unit.title || '连续小组'}-考勤矩阵.xlsx`;
+    downloadBlob(res.blob, res.filename || fallback);
+    toast('小组考勤矩阵已开始下载', 'ok');
+  } catch (err) {
+    toast(err instanceof Error ? err.message : '导出考勤矩阵失败', 'err');
+  } finally {
+    exportingMatrix.value = false;
+  }
+}
+
+// 个案：6 阶段状态机
+const CASE_STAGES: Array<{ value: CaseStage; label: string }> = [
+  { value: 'intake', label: '接案' },
+  { value: 'assessment', label: '预估' },
+  { value: 'plan', label: '计划' },
+  { value: 'intervention', label: '介入' },
+  { value: 'evaluation', label: '评估' },
+  { value: 'closed', label: '结案' },
+];
+const caseStageBusy = ref(false);
+const currentCaseStageIndex = computed(() => {
+  const cur = ws.value?.unit.case_stage || '';
+  return CASE_STAGES.findIndex((s) => s.value === cur);
+});
+
+async function changeCaseStage(stage: CaseStage) {
+  if (!ws.value || caseStageBusy.value) return;
+  if ((ws.value.unit.case_stage || '') === stage) return;
+  caseStageBusy.value = true;
+  try {
+    await v7Api.setCaseStage(ws.value.unit.id, stage);
+    const label = CASE_STAGES.find((s) => s.value === stage)?.label || stage;
+    toast(`个案阶段已切换为「${label}」`, 'ok');
+    await load();
+  } catch (err) {
+    toast(err instanceof Error ? err.message : '切换个案阶段失败', 'err');
+  } finally {
+    caseStageBusy.value = false;
+  }
+}
 
 const inboxHint = computed(() => {
   if (step.value === 'post') return '拖入现场照片、签到照，或记两句实到人数和居民反馈';
@@ -745,6 +822,13 @@ onUnmounted(() => {
           </template>
           <button v-if="canWrite && (ws.unit.workflow_stage === 'approved' || ws.unit.workflow_stage === 'submitted')" class="btn ghost sm" type="button" @click="doWorkflow('reopen')">退回修改</button>
 
+          <template v-if="ws.unit.unit_kind === 'group'">
+            <button class="btn sm" type="button" @click="openNewSessionModal">+ 新增节次</button>
+            <button class="btn sm" type="button" :disabled="exportingMatrix" @click="exportAttendanceMatrix">
+              {{ exportingMatrix ? '导出中…' : '📊 导出小组考勤矩阵' }}
+            </button>
+          </template>
+
           <div v-if="hasSwHost()" class="more-menu-wrap" :class="{ 'guide-spotlight': activeHighlight === 'export' }">
             <button class="btn sm" type="button" style="border-top-right-radius: 0; border-bottom-right-radius: 0;" @click="exportLocal">导出到桌面</button>
             <button class="btn sm" type="button" style="border-left: none; border-top-left-radius: 0; border-bottom-left-radius: 0; padding: 5px 7px;" title="更多导出方式" @click.stop="showExportMenu = !showExportMenu">▾</button>
@@ -763,6 +847,22 @@ onUnmounted(() => {
             导出活动包 (.zip)
           </button>
         </div>
+      </div>
+
+      <div v-if="ws.unit.unit_kind === 'case'" class="case-stage-bar">
+        <template v-for="(st, idx) in CASE_STAGES" :key="st.value">
+          <button
+            class="case-stage-btn"
+            :class="{ active: ws.unit.case_stage === st.value, done: idx < currentCaseStageIndex }"
+            type="button"
+            :disabled="!canWrite || caseStageBusy"
+            @click="changeCaseStage(st.value)"
+          >
+            <span class="case-stage-index">{{ idx + 1 }}</span>
+            <span>{{ st.label }}</span>
+          </button>
+          <span v-if="idx < CASE_STAGES.length - 1" class="case-stage-sep">→</span>
+        </template>
       </div>
 
       <div v-if="ws.unit.unit_kind !== 'case'" class="stepper-bar">
@@ -984,6 +1084,30 @@ onUnmounted(() => {
       </div>
     </div>
 
+    <div v-if="showNewSession" class="modal-mask" @click.self="showNewSession = false">
+      <div class="modal-box">
+        <div class="card-head" style="margin: 0;">
+          <h3 class="card-title">新增小组节次</h3>
+          <button class="btn ghost sm" type="button" @click="showNewSession = false">×</button>
+        </div>
+        <div class="muted">将自动生成下一节小组分节，并把固定组员同步到新节次。</div>
+        <label class="field">
+          <span>节次标题（可选）</span>
+          <input v-model="newSessionTitle" placeholder="留空自动命名为「小组·第N节」" />
+        </label>
+        <label class="field">
+          <span>开展日期（可选）</span>
+          <input v-model="newSessionDate" type="date" />
+        </label>
+        <div class="row" style="justify-content: flex-end;">
+          <button class="btn" type="button" @click="showNewSession = false">取消</button>
+          <button class="btn primary" type="button" :disabled="addingSession" @click="addGroupSession">
+            {{ addingSession ? '提交中…' : '新增节次' }}
+          </button>
+        </div>
+      </div>
+    </div>
+
     <div v-if="showReject" class="modal-mask" @click.self="showReject = false">
       <div class="modal-box">
         <h3 class="card-title" style="margin: 0;">督导驳回批注</h3>
@@ -1014,6 +1138,50 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+.case-stage-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+.case-stage-btn {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+  cursor: pointer;
+}
+.case-stage-btn:hover:not(:disabled) { border-color: rgba(47, 125, 109, 0.35); }
+.case-stage-btn:disabled { opacity: 0.6; cursor: not-allowed; }
+.case-stage-btn.done { color: var(--brand); border-color: rgba(47, 125, 109, 0.3); }
+.case-stage-btn.active {
+  background: var(--brand);
+  border-color: var(--brand);
+  color: #fff;
+  font-weight: 650;
+}
+.case-stage-index {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.08);
+  font-size: 10px;
+}
+.case-stage-btn.active .case-stage-index { background: rgba(255, 255, 255, 0.25); }
+.case-stage-sep { color: var(--muted); opacity: 0.6; font-size: 12px; }
+
 .wb-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

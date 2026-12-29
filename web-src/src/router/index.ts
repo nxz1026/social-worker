@@ -4,6 +4,7 @@ import AppLayout from '@/components/AppLayout.vue';
 import MobileLayout from '@/components/MobileLayout.vue';
 import LoginView from '@/views/LoginView.vue';
 import DashboardView from '@/views/DashboardView.vue';
+import CalendarView from '@/views/CalendarView.vue';
 import ProjectView from '@/views/ProjectView.vue';
 import UnitWorkbenchView from '@/views/UnitWorkbenchView.vue';
 import PeopleView from '@/views/PeopleView.vue';
@@ -24,6 +25,7 @@ const router = createRouter({
       children: [
         { path: '', redirect: '/dashboard' },
         { path: 'dashboard', component: DashboardView, meta: { title: '今日工作台' } },
+        { path: 'calendar', component: CalendarView, meta: { title: '活动日历' } },
         { path: 'copilot', redirect: () => { session.copilotOpen = true; return '/dashboard'; } },
         { path: 'projects/:projectId', component: ProjectView, meta: { title: '项目空间' } },
         { path: 'units/:unitId', component: UnitWorkbenchView, meta: { title: '活动工作台' } },

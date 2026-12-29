@@ -184,6 +184,8 @@ def init_sqlite_v7(
         "ALTER TABLE v7_projects ADD COLUMN status TEXT NOT NULL DEFAULT 'active'",
         "ALTER TABLE v7_service_units ADD COLUMN deleted_at TEXT",
         "ALTER TABLE v7_service_units ADD COLUMN audit_summary_json TEXT NOT NULL DEFAULT '{}'",
+        "ALTER TABLE v7_service_units ADD COLUMN case_stage TEXT NOT NULL DEFAULT ''",
+        "ALTER TABLE v7_service_units ADD COLUMN case_owner_id INTEGER",
         "ALTER TABLE v7_unit_expenses ADD COLUMN reimbursement_status TEXT NOT NULL DEFAULT 'unclaimed'",
     ):
         try:

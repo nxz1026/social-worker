@@ -147,6 +147,94 @@ export async function apiFetch<T = Record<string, unknown>>(
   return data as T;
 }
 
+export async function apiFetchBlob(
+  path: string,
+  opts: RequestOptions = {},
+): Promise<{ blob: Blob; filename: string; contentType: string; headers: Headers }> {
+  const headers: Record<string, string> = {};
+  if (opts.headers) {
+    Object.assign(headers, opts.headers as Record<string, string>);
+  }
+  const tok = getStoredToken();
+  if (tok && !headers['x-token']) {
+    headers['x-token'] = tok;
+  }
+
+  let body: BodyInit | undefined;
+  if (opts.body instanceof FormData) {
+    body = opts.body;
+  } else if (opts.body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+    body = JSON.stringify(opts.body);
+  }
+
+  const res = await fetch(API_BASE + path, {
+    ...opts,
+    headers,
+    body,
+  });
+
+  if (res.status === 401 && !opts.noAuthRedirect) {
+    setStoredToken('');
+    if (onUnauthorized) onUnauthorized();
+    throw new ApiError('登录已失效，请重新登录', 401, 'UNAUTHORIZED');
+  }
+
+  if (!res.ok) {
+    const ct = res.headers.get('content-type') || '';
+    const text = await res.text();
+    let data: unknown = text;
+    if (text && ct.includes('application/json')) {
+      try {
+        data = JSON.parse(text);
+      } catch {
+        data = text;
+      }
+    }
+    const info = parseErrorMessage(data, res.status);
+    throw new ApiError(info.message, res.status, info.code, data);
+  }
+
+  const blob = await res.blob();
+  const cd = res.headers.get('content-disposition') || '';
+  let filename = '';
+  const utf8Match = cd.match(/filename\*\s*=\s*UTF-8''([^;]+)/i);
+  if (utf8Match?.[1]) {
+    try {
+      filename = decodeURIComponent(utf8Match[1].trim().replace(/^"|"$/g, ''));
+    } catch {
+      filename = utf8Match[1].trim();
+    }
+  }
+  if (!filename) {
+    const plainMatch = cd.match(/filename\s*=\s*"?([^";]+)"?/i);
+    if (plainMatch?.[1]) {
+      try {
+        filename = decodeURIComponent(plainMatch[1].trim());
+      } catch {
+        filename = plainMatch[1].trim();
+      }
+    }
+  }
+  return {
+    blob,
+    filename,
+    contentType: res.headers.get('content-type') || blob.type || '',
+    headers: res.headers,
+  };
+}
+
+export function downloadBlob(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename || 'download';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
 export async function apiDownloadUrl(path: string, filename?: string): Promise<void> {
   const tok = getStoredToken();
   const res = await fetch(API_BASE + path, {

@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { apiFetch } from '@/api/http';
-import { authApi, miscApi, v7Api } from '@/api/v7';
+import { authApi, miscApi, v7Api, type NotificationItem } from '@/api/v7';
 import { hasSwHost, onHostDesktopEvent, uploadLocalPathsToInbox, type HostDesktopEvent } from '@/api/swHost';
 import { applyTheme, bumpUnitRefresh, canWrite, clearSession, isAdmin, refreshProjects, session, themeLabel, toast, type ThemeMode } from '@/stores/session';
 import { executeLocatorItem, locateFeaturesAndDocs, searchFeaturesSync, type LocatorItem } from '@/utils/featureLocator';
@@ -61,9 +61,8 @@ function dismissDesktopNotice(id: string) {
   desktopNotices.value = desktopNotices.value.filter((n) => n.id !== id);
 }
 
-function goDesktopNotice(n: DesktopNoticeItem) {
-  dismissDesktopNotice(n.id);
-  let target = String(n.route || '').trim();
+function navigateToTarget(raw: string) {
+  let target = String(raw || '').trim();
   if (!target) return;
   if (target.startsWith('#')) target = target.slice(1);
   if (/^https?:\/\//i.test(target)) {
@@ -76,6 +75,79 @@ function goDesktopNotice(n: DesktopNoticeItem) {
   }
   if (!target.startsWith('/')) target = `/${target}`;
   void router.push(target).catch(() => undefined);
+}
+
+function goDesktopNotice(n: DesktopNoticeItem) {
+  dismissDesktopNotice(n.id);
+  navigateToTarget(n.route);
+}
+
+// ---------------- 持久站内通知 ----------------
+const notifOpen = ref(false);
+const notifLoading = ref(false);
+const notifItems = ref<NotificationItem[]>([]);
+const notifUnread = ref(0);
+let notifTimer: number | null = null;
+
+async function loadNotifications(silent = true) {
+  try {
+    const res = await v7Api.notifications(30, false);
+    notifItems.value = res.items || [];
+    notifUnread.value = Number(res.unread_count || 0);
+  } catch (err) {
+    if (!silent) toast(err instanceof Error ? err.message : '加载通知失败', 'err');
+  }
+}
+
+async function toggleNotif() {
+  notifOpen.value = !notifOpen.value;
+  if (!notifOpen.value) return;
+  notifLoading.value = true;
+  await loadNotifications(false);
+  notifLoading.value = false;
+}
+
+async function openNotification(n: NotificationItem) {
+  notifOpen.value = false;
+  if (!n.read_at) {
+    try {
+      await v7Api.markNotificationsRead({ ids: [n.id] });
+      const nowIso = new Date().toISOString();
+      notifItems.value = notifItems.value.map((it) =>
+        it.id === n.id ? { ...it, read_at: it.read_at || nowIso } : it,
+      );
+      notifUnread.value = Math.max(0, notifUnread.value - 1);
+    } catch (err) {
+      toast(err instanceof Error ? err.message : '标记通知已读失败', 'err');
+    }
+  }
+  navigateToTarget(n.route);
+}
+
+async function markAllNotificationsRead() {
+  try {
+    await v7Api.markNotificationsRead({ all: true });
+    const nowIso = new Date().toISOString();
+    notifItems.value = notifItems.value.map((it) => ({ ...it, read_at: it.read_at || nowIso }));
+    notifUnread.value = 0;
+    toast('全部通知已标为已读', 'ok');
+  } catch (err) {
+    toast(err instanceof Error ? err.message : '全部已读失败', 'err');
+  }
+}
+
+function fmtNotifTime(iso?: string): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso).slice(0, 16).replace('T', ' ');
+  return d.toLocaleString('zh-CN', {
+    timeZone: 'Asia/Shanghai',
+    hour12: false,
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
 }
 
 async function feedPendingToActiveUnit() {
@@ -262,6 +334,7 @@ function onFinderOutside(ev: MouseEvent) {
   const t = ev.target as HTMLElement | null;
   if (!t?.closest('.topbar-finder')) finderOpen.value = false;
   if (!t?.closest('.user-menu-wrap')) userMenuOpen.value = false;
+  if (!t?.closest('.notif-wrap')) notifOpen.value = false;
 }
 
 function onGlobalKeydown(ev: KeyboardEvent) {
@@ -273,6 +346,7 @@ function onGlobalKeydown(ev: KeyboardEvent) {
   } else if (ev.key === 'Escape') {
     finderOpen.value = false;
     userMenuOpen.value = false;
+    notifOpen.value = false;
   }
 }
 
@@ -386,6 +460,7 @@ async function clearPending() {
 watch(() => route.fullPath, () => {
   finderOpen.value = false;
   userMenuOpen.value = false;
+  notifOpen.value = false;
 });
 watch(() => session.openNewProjectTick, () => {
   showNewProj.value = true;
@@ -401,6 +476,10 @@ watch(finderQuery, (val) => {
 onMounted(() => {
   refreshPending();
   loadSuites();
+  void loadNotifications();
+  notifTimer = window.setInterval(() => {
+    if (!notifOpen.value) void loadNotifications();
+  }, 60000);
   offDesktopEvent = onHostDesktopEvent((ev) => pushDesktopNotice(ev));
   window.addEventListener('sw-host:external-files', onExternalFiles);
   window.addEventListener('resize', onResize);
@@ -408,6 +487,10 @@ onMounted(() => {
   window.addEventListener('keydown', onGlobalKeydown);
 });
 onUnmounted(() => {
+  if (notifTimer != null) {
+    window.clearInterval(notifTimer);
+    notifTimer = null;
+  }
   if (offDesktopEvent) {
     offDesktopEvent();
     offDesktopEvent = null;
@@ -433,6 +516,10 @@ onUnmounted(() => {
       <router-link class="nav-item" :class="{ active: route.path === '/dashboard' }" to="/dashboard">
         <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 10v10h14V10"/></svg>
         <span>今日工作台</span>
+      </router-link>
+      <router-link class="nav-item" :class="{ active: route.path === '/calendar' }" to="/calendar">
+        <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/></svg>
+        <span>活动日历</span>
       </router-link>
 
       <div class="nav-group-label">
@@ -544,6 +631,54 @@ onUnmounted(() => {
           </div>
         </form>
         <div class="topbar-actions" style="position: relative;">
+          <div class="notif-wrap">
+            <button class="btn sm" type="button" title="站内通知" @click.stop="toggleNotif">
+              🔔
+              <span v-if="notifUnread > 0" class="notif-dot">{{ notifUnread > 99 ? '99+' : notifUnread }}</span>
+            </button>
+            <div v-if="notifOpen" class="notif-pop stack">
+              <div class="row" style="justify-content: space-between;">
+                <strong style="font-size: 13px;">
+                  站内通知<span v-if="notifUnread" class="muted"> · {{ notifUnread }} 未读</span>
+                </strong>
+                <div class="row" style="gap: 4px;">
+                  <button
+                    class="btn ghost sm"
+                    type="button"
+                    :disabled="!notifUnread && notifItems.every((i) => Boolean(i.read_at))"
+                    @click="markAllNotificationsRead"
+                  >
+                    全部已读
+                  </button>
+                  <button class="btn ghost sm" type="button" @click="notifOpen = false">×</button>
+                </div>
+              </div>
+              <div v-if="notifLoading" class="muted" style="font-size: 12px; padding: 12px 0; text-align: center;">正在加载…</div>
+              <div v-else-if="!notifItems.length" class="muted" style="font-size: 12px; padding: 12px 0; text-align: center;">
+                暂无站内通知
+              </div>
+              <div v-else class="stack" style="gap: 6px;">
+                <button
+                  v-for="n in notifItems"
+                  :key="n.id"
+                  class="notif-item"
+                  :class="{ unread: !n.read_at }"
+                  type="button"
+                  @click="openNotification(n)"
+                >
+                  <div class="row" style="justify-content: space-between; gap: 6px; flex-wrap: nowrap;">
+                    <strong class="nav-ellipsis" style="font-size: 12.5px;">{{ n.title || '站内通知' }}</strong>
+                    <span class="muted mono" style="font-size: 10.5px; flex: none;">{{ fmtNotifTime(n.created_at) }}</span>
+                  </div>
+                  <div v-if="n.body" class="muted" style="font-size: 11.5px; white-space: pre-wrap;">{{ n.body }}</div>
+                  <div class="row" style="gap: 4px;">
+                    <span v-if="!n.read_at" class="badge err" style="font-size: 10px;">未读</span>
+                    <span v-if="n.kind" class="badge" style="font-size: 10px;">{{ n.kind }}</span>
+                  </div>
+                </button>
+              </div>
+            </div>
+          </div>
           <TaskCenterPopover />
           <button
             class="btn sm"
@@ -754,5 +889,57 @@ onUnmounted(() => {
 }
 .desktop-notice.clickable:hover {
   background: var(--brand-soft);
+}
+.notif-wrap {
+  position: relative;
+}
+.notif-dot {
+  display: inline-block;
+  margin-left: 3px;
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--err);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+}
+.notif-pop {
+  position: absolute;
+  top: 36px;
+  right: 0;
+  width: 340px;
+  max-height: 420px;
+  overflow-y: auto;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.12);
+  padding: 10px;
+  z-index: 60;
+  gap: 8px;
+}
+.notif-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  font-size: 12px;
+}
+.notif-item:hover {
+  background: var(--surface-2);
+}
+.notif-item.unread {
+  border-color: rgba(185, 28, 28, 0.35);
+  background: var(--err-bg);
 }
 </style>

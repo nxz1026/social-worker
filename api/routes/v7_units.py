@@ -25,6 +25,7 @@ from .v7_common import (
     v7_blobs_root,
 )
 from .v7_schemas import (
+    AddGroupSessionBody,
     AddNoteBody,
     CreateUnitBody,
     DeliverableStatusBody,
@@ -34,6 +35,20 @@ from .v7_schemas import (
     UpdateUnitBody,
     WorkflowBody,
 )
+
+
+def _check_case_confidentiality(conn, user: dict[str, Any], unit: dict[str, Any], proj: dict[str, Any]) -> None:
+    """个案保密隔离：当个案指定了 case_owner_id 时，仅 admin / 项目督导 / 责任社工本人可访问。"""
+    if unit.get("unit_kind") != "case":
+        return
+    owner_id = unit.get("case_owner_id")
+    if owner_id is None:
+        return
+    if can_review_project(conn, user, proj):
+        return
+    if int(user.get("id") or 0) == int(owner_id):
+        return
+    raise HTTPException(403, "个案档案受保密伦理保护，仅责任社工与授权督导可见")
 
 log = logging.getLogger("social-work.v7.units")
 router = APIRouter(prefix="/api/v7", tags=["v7-units"])
@@ -142,6 +157,12 @@ def api_v7_create_unit(
         code=body.code.strip(),
         case_person_id=body.case_person_id,
         case_pseudonym=body.case_pseudonym.strip(),
+        case_stage=str(body.case_stage or ("intake" if unit_kind == "case" else "")).strip(),
+        case_owner_id=(
+            int(body.case_owner_id)
+            if body.case_owner_id is not None
+            else (int(user["id"]) if unit_kind == "case" and user.get("id") is not None else None)
+        ),
         initial_facts=initial_facts,
     )
     invalidate_v7_dashboard_cache()
@@ -152,6 +173,7 @@ def api_v7_create_unit(
 def api_v7_get_unit_workspace(unit_id: str, user=Depends(current_user), conn=Depends(db)):
     """前端工作台首屏单请求聚合：一次返回事实卡、速记、支出、配图、交付物、收件箱与红黄灯体检。"""
     unit, proj = require_v7_unit(conn, user, unit_id)
+    _check_case_confidentiality(conn, user, unit, proj)
     pid = proj["id"]
     suite_name = str(proj.get("suite_id") or suites.DEFAULT_SUITE_NAME)
     profile = suites.suite_unit_profile(suite_name, unit_kind=str(unit.get("unit_kind") or "activity"))
@@ -198,7 +220,8 @@ def api_v7_update_unit(
     user=Depends(current_user),
     conn=Depends(db),
 ):
-    require_v7_unit(conn, user, unit_id, write=True)
+    unit, proj = require_v7_unit(conn, user, unit_id, write=True)
+    _check_case_confidentiality(conn, user, unit, proj)
     updated = repo.update_unit(conn, unit_id, body.model_dump(exclude_unset=True))
     invalidate_v7_dashboard_cache()
     return {"unit": updated}
@@ -386,8 +409,9 @@ def api_v7_workflow_transition(
                 conn, unit_id, comment, author_id=user.get("id"), author_name=username, action="submit"
             )
         _safe_push_event(
-            _client_ops.push_desktop_event_to_admins,
+            _client_ops.push_desktop_event_to_reviewers,
             conn,
+            proj["slug"],
             kind="review_submitted",
             title=f"待督导审阅：{unit['title']}",
             body=f"项目：{proj.get('short_name') or proj['slug']}（{username} 已提交）",
@@ -604,3 +628,47 @@ def api_v7_export_unit_zip(unit_id: str, user=Depends(current_user), conn=Depend
         media_type="application/zip",
         headers={"Content-Disposition": content_disposition(fname)},
     )
+
+
+@router.post("/units/{unit_id}/sessions")
+def api_v7_add_group_session(
+    unit_id: str,
+    body: AddGroupSessionBody,
+    user=Depends(current_user),
+    conn=Depends(db),
+):
+    """为连续小组动态新增一节 group_session 并同步固定组员。"""
+    _unit, proj = require_v7_unit(conn, user, unit_id, write=True)
+    try:
+        res = series_and_case.add_group_session(
+            conn, unit_id, title=body.title, occurred_date=body.occurred_date
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+    invalidate_v7_dashboard_cache()
+    _safe_audit(conn, user, "v7_add_group_session", project=proj["slug"], target=unit_id)
+    return res
+
+
+@router.get("/units/{unit_id}/attendance-matrix")
+def api_v7_group_attendance_matrix(
+    unit_id: str,
+    format: str = "json",
+    user=Depends(current_user),
+    conn=Depends(db),
+):
+    """查询或导出连续小组固定组员考勤矩阵（format=json|xlsx）。"""
+    _unit, _proj = require_v7_unit(conn, user, unit_id)
+    try:
+        data = series_and_case.build_group_attendance_matrix(conn, unit_id)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+    if str(format or "json").lower() == "xlsx":
+        xlsx_bytes = series_and_case.render_group_attendance_xlsx(data)
+        fname = f"{data.get('group_title') or '连续小组'}-考勤矩阵.xlsx"
+        return Response(
+            content=xlsx_bytes,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={"Content-Disposition": content_disposition(fname)},
+        )
+    return data

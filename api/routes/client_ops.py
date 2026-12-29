@@ -465,6 +465,133 @@ def push_desktop_event_to_project_writers(
     return sent
 
 
+def push_desktop_event_to_reviewers(
+    conn,
+    project_name: str,
+    *,
+    kind: str,
+    title: str,
+    body: str = "",
+    route: str = "#/dashboard",
+    payload: Optional[dict[str, Any]] = None,
+    exclude_user_id: Optional[int] = None,
+) -> int:
+    """通知全部启用中的 admin 与被授权该项目的 supervisor。"""
+    uids = _query_target_user_ids(
+        conn,
+        """
+        SELECT DISTINCT u.id
+        FROM users u
+        LEFT JOIN user_projects up ON up.user_id = u.id
+        WHERE u.enabled = TRUE
+          AND (u.role = 'admin' OR (u.role = 'supervisor' AND up.project = %s))
+        """,
+        (str(project_name or ""),),
+    )
+    sent = 0
+    for uid in uids:
+        if exclude_user_id and uid == int(exclude_user_id):
+            continue
+        if push_desktop_event(uid, kind=kind, title=title, body=body, route=route, payload=payload):
+            sent += 1
+    return sent
+
+
+@router.get("/api/notifications")
+def api_list_notifications(limit: int = 30, unread_only: bool = False, user=Depends(current_user)):
+    """非破坏性持久站内通知列表（同时覆盖 Web、移动 PWA 与桌面端）。"""
+    uid = int(user.get("id") or 0)
+    lim = max(1, min(int(limit or 30), 100))
+    use_pg, dsn = _use_pg()
+    if use_pg:
+        from api.db import get_conn
+        with get_conn(dsn) as conn:
+            _ensure_events_table(conn)
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT COUNT(*) FROM desktop_events WHERE user_id = %s AND read_at IS NULL",
+                    (uid,),
+                )
+                unread_cnt = int((cur.fetchone() or [0])[0] or 0)
+                where_unread = "AND read_at IS NULL" if unread_only else ""
+                cur.execute(
+                    f"""
+                    SELECT id, kind, title, body, route, payload, read_at, created_at
+                    FROM desktop_events
+                    WHERE user_id = %s {where_unread}
+                    ORDER BY id DESC
+                    LIMIT %s
+                    """,
+                    (uid, lim),
+                )
+                rows = cur.fetchall()
+        items = [
+            {
+                "id": int(r[0]),
+                "kind": r[1],
+                "title": r[2],
+                "body": r[3],
+                "route": r[4],
+                "payload": r[5] if isinstance(r[5], dict) else {},
+                "read_at": _iso(r[6]) if r[6] else "",
+                "created_at": _iso(r[7]),
+            }
+            for r in rows
+        ]
+        return {"unread_count": unread_cnt, "items": items}
+
+    with _MEM_LOCK:
+        mine = [r for r in _MEM_EVENTS if r["user_id"] == uid]
+        unread_cnt = sum(1 for r in mine if not r.get("read_at"))
+        if unread_only:
+            mine = [r for r in mine if not r.get("read_at")]
+        mine = sorted(mine, key=lambda r: r["id"], reverse=True)[:lim]
+        items = [
+            {
+                "id": rec["id"],
+                "kind": rec["kind"],
+                "title": rec["title"],
+                "body": rec["body"],
+                "route": rec["route"],
+                "payload": copy.deepcopy(rec["payload"]),
+                "read_at": rec.get("read_at") or "",
+                "created_at": rec["created_at"],
+            }
+            for rec in mine
+        ]
+    return {"unread_count": unread_cnt, "items": items}
+
+
+@router.post("/api/notifications/read")
+def api_mark_notifications_read(body: Optional[dict] = None, user=Depends(current_user)):
+    uid = int(user.get("id") or 0)
+    payload = body or {}
+    mark_all = bool(payload.get("all"))
+    ids = [int(x) for x in (payload.get("ids") or []) if str(x).isdigit()]
+    use_pg, dsn = _use_pg()
+    if use_pg:
+        from api.db import get_conn
+        with get_conn(dsn) as conn:
+            _ensure_events_table(conn)
+            with conn.cursor() as cur:
+                if mark_all:
+                    cur.execute("UPDATE desktop_events SET read_at = now() WHERE user_id = %s AND read_at IS NULL", (uid,))
+                elif ids:
+                    cur.execute(
+                        "UPDATE desktop_events SET read_at = now() WHERE user_id = %s AND id = ANY(%s) AND read_at IS NULL",
+                        (uid, ids),
+                    )
+            conn.commit()
+        return {"ok": True}
+    now_s = _now_iso()
+    with _MEM_LOCK:
+        for rec in _MEM_EVENTS:
+            if rec["user_id"] == uid and not rec.get("read_at"):
+                if mark_all or rec["id"] in ids:
+                    rec["read_at"] = now_s
+    return {"ok": True}
+
+
 @router.get("/api/client/events/poll")
 def api_client_events_poll(limit: int = 10, user=Depends(current_user)):
     """桌面客户端轮询未投递实时事件（取出后原子标记已投递）。"""

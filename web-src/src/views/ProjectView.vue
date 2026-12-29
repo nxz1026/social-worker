@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { apiDownloadUrl } from '@/api/http';
+import { apiDownloadUrl, downloadBlob } from '@/api/http';
 import { UNIT_KIND_LABELS, WF_LABELS } from '@/api/constants';
 import { hasSwHost } from '@/api/swHost';
 import {
@@ -10,12 +10,14 @@ import {
   type AssetItem,
   type BudgetLine,
   type ExportPackJob,
+  type GenerateReportBody,
   type IndicatorItem,
   type ProjectDeliverableChecklistItem,
   type ProjectExpenseItem,
   type ProjectExpensesResponse,
   type ProjectLedger,
   type ProjectSummary,
+  type ReportKind,
   type ServiceUnit,
 } from '@/api/v7';
 import { canReview, canWrite, toast } from '@/stores/session';
@@ -66,6 +68,58 @@ const exportForm = reactive({
   date_start: '',
   date_end: '',
 });
+
+// 起草阶段汇报
+const REPORT_KIND_OPTIONS: Array<{ value: ReportKind; label: string; ext: string }> = [
+  { value: 'quarterly', label: '季度汇报', ext: 'docx' },
+  { value: 'midterm', label: '中期自评', ext: 'docx' },
+  { value: 'final', label: '结项自评', ext: 'docx' },
+  { value: 'progress_table', label: '进度管理表', ext: 'xlsx' },
+  { value: 'media_list', label: '媒体宣传清单', ext: 'xlsx' },
+];
+const showReportModal = ref(false);
+const reportBusy = ref(false);
+const reportForm = reactive({
+  report_kind: 'quarterly' as ReportKind,
+  date_start: '',
+  date_end: '',
+  title: '',
+  save_as_deliverable: true,
+});
+
+function openReportModal() {
+  reportForm.report_kind = 'quarterly';
+  reportForm.date_start = '';
+  reportForm.date_end = '';
+  reportForm.title = '';
+  reportForm.save_as_deliverable = true;
+  showReportModal.value = true;
+}
+
+async function generateReport() {
+  if (!project.value || reportBusy.value) return;
+  reportBusy.value = true;
+  try {
+    const body: GenerateReportBody = {
+      report_kind: reportForm.report_kind,
+      save_as_deliverable: reportForm.save_as_deliverable,
+    };
+    if (reportForm.date_start) body.date_start = reportForm.date_start;
+    if (reportForm.date_end) body.date_end = reportForm.date_end;
+    if (reportForm.title.trim()) body.title = reportForm.title.trim();
+    const res = await v7Api.generateProjectReport(project.value.id, body);
+    const opt = REPORT_KIND_OPTIONS.find((o) => o.value === reportForm.report_kind);
+    const fallback = `${project.value.short_name || project.value.slug || '项目'}-${opt?.label || '阶段汇报'}.${opt?.ext || 'docx'}`;
+    downloadBlob(res.blob, res.filename || fallback);
+    toast('阶段汇报已生成并开始下载', 'ok');
+    showReportModal.value = false;
+    if (reportForm.save_as_deliverable) await load();
+  } catch (err) {
+    toast(err instanceof Error ? err.message : '生成阶段汇报失败', 'err');
+  } finally {
+    reportBusy.value = false;
+  }
+}
 
 // 编辑项目
 const showEditProject = ref(false);
@@ -653,6 +707,9 @@ onMounted(async () => {
           >
             {{ localProjectDir ? '📁 已指定目录' : '📁 指定项目目录' }}
           </button>
+          <button class="btn sm" type="button" @click="openReportModal">
+            📝 起草阶段汇报
+          </button>
           <button
             v-if="pptEnabled"
             class="btn sm"
@@ -1101,6 +1158,43 @@ onMounted(async () => {
         <div class="row" style="justify-content: flex-end;">
           <button class="btn" type="button" @click="closeNewUnitModal">取消</button>
           <button class="btn primary" type="button" @click="createUnit">创建并进入</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 起草阶段汇报弹窗 -->
+    <div v-if="showReportModal" class="modal-mask" @click.self="showReportModal = false">
+      <div class="modal-box">
+        <div class="card-head" style="margin: 0;">
+          <h3 class="card-title">📝 起草阶段汇报</h3>
+          <button class="btn ghost sm" type="button" @click="showReportModal = false">×</button>
+        </div>
+        <div class="muted">按当前项目数据一键起草 Word / Excel 汇报文件，生成后自动开始下载。</div>
+        <label class="field">
+          <span>汇报类型 *</span>
+          <select v-model="reportForm.report_kind">
+            <option v-for="o in REPORT_KIND_OPTIONS" :key="o.value" :value="o.value">
+              {{ o.label }}（.{{ o.ext }}）
+            </option>
+          </select>
+        </label>
+        <label class="field">
+          <span>标题（可选）</span>
+          <input v-model="reportForm.title" placeholder="留空则使用默认标题" />
+        </label>
+        <div class="form-grid">
+          <label class="field"><span>开始日期（可选）</span><input v-model="reportForm.date_start" type="date" /></label>
+          <label class="field"><span>结束日期（可选）</span><input v-model="reportForm.date_end" type="date" /></label>
+        </div>
+        <label class="row" style="gap: 6px; font-size: 12.5px;">
+          <input v-model="reportForm.save_as_deliverable" type="checkbox" style="width: auto;" />
+          <span>同步归档到项目级档案</span>
+        </label>
+        <div class="row" style="justify-content: flex-end;">
+          <button class="btn" type="button" @click="showReportModal = false">取消</button>
+          <button class="btn primary" type="button" :disabled="reportBusy" @click="generateReport">
+            {{ reportBusy ? '⏳ 正在起草…' : '生成并下载' }}
+          </button>
         </div>
       </div>
     </div>

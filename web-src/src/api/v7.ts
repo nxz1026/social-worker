@@ -1,4 +1,4 @@
-import { apiFetch, setStoredToken } from './http';
+import { apiFetch, apiFetchBlob, setStoredToken } from './http';
 
 export type UserRole = 'admin' | 'supervisor' | 'editor' | 'viewer';
 
@@ -82,6 +82,7 @@ export interface ServiceUnit {
   title: string;
   case_person_id: number | null;
   case_pseudonym: string;
+  case_stage?: string;
   workflow_stage: string;
   workflow_note: string;
   workflow_by: string;
@@ -283,6 +284,78 @@ export interface InboxItem {
   asset_id: string | null;
   proposed_action: Record<string, unknown>;
   created_at: string;
+}
+
+export type CalendarItemKind = 'unit' | 'deadline' | 'followup';
+
+export interface CalendarItem {
+  id: string;
+  kind: CalendarItemKind | string;
+  title: string;
+  date: string;
+  project_id: string;
+  project_name: string;
+  status: string;
+  route: string;
+}
+
+export interface CalendarResponse {
+  total: number;
+  items: CalendarItem[];
+}
+
+export interface IcsTokenResponse {
+  token: string;
+  ics_path: string;
+}
+
+export interface NotificationItem {
+  id: number;
+  kind: string;
+  title: string;
+  body: string;
+  route: string;
+  read_at: string;
+  created_at: string;
+}
+
+export interface NotificationsResponse {
+  unread_count: number;
+  items: NotificationItem[];
+}
+
+export type ReportKind = 'quarterly' | 'midterm' | 'final' | 'progress_table' | 'media_list';
+
+export interface GenerateReportBody {
+  report_kind: ReportKind;
+  date_start?: string;
+  date_end?: string;
+  title?: string;
+  save_as_deliverable?: boolean;
+}
+
+export interface BlobDownloadResult {
+  blob: Blob;
+  filename: string;
+  contentType: string;
+  headers: Headers;
+}
+
+export type CaseStage = 'intake' | 'assessment' | 'plan' | 'intervention' | 'evaluation' | 'closed';
+
+export interface GroupAttendanceMatrix {
+  group_unit_id: string;
+  group_title: string;
+  sessions: Array<{ id: string; session_no: number; title: string }>;
+  members: Array<{ person_id: number; name: string }>;
+  matrix: Array<{
+    person_id: number;
+    name: string;
+    marks: boolean[];
+    present_count: number;
+    attendance_rate: number;
+  }>;
+  avg_attendance_rate: number;
 }
 
 export interface UnitWorkspace {
@@ -626,6 +699,48 @@ export const v7Api = {
     const fd = new FormData();
     fd.append('file', file, file.name);
     return apiFetch(`/v7/units/${encodeURIComponent(unitId)}/deliverables/${encodeURIComponent(docKey)}/wps-sync`, { method: 'POST', body: fd });
+  },
+  calendar(dateStart = '', dateEnd = '') {
+    const p = new URLSearchParams();
+    if (dateStart) p.set('date_start', dateStart);
+    if (dateEnd) p.set('date_end', dateEnd);
+    const qs = p.toString();
+    return apiFetch<CalendarResponse>(`/v7/calendar${qs ? `?${qs}` : ''}`);
+  },
+  calendarIcsToken() {
+    return apiFetch<IcsTokenResponse>('/v7/calendar/ics-token');
+  },
+  notifications(limit = 30, unreadOnly = false) {
+    return apiFetch<NotificationsResponse>(`/notifications?limit=${limit}&unread_only=${unreadOnly}`);
+  },
+  markNotificationsRead(body: { ids?: number[]; all?: boolean }) {
+    return apiFetch<{ ok: boolean }>('/notifications/read', { method: 'POST', body });
+  },
+  generateProjectReport(projectId: string, body: GenerateReportBody) {
+    return apiFetchBlob(`/v7/projects/${encodeURIComponent(projectId)}/reports/generate`, {
+      method: 'POST',
+      body,
+    });
+  },
+  createUnitSession(unitId: string, body: { title?: string; occurred_date?: string }) {
+    return apiFetch<{ session: ServiceUnit; synced_members?: number }>(
+      `/v7/units/${encodeURIComponent(unitId)}/sessions`,
+      { method: 'POST', body },
+    );
+  },
+  getAttendanceMatrix(unitId: string) {
+    return apiFetch<GroupAttendanceMatrix>(
+      `/v7/units/${encodeURIComponent(unitId)}/attendance-matrix?format=json`,
+    );
+  },
+  downloadAttendanceMatrix(unitId: string) {
+    return apiFetchBlob(`/v7/units/${encodeURIComponent(unitId)}/attendance-matrix?format=xlsx`);
+  },
+  setCaseStage(unitId: string, caseStage: CaseStage) {
+    return apiFetch<{ unit: ServiceUnit }>(`/v7/units/${encodeURIComponent(unitId)}`, {
+      method: 'PATCH',
+      body: { case_stage: caseStage },
+    });
   },
 };
 

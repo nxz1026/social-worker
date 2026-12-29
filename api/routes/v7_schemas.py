@@ -59,6 +59,8 @@ class CreateUnitBody(_StrictModel):
     member_person_ids: list[int] | None = None
     case_person_id: int | None = None
     case_pseudonym: str = ""
+    case_stage: Literal["", "intake", "assessment", "plan", "intervention", "evaluation", "closed"] = ""
+    case_owner_id: int | None = None
     initial_facts: dict[str, Any] | None = None
 
 
@@ -71,6 +73,8 @@ class UpdateUnitBody(_StrictModel):
     indicator_id: str | None = None
     case_pseudonym: str | None = None
     case_person_id: int | None = None
+    case_stage: Literal["", "intake", "assessment", "plan", "intervention", "evaluation", "closed"] | None = None
+    case_owner_id: int | None = None
     na_deliverables: list[str] | None = None
 
 
@@ -234,6 +238,19 @@ class UpdateProjectExpenseBody(_StrictModel):
     reimbursement_status: Literal["unclaimed", "submitted", "paid"] | None = None
     note: str | None = None
     invoice_asset_id: str | None = None
+
+
+class StageReportBody(_StrictModel):
+    report_kind: Literal["quarterly", "midterm", "final", "progress_table", "media_list"] = "quarterly"
+    date_start: str | None = None
+    date_end: str | None = None
+    title: str = ""
+    save_as_deliverable: bool = True
+
+
+class AddGroupSessionBody(_StrictModel):
+    title: str = ""
+    occurred_date: str = ""
 
 
 INBOX_OPENAPI_EXTRA: dict[str, Any] = {

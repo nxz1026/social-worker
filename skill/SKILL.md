@@ -1,6 +1,6 @@
 ---
 name: social-worker-v7
-description: 操作社工工作台 v7（项目建项拆分、三脉冲生成文档、收件箱分拣、红黄灯体检、WPS 协同、人员通讯录与公共知识库）。
+description: 操作社工工作台 v7（项目建项拆分、三脉冲与报销单生成、阶段汇报、收件箱、红黄灯体检、WPS 协同、日历订阅、通讯录与统一资料中心）。
 ---
 
 # 社工工作台 v7 Skill
@@ -10,25 +10,23 @@ description: 操作社工工作台 v7（项目建项拆分、三脉冲生成文�
 
 ## 标准工作流
 
-1. **查看全局**：`GET /api/v7/dashboard`、`GET /api/v7/projects`。
-2. **建项**：有项目书时优先 `POST /api/v7/projects/from-docx` 自动拆活动；已有空白项目补传用 `POST /api/v7/projects/{project_id}/proposal`。
-3. **补料与事实**：
-   - 把照片、发票、音频、文字速记统一丢进 `POST /api/v7/units/{unit_id}/inbox`（单次最多 30 个文件；音频与 OCR 文本送 LLM 前先做 PII 脱敏）；
-   - 或直接 `PATCH /api/v7/units/{unit_id}/facts` / `POST /api/v7/units/{unit_id}/notes`。
-4. **三脉冲生成**：`POST /api/v7/units/{unit_id}/packs/{pre_pack|post_pack|finance_pack|case_pack}`（支持 `keys` 单独生成、`style` 默认 `务实`，包括 `case_pack` 在内均尊重 `source='wps_edited'` 精修锁；`post_pack` 无内容且无照片返回 `400`）。
-5. **汇报 PPT v2（原生可编辑 `.pptx`）**：`POST /api/v7/projects/{project_id}/ppt/preview` 预演筛选 → `POST .../ppt/plan` 生成数字便利贴 `DeckSpec` JSON（`use_llm` 默认 `false`）→ `POST .../ppt/jobs` 传 `deck_spec` 走 0-Token 渲染 → 轮询 `GET /api/v7/ppt/jobs/{job_id}`（含 `verify` 质检）并经 `.../download` 下载（均校验项目权限）。
-6. **体检与交付**：`GET /api/v7/units/{unit_id}/audit`；无红灯后 `POST /api/v7/units/{unit_id}/workflow` 提交审阅；通过 `GET /api/v7/units/{unit_id}/export-zip` 或 `GET /api/v7/projects/{project_id}/export-pack` 导出归档包。
-7. **辅助能力与开关**：先查 `GET /api/features`（`SW_ENABLE_PPT` / `SW_ENABLE_AI_TONE`，关闭返回 `503` 且不阻塞主线）；`POST /api/copilot/chat`、`POST /api/materials/ai-tone/{detect|rewrite|rewrite-docx|eval|feed/example}`、`GET /api/people`、`GET /api/kb/public/search`。
+1. **查看全局与排期**：`GET /api/v7/dashboard`、`GET /api/v7/projects`、`GET /api/v7/calendar`、`GET /api/notifications`。
+2. **建项预览与拆分**：先 `POST /api/v7/projects/parse-proposal` 预览确认，再 `POST /api/v7/projects/from-docx` 建项（自动写入预算科目与指标）；空白项目补传用 `POST /api/v7/projects/{pid}/proposal`。
+3. **补料、参与人与财务**：
+   - 照片/发票/音频/速记统一进 `POST /api/v7/units/{uid}/inbox`（最多 30 个文件，干净照片/速记自动入账；批量确认走 `inbox/batch-resolve`）；
+   - 显式上传原件/签字件走 `POST /api/v7/units/{uid}/deliverables/{key}/upload`（支持 `slot=primary|signed`）；标不适用走 `PATCH .../status`；
+   - 非活动公共支出（薪酬/管理费/税费等）走 `/api/v7/projects/{pid}/expenses`。
+4. **出稿、阶段汇报与 PPT**：
+   - 三脉冲：`POST /api/v7/units/{uid}/packs/{pre_pack|post_pack|finance_pack|case_pack}`（`finance_pack` 自动生成 `21-报销单.xlsx` 与动态扩行 `发票明细表.xlsx`；`post_pack` 含 `满意度测评汇总表.docx`；均尊重 `wps_edited` 锁）；
+   - 阶段汇报：`POST /api/v7/projects/{pid}/reports/generate`（季度/中期/结项 `.docx` 与进度表/媒体清单 `.xlsx`）；
+   - 汇报 PPT：`POST .../ppt/preview` → `.../ppt/plan` → `.../ppt/jobs`（自动剔除保密个案与重复小组父容器）。
+5. **体检、审阅与交付**：无红灯后 `POST .../workflow` 提交；`admin`/`supervisor` 执行通过/驳回并写入 `v7_review_comments`；阶段验收包走 `POST /api/v7/projects/{pid}/export-pack/jobs`（支持 `date_start`/`date_end`/`unit_ids`）。
+6. **辅助能力**：`POST /api/copilot/chat`（PII 自动脱敏不硬拒答）、`POST /api/materials/ai-tone/{detect|rewrite|rewrite-docx}`、`GET /api/kb/public/{docs|search}`、`POST /api/kb/public/from-deliverable`、`GET /api/people`。
 
 ## 角色边界与红线
 
-- **新建项目**（`POST /api/v7/projects`、`/from-docx`）对 `editor` 和 `admin` 开放；**删除项目、模板套系增改、说人话全局规则/范文/审核/回滚、用户/Key/备份/日志管理仅限 `admin`**。
-
-- 不调用已删除的旧 v1–v6 路由（如 `/api/sw/run`、`/api/projects/{project}/activities/{activity}/*`）；语音转写（ASR）与 OCR 已内置主服务（原 `sw-bridge` 已退役）。
-- `PATCH /api/v7/units/{unit_id}` 不再接受 `workflow_stage` / `workflow_note`（返回 `422`），状态流转必须走 `POST /api/v7/units/{unit_id}/workflow`。
-- `GET /api/v7/assets/{asset_id}/preview` 严格白名单内联（位图 / PDF + `nosniff` + `sandbox` CSP），`.html`/`.svg` 等非白名单类型强制 `attachment` 下载；`POST /api/kb/public/upload` 仅允许合规文档后缀并禁止 `category` 路径穿越。
-- `PUT /api/me/credentials` 拦截私网/回环 `base_url`（`400`），且本人无自有密钥或变更 `base_url` 时不接受 `"****"` 占位符；`POST /api/sw/feishu/login-token` 拒绝只读 API Key 及签发管理员 Web 会话。
-- 通讯录 `POST /api/people` 的 `category` 支持 `grid_member`（网格员，兼容「微网格员」别名）。
-- 未经显式确认不覆盖 `source='wps_edited'` 的交付物（含 `case_pack`）。
-- `.md` 摘要副产物不再作为 Word/Excel 交付物入库。
-- 标准化表单/签字扫描件只比对 `sha256` 同字节重复，不做 `dHash` 误报。
+- 角色支持 `admin` / `supervisor`（项目督导）/ `editor` / `viewer`；新建项目对 `editor`/`supervisor`/`admin` 开放；删除项目、机构 AI 配置、模板套系、用户/Key/审计管理仅限 `admin`（API Key 一律 `403`）。
+- 保密个案（`unit_kind='case'` 且有 `case_owner_id`）仅 `admin`、项目 `supervisor` 与责任社工本人可访问。
+- 严禁调用已退役路由（如 `/api/materials/ai-tone/corpus*`、`/api/copilot/my-skill`、`/api/me/credentials*`、`/audit/match-photos`、同步 `/export-pack` 或 `/ppt/generate`）。
+- `PATCH /api/v7/units/{uid}` 禁传 `workflow_stage`/`workflow_note`（422）；`/preview` 严格白名单 MIME 内联；`POST /api/people` 支持 `grid_member`（网格员/微网格员）。
+- 桌面端 `v0.7.0` 已移除桌宠与开屏等待，支持文件夹右键一键投喂收件箱；移动端已收敛为 Web PWA（`/app/#/m/field`，鸿蒙端冻结维护态）。

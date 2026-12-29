@@ -45,6 +45,7 @@ from .v7_schemas import (
     CreateProjectExpenseBody,
     DeliverableStatusBody,
     ExportPackJobBody,
+    StageReportBody,
     UpdateProjectBody,
     UpdateProjectExpenseBody,
 )
@@ -1181,6 +1182,43 @@ def api_v7_delete_project_expense(
     invalidate_v7_dashboard_cache()
     _safe_audit(conn, user, "v7_delete_project_expense", project=proj["slug"], target=expense_id)
     return {"ok": True}
+
+
+@router.post("/projects/{project_id}/reports/generate")
+def api_v7_generate_stage_report(
+    project_id: str,
+    body: StageReportBody,
+    user=Depends(current_user),
+    conn=Depends(db),
+):
+    """按时间区间一键起草季度/中期/结项 Word 汇报或进度表/媒体清单 Excel（可选同步归档至项目档案）。"""
+    from engine.v7 import stage_reports
+    proj = require_v7_project(conn, user, project_id, write=bool(body.save_as_deliverable))
+    try:
+        res = stage_reports.generate_stage_report(
+            conn,
+            proj["id"],
+            body.report_kind,
+            date_start=body.date_start,
+            date_end=body.date_end,
+            title=body.title,
+            blobs_root=v7_blobs_root(),
+            uploaded_by=str(user.get("username") or ""),
+            save_as_deliverable=bool(body.save_as_deliverable),
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+    invalidate_v7_dashboard_cache()
+    _safe_audit(conn, user, "v7_generate_stage_report", project=proj["slug"], target=body.report_kind, detail={"asset_id": res["asset_id"]})
+    return Response(
+        content=res["data"],
+        media_type=res["media_type"],
+        headers={
+            "Content-Disposition": content_disposition(res["filename"]),
+            "X-Report-Asset-Id": str(res.get("asset_id") or ""),
+            "X-Report-Deliverable-Key": str(res.get("deliverable_key") or ""),
+        },
+    )
 
 
 @router.get("/projects/{project_id}/export-pack/jobs/{job_id}")

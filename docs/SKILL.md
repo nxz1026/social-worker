@@ -4,46 +4,36 @@
 
 ## 核心原则
 
-1. **单一真相源**：所有业务事实都在 PostgreSQL（`v7_projects` / `v7_service_units` / `v7_unit_facts` / `v7_unit_expenses` / `v7_deliverables`）+ 内容寻址 `blobs/` 中。
-2. **严禁使用已退役旧路由**：不要调用 `/api/sw/run`、`/api/projects/{name}/activities/*`、`/api/cognee/*` 或 `/api/client/debug/*`。
-3. **鉴权头**：使用 `Authorization: Bearer <token>` 或 `x-token: <session_token>`；绝不把 token 拼进 URL 查询参数。
+1. **单一真相源**：所有业务事实都在 PostgreSQL（`v7_projects` / `v7_service_units` / `v7_unit_facts` / `v7_unit_expenses` / `v7_project_expenses` / `v7_deliverables` / `v7_review_comments` / `kb_documents`）+ 内容寻址 `blobs/` 中。
+2. **严禁使用已退役旧路由**：不要调用 `/api/sw/run`、`/api/projects/{name}/activities/*`、`/api/cognee/*`、`/api/client/debug/*`、`/api/materials/ai-tone/corpus*`、`/api/materials/ai-tone/eval`、`/api/copilot/my-skill`、`/api/me/credentials*`、`/api/v7/units/{id}/audit/match-photos`、`/api/v7/projects/{id}/export-pack`（同步）或 `/api/v7/projects/{id}/ppt/generate`（同步）。
+3. **鉴权头与角色**：使用 `Authorization: Bearer <token>` 或 `x-token: <session_token>`；绝不把 token 拼进 URL 查询参数。角色支持 `admin` / `supervisor`（项目督导，可审阅授权项目与查看保密个案）/ `editor` / `viewer`。
 4. **时序与保护**：
-   - `post_pack` 不把计划书预算拟购物资塞进简报。
-   - **打包前先预演**：调用 `POST .../packs/{pack_kind}` 前先传 `{"dry_run":true}` 检查 `keys`、`templates`、`lock_conflicts`、`llm_calls`；仅改单份时传 `keys:["brief"]`，可传 `style`（默认 `"务实"`），不需要 LLM 时显式传 `use_llm:false`（`de_ai` 只控制去 AI 味，不关 LLM）。
-   - **活动后空内容拦截**：`post_pack` 在既无活动内容（实到/满意度/亮点/速记）又无活动照片时返回 `400`，避免生成空内容简报/总结。
-   - **独立模块开关**：调用 PPT 或 `ai-tone` 前可先查 `GET /api/features`（`SW_ENABLE_PPT` / `SW_ENABLE_AI_TONE`）；关闭时返回 `503`，不影响主线。
-   - **角色权限边界**：**新建项目（`POST /api/v7/projects`、`/from-docx`）已对 `editor` 开放**；**删除项目、模板套系增改、说人话全局规则/范文画像/审核生效/快照回滚（`feed/rule` · `feed/exemplar` · `corpus/review` · `corpus/rollback`）、用户与 Key 管理、异地备份及客户端日志仅限 `admin`**。
-   - **严禁盲目覆盖精修锁**：`source='wps_edited'` 的交付物受精修锁保护（含 `case_pack`），重新打包需显式 `force_overwrite_keys`；回滚 `wps_edited` 默认返回 `409 WPS_LOCK_ROLLBACK`，未经用户确认绝不传 `force:true`。
-   - **严格字段与状态流转契约**：全部 v7 写端点开启 `extra="forbid"`，拼错字段会返回 `422`；`PATCH /api/v7/units/{unit_id}` 不再接受 `workflow_stage` / `workflow_note`（返回 `422`），状态流转必须走 `POST /api/v7/units/{unit_id}/workflow`。先查 `/openapi.json` 或 `docs/API-使用说明.md`，切勿猜字段（如收件箱用 `raw_text`、速记用 `content`、参与者用非空 `items` 或顶层 `person_id`）。
-   - **上传限额与预览安全**：`POST /api/v7/units/{unit_id}/inbox` 单次最多 30 个文件（音频与 OCR 文本送 LLM 前先做 PII 脱敏）；`GET /api/v7/assets/{asset_id}/preview` 仅对位图图片与 PDF 允许内联预览（附 `nosniff` + `sandbox` CSP），`.html`/`.svg` 等非白名单类型强制 `attachment` + `application/octet-stream` 下载；`POST /api/kb/public/upload` 仅限受允许文档后缀并拦截 `category` 路径穿越。
-   - **凭据、飞书与语音边界**：`PUT /api/me/credentials` 拦截私网/回环 `base_url`（`400`），且在本人无自有密钥或修改 `base_url` 时不接受 `"****"` 占位符；`POST /api/sw/feishu/login-token` 拒绝 `readonly` API Key 及通过 API Key 签发管理员 Web 会话（`X-Feishu-Open-Id` 继承只读范围）；语音转写（ASR）与 OCR 已内置主服务（原 `sw-bridge` 已退役）。
-   - **通讯录类别**：`POST /api/people` 的 `category` 支持 `resident`（居民）/ `staff`（工作人员）/ `volunteer`（志愿者）/ `partner`（合作单位）/ `grid_member`（网格员，兼容「微网格员」别名）。
-   - **大包走异步导出**：整项目包优先用 `POST /api/v7/projects/{project_id}/export-pack/jobs` 轮询下载，避免同步长连接中断。
-   - 存在红灯（`red_lights` 非空）时不允许 `workflow` 流转为 `submit`；黄灯只提醒不阻断。
-   - 所有管理接口（含 `GET /api/sw/client-logs`）仅限 `admin` 的 Web 登录会话，API Key 调用一律 `403`。
+   - `post_pack` 不把计划书预算拟购物资塞进简报；活动后无内容且无照片返回 `400`。
+   - **个案保密隔离**：`unit_kind='case'` 且指定 `case_owner_id` 时，仅 `admin`、该项目 `supervisor` 与责任社工本人可访问（其余返回 `403`）；PPT 与阶段汇报严禁泄露保密个案详情。
+   - **财务闭环**：`finance_pack` 自动生成决算表、发票明细表（>20 行动态扩行）与 `21-报销单.xlsx`（>6 行动态扩行 + 人民币大写）；项目公共非活动支出（薪酬/管理费/税费/督导费/办公费）走 `/api/v7/projects/{id}/expenses`。
+   - **精修锁与严格字段契约**：`source='wps_edited'` 交付物受精修锁保护（含 `case_pack`）；全部 v7 写端点开启 `extra="forbid"`；`PATCH /api/v7/units/{unit_id}` 禁传 `workflow_stage`/`workflow_note`（返回 `422`），状态流转必须走 `POST /api/v7/units/{unit_id}/workflow`。
+   - **上传限额与预览安全**：收件箱单次最多 30 个文件（干净活动/物资照高置信直入，发票/签字扫描件/文档留待确认；支持 `batch-resolve`）；`/preview` 仅白名单位图/PDF 内联（附 `nosniff` + `sandbox` CSP），非白名单强制 `attachment`。
+   - **机构级 AI 配置 & 通知**：原每人 5-Provider 凭据已收敛为管理员 `/api/admin/ai-config`；站内通知走非破坏性 `GET /api/notifications` 与 `POST /api/notifications/read`。
+   - **大包走异步导出**：支持按 `date_start` / `date_end` / `unit_ids` 导出阶段验收包（`POST /api/v7/projects/{id}/export-pack/jobs`）。
+   - **通讯录与语音**：`POST /api/people` 支持 `resident` / `staff` / `volunteer` / `partner` / `grid_member`（兼容「微网格员」）；ASR 与 OCR 已内置主服务（`sw-bridge` 与 `ima-sync` 已退役）。
 
 ## 高频接口速查
 
 | 场景 | 方法与路径 |
 | --- | --- |
-| 工作台总览（30s 缓存） | `GET /api/v7/dashboard` |
-| 项目列表 / 活账本 | `GET /api/v7/projects` · `GET /api/v7/projects/{project_id}/ledger` |
-| 上传项目书建项并拆活动 | `POST /api/v7/projects/from-docx` |
-| 补传项目书 | `POST /api/v7/projects/{project_id}/proposal` |
-| 单元工作台全量状态 | `GET /api/v7/units/{unit_id}` |
-| 修改事实卡 | `PATCH /api/v7/units/{unit_id}/facts` |
-| 投喂材料/速记进收件箱 | `POST /api/v7/units/{unit_id}/inbox` |
-| 确认/忽略收件箱建议 | `POST /api/v7/inbox/{inbox_id}/resolve` |
-| 三脉冲打包预演/局部生成 | `POST /api/v7/units/{unit_id}/packs/{pre_pack\|post_pack\|finance_pack\|case_pack}` |
-| 交付物版本回滚（防误覆盖） | `POST /api/v7/units/{unit_id}/deliverables/{key}/rollback` |
-| 红黄灯体检 / 忽略黄灯 | `GET /api/v7/units/{unit_id}/audit` · `POST /api/v7/units/{unit_id}/audit/dismiss` |
-| 九宫格视觉匹配物资 | `POST /api/v7/units/{unit_id}/audit/match-photos` |
-| WPS 回传（带乐观锁） | `POST /api/v7/units/{unit_id}/deliverables/{key}/wps-sync` |
-| 审阅状态流转 | `POST /api/v7/units/{unit_id}/workflow` |
-| 导出单元 / 项目包（含异步任务） | `GET /api/v7/units/{unit_id}/export-zip` · `POST /api/v7/projects/{project_id}/export-pack/jobs` |
-| 对话式 AI 副驾 | `POST /api/copilot/chat` |
-| 异步汇报 PPT v2（预演/大纲/渲染/状态/下载） | `POST /api/v7/projects/{project_id}/ppt/{preview\|plan\|jobs}` · `GET /api/v7/ppt/jobs/{job_id}` · `GET .../download`（纯原生 `.pptx`，支持 `docx` 内嵌图与智能选图、分项进度条/双图版式、纯百分比财务口径、`MPO` 自动转码、`deck_spec` 0-Token 渲染与 `verify` 质检） |
-| 模块开关状态查询 | `GET /api/features` |
-| 文风检测 / 改写 / 说人话工坊 v2 | `POST /api/materials/ai-tone/{detect\|rewrite\|eval}` · `GET .../corpus` · `POST .../feed/example`（全局 `feed/rule` · `feed/exemplar` · `corpus/review` · `corpus/rollback` 仅 `admin`） |
-| 人员通讯录 / 知识库检索 | `GET /api/people` · `GET /api/kb/public/search?q=...` |
-| 模板套系清单 | `GET /api/template-suites` · `GET /api/templates?suite=...` |
+| 工作台总览 / 跨项目日历 | `GET /api/v7/dashboard` · `GET /api/v7/calendar` · `GET /api/v7/calendar/ics-token` |
+| 申报书无状态预览 / 建项 | `POST /api/v7/projects/parse-proposal` · `POST /api/v7/projects/from-docx` |
+| 项目财务总台账（含非活动支出） | `GET/POST /api/v7/projects/{pid}/expenses` · `PATCH/DELETE .../expenses/{eid}` |
+| 项目阶段汇报一键起草 | `POST /api/v7/projects/{pid}/reports/generate`（`quarterly`/`midterm`/`final`/`progress_table`/`media_list`） |
+| 项目级 19 项档案读写 | `POST/DELETE /api/v7/projects/{pid}/deliverables/{key}` · `PATCH .../status` |
+| 服务单元工作台 / 软删恢复 | `GET /api/v7/units/{uid}` · `DELETE .../units/{uid}` · `POST .../restore` |
+| 收件箱投喂 / 批量确认 | `POST /api/v7/units/{uid}/inbox` · `POST .../inbox/batch-resolve` |
+| 显式交付物上传 / 标不适用 | `POST /api/v7/units/{uid}/deliverables/{key}/upload` · `PATCH .../status` |
+| 小组动态加节 / 考勤矩阵 | `POST /api/v7/units/{uid}/sessions` · `GET .../attendance-matrix?format=json\|xlsx` |
+| 三脉冲打包 / 审阅流转 / 批注 | `POST .../packs/{pre_pack\|post_pack\|finance_pack\|case_pack}` · `POST .../workflow` · `POST .../review-comments` |
+| 批量审阅 / 阶段异步导出 | `POST /api/v7/projects/{pid}/units/batch-workflow` · `POST .../export-pack/jobs` |
+| 异步汇报 PPT v2（大纲/渲染/下载） | `POST /api/v7/projects/{pid}/ppt/{preview\|plan\|jobs}` · `GET /api/v7/ppt/jobs/{jid}` · `GET .../download` |
+| AI 副驾 / 润色（保留事实） | `POST /api/copilot/chat` · `POST /api/materials/ai-tone/{detect\|rewrite\|rewrite-docx}` |
+| 机构资料中心（上传即索引） | `GET /api/kb/public/{docs\|search}` · `POST .../upload` · `POST .../from-deliverable` · `DELETE .../doc/{token}` |
+| 站内通知中心 / 自助改密 | `GET /api/notifications` · `POST /api/notifications/read` · `POST /api/me/password` |
+| 管理员项目授权 / 机构 AI | `GET /api/admin/projects-catalog` · `GET/PUT/DELETE /api/admin/ai-config` |

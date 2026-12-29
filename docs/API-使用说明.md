@@ -1,7 +1,7 @@
 # 社工工作台 v7 API 使用说明
 
-> **版本基线**：2026-12-29（纯 v7 架构 · 独立模块开关与审计加固版）  
-> **线上规模**：**116 个路径 / 138 个 OpenAPI 操作**（含独立 `v7_ppt` v2 两步大纲/渲染路由、`ai_tone` v2 工坊与 `/api/features` 开关查询）  
+> **版本基线**：2026-12-29（纯 v7 架构 · Wave 1–4 全生态重构与加固版）  
+> **线上规模**：**116 个路径 / 142 个 OpenAPI 操作**（含阶段汇报、跨项目日历 `.ics`、财务总台账、统一资料中心与持久站内通知）  
 > **主机占位**：文中统一使用 `<host>` 表示部署域名，线上入口为 `https://<host>/sw-api`（本机回环 `http://127.0.0.1:8001`）。
 
 本文件为全站唯一 API 文档，`GET /api/public/api-doc.md` 直接返回本文件原文，**不要另建副本**。
@@ -305,5 +305,22 @@ curl -X POST "https://<host>/sw-api/api/v7/units/<UNIT_ID>/deliverables/brief/wp
 | `GET` | `/api/public/api-doc.md` | 公开 | 免鉴权读取本文件（Markdown） |
 | `GET` | `/api/public/skill.md` | 公开 | 免鉴权读取 `docs/SKILL.md`（Markdown） |
 | `GET` | `/api/features` | 公开 | 查询独立模块开关：`{"ppt_enabled": bool, "ai_tone_enabled": bool}` |
-| `GET` | `/api/public/desktop/latest.json` | 公开 | Windows Tauri 更新器清单（当前 `0.6.12`） |
+| `GET` | `/api/public/desktop/latest.json` | 公开 | Windows Tauri 更新器清单（当前 `0.7.0`） |
 | `GET` | `/api/public/desktop/download/{filename}` | 公开 | 下载已签名 Windows 安装包（仅 `GET`） |
+
+---
+
+## 8. Wave 1–4 变更摘要（2026-12-29）
+
+### 已下线 / 精简端点
+- AI 去 AI 味工坊：移除 `/corpus`、`/feed/*`、`/corpus/review`、`/corpus/rollback`、`/eval`、`/adopt`、`/api/admin/ai-tone/feedback`，仅保留 `detect` / `rewrite` / `rewrite-docx`。
+- Copilot 自进化与每人 5-Provider 凭据：移除 `/api/copilot/my-skill`、`/api/admin/users/{uid}/copilot-skill*`、`/api/me/credentials*`、`/api/admin/users/{uid}/credentials*`；收敛为管理员 `GET/PUT/DELETE /api/admin/ai-config`。
+- 其他移除：`POST /api/v7/units/{uid}/audit/match-photos`、同步 `GET /api/v7/projects/{pid}/export-pack`（改异步 `/export-pack/jobs`）、同步 `POST /api/v7/projects/{pid}/ppt/generate`（改 `/ppt/plan` + `/ppt/jobs`）、`/api/backup/*`、`POST /api/public/landing-visit`。
+
+### 新增核心端点
+- **管理员与自助账号**：`GET /api/admin/projects-catalog`、`GET/PUT/DELETE /api/admin/ai-config`、`POST /api/me/password`；角色新增 `supervisor`（项目督导）。
+- **申报书预览 / 阶段汇报 / 财务总台账**：`POST /api/v7/projects/parse-proposal`、`POST /api/v7/projects/{pid}/reports/generate`、`GET/POST /api/v7/projects/{pid}/expenses`、`PATCH/DELETE /api/v7/projects/{pid}/expenses/{eid}`、`POST /api/v7/projects/{pid}/units/batch-workflow`。
+- **项目级 19 项档案**：`POST/DELETE /api/v7/projects/{pid}/deliverables/{key}`、`PATCH .../status`。
+- **单元闭环与多态**：`DELETE /api/v7/units/{uid}`（软删）/`POST .../restore`、`DELETE .../notes/{nid}`、`DELETE .../participants/{pid}`、`POST .../inbox/batch-resolve`、`POST .../deliverables/{key}/upload`、`PATCH .../deliverables/{key}/status`、`POST .../review-comments`、`POST .../sessions`、`GET .../attendance-matrix?format=json|xlsx`。
+- **统一机构资料中心**：`GET /api/kb/public/docs`、`POST .../upload`、`POST .../from-deliverable`、`DELETE .../doc/{token}`、`GET .../search`（PG `kb_documents` 上传即索引）。
+- **日历订阅与站内通知**：`GET /api/v7/calendar`、`GET /api/v7/calendar/ics-token`、`GET /api/v7/calendar/{token}.ics`、`GET /api/notifications`、`POST /api/notifications/read`。

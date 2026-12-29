@@ -248,6 +248,11 @@ def collect_project_ppt_materials(
         raise FileNotFoundError(f"项目不存在：{project_id}")
 
     all_units = _repo.list_units(conn, project_id)
+    group_parents_with_children = {
+        str(u.get("parent_unit_id") or "")
+        for u in all_units
+        if u.get("unit_kind") == "group_session" and u.get("parent_unit_id")
+    }
     indicators = _repo.list_indicators(conn, project_id)
     budget_lines = _repo.list_budget_lines(conn, project_id)
     allowed_ids = {str(x).strip() for x in (unit_ids or []) if str(x).strip()}
@@ -267,6 +272,11 @@ def collect_project_ppt_materials(
 
     for u in all_units:
         uid = str(u["id"])
+        # 保密个案严禁进入汇报 PPT；有子节次的小组父容器不重复计为单独一场活动
+        if u.get("unit_kind") == "case":
+            continue
+        if u.get("unit_kind") == "group" and uid in group_parents_with_children:
+            continue
         if allowed_ids and uid not in allowed_ids:
             continue
         facts = _repo.ensure_unit_facts(conn, uid)

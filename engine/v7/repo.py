@@ -492,6 +492,8 @@ def create_unit(
     legacy_dirname: str | None = None,
     case_person_id: int | None = None,
     case_pseudonym: str = "",
+    case_stage: str = "",
+    case_owner_id: int | None = None,
     workflow_stage: str = "draft",
     workflow_note: str = "",
     workflow_by: str = "",
@@ -509,8 +511,9 @@ def create_unit(
         INSERT INTO v7_service_units (
             id, project_id, indicator_id, parent_unit_id, unit_kind, seq_no,
             session_no, code, title, legacy_dirname, case_person_id, case_pseudonym,
+            case_stage, case_owner_id,
             workflow_stage, workflow_note, workflow_by, na_deliverables
-        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         """,
         (
             uid,
@@ -525,6 +528,8 @@ def create_unit(
             legacy_dirname,
             case_person_id,
             str(case_pseudonym or "").strip(),
+            str(case_stage or "").strip(),
+            case_owner_id,
             str(workflow_stage or "draft").strip(),
             str(workflow_note or "").strip(),
             str(workflow_by or "").strip(),
@@ -648,6 +653,8 @@ def update_unit(
         "title",
         "case_person_id",
         "case_pseudonym",
+        "case_stage",
+        "case_owner_id",
         "workflow_stage",
         "workflow_note",
         "workflow_by",
@@ -668,7 +675,7 @@ def update_unit(
             if parsed_seq is not None:
                 sets.append(f"{k} = %s")
                 params.append(parsed_seq)
-        elif k in ("session_no", "case_person_id"):
+        elif k in ("session_no", "case_person_id", "case_owner_id"):
             sets.append(f"{k} = %s")
             params.append(_to_int(v, None))
         elif k in ("indicator_id", "parent_unit_id", "workflow_at"):
