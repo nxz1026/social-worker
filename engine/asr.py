@@ -1,9 +1,8 @@
-"""服务端语音转文字兜底引擎（复用本机 faster-whisper 模型，免重复装依赖）。
+"""服务端语音转文字兜底引擎（直接调用本机 faster-whisper）。
 
 调用链：
-1. 优先尝试当前 Python 进程直接导入 ``faster_whisper``；
-2. 未安装时，调用 ``SW_ASR_PYTHON``（默认探测 ``/home/ubuntu/DSH/sw-bridge/.venv/bin/python``）
-   子进程执行转写，共享同一份本地 Whisper 模型缓存。
+1. 优先在当前 Python 进程直接导入 ``faster_whisper``；
+2. 未安装时，若显式配置了 ``SW_ASR_PYTHON``，则通过子进程调用该独立 Python 环境。
 """
 from __future__ import annotations
 
@@ -21,10 +20,7 @@ MAX_AUDIO_BYTES = int(os.environ.get("SW_ASR_MAX_BYTES", str(15 * 1024 * 1024)))
 DEFAULT_MODEL = os.environ.get("SW_ASR_MODEL", "small")
 ASR_TIMEOUT_SECONDS = int(os.environ.get("SW_ASR_TIMEOUT_SECONDS", "60"))
 
-_CANDIDATE_PYTHONS = (
-    "/home/ubuntu/DSH/sw-bridge/.venv/bin/python",
-    "/srv/sw-bridge/.venv/bin/python",
-)
+_CANDIDATE_PYTHONS: tuple[str, ...] = ()
 
 
 class AsrUnavailableError(RuntimeError):

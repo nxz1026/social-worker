@@ -1,7 +1,7 @@
-"""本地零成本 OCR 适配层（优先进程内 RapidOCR，缺失时子进程复用 sw-bridge 虚拟环境）。
+"""本地零成本 OCR 适配层（默认进程内懒加载 RapidOCR，可选通过 SW_OCR_PYTHON 指定独立 Python）。
 
 设计准则：
-- 零新增依赖；
+- 进程内优先，零外部仓库路径依赖；
 - 线程安全懒加载单例；
 - 图片损坏、超时或无可用 OCR 引擎时返回空串 `""`，绝不阻断收件箱主流程。
 """
@@ -19,10 +19,7 @@ from typing import Any
 log = logging.getLogger("socialwork.v7.local_ocr")
 
 OCR_TIMEOUT_SECONDS = int(os.environ.get("SW_OCR_TIMEOUT_SECONDS", "30"))
-_CANDIDATE_PYTHONS = (
-    "/home/ubuntu/DSH/sw-bridge/.venv/bin/python",
-    "/srv/sw-bridge/.venv/bin/python",
-)
+_CANDIDATE_PYTHONS: tuple[str, ...] = ()
 
 _ENGINE: Any = None
 _ENGINE_TRIED = False

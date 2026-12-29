@@ -9,7 +9,7 @@
 | **Web 工作台** | Vue 3.5 + TypeScript + Vite（`web-src/` → `web/`） | 宽屏三脉冲工作台、项目活账本、模板套系、管理员用户/Token 管理 |
 | **Windows 桌面端** | Tauri 2 轻壳（`social-worker-desktop` **`v0.6.11`**） | 在线复用 `/app/`，提供 WPS 精修回传（乐观锁冲突保护）、受控项目目录 + 活动子目录隔离、收件箱直传、本地导出、自动更新 |
 | **移动端（H5 & 鸿蒙）** | `#/m/` 3-Tab 轻应用 + `social-worker-harmony` `v0.2.0` | **室外活动采集器**（现场采 / 活动待办 / 居民走访）：防传串上下文、双入口拍照/相册、分拣回执、红黄灯提醒、离线防丢队列、语音速记与 30 天长效会话 |
-| **飞书机器人** | `sw-bridge` v7 薄适配层 | 一键免登直跳 `#/m/units/<id>`、审阅卡片、语音转写与 Copilot 转发 |
+| **飞书机器人（可选/已停用）** | `sw-bridge`（已退役，按需启停） | 语音（`faster-whisper`）与 OCR（`RapidOCR`）已内聚至 `social-worker` 主进程 |
 
 ## 核心特性
 
