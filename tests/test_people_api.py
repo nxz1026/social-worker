@@ -131,7 +131,7 @@ def env(monkeypatch):
         cur.execute(BASE_SCHEMA)
     c.commit()
     run_migrations(DSN)
-    monkeypatch.setattr(R, "_canon_project", lambda n: str(n).strip())
+    monkeypatch.setattr(R, "_canon_project", lambda n, *_a, **_kw: str(n).strip())
     app = FastAPI()
     app.include_router(R.router)
     who = {"u": "ed"}

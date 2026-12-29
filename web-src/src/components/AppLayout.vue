@@ -28,7 +28,7 @@ const pendingFiles = ref<string[]>([]);
 const isNarrowViewport = ref(typeof window !== 'undefined' ? window.innerWidth <= 768 : false);
 const showMobileEntry = computed(() => !hasSwHost() && isNarrowViewport.value);
 
-const ROLE_LABELS: Record<string, string> = { admin: '管理员', editor: '社工', viewer: '只读' };
+const ROLE_LABELS: Record<string, string> = { admin: '管理员', supervisor: '项目督导', editor: '社工', viewer: '只读' };
 const roleLabel = computed(() => ROLE_LABELS[String(session.user?.role || '')] || '成员');
 const THEME_OPTIONS: Array<{ value: ThemeMode; label: string }> = [
   { value: 'light', label: '柔白' },

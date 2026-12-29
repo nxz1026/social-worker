@@ -97,7 +97,11 @@ export function setMoreToolsOpen(open: boolean): void {
 }
 
 export const isAdmin = computed(() => session.user?.role === 'admin');
-export const canWrite = computed(() => session.user?.role === 'admin' || session.user?.role === 'editor');
+export const isSupervisor = computed(() => session.user?.role === 'supervisor');
+export const canReview = computed(() => session.user?.role === 'admin' || session.user?.role === 'supervisor');
+export const canWrite = computed(
+  () => session.user?.role === 'admin' || session.user?.role === 'supervisor' || session.user?.role === 'editor',
+);
 
 export function toast(message: string, kind: ToastItem['kind'] = 'info'): void {
   const id = ++toastSeq;

@@ -31,6 +31,7 @@ const props = defineProps<{
   busy: string;
   initiallyCollapsed: boolean;
   stage?: WorkbenchStep;
+  highlightKey?: string;
 }>();
 
 const currentStage = computed<WorkbenchStep>(() => props.stage || 'all');
@@ -53,6 +54,11 @@ const emit = defineEmits<{
 
 const collapsed = ref(props.initiallyCollapsed);
 
+function onDeletePhoto(ph: AssetItem) {
+  if (!window.confirm('确认移除这张照片？')) return;
+  emit('delete-asset', ph.id);
+}
+
 const expenseTotal = computed(() =>
   props.expensesDraft.reduce((acc, it) => acc + Number(it.amount || 0), 0),
 );
@@ -66,7 +72,12 @@ defineExpose({ setCollapsed: (v: boolean) => { collapsed.value = v; } });
 </script>
 
 <template>
-  <section class="card stack" style="gap: 14px;">
+  <section
+    class="card stack"
+    :class="{ 'guide-spotlight': highlightKey === 'facts' }"
+    data-jump-key="facts"
+    style="gap: 14px;"
+  >
     <div class="card-head" style="margin: 0;">
       <h3 class="card-title" :title="`数据版本 v${factsRev}`">📋 活动信息</h3>
       <div class="row">
@@ -122,7 +133,13 @@ defineExpose({ setCollapsed: (v: boolean) => { collapsed.value = v; } });
         </table>
       </div>
 
-      <div v-if="showPhotos && photos.length" class="stack" style="gap: 8px;">
+      <div
+        v-if="showPhotos && photos.length"
+        class="stack"
+        :class="{ 'guide-spotlight': highlightKey === 'photos' }"
+        data-jump-key="photos"
+        style="gap: 8px;"
+      >
         <div class="row" style="justify-content: space-between;">
           <strong>{{ showPhotoTags ? `现场照片与物资标签（${photos.length} 张）` : `现场照片（${photos.length} 张）` }}</strong>
         </div>
@@ -132,7 +149,7 @@ defineExpose({ setCollapsed: (v: boolean) => { collapsed.value = v; } });
             <div class="photo-tile-body">
               <div class="row" style="justify-content: space-between; gap: 4px;">
                 <div class="nav-ellipsis" style="font-size: 11px; flex: 1;" :title="ph.orig_filename">{{ ph.orig_filename }}</div>
-                <button v-if="canWrite" class="btn ghost sm" style="padding: 0 4px; font-size: 11px;" type="button" title="从本活动移除" @click="emit('delete-asset', ph.id)">×</button>
+                <button v-if="canWrite" class="btn ghost sm" style="padding: 0 4px; font-size: 11px;" type="button" title="从本活动移除" @click="onDeletePhoto(ph)">×</button>
               </div>
               <div v-if="showPhotoTags && nonConsumableNames.length" class="row" style="gap: 3px;">
                 <button

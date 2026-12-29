@@ -49,21 +49,32 @@ def admin_users(conn=Depends(db), user=Depends(require_admin)):
     return {"items": out}
 
 def valid_role(role: str) -> str:
-    if role not in ("admin", "editor", "viewer"):
-        raise HTTPException(400, "角色非法")
+    if role not in ("admin", "supervisor", "editor", "viewer"):
+        raise HTTPException(400, "角色非法（可选：admin / supervisor / editor / viewer）")
     return role
 
-def _canonical_project(name: str) -> str:
-    """项目授权统一存中文项目名（目录名）；传 short 时尽量归一到目录名。
+def _v7_projects_list(conn) -> list[dict]:
+    if conn is None:
+        return []
+    try:
+        from engine.v7 import repo as _v7_repo
+        return _v7_repo.list_projects(conn)
+    except Exception:
+        return []
 
-    认不出的名字返回空串，由调用方决定怎么处理。2026-12-09：以前是原样
-    返回，于是传 `community-a` 这种老英文键 / 拼错的项目名也能落库——这种授权
-    在任何 project_access 检查里都等于没授权（全 403），用户管理页面却
-    显示一个不存在的项目，管理员看不出问题。
-    """
+def _canonical_project(name: str, conn=None) -> str:
+    """项目授权优先匹配 PG v7_projects（含 aliases），未命中再回退旧磁盘项目目录。"""
     raw = str(name or "").strip()
     if not raw:
         return ""
+    if conn is not None:
+        try:
+            from engine.v7 import repo as _v7_repo
+            proj = _v7_repo.get_project(conn, raw)
+            if proj is not None:
+                return str(proj.get("slug") or proj.get("name") or raw)
+        except Exception as exc:
+            import logging; logging.getLogger(__name__).warning("v7 project lookup failed: %s", exc)
     try:
         for item in _projects.list_projects():
             pname = str(item.get("name") or "")
@@ -74,15 +85,18 @@ def _canonical_project(name: str) -> str:
     return ""
 
 
-def _known_project_names() -> list[str]:
-    """项目根目录里真实存在的项目名（用于报错提示与「是否要校验」判定）。"""
+def _known_project_names(conn=None) -> list[str]:
+    """优先从 PG v7_projects 返回可选项目名，空库时回退旧磁盘目录。"""
+    v7_items = _v7_projects_list(conn)
+    if v7_items:
+        return [str(i.get("slug") or i.get("name") or "") for i in v7_items if i.get("slug") or i.get("name")]
     try:
         return [str(i.get("name") or "") for i in _projects.list_projects()
                 if i.get("name")]
     except Exception:
         return []
 
-def _projects_payload(raw) -> dict[str, str]:
+def _projects_payload(raw, conn=None) -> dict[str, str]:
     """projects 入参归一：dict{项目: readonly/write}；旧 list 按全 write 兼容。"""
     if raw is None:
         return {}
@@ -92,13 +106,11 @@ def _projects_payload(raw) -> dict[str, str]:
         items = list(raw.items())
     else:
         raise HTTPException(400, "projects 必须是对象或数组")
-    known = _known_project_names()
+    known = _known_project_names(conn)
     out: dict[str, str] = {}
     for name, access in items:
-        key = _canonical_project(name)
+        key = _canonical_project(name, conn)
         if not key:
-            # 项目根还没建（全新安装）时无从判断，保持原样入库；有项目却对不上
-            # 的一律拒收，避免出现「页面显示有权限、实际全 403」的幽灵授权。
             if known:
                 raise HTTPException(
                     400, f"未知项目 {name}（可选：{'、'.join(known)}）")
@@ -110,6 +122,24 @@ def _projects_payload(raw) -> dict[str, str]:
             raise HTTPException(400, f"项目权限非法：{access}（只能 readonly / write）")
         out[key] = acc
     return out
+
+
+@router.get("/api/admin/projects-catalog")
+def admin_projects_catalog(conn=Depends(db), user=Depends(require_admin)):
+    """返回全部 v7 项目清单供管理员给用户授权。"""
+    items = _v7_projects_list(conn)
+    return {
+        "items": [
+            {
+                "id": p["id"],
+                "slug": p.get("slug") or p["name"],
+                "name": p["name"],
+                "short_name": p.get("short_name") or p.get("slug") or p["name"],
+                "status": p.get("status") or "active",
+            }
+            for p in items
+        ]
+    }
 
 def _save_projects(cur, uid: int, projects: dict[str, str]) -> None:
     """覆盖式写项目授权：先清空该用户的旧授权，再逐条插入。"""
@@ -126,7 +156,7 @@ def admin_create_user(body: dict, request: Request, conn=Depends(db),
     password = body.get("password") or ""
     real_name = str(body.get("real_name") or "").strip()
     role = valid_role(body.get("role") or "viewer")
-    projects = _projects_payload(body.get("projects"))
+    projects = _projects_payload(body.get("projects"), conn)
     if not username or not password:
         raise HTTPException(400, "用户名或密码为空")
     with conn.cursor() as cur:
@@ -183,7 +213,7 @@ def admin_update_user(uid: int, body: dict, request: Request, conn=Depends(db),
             # 改密后旧 token 必须立即失效，否则泄漏的会话还能用满 12 小时
             cur.execute("DELETE FROM sessions WHERE user_id=%s", (uid,))
         if "projects" in body:
-            _save_projects(cur, uid, _projects_payload(body["projects"]))
+            _save_projects(cur, uid, _projects_payload(body["projects"], conn))
     conn.commit()
     audit(conn, user["id"], "update_user", target=str(uid),
           detail=body, ip=request.client.host)

@@ -1,10 +1,18 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue';
 import { useRouter } from 'vue-router';
-import { miscApi } from '@/api/v7';
+import { miscApi, type AgencyAiConfig, type ProjectCatalogItem } from '@/api/v7';
 import { isAdmin, session, toast } from '@/stores/session';
 
-type Role = 'admin' | 'editor' | 'viewer';
+type Role = 'admin' | 'supervisor' | 'editor' | 'viewer';
+type ProjectAccess = 'readonly' | 'write';
+
+const ROLE_LABELS: Record<Role, string> = {
+  admin: '管理员',
+  supervisor: '项目督导',
+  editor: '社工',
+  viewer: '只读',
+};
 
 interface AdminUserRow {
   id: number;
@@ -14,6 +22,7 @@ interface AdminUserRow {
   enabled: boolean;
   feishu_bound?: boolean;
   created_at?: string;
+  projects?: Record<string, string> | string[];
 }
 
 interface ApiKeyRow {
@@ -31,11 +40,30 @@ interface ApiKeyRow {
 }
 
 const router = useRouter();
-const tab = ref<'users' | 'keys' | 'audit'>('users');
+const tab = ref<'users' | 'ai' | 'audit' | 'keys'>('users');
 const users = ref<AdminUserRow[]>([]);
 const keys = ref<ApiKeyRow[]>([]);
 const audits = ref<Array<Record<string, unknown>>>([]);
+const projectsCatalog = ref<ProjectCatalogItem[]>([]);
 const loading = ref(false);
+
+// 机构 AI 配置
+const aiConfig = ref<AgencyAiConfig | null>(null);
+const aiLoading = ref(false);
+const aiSaving = ref(false);
+const aiForm = reactive({
+  base_url: '',
+  api_key: '',
+  model_id: '',
+});
+const AI_SOURCE_LABELS: Record<string, string> = {
+  agency: '机构配置',
+  env: '环境变量',
+  none: '未配置',
+};
+
+// 用户项目授权 { projectSlug: readonly|write }
+const userProjects = reactive<Record<string, ProjectAccess>>({});
 
 // Token 明文缓存（仅在管理员点击「显示」后按需解密放入内存）
 const revealedTokens = reactive<Record<number, string>>({});
@@ -108,15 +136,62 @@ async function loadAudits() {
   audits.value = a.items || [];
 }
 
+async function loadProjectsCatalog() {
+  const res = await miscApi.adminProjectsCatalog();
+  projectsCatalog.value = res.items || [];
+}
+
+async function loadAiConfig() {
+  aiLoading.value = true;
+  try {
+    const res = await miscApi.adminGetAiConfig();
+    aiConfig.value = res;
+    aiForm.base_url = res.llm?.base_url || '';
+    aiForm.model_id = res.llm?.model_id || '';
+    aiForm.api_key = '';
+  } catch (err) {
+    toast(err instanceof Error ? err.message : '加载机构 AI 配置失败', 'err');
+  } finally {
+    aiLoading.value = false;
+  }
+}
+
 async function loadAll() {
   loading.value = true;
   try {
-    await Promise.all([loadUsers(), loadKeys(), loadAudits()]);
+    await Promise.all([loadUsers(), loadKeys(), loadAudits(), loadProjectsCatalog(), loadAiConfig()]);
   } catch (err) {
     toast(err instanceof Error ? err.message : '加载管理数据失败', 'err');
   } finally {
     loading.value = false;
   }
+}
+
+function clearUserProjects() {
+  for (const k of Object.keys(userProjects)) delete userProjects[k];
+}
+
+function onToggleProject(slug: string, ev: Event) {
+  const checked = Boolean((ev.target as HTMLInputElement).checked);
+  if (checked) {
+    if (!userProjects[slug]) userProjects[slug] = 'write';
+  } else {
+    delete userProjects[slug];
+  }
+}
+
+function projectsFromUser(u: AdminUserRow): Record<string, ProjectAccess> {
+  const out: Record<string, ProjectAccess> = {};
+  const raw = u.projects;
+  if (Array.isArray(raw)) {
+    for (const p of raw) if (String(p || '').trim()) out[String(p)] = 'write';
+  } else if (raw && typeof raw === 'object') {
+    for (const [k, v] of Object.entries(raw)) {
+      if (!k) continue;
+      out[k] = String(v).toLowerCase() === 'readonly' ? 'readonly' : 'write';
+    }
+  }
+  return out;
 }
 
 function openCreateUser() {
@@ -126,6 +201,7 @@ function openCreateUser() {
   userForm.role = 'editor';
   userForm.password = '';
   userForm.enabled = true;
+  clearUserProjects();
   showUserModal.value = true;
 }
 
@@ -136,6 +212,8 @@ function openEditUser(u: AdminUserRow) {
   userForm.role = u.role;
   userForm.password = '';
   userForm.enabled = u.enabled !== false;
+  clearUserProjects();
+  Object.assign(userProjects, projectsFromUser(u));
   showUserModal.value = true;
 }
 
@@ -158,6 +236,7 @@ async function saveUser() {
         real_name: userForm.real_name.trim(),
         role: userForm.role,
         password: userForm.password,
+        projects: { ...userProjects },
       });
       toast(`已新建用户 ${username}`, 'ok');
     } else {
@@ -167,11 +246,13 @@ async function saveUser() {
         role?: Role;
         enabled?: boolean;
         password?: string;
+        projects?: Record<string, ProjectAccess>;
       } = {
         username,
         real_name: userForm.real_name.trim(),
         role: userForm.role,
         enabled: userForm.enabled,
+        projects: { ...userProjects },
       };
       if (userForm.password) payload.password = userForm.password;
       await miscApi.adminUpdateUser(editingUser.value.id, payload);
@@ -292,6 +373,47 @@ async function revokeKey(k: ApiKeyRow) {
   }
 }
 
+async function saveAiConfig() {
+  if (aiSaving.value) return;
+  aiSaving.value = true;
+  try {
+    const body: { base_url?: string; api_key?: string; model_id?: string } = {
+      base_url: aiForm.base_url.trim(),
+      model_id: aiForm.model_id.trim(),
+    };
+    if (aiForm.api_key.trim()) body.api_key = aiForm.api_key.trim();
+    const res = await miscApi.adminPutAiConfig(body);
+    aiConfig.value = res;
+    aiForm.base_url = res.llm?.base_url || '';
+    aiForm.model_id = res.llm?.model_id || '';
+    aiForm.api_key = '';
+    toast('机构 AI 配置已保存', 'ok');
+    await loadAudits();
+  } catch (err) {
+    toast(err instanceof Error ? err.message : '保存 AI 配置失败', 'err');
+  } finally {
+    aiSaving.value = false;
+  }
+}
+
+async function clearAiConfig() {
+  if (!window.confirm('确定清空机构级 AI 配置？清空后将回退到环境变量或未配置状态。')) return;
+  aiSaving.value = true;
+  try {
+    const res = await miscApi.adminDeleteAiConfig();
+    aiConfig.value = res;
+    aiForm.base_url = res.llm?.base_url || '';
+    aiForm.model_id = res.llm?.model_id || '';
+    aiForm.api_key = '';
+    toast('机构 AI 配置已清空', 'ok');
+    await loadAudits();
+  } catch (err) {
+    toast(err instanceof Error ? err.message : '清空 AI 配置失败', 'err');
+  } finally {
+    aiSaving.value = false;
+  }
+}
+
 onMounted(async () => {
   if (!isAdmin.value) {
     toast('仅管理员可访问系统管理', 'warn');
@@ -307,13 +429,16 @@ onMounted(async () => {
     <div class="card row" style="justify-content: space-between; flex-wrap: wrap; gap: 8px;">
       <div class="tabs" style="margin: 0;">
         <button class="tab-btn" :class="{ active: tab === 'users' }" type="button" @click="tab = 'users'">
-          用户管理 ({{ users.length }})
+          团队与项目权限 ({{ users.length }})
         </button>
-        <button class="tab-btn" :class="{ active: tab === 'keys' }" type="button" @click="tab = 'keys'">
-          API Token 管理 ({{ keys.length }})
+        <button class="tab-btn" :class="{ active: tab === 'ai' }" type="button" @click="tab = 'ai'">
+          机构 AI 配置
         </button>
         <button class="tab-btn" :class="{ active: tab === 'audit' }" type="button" @click="tab = 'audit'">
-          审计日志 ({{ audits.length }})
+          操作审计 ({{ audits.length }})
+        </button>
+        <button class="tab-btn" :class="{ active: tab === 'keys' }" type="button" @click="tab = 'keys'">
+          开发者密钥 ({{ keys.length }})
         </button>
       </div>
       <div class="row" style="gap: 6px;">
@@ -344,7 +469,7 @@ onMounted(async () => {
             <td class="mono">{{ u.id }}</td>
             <td><strong>{{ u.username }}</strong><span v-if="u.id === session.user?.id" class="muted" style="font-size: 11px;"> (本人)</span></td>
             <td>{{ u.real_name || '—' }}</td>
-            <td><span class="badge brand">{{ u.role }}</span></td>
+            <td><span class="badge brand">{{ ROLE_LABELS[u.role] || u.role }}</span></td>
             <td><span class="badge" :class="u.enabled !== false ? 'ok' : 'err'">{{ u.enabled !== false ? '启用' : '禁用' }}</span></td>
             <td><span class="badge" :class="u.feishu_bound ? 'ok' : 'muted'">{{ u.feishu_bound ? '已绑定' : '未绑定' }}</span></td>
             <td style="text-align: right; white-space: nowrap;">
@@ -365,6 +490,53 @@ onMounted(async () => {
           <tr v-if="!users.length"><td colspan="7" class="muted" style="padding: 18px; text-align: center;">暂无用户</td></tr>
         </tbody>
       </table>
+    </div>
+
+    <!-- 机构 AI 配置 -->
+    <div v-else-if="tab === 'ai'" class="stack">
+      <div class="card stack" style="gap: 12px; max-width: 720px;">
+        <div class="card-head" style="margin: 0;">
+          <div>
+            <h3 class="card-title">机构 AI 配置</h3>
+            <div class="muted" style="margin-top: 4px;">
+              当前生效来源：
+              <span class="badge" :class="aiConfig?.source === 'agency' ? 'ok' : aiConfig?.source === 'env' ? 'warn' : 'muted'">
+                {{ AI_SOURCE_LABELS[aiConfig?.source || 'none'] || aiConfig?.source }}
+              </span>
+              <span v-if="aiConfig?.llm?.has_api_key" class="badge ok" style="margin-left: 6px;">已配置密钥</span>
+            </div>
+          </div>
+          <button class="btn sm" type="button" :disabled="aiLoading" @click="loadAiConfig">
+            {{ aiLoading ? '刷新中…' : '刷新' }}
+          </button>
+        </div>
+        <div v-if="aiConfig?.source === 'env'" class="muted" style="padding: 8px 10px; background: var(--warn-bg); border-radius: 8px;">
+          当前使用环境变量中的 LLM 配置；保存下方内容将覆盖为机构级配置。
+        </div>
+        <label class="field">
+          <span>Base URL</span>
+          <input v-model="aiForm.base_url" placeholder="https://api.example.com/v1" autocomplete="off" />
+        </label>
+        <label class="field">
+          <span>API Key（留空保持不变）</span>
+          <input
+            v-model="aiForm.api_key"
+            type="password"
+            autocomplete="new-password"
+            :placeholder="aiConfig?.llm?.has_api_key ? '已配置，留空则保持不变' : '请输入 API Key'"
+          />
+        </label>
+        <label class="field">
+          <span>模型 ID</span>
+          <input v-model="aiForm.model_id" placeholder="例如：deepseek-chat" autocomplete="off" />
+        </label>
+        <div class="row" style="justify-content: flex-end;">
+          <button class="btn danger sm" type="button" :disabled="aiSaving" @click="clearAiConfig">清空配置</button>
+          <button class="btn primary sm" type="button" :disabled="aiSaving" @click="saveAiConfig">
+            {{ aiSaving ? '保存中…' : '保存配置' }}
+          </button>
+        </div>
+      </div>
     </div>
 
     <!-- API Token 管理 -->
@@ -472,7 +644,8 @@ onMounted(async () => {
             <span>角色 *</span>
             <select v-model="userForm.role" :disabled="Boolean(editingUser && editingUser.id === session.user?.id)">
               <option value="viewer">viewer（只读）</option>
-              <option value="editor">editor（编辑）</option>
+              <option value="editor">editor（社工）</option>
+              <option value="supervisor">supervisor（项目督导）</option>
               <option value="admin">admin（管理员）</option>
             </select>
           </label>
@@ -488,6 +661,32 @@ onMounted(async () => {
           <span>{{ editingUser ? '新密码（留空不修改）' : '初始密码 *' }}</span>
           <input v-model="userForm.password" type="password" autocomplete="new-password" :placeholder="editingUser ? '不修改请留空' : '请输入初始密码'" />
         </label>
+        <div class="field">
+          <span>项目授权（admin 角色恒有全部项目权限；其他角色仅可访问勾选项目）</span>
+          <div class="project-auth-list">
+            <div v-for="p in projectsCatalog" :key="p.id" class="project-auth-row">
+              <label class="row" style="gap: 6px; flex: 1; min-width: 0; cursor: pointer;">
+                <input
+                  type="checkbox"
+                  style="width: auto;"
+                  :checked="Boolean(userProjects[p.slug])"
+                  @change="onToggleProject(p.slug, $event)"
+                />
+                <span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">{{ p.short_name || p.name }}</span>
+                <span class="muted mono">{{ p.slug }}</span>
+              </label>
+              <select
+                v-if="userProjects[p.slug]"
+                v-model="userProjects[p.slug]"
+                style="width: 108px; flex-shrink: 0;"
+              >
+                <option value="readonly">只读</option>
+                <option value="write">可编辑</option>
+              </select>
+            </div>
+            <div v-if="!projectsCatalog.length" class="muted">暂无可授权项目</div>
+          </div>
+        </div>
         <div class="row" style="justify-content: flex-end;">
           <button class="btn" type="button" @click="showUserModal = false">取消</button>
           <button class="btn primary" type="button" :disabled="savingUser" @click="saveUser">

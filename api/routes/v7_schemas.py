@@ -190,6 +190,52 @@ class UpdateAssetTagsBody(_StrictModel):
     collection_key: str | None = None
 
 
+class ReviewCommentBody(_StrictModel):
+    content: str = Field(..., min_length=1, max_length=2000)
+    deliverable_key: str = ""
+
+
+class DeliverableStatusBody(_StrictModel):
+    status: Literal["active", "na"] = "active"
+
+
+class BatchResolveInboxBody(_StrictModel):
+    decision: Literal["apply", "dismiss", "ignore", "cancel"] = "apply"
+    inbox_ids: list[str] | None = None
+
+
+class BatchWorkflowBody(_StrictModel):
+    unit_ids: list[str] = Field(..., min_length=1)
+    action: Literal["submit", "approve", "reject", "reopen"]
+    comment: str = ""
+
+
+class ExportPackJobBody(_StrictModel):
+    date_start: str | None = None
+    date_end: str | None = None
+    unit_ids: list[str] | None = None
+
+
+class CreateProjectExpenseBody(_StrictModel):
+    item_name: str = Field(..., min_length=1)
+    budget_category: str = "管理费"
+    amount: float = Field(default=0.0, ge=0)
+    incurred_date: str = ""
+    reimbursement_status: Literal["unclaimed", "submitted", "paid"] = "unclaimed"
+    note: str = ""
+    invoice_asset_id: str | None = None
+
+
+class UpdateProjectExpenseBody(_StrictModel):
+    item_name: str | None = None
+    budget_category: str | None = None
+    amount: float | None = Field(default=None, ge=0)
+    incurred_date: str | None = None
+    reimbursement_status: Literal["unclaimed", "submitted", "paid"] | None = None
+    note: str | None = None
+    invoice_asset_id: str | None = None
+
+
 INBOX_OPENAPI_EXTRA: dict[str, Any] = {
     "requestBody": {
         "required": True,

@@ -59,7 +59,15 @@ def render_detail(items: list[dict], dst: Path, template: Path | None = None) ->
 
     workbook = openpyxl.load_workbook(str(template))
     sheet = workbook.active
-    for index, item in enumerate(items[:MAX_ROWS], start=2):
+    total_row = 22
+    if len(items) > MAX_ROWS:
+        extra = len(items) - MAX_ROWS
+        sheet.insert_rows(total_row, amount=extra)
+        total_row += extra
+        for idx in range(1, len(items) + 1):
+            sheet.cell(row=1 + idx, column=1, value=idx)
+    for index, item in enumerate(items, start=2):
+        sheet.cell(row=index, column=1, value=index - 1)
         sheet.cell(row=index, column=2, value=item.get("date") or "")
         sheet.cell(row=index, column=3, value=item.get("invoice_no") or "")
         sheet.cell(row=index, column=4, value=item.get("merchant") or "")
@@ -69,6 +77,10 @@ def render_detail(items: list[dict], dst: Path, template: Path | None = None) ->
             sheet.cell(row=index, column=6, value=float(amount))
         if item.get("parse_error"):
             sheet.cell(row=index, column=7, value="待核对")
+    # 动态修正末行合计公式，确保超过 20 行也不丢行
+    last_data_row = max(21, 1 + len(items))
+    sheet.cell(row=total_row, column=1, value="合计")
+    sheet.cell(row=total_row, column=6, value=f"=SUM(F2:F{last_data_row})")
 
     dst.parent.mkdir(parents=True, exist_ok=True)
     workbook.save(str(dst))

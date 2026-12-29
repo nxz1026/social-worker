@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from io import BytesIO
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
 
 from api.deps import current_user, db
@@ -15,9 +15,11 @@ from api.shared import audit as _audit_mod
 from engine import suites
 from engine.v7 import audit_engine, blob_store, db as _db, exporter, inbox_pipeline, repo, series_and_case
 from .v7_common import (
+    can_review_project,
     content_disposition,
     invalidate_v7_dashboard_cache,
     is_admin,
+    read_upload_bounded,
     require_v7_project,
     require_v7_unit,
     v7_blobs_root,
@@ -25,7 +27,9 @@ from .v7_common import (
 from .v7_schemas import (
     AddNoteBody,
     CreateUnitBody,
+    DeliverableStatusBody,
     PutParticipantsBody,
+    ReviewCommentBody,
     UpdateFactsBody,
     UpdateUnitBody,
     WorkflowBody,
@@ -58,20 +62,36 @@ def api_v7_list_units(
     project_id: str,
     unit_kind: str | None = None,
     parent_unit_id: str | None = None,
+    include_deleted: bool = False,
     user=Depends(current_user),
     conn=Depends(db),
 ):
     proj = require_v7_project(conn, user, project_id)
-    units = repo.list_units(conn, proj["id"], unit_kind=unit_kind, parent_unit_id=parent_unit_id)
+    units = repo.list_units(
+        conn,
+        proj["id"],
+        unit_kind=unit_kind,
+        parent_unit_id=parent_unit_id,
+        include_deleted=include_deleted,
+    )
     out: list[dict[str, Any]] = []
     for u in units:
         facts = repo.get_unit_facts(conn, u["id"]) or {}
+        aud_sum = repo.parse_unit_audit_summary(u)
+        pending_row = _db.fetchone_dict(
+            conn,
+            "SELECT COUNT(*) AS cnt FROM v7_inbox_items WHERE unit_id = %s AND status = 'pending'",
+            (u["id"],),
+        )
         out.append({
             **u,
             "occurred_date": facts.get("occurred_date") or "",
             "actual_count": facts.get("actual_count"),
             "settled_amount": facts.get("settled_amount"),
             "facts_rev": facts.get("facts_rev") or 1,
+            "red_count": int(aud_sum.get("red_count") or 0),
+            "amber_count": int(aud_sum.get("amber_count") or 0),
+            "pending_inbox_count": int((pending_row or {}).get("cnt") or 0),
         })
     return {"total": len(out), "items": out}
 
@@ -153,6 +173,7 @@ def api_v7_get_unit_workspace(unit_id: str, user=Depends(current_user), conn=Dep
         assets.append(r)
 
     audit_report = audit_engine.run_unit_audit(conn, unit_id, blobs_root=v7_blobs_root())
+    review_comments = repo.list_review_comments(conn, unit_id)
     return {
         "project": proj,
         "unit": unit,
@@ -165,6 +186,7 @@ def api_v7_get_unit_workspace(unit_id: str, user=Depends(current_user), conn=Dep
         "deliverables": deliverables,
         "assets": assets,
         "inbox_pending": inbox_pending,
+        "review_comments": review_comments,
         "audit": audit_report,
     }
 
@@ -359,6 +381,10 @@ def api_v7_workflow_transition(
             unit_id,
             {"workflow_stage": "submitted", "workflow_note": comment, "workflow_by": username, "workflow_at": _now_iso()},
         )
+        if comment:
+            repo.add_review_comment(
+                conn, unit_id, comment, author_id=user.get("id"), author_name=username, action="submit"
+            )
         _safe_push_event(
             _client_ops.push_desktop_event_to_admins,
             conn,
@@ -372,13 +398,21 @@ def api_v7_workflow_transition(
         return {"unit": updated, "audit": aud}
 
     if action in ("approve", "reject"):
-        if not is_admin(user):
-            raise HTTPException(403, "仅管理员（督导）可执行通过或驳回")
+        if not can_review_project(conn, user, proj):
+            raise HTTPException(403, "仅管理员或授权督导可执行通过或驳回")
         new_stage = "approved" if action == "approve" else "changes_requested"
         updated = repo.update_unit(
             conn,
             unit_id,
             {"workflow_stage": new_stage, "workflow_note": comment, "workflow_by": username, "workflow_at": _now_iso()},
+        )
+        repo.add_review_comment(
+            conn,
+            unit_id,
+            comment or ("审阅通过" if action == "approve" else "退回修改"),
+            author_id=user.get("id"),
+            author_name=username,
+            action=action,
         )
         _safe_push_event(
             _client_ops.push_desktop_event_to_project_writers,
@@ -403,6 +437,159 @@ def api_v7_workflow_transition(
         return {"unit": updated}
 
     raise HTTPException(400, f"不支持的流转动作：{action}")
+
+
+@router.delete("/units/{unit_id}")
+def api_v7_soft_delete_unit(unit_id: str, user=Depends(current_user), conn=Depends(db)):
+    """软删除服务单元（移入回收站，可随时恢复）。"""
+    unit, proj = require_v7_unit(conn, user, unit_id, write=True)
+    deleted = repo.soft_delete_unit(conn, unit_id)
+    invalidate_v7_dashboard_cache()
+    _safe_audit(conn, user, "v7_delete_unit", project=proj["slug"], target=unit_id, detail={"title": unit.get("title")})
+    return {"ok": True, "unit": deleted}
+
+
+@router.post("/units/{unit_id}/restore")
+def api_v7_restore_unit(unit_id: str, user=Depends(current_user), conn=Depends(db)):
+    """从回收站恢复软删除的服务单元。"""
+    unit, proj = require_v7_unit(conn, user, unit_id, write=True)
+    restored = repo.restore_unit(conn, unit_id)
+    invalidate_v7_dashboard_cache()
+    _safe_audit(conn, user, "v7_restore_unit", project=proj["slug"], target=unit_id, detail={"title": unit.get("title")})
+    return {"ok": True, "unit": restored}
+
+
+@router.delete("/units/{unit_id}/notes/{note_id}")
+def api_v7_delete_unit_note(unit_id: str, note_id: str, user=Depends(current_user), conn=Depends(db)):
+    _unit, proj = require_v7_unit(conn, user, unit_id, write=True)
+    ok = repo.delete_unit_note(conn, unit_id, note_id)
+    if not ok:
+        raise HTTPException(404, "速记不存在")
+    invalidate_v7_dashboard_cache()
+    _safe_audit(conn, user, "v7_delete_unit_note", project=proj["slug"], target=f"{unit_id}:{note_id}")
+    return {"ok": True}
+
+
+@router.delete("/units/{unit_id}/participants/{person_id}")
+def api_v7_delete_unit_participant(unit_id: str, person_id: int, user=Depends(current_user), conn=Depends(db)):
+    _unit, proj = require_v7_unit(conn, user, unit_id, write=True)
+    ok = repo.delete_unit_participant(conn, unit_id, person_id)
+    if not ok:
+        raise HTTPException(404, "参与人员记录不存在")
+    invalidate_v7_dashboard_cache()
+    _safe_audit(conn, user, "v7_delete_participant", project=proj["slug"], target=f"{unit_id}:{person_id}")
+    return {"ok": True}
+
+
+@router.post("/units/{unit_id}/review-comments")
+def api_v7_add_review_comment(
+    unit_id: str,
+    body: ReviewCommentBody,
+    user=Depends(current_user),
+    conn=Depends(db),
+):
+    _unit, proj = require_v7_unit(conn, user, unit_id, write=True)
+    rec = repo.add_review_comment(
+        conn,
+        unit_id,
+        body.content.strip(),
+        author_id=user.get("id"),
+        author_name=str(user.get("real_name") or user.get("username") or ""),
+        action="comment",
+        deliverable_key=body.deliverable_key,
+    )
+    _safe_audit(conn, user, "v7_add_review_comment", project=proj["slug"], target=unit_id)
+    return {"comment": rec, "review_comments": repo.list_review_comments(conn, unit_id)}
+
+
+@router.post("/units/{unit_id}/deliverables/{deliverable_key}/upload")
+async def api_v7_upload_unit_deliverable(
+    unit_id: str,
+    deliverable_key: str,
+    file: UploadFile = File(...),
+    slot: str = Form("primary"),
+    user=Depends(current_user),
+    conn=Depends(db),
+):
+    """显式上传服务单元交付物原件或签字扫描件（slot=primary|signed）。"""
+    from pathlib import Path as _Path
+    _unit, proj = require_v7_unit(conn, user, unit_id, write=True)
+    slot_clean = str(slot or "primary").strip().lower()
+    if slot_clean not in ("primary", "signed"):
+        raise HTTPException(400, "slot 仅支持 primary 或 signed")
+    raw = await read_upload_bounded(file)
+    if not raw:
+        raise HTTPException(400, "上传文件为空")
+    fname = _Path(str(file.filename or f"{deliverable_key}.bin")).name
+    meta = {"deliverable_key": deliverable_key}
+    if slot_clean == "signed":
+        meta["signed_for"] = deliverable_key
+    asset = blob_store.put_blob(
+        conn,
+        raw,
+        orig_filename=fname,
+        project_id=proj["id"],
+        unit_id=unit_id,
+        mime_type=str(file.content_type or ""),
+        uploaded_by=str(user.get("username") or ""),
+        extracted_meta=meta,
+        blobs_root=v7_blobs_root(),
+    )
+    if slot_clean == "signed":
+        dlv = repo.upsert_deliverable(
+            conn,
+            project_id=proj["id"],
+            unit_id=unit_id,
+            deliverable_key=deliverable_key,
+            signed_asset_id=asset["id"],
+        )
+    else:
+        dlv = repo.upsert_deliverable(
+            conn,
+            project_id=proj["id"],
+            unit_id=unit_id,
+            deliverable_key=deliverable_key,
+            current_asset_id=asset["id"],
+            source="manual_upload",
+        )
+    invalidate_v7_dashboard_cache()
+    aud = audit_engine.run_unit_audit(conn, unit_id, blobs_root=v7_blobs_root())
+    _safe_audit(conn, user, "v7_upload_deliverable", project=proj["slug"], target=f"{unit_id}:{deliverable_key}", detail={"slot": slot_clean, "filename": fname})
+    return {"ok": True, "asset": asset, "deliverable": dlv, "audit": aud}
+
+
+@router.patch("/units/{unit_id}/deliverables/{deliverable_key}/status")
+def api_v7_set_unit_deliverable_status(
+    unit_id: str,
+    deliverable_key: str,
+    body: DeliverableStatusBody,
+    user=Depends(current_user),
+    conn=Depends(db),
+):
+    """统一管理交付物是否适用（active | na），同步维护 unit.na_deliverables。"""
+    unit, proj = require_v7_unit(conn, user, unit_id, write=True)
+    na_set = {str(x) for x in (unit.get("na_deliverables") or []) if str(x)}
+    if body.status == "na":
+        na_set.add(deliverable_key)
+        dlv = repo.upsert_deliverable(
+            conn,
+            project_id=proj["id"],
+            unit_id=unit_id,
+            deliverable_key=deliverable_key,
+            review_status="na",
+        )
+    else:
+        na_set.discard(deliverable_key)
+        dlv = repo.upsert_deliverable(
+            conn,
+            project_id=proj["id"],
+            unit_id=unit_id,
+            deliverable_key=deliverable_key,
+            review_status="pending",
+        )
+    updated_unit = repo.update_unit(conn, unit_id, {"na_deliverables": sorted(na_set)})
+    invalidate_v7_dashboard_cache()
+    return {"ok": True, "unit": updated_unit, "deliverable": dlv}
 
 
 @router.get("/units/{unit_id}/export-zip")

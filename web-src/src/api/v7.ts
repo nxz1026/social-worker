@@ -1,9 +1,12 @@
 import { apiFetch, setStoredToken } from './http';
 
+export type UserRole = 'admin' | 'supervisor' | 'editor' | 'viewer';
+
 export interface UserInfo {
   id: number;
   username: string;
-  role: 'admin' | 'editor' | 'viewer' | string;
+  real_name?: string;
+  role: UserRole | string;
   projects?: Record<string, string> | string[];
 }
 
@@ -87,6 +90,12 @@ export interface ServiceUnit {
   settled_amount?: number | null;
   facts_rev?: number;
   updated_at?: string;
+  deleted_at?: string | null;
+  na_deliverables?: string[];
+  red_count?: number;
+  amber_count?: number;
+  pending_inbox_count?: number;
+  workflow_at?: string;
 }
 
 export interface UnitFacts {
@@ -147,10 +156,101 @@ export interface DeliverableItem {
   current_asset_id: string | null;
   signed_asset_id: string | null;
   source: string;
+  review_status?: string;
   based_on_facts_rev: number | null;
   history_asset_ids: string[];
   updated_at?: string;
   created_at?: string;
+}
+
+export interface ReviewComment {
+  id: string;
+  unit_id: string;
+  deliverable_key: string;
+  author_id?: number | null;
+  author_name: string;
+  action: string;
+  content: string;
+  created_at: string;
+}
+
+export interface ProjectCatalogItem {
+  id: string;
+  slug: string;
+  name: string;
+  short_name: string;
+  status: string;
+}
+
+export interface AgencyAiConfig {
+  source: 'agency' | 'env' | 'none' | string;
+  llm: {
+    base_url: string;
+    api_key?: string;
+    has_api_key: boolean;
+    model_id: string;
+  };
+}
+
+export interface ProjectExpenseItem {
+  id: string;
+  project_id?: string;
+  scope: 'project' | 'unit' | string;
+  unit_id: string | null;
+  unit_title: string;
+  item_name: string;
+  budget_category: string;
+  amount: number;
+  incurred_date: string;
+  reimbursement_status: 'unclaimed' | 'submitted' | 'paid' | string;
+  note: string;
+  invoice_asset_id?: string | null;
+}
+
+export interface ProjectExpensesResponse {
+  total_amount: number;
+  by_status: { unclaimed: number; submitted: number; paid: number };
+  count: number;
+  items: ProjectExpenseItem[];
+}
+
+export interface ProposalPreview {
+  filename: string;
+  meta: {
+    name: string;
+    short_name: string;
+    funder: string;
+    leader_name: string;
+    period_start: string;
+    period_end: string;
+    total_budget: number;
+  };
+  budget_lines: Array<Record<string, unknown>>;
+  indicators: Array<Record<string, unknown>>;
+  suggested_units: Array<{ title: string; seq_no?: number; planned_budget?: number; unit_kind?: string }>;
+  warnings: string[];
+}
+
+export interface ExportPackJob {
+  job_id: string;
+  project_id?: string;
+  status: string;
+  filename?: string;
+  size_bytes?: number;
+  error?: string;
+  created_at?: string;
+  finished_at?: string;
+  download_url?: string;
+}
+
+export interface ProjectDeliverableChecklistItem {
+  key: string;
+  seq?: number;
+  name?: string;
+  export_dir?: string;
+  deliverable?: Record<string, unknown> | null;
+  asset?: AssetItem | Record<string, unknown> | null;
+  status: string;
 }
 
 export interface AuditFinding {
@@ -201,6 +301,7 @@ export interface UnitWorkspace {
   deliverables: DeliverableItem[];
   assets: AssetItem[];
   inbox_pending: InboxItem[];
+  review_comments?: ReviewComment[];
   audit: AuditReport;
 }
 
@@ -387,6 +488,134 @@ export const v7Api = {
   getPptJob(jobId: string) {
     return apiFetch<Record<string, unknown>>(`/v7/ppt/jobs/${encodeURIComponent(jobId)}`);
   },
+  listUnits(projectId: string, includeDeleted = false) {
+    const qs = includeDeleted ? '?include_deleted=true' : '';
+    return apiFetch<{ total: number; items: ServiceUnit[] }>(
+      `/v7/projects/${encodeURIComponent(projectId)}/units${qs}`,
+    );
+  },
+  deleteUnit(unitId: string) {
+    return apiFetch<{ ok: boolean; unit?: ServiceUnit }>(`/v7/units/${encodeURIComponent(unitId)}`, { method: 'DELETE' });
+  },
+  restoreUnit(unitId: string) {
+    return apiFetch<{ ok: boolean; unit?: ServiceUnit }>(`/v7/units/${encodeURIComponent(unitId)}/restore`, { method: 'POST' });
+  },
+  batchWorkflow(
+    projectId: string,
+    unitIds: string[],
+    action: 'submit' | 'approve' | 'reject' | 'reopen',
+    comment = '',
+  ) {
+    return apiFetch<{ succeeded: string[]; failed: Array<{ unit_id: string; error: string }> }>(
+      `/v7/projects/${encodeURIComponent(projectId)}/units/batch-workflow`,
+      { method: 'POST', body: { unit_ids: unitIds, action, comment } },
+    );
+  },
+  addReviewComment(unitId: string, content: string, deliverableKey = '') {
+    return apiFetch<{ comment: ReviewComment; review_comments: ReviewComment[] }>(
+      `/v7/units/${encodeURIComponent(unitId)}/review-comments`,
+      { method: 'POST', body: { content, deliverable_key: deliverableKey } },
+    );
+  },
+  uploadUnitDeliverable(unitId: string, key: string, file: File, slot: 'primary' | 'signed' = 'primary') {
+    const fd = new FormData();
+    fd.append('file', file, file.name);
+    fd.append('slot', slot);
+    return apiFetch<{ ok: boolean; asset: AssetItem; deliverable: DeliverableItem; audit: AuditReport }>(
+      `/v7/units/${encodeURIComponent(unitId)}/deliverables/${encodeURIComponent(key)}/upload`,
+      { method: 'POST', body: fd },
+    );
+  },
+  setUnitDeliverableStatus(unitId: string, key: string, status: 'active' | 'na') {
+    return apiFetch<{ ok: boolean; unit: ServiceUnit; deliverable: DeliverableItem }>(
+      `/v7/units/${encodeURIComponent(unitId)}/deliverables/${encodeURIComponent(key)}/status`,
+      { method: 'PATCH', body: { status } },
+    );
+  },
+  uploadProjectDeliverable(projectId: string, key: string, file: File) {
+    const fd = new FormData();
+    fd.append('file', file, file.name);
+    return apiFetch<{ ok: boolean; asset: AssetItem; deliverable: DeliverableItem }>(
+      `/v7/projects/${encodeURIComponent(projectId)}/deliverables/${encodeURIComponent(key)}/upload`,
+      { method: 'POST', body: fd },
+    );
+  },
+  deleteProjectDeliverable(projectId: string, key: string) {
+    return apiFetch<{ ok: boolean }>(
+      `/v7/projects/${encodeURIComponent(projectId)}/deliverables/${encodeURIComponent(key)}`,
+      { method: 'DELETE' },
+    );
+  },
+  setProjectDeliverableStatus(projectId: string, key: string, status: 'active' | 'na') {
+    return apiFetch<{ ok: boolean; deliverable: DeliverableItem }>(
+      `/v7/projects/${encodeURIComponent(projectId)}/deliverables/${encodeURIComponent(key)}/status`,
+      { method: 'PATCH', body: { status } },
+    );
+  },
+  batchResolveInbox(unitId: string, decision: 'apply' | 'dismiss', inboxIds?: string[]) {
+    return apiFetch<{ resolved_count: number; errors: Array<Record<string, unknown>>; audit: AuditReport }>(
+      `/v7/units/${encodeURIComponent(unitId)}/inbox/batch-resolve`,
+      { method: 'POST', body: inboxIds ? { decision, inbox_ids: inboxIds } : { decision } },
+    );
+  },
+  createExportPackJob(projectId: string, body?: { date_start?: string; date_end?: string; unit_ids?: string[] }) {
+    return apiFetch<ExportPackJob>(
+      `/v7/projects/${encodeURIComponent(projectId)}/export-pack/jobs`,
+      { method: 'POST', body: body || {} },
+    );
+  },
+  getExportPackJob(projectId: string, jobId: string) {
+    return apiFetch<ExportPackJob>(
+      `/v7/projects/${encodeURIComponent(projectId)}/export-pack/jobs/${encodeURIComponent(jobId)}`,
+    );
+  },
+  listProjectExpenses(projectId: string) {
+    return apiFetch<ProjectExpensesResponse>(`/v7/projects/${encodeURIComponent(projectId)}/expenses`);
+  },
+  createProjectExpense(
+    projectId: string,
+    body: {
+      item_name: string;
+      budget_category: string;
+      amount: number;
+      incurred_date?: string;
+      reimbursement_status?: 'unclaimed' | 'submitted' | 'paid';
+      note?: string;
+    },
+  ) {
+    return apiFetch<{ expense: ProjectExpenseItem }>(
+      `/v7/projects/${encodeURIComponent(projectId)}/expenses`,
+      { method: 'POST', body },
+    );
+  },
+  updateProjectExpense(
+    projectId: string,
+    expenseId: string,
+    body: {
+      item_name?: string;
+      budget_category?: string;
+      amount?: number;
+      incurred_date?: string;
+      reimbursement_status?: 'unclaimed' | 'submitted' | 'paid';
+      note?: string;
+    },
+  ) {
+    return apiFetch<{ expense: ProjectExpenseItem; scope?: string }>(
+      `/v7/projects/${encodeURIComponent(projectId)}/expenses/${encodeURIComponent(expenseId)}`,
+      { method: 'PATCH', body },
+    );
+  },
+  deleteProjectExpense(projectId: string, expenseId: string) {
+    return apiFetch<{ ok: boolean }>(
+      `/v7/projects/${encodeURIComponent(projectId)}/expenses/${encodeURIComponent(expenseId)}`,
+      { method: 'DELETE' },
+    );
+  },
+  parseProposal(file: File) {
+    const fd = new FormData();
+    fd.append('file', file, file.name);
+    return apiFetch<ProposalPreview>('/v7/projects/parse-proposal', { method: 'POST', body: fd });
+  },
   uploadDeliverableOverride(unitId: string, docKey: string, file: File) {
     const fd = new FormData();
     fd.append('file', file, file.name);
@@ -427,12 +656,37 @@ export const miscApi = {
   adminUsers() {
     return apiFetch<{ items?: Array<Record<string, unknown>>; users?: Array<Record<string, unknown>> }>('/admin/users');
   },
-  adminCreateUser(body: { username: string; password: string; real_name?: string; role: 'admin' | 'editor' | 'viewer' }) {
+  adminProjectsCatalog() {
+    return apiFetch<{ items: ProjectCatalogItem[] }>('/admin/projects-catalog');
+  },
+  adminGetAiConfig() {
+    return apiFetch<AgencyAiConfig>('/admin/ai-config');
+  },
+  adminPutAiConfig(body: { base_url?: string; api_key?: string; model_id?: string }) {
+    return apiFetch<AgencyAiConfig & { ok: boolean }>('/admin/ai-config', { method: 'PUT', body });
+  },
+  adminDeleteAiConfig() {
+    return apiFetch<AgencyAiConfig & { ok: boolean }>('/admin/ai-config', { method: 'DELETE' });
+  },
+  adminCreateUser(body: {
+    username: string;
+    password: string;
+    real_name?: string;
+    role: UserRole;
+    projects?: Record<string, 'readonly' | 'write'>;
+  }) {
     return apiFetch<{ ok: boolean; id: number }>('/admin/users', { method: 'POST', body });
   },
   adminUpdateUser(
     uid: number,
-    body: { username?: string; real_name?: string; role?: 'admin' | 'editor' | 'viewer'; enabled?: boolean; password?: string },
+    body: {
+      username?: string;
+      real_name?: string;
+      role?: UserRole;
+      enabled?: boolean;
+      password?: string;
+      projects?: Record<string, 'readonly' | 'write'>;
+    },
   ) {
     return apiFetch<{ ok: boolean }>(`/admin/users/${uid}`, { method: 'PATCH', body });
   },

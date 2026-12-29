@@ -19,6 +19,7 @@ const userBadge = computed(() => {
 const roleText = computed(() => {
   const r = session.user?.role || '';
   if (r === 'admin') return '管理员';
+  if (r === 'supervisor') return '项目督导';
   if (r === 'editor') return '社工';
   return '只读';
 });

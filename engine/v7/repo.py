@@ -563,9 +563,12 @@ def list_units(
     *,
     unit_kind: str | None = None,
     parent_unit_id: str | None = None,
+    include_deleted: bool = False,
 ) -> list[dict[str, Any]]:
     clauses = ["project_id = %s"]
     params: list[Any] = [project_id]
+    if not include_deleted:
+        clauses.append("deleted_at IS NULL")
     if unit_kind:
         clauses.append("unit_kind = %s")
         params.append(unit_kind)
@@ -575,6 +578,55 @@ def list_units(
     sql = f"SELECT * FROM v7_service_units WHERE {' AND '.join(clauses)} ORDER BY seq_no, COALESCE(session_no, 0), id"
     rows = _db.fetchall_dict(conn, sql, tuple(params))
     return [_hydrate_unit(r) for r in rows if r is not None]
+
+
+def soft_delete_unit(conn: Any, unit_id: str, *, commit: bool = True) -> dict[str, Any] | None:
+    cur = get_unit(conn, unit_id)
+    if cur is None:
+        return None
+    now = _now_iso()
+    _db.execute_write(
+        conn,
+        "UPDATE v7_service_units SET deleted_at = %s, updated_at = %s WHERE id = %s",
+        (now, now, unit_id),
+    )
+    if commit:
+        conn.commit()
+    return get_unit(conn, unit_id)
+
+
+def restore_unit(conn: Any, unit_id: str, *, commit: bool = True) -> dict[str, Any] | None:
+    cur = get_unit(conn, unit_id)
+    if cur is None:
+        return None
+    _db.execute_write(
+        conn,
+        "UPDATE v7_service_units SET deleted_at = NULL, updated_at = %s WHERE id = %s",
+        (_now_iso(), unit_id),
+    )
+    if commit:
+        conn.commit()
+    return get_unit(conn, unit_id)
+
+
+def save_unit_audit_summary(
+    conn: Any, unit_id: str, summary: dict[str, Any], *, commit: bool = True
+) -> None:
+    _db.execute_write(
+        conn,
+        "UPDATE v7_service_units SET audit_summary_json = %s WHERE id = %s",
+        (_db.json_dumps(summary or {}), unit_id),
+    )
+    if commit:
+        conn.commit()
+
+
+def parse_unit_audit_summary(unit: dict[str, Any] | None) -> dict[str, Any]:
+    if not unit:
+        return {}
+    raw = unit.get("audit_summary_json")
+    data = _db.json_loads(raw, {})
+    return data if isinstance(data, dict) else {}
 
 
 def update_unit(
@@ -1208,3 +1260,223 @@ def list_participants(conn: Any, unit_id: str) -> list[dict[str, Any]]:
     for r in rows:
         r["attended"] = _to_bool(r.get("attended"), True)
     return rows
+
+
+def delete_unit_note(conn: Any, unit_id: str, note_id: str, *, commit: bool = True) -> bool:
+    rc = _db.execute_write(
+        conn,
+        "DELETE FROM v7_unit_notes WHERE id = %s AND unit_id = %s",
+        (note_id, unit_id),
+    )
+    deleted = int(rc or 0) > 0
+    if commit:
+        conn.commit()
+    return deleted
+
+
+def delete_unit_participant(conn: Any, unit_id: str, person_id: int, *, commit: bool = True) -> bool:
+    rc = _db.execute_write(
+        conn,
+        "DELETE FROM v7_unit_participants WHERE unit_id = %s AND person_id = %s",
+        (unit_id, int(person_id)),
+    )
+    deleted = int(rc or 0) > 0
+    if commit:
+        conn.commit()
+    return deleted
+
+
+# --------------------------------------------------------------------------
+# Review Comments（督导审阅轨迹，不再被 workflow_note 覆盖）
+# --------------------------------------------------------------------------
+
+def add_review_comment(
+    conn: Any,
+    unit_id: str,
+    content: str,
+    *,
+    author_id: int | None = None,
+    author_name: str = "",
+    action: str = "comment",
+    deliverable_key: str = "",
+    commit: bool = True,
+) -> dict[str, Any]:
+    cid = _db.new_id("rvc")
+    now = _now_iso()
+    _db.execute_write(
+        conn,
+        """
+        INSERT INTO v7_review_comments (id, unit_id, deliverable_key, author_id, author_name, action, content, created_at)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+        """,
+        (cid, unit_id, str(deliverable_key or "").strip(), author_id, str(author_name or "").strip(), str(action or "comment").strip(), str(content or "").strip(), now),
+    )
+    if commit:
+        conn.commit()
+    return _db.fetchone_dict(conn, "SELECT * FROM v7_review_comments WHERE id = %s", (cid,)) or {"id": cid}
+
+
+def list_review_comments(conn: Any, unit_id: str) -> list[dict[str, Any]]:
+    return _db.fetchall_dict(
+        conn,
+        "SELECT * FROM v7_review_comments WHERE unit_id = %s ORDER BY created_at DESC, id DESC",
+        (unit_id,),
+    )
+
+
+# --------------------------------------------------------------------------
+# Project-level non-activity expenses & reimbursement status（薪酬/管理费/税费/办公费等）
+# --------------------------------------------------------------------------
+
+_REIMBURSEMENT_STATUSES = {"unclaimed", "submitted", "paid"}
+
+
+def _norm_reimb_status(val: Any) -> str:
+    s = str(val or "unclaimed").strip().lower()
+    return s if s in _REIMBURSEMENT_STATUSES else "unclaimed"
+
+
+def list_project_expenses(conn: Any, project_id: str) -> list[dict[str, Any]]:
+    rows = _db.fetchall_dict(
+        conn,
+        "SELECT * FROM v7_project_expenses WHERE project_id = %s ORDER BY incurred_date DESC, created_at DESC",
+        (project_id,),
+    )
+    for r in rows:
+        r["amount"] = round(float(r.get("amount") or 0.0), 2)
+        r["reimbursement_status"] = _norm_reimb_status(r.get("reimbursement_status"))
+    return rows
+
+
+def create_project_expense(
+    conn: Any,
+    project_id: str,
+    item_name: str,
+    *,
+    budget_category: str = "",
+    amount: float = 0.0,
+    incurred_date: str = "",
+    reimbursement_status: str = "unclaimed",
+    note: str = "",
+    invoice_asset_id: str | None = None,
+    commit: bool = True,
+) -> dict[str, Any]:
+    eid = _db.new_id("pexp")
+    now = _now_iso()
+    _db.execute_write(
+        conn,
+        """
+        INSERT INTO v7_project_expenses
+            (id, project_id, item_name, budget_category, amount, incurred_date, reimbursement_status, note, invoice_asset_id, created_at, updated_at)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+        """,
+        (
+            eid,
+            project_id,
+            str(item_name or "").strip(),
+            str(budget_category or "").strip(),
+            round(float(amount or 0.0), 2),
+            str(incurred_date or "").strip(),
+            _norm_reimb_status(reimbursement_status),
+            str(note or "").strip(),
+            invoice_asset_id,
+            now,
+            now,
+        ),
+    )
+    if commit:
+        conn.commit()
+    row = _db.fetchone_dict(conn, "SELECT * FROM v7_project_expenses WHERE id = %s", (eid,))
+    if row:
+        row["amount"] = round(float(row.get("amount") or 0.0), 2)
+    return row or {"id": eid}
+
+
+def update_project_expense(
+    conn: Any,
+    project_id: str,
+    expense_id: str,
+    patch: dict[str, Any],
+    *,
+    commit: bool = True,
+) -> dict[str, Any] | None:
+    cur = _db.fetchone_dict(
+        conn,
+        "SELECT * FROM v7_project_expenses WHERE id = %s AND project_id = %s",
+        (expense_id, project_id),
+    )
+    if cur is None:
+        return None
+    sets: list[str] = []
+    params: list[Any] = []
+    for k in ("item_name", "budget_category", "incurred_date", "note", "invoice_asset_id"):
+        if k in patch and patch[k] is not None:
+            sets.append(f"{k} = %s")
+            params.append(str(patch[k]).strip() if k != "invoice_asset_id" else patch[k])
+    if "amount" in patch and patch["amount"] is not None:
+        sets.append("amount = %s")
+        params.append(round(float(patch["amount"]), 2))
+    if "reimbursement_status" in patch and patch["reimbursement_status"] is not None:
+        sets.append("reimbursement_status = %s")
+        params.append(_norm_reimb_status(patch["reimbursement_status"]))
+    if not sets:
+        return cur
+    sets.append("updated_at = %s")
+    params.append(_now_iso())
+    params.extend([expense_id, project_id])
+    _db.execute_write(
+        conn,
+        f"UPDATE v7_project_expenses SET {', '.join(sets)} WHERE id = %s AND project_id = %s",
+        tuple(params),
+    )
+    if commit:
+        conn.commit()
+    row = _db.fetchone_dict(conn, "SELECT * FROM v7_project_expenses WHERE id = %s", (expense_id,))
+    if row:
+        row["amount"] = round(float(row.get("amount") or 0.0), 2)
+    return row
+
+
+def delete_project_expense(
+    conn: Any, project_id: str, expense_id: str, *, commit: bool = True
+) -> bool:
+    rc = _db.execute_write(
+        conn,
+        "DELETE FROM v7_project_expenses WHERE id = %s AND project_id = %s",
+        (expense_id, project_id),
+    )
+    deleted = int(rc or 0) > 0
+    if commit:
+        conn.commit()
+    return deleted
+
+
+def update_unit_expense_status(
+    conn: Any,
+    project_id: str,
+    expense_id: str,
+    reimbursement_status: str,
+    *,
+    commit: bool = True,
+) -> dict[str, Any] | None:
+    row = _db.fetchone_dict(
+        conn,
+        """
+        SELECT e.id FROM v7_unit_expenses e
+        JOIN v7_service_units u ON u.id = e.unit_id
+        WHERE e.id = %s AND u.project_id = %s
+        """,
+        (expense_id, project_id),
+    )
+    if row is None:
+        return None
+    st = _norm_reimb_status(reimbursement_status)
+    _db.execute_write(
+        conn,
+        "UPDATE v7_unit_expenses SET reimbursement_status = %s WHERE id = %s",
+        (st, expense_id),
+    )
+    if commit:
+        conn.commit()
+    updated = _db.fetchone_dict(conn, "SELECT * FROM v7_unit_expenses WHERE id = %s", (expense_id,))
+    return _hydrate_expense(updated)

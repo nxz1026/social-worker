@@ -307,15 +307,39 @@ def _check_duplicate_photos(
         if pair_key in seen_pairs:
             continue
         seen_pairs.add(pair_key)
-        lights.append({
-            "rule_code": f"DUPLICATE_PHOTO_CROSS_UNIT:{a['id']}",
-            "level": "red",
-            "title": "检测到跨活动重复/相似照片",
-            "detail": f"照片「{a['orig_filename']}」与其他活动的「{other.get('orig_filename')}」高度相似（{other.get('match_type')} 距离={other.get('distance')}）",
-            "asset_id": a["id"],
-            "related_unit_ids": [other.get("unit_id")] if other.get("unit_id") else [],
-            "actions": ["remove_photo"],
-        })
+        other_uid = str(other.get("unit_id") or "")
+        other_label = other_uid
+        try:
+            ou = _repo.get_unit(conn, other_uid)
+            if ou:
+                op = _repo.get_project(conn, ou["project_id"])
+                p_short = (op.get("short_name") or op.get("slug") or "") if op else ""
+                other_label = f"{p_short} / {ou.get('title') or other_uid}" if p_short else str(ou.get("title") or other_uid)
+        except Exception:
+            pass
+        match_type = str(other.get("match_type") or "")
+        if match_type == "sha256":
+            lights.append({
+                "rule_code": f"DUPLICATE_PHOTO_CROSS_UNIT:{a['id']}",
+                "level": "red",
+                "title": "检测到跨活动完全相同的照片",
+                "detail": f"照片「{a['orig_filename']}」与「{other_label}」中的「{other.get('orig_filename')}」完全一致（sha256 重复）",
+                "asset_id": a["id"],
+                "related_unit_ids": [other_uid] if other_uid else [],
+                "actions": ["remove_photo"],
+            })
+        else:
+            dist = other.get("distance")
+            lights.append({
+                "rule_code": f"SIMILAR_PHOTO_CROSS_UNIT:{a['id']}",
+                "level": "amber",
+                "title": "检测到同场地或相似照片（可核实忽略）",
+                "detail": f"照片「{a['orig_filename']}」与「{other_label}」中的「{other.get('orig_filename')}」画面相似（距离={dist}）。若为同场地不同活动拍摄，请填写说明后忽略。",
+                "asset_id": a["id"],
+                "related_unit_ids": [other_uid] if other_uid else [],
+                "fingerprint": _fp("SIMILAR_PHOTO_CROSS_UNIT", a["id"], other.get("id") or other_uid, str(dist)),
+                "actions": ["dismiss", "remove_photo"],
+            })
     return lights
 
 
@@ -491,10 +515,11 @@ def run_unit_audit(
     p_start = _parse_date(str(proj.get("period_start") or ""))
     p_end = _parse_date(str(proj.get("period_end") or ""))
 
+    photo_lights = _check_duplicate_photos(conn, unit_id, unit_assets, preloaded_photos)
     red_lights: list[dict[str, Any]] = [
         *_check_finance_balance(facts, expenses, _read_dlv_bytes),
         *_check_duplicate_invoices(conn, unit_id, expenses, unit_assets),
-        *_check_duplicate_photos(conn, unit_id, unit_assets, preloaded_photos),
+        *(l for l in photo_lights if l.get("level") == "red"),
     ]
     if occ_date and ((p_start and occ_date < p_start) or (p_end and occ_date > p_end)):
         red_lights.append({
@@ -508,6 +533,7 @@ def run_unit_audit(
     brief_dlv = dlv_map.get("brief")
     brief_text = _docx_bytes_text(_read_dlv_bytes("brief")) if (brief_dlv and include_docx_scan) else ""
     amber_raw: list[dict[str, Any]] = [
+        *(l for l in photo_lights if l.get("level") != "red"),
         *(
             _check_brief_materials(conn, unit_id, brief_dlv, brief_text, expenses, unit_assets, consumable_wl)
             if include_docx_scan
@@ -532,15 +558,31 @@ def run_unit_audit(
         else:
             amber_lights.append(item)
 
+    summary = {
+        "red_count": len(red_lights),
+        "amber_count": len(amber_lights),
+        "dismissed_count": len(dismissed),
+    }
+    if include_docx_scan:
+        try:
+            _repo.save_unit_audit_summary(
+                conn,
+                unit_id,
+                {
+                    **summary,
+                    "top_red": red_lights[0]["title"] if red_lights else "",
+                    "top_amber": amber_lights[0]["title"] if amber_lights else "",
+                },
+                commit=True,
+            )
+        except Exception as exc:
+            log.debug("缓存审计摘要跳过 (%s): %s", unit_id, exc)
+
     return {
         "unit_id": unit_id,
         "red_lights": red_lights,
         "amber_lights": amber_lights,
         "dismissed": dismissed,
         "can_submit_review": len(red_lights) == 0,
-        "summary": {
-            "red_count": len(red_lights),
-            "amber_count": len(amber_lights),
-            "dismissed_count": len(dismissed),
-        },
+        "summary": summary,
     }

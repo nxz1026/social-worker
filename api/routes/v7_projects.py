@@ -27,17 +27,27 @@ from engine.v7 import audit_engine, blob_store, db as _db, exporter, ledger, rep
 from .v7_common import (
     allowed_project_keys,
     can_global_write,
+    can_review_project,
     client_ip_of,
     content_disposition,
     get_v7_dashboard_cache,
     invalidate_v7_dashboard_cache,
     is_admin,
+    is_supervisor,
     read_upload_bounded,
     require_v7_project,
     set_v7_dashboard_cache,
     v7_blobs_root,
 )
-from .v7_schemas import CreateProjectBody, UpdateProjectBody
+from .v7_schemas import (
+    BatchWorkflowBody,
+    CreateProjectBody,
+    CreateProjectExpenseBody,
+    DeliverableStatusBody,
+    ExportPackJobBody,
+    UpdateProjectBody,
+    UpdateProjectExpenseBody,
+)
 
 log = logging.getLogger("social-work.v7.projects")
 router = APIRouter(prefix="/api/v7", tags=["v7-projects"])
@@ -75,7 +85,16 @@ def _open_export_conn():
     return conn, lambda: _api_db.return_conn(dsn, conn)
 
 
-def _run_export_job(job_id: str, project_id: str, out_path: Path, blobs_root: Path) -> None:
+def _run_export_job(
+    job_id: str,
+    project_id: str,
+    out_path: Path,
+    blobs_root: Path,
+    *,
+    date_start: str | None = None,
+    date_end: str | None = None,
+    unit_ids: list[str] | None = None,
+) -> None:
     with _EXPORT_JOBS_LOCK:
         if job_id not in _EXPORT_JOBS:
             return
@@ -88,7 +107,15 @@ def _run_export_job(job_id: str, project_id: str, out_path: Path, blobs_root: Pa
         out_path.parent.mkdir(parents=True, exist_ok=True)
         conn, release = _open_export_conn()
         with tmp_path.open("wb") as fh:
-            exporter.export_project_zip(conn, project_id, fh, blobs_root=blobs_root)
+            exporter.export_project_zip(
+                conn,
+                project_id,
+                fh,
+                blobs_root=blobs_root,
+                date_start=date_start,
+                date_end=date_end,
+                unit_ids=unit_ids,
+            )
         os.replace(tmp_path, out_path)
         size = out_path.stat().st_size if out_path.is_file() else 0
         with _EXPORT_JOBS_LOCK:
@@ -264,6 +291,24 @@ def _apply_proposal_to_project(
     if meta_patch:
         proj = repo.update_project(conn, pid, meta_patch) or proj
 
+    # 同步解析预算科目明细写入 v7_project_budget_lines
+    blines_raw = budget_sec.get("items") or budget_sec.get("lines") or parsed.get("budget_lines") or []
+    if isinstance(blines_raw, list) and blines_raw:
+        clean_blines: list[dict[str, Any]] = []
+        for idx, b in enumerate(blines_raw):
+            if not isinstance(b, dict):
+                continue
+            cat = str(b.get("category") or b.get("name") or "").strip()
+            if not cat:
+                continue
+            try:
+                amt = float(b.get("planned_amount") if b.get("planned_amount") is not None else (b.get("amount") or 0.0))
+            except (TypeError, ValueError):
+                amt = 0.0
+            clean_blines.append({"category": cat, "planned_amount": amt, "sort_order": idx})
+        if clean_blines:
+            repo.replace_budget_lines(conn, pid, clean_blines)
+
     # 替换量化指标并按指标自动拆分活动单元
     inds_raw = parsed.get("indicators") if isinstance(parsed.get("indicators"), list) else []
     saved_inds: list[dict[str, Any]] = []
@@ -400,7 +445,7 @@ def api_v7_dashboard(user=Depends(current_user), conn=Depends(db)):
                     "title": f"督导驳回待改：{u['title']}",
                     "detail": u.get("workflow_note") or "",
                 })
-            elif u.get("workflow_stage") == "submitted" and user.get("role") == "admin":
+            elif u.get("workflow_stage") == "submitted" and (user.get("role") in ("admin", "supervisor")):
                 todos.append({
                     "priority": "medium",
                     "kind": "pending_review",
@@ -412,15 +457,22 @@ def api_v7_dashboard(user=Depends(current_user), conn=Depends(db)):
                 })
 
             try:
-                aud = audit_engine.run_unit_audit(
-                    conn,
-                    u["id"],
-                    blobs_root=broot,
-                    include_docx_scan=False,
-                    preloaded_photos=photo_index,
-                )
-                rc = aud["summary"]["red_count"]
-                ac = aud["summary"]["amber_count"]
+                cached_aud = repo.parse_unit_audit_summary(u)
+                if cached_aud and "red_count" in cached_aud:
+                    rc = int(cached_aud.get("red_count") or 0)
+                    ac = int(cached_aud.get("amber_count") or 0)
+                    top_red = str(cached_aud.get("top_red") or "存在红灯待核对")
+                else:
+                    aud = audit_engine.run_unit_audit(
+                        conn,
+                        u["id"],
+                        blobs_root=broot,
+                        include_docx_scan=False,
+                        preloaded_photos=photo_index,
+                    )
+                    rc = aud["summary"]["red_count"]
+                    ac = aud["summary"]["amber_count"]
+                    top_red = aud["red_lights"][0]["title"] if aud["red_lights"] else ""
                 red_total += rc
                 amber_total += ac
                 if rc > 0:
@@ -431,7 +483,7 @@ def api_v7_dashboard(user=Depends(current_user), conn=Depends(db)):
                         "project_name": proj.get("short_name") or proj["name"],
                         "unit_id": u["id"],
                         "title": f"体检红灯（{rc}项）：{u['title']}",
-                        "detail": aud["red_lights"][0]["title"],
+                        "detail": top_red,
                     })
             except Exception as exc:
                 log.debug("驾驶舱体检跳过 (%s): %s", u["id"], exc)
@@ -571,6 +623,62 @@ def api_v7_create_project(
         "proposal_warning": "尚未上传项目书，请尽快上传以自动解析指标并拆分活动",
         "budget_lines": repo.list_budget_lines(conn, proj["id"]),
         "indicators": repo.list_indicators(conn, proj["id"]),
+    }
+
+
+@router.post("/projects/parse-proposal")
+async def api_v7_parse_proposal_preview(
+    file: UploadFile = File(...),
+    user=Depends(current_user),
+):
+    """无状态预览解析项目申报书（0 写库），供建项前人工核对。"""
+    if not can_global_write(user):
+        raise HTTPException(403, "无写权限（需 editor/supervisor/admin 且非只读 Key）")
+    raw = await read_upload_bounded(file)
+    if not raw:
+        raise HTTPException(400, "项目书文件为空")
+    filename = Path(str(file.filename or "project.docx")).name
+    suffix = Path(filename).suffix.lower() or ".docx"
+    if suffix not in (".docx", ".doc", ".pdf", ".md"):
+        raise HTTPException(400, f"不支持的项目书格式：{suffix}")
+    try:
+        parsed, warnings = await run_in_threadpool(_parse_proposal_bytes, raw, filename)
+    except Exception as exc:
+        raise HTTPException(400, f"解析项目书失败：{exc}") from None
+    proj_sec = parsed.get("project") if isinstance(parsed.get("project"), dict) else {}
+    period = proj_sec.get("period") if isinstance(proj_sec.get("period"), dict) else {}
+    parties = parsed.get("parties") if isinstance(parsed.get("parties"), dict) else {}
+    funder_sec = parties.get("funder") if isinstance(parties.get("funder"), dict) else {}
+    staff = parsed.get("staff") if isinstance(parsed.get("staff"), dict) else {}
+    leader_sec = staff.get("leader") if isinstance(staff.get("leader"), dict) else {}
+    budget_sec = parsed.get("budget") if isinstance(parsed.get("budget"), dict) else {}
+    inds_raw = parsed.get("indicators") if isinstance(parsed.get("indicators"), list) else []
+    blines_raw = budget_sec.get("items") or budget_sec.get("lines") or parsed.get("budget_lines") or []
+    planned_acts = _activities.plan_activities({"indicators": inds_raw}) if inds_raw else []
+    return {
+        "filename": filename,
+        "meta": {
+            "name": str(proj_sec.get("name") or Path(filename).stem).strip(),
+            "short_name": str(proj_sec.get("short") or "").strip(),
+            "funder": str(funder_sec.get("name") or "").strip(),
+            "leader_name": str(leader_sec.get("name") or "").strip(),
+            "period_start": str(period.get("start") or "").strip(),
+            "period_end": str(period.get("end") or "").strip(),
+            "total_budget": float(budget_sec.get("total") or 0.0) if budget_sec.get("total") not in (None, "") else 0.0,
+        },
+        "budget_lines": blines_raw if isinstance(blines_raw, list) else [],
+        "indicators": inds_raw,
+        "suggested_units": [
+            {
+                "title": str(a.get("indicator_name") or a.get("dirname") or "").strip(),
+                "seq_no": a.get("seq"),
+                "planned_budget": float(a.get("activity_budget") or 0.0),
+                "unit_kind": "activity",
+            }
+            for a in planned_acts
+            if str(a.get("indicator_name") or a.get("dirname") or "").strip()
+        ],
+        "warnings": warnings,
     }
 
 
@@ -793,12 +901,19 @@ def api_v7_project_ledger(project_id: str, user=Depends(current_user), conn=Depe
 
 
 @router.post("/projects/{project_id}/export-pack/jobs", status_code=202)
-def api_v7_create_export_pack_job(project_id: str, user=Depends(current_user), conn=Depends(db)):
-    """创建整项目验收包异步导出任务（大包不阻塞请求，轮询状态后流式下载）。"""
+def api_v7_create_export_pack_job(
+    project_id: str,
+    body: ExportPackJobBody | None = None,
+    user=Depends(current_user),
+    conn=Depends(db),
+):
+    """创建整项目/阶段验收包异步导出任务（支持 date_start/date_end/unit_ids 过滤）。"""
     proj = require_v7_project(conn, user, project_id)
     _cleanup_expired_export_jobs()
+    b = body or ExportPackJobBody()
     job_id = _db.new_id("exp")
-    fname = f"{proj.get('short_name') or proj['slug']}-验收包.zip"
+    tag = f"-{b.date_start or ''}_{b.date_end or ''}" if (b.date_start or b.date_end) else ""
+    fname = f"{proj.get('short_name') or proj['slug']}{tag}-验收包.zip"
     out_path = _EXPORT_JOBS_DIR / f"{job_id}.zip"
     info: dict[str, Any] = {
         "job_id": job_id,
@@ -817,10 +932,255 @@ def api_v7_create_export_pack_job(project_id: str, user=Depends(current_user), c
     t = threading.Thread(
         target=_run_export_job,
         args=(job_id, proj["id"], out_path, v7_blobs_root()),
+        kwargs={"date_start": b.date_start, "date_end": b.date_end, "unit_ids": b.unit_ids},
         daemon=True,
     )
     t.start()
     return _public_export_job(info)
+
+
+@router.post("/projects/{project_id}/units/batch-workflow")
+def api_v7_batch_workflow(
+    project_id: str,
+    body: BatchWorkflowBody,
+    user=Depends(current_user),
+    conn=Depends(db),
+):
+    """批量提交 / 批量审阅通过或驳回服务单元。"""
+    proj = require_v7_project(conn, user, project_id, write=True)
+    action = body.action
+    comment = body.comment.strip()
+    username = str(user.get("username") or "")
+    if action in ("approve", "reject") and not can_review_project(conn, user, proj):
+        raise HTTPException(403, "仅管理员或授权督导可执行批量通过或驳回")
+    succeeded: list[str] = []
+    failed: list[dict[str, str]] = []
+    for uid in body.unit_ids:
+        u = repo.get_unit(conn, uid)
+        if not u or u.get("project_id") != proj["id"]:
+            failed.append({"unit_id": uid, "error": "单元不存在或不属于该项目"})
+            continue
+        if action == "submit":
+            aud = audit_engine.run_unit_audit(conn, uid, blobs_root=v7_blobs_root())
+            if not aud["can_submit_review"]:
+                failed.append({"unit_id": uid, "error": f"存在 {len(aud['red_lights'])} 项红灯"})
+                continue
+            repo.update_unit(conn, uid, {"workflow_stage": "submitted", "workflow_note": comment, "workflow_by": username, "workflow_at": _now_iso()})
+        elif action in ("approve", "reject"):
+            st = "approved" if action == "approve" else "changes_requested"
+            repo.update_unit(conn, uid, {"workflow_stage": st, "workflow_note": comment, "workflow_by": username, "workflow_at": _now_iso()})
+            repo.add_review_comment(
+                conn, uid, comment or ("批量审阅通过" if action == "approve" else "批量退回修改"),
+                author_id=user.get("id"), author_name=username, action=action,
+            )
+        else:
+            repo.update_unit(conn, uid, {"workflow_stage": "draft", "workflow_note": comment, "workflow_by": username, "workflow_at": _now_iso()})
+        succeeded.append(uid)
+    invalidate_v7_dashboard_cache()
+    _safe_audit(conn, user, f"v7_batch_workflow_{action}", project=proj["slug"], target=proj["id"], detail={"count": len(succeeded)})
+    return {"succeeded": succeeded, "failed": failed}
+
+
+# ---------- 项目级 19 项迎检档案读写 ----------
+@router.post("/projects/{project_id}/deliverables/{deliverable_key}/upload")
+async def api_v7_upload_project_deliverable(
+    project_id: str,
+    deliverable_key: str,
+    file: UploadFile = File(...),
+    user=Depends(current_user),
+    conn=Depends(db),
+):
+    proj = require_v7_project(conn, user, project_id, write=True)
+    pid = proj["id"]
+    raw = await read_upload_bounded(file)
+    if not raw:
+        raise HTTPException(400, "上传文件为空")
+    fname = Path(str(file.filename or f"{deliverable_key}.bin")).name
+    specs = suites.suite_project_deliverables(str(proj.get("suite_id") or suites.DEFAULT_SUITE_NAME))
+    spec = next((s for s in specs if str(s.get("key") or "") == deliverable_key), {})
+    export_dir = str(spec.get("export_dir") or "其他")
+    asset = blob_store.put_blob(
+        conn,
+        raw,
+        orig_filename=fname,
+        project_id=pid,
+        unit_id=None,
+        mime_type=str(file.content_type or ""),
+        uploaded_by=str(user.get("username") or ""),
+        extracted_meta={"export_dir": export_dir, "deliverable_key": deliverable_key},
+        blobs_root=v7_blobs_root(),
+    )
+    dlv = repo.upsert_deliverable(
+        conn,
+        project_id=pid,
+        unit_id=None,
+        deliverable_key=deliverable_key,
+        current_asset_id=asset["id"],
+        source="manual_upload",
+        review_status="pending",
+    )
+    invalidate_v7_dashboard_cache()
+    _safe_audit(conn, user, "v7_upload_project_deliverable", project=proj["slug"], target=f"{pid}:{deliverable_key}", detail={"filename": fname})
+    return {"ok": True, "asset": asset, "deliverable": dlv}
+
+
+@router.delete("/projects/{project_id}/deliverables/{deliverable_key}")
+def api_v7_delete_project_deliverable(
+    project_id: str,
+    deliverable_key: str,
+    user=Depends(current_user),
+    conn=Depends(db),
+):
+    proj = require_v7_project(conn, user, project_id, write=True)
+    pid = proj["id"]
+    _db.execute_write(
+        conn,
+        "UPDATE v7_deliverables SET current_asset_id = NULL, review_status = 'pending' WHERE project_id = %s AND unit_id IS NULL AND deliverable_key = %s",
+        (pid, deliverable_key),
+    )
+    conn.commit()
+    invalidate_v7_dashboard_cache()
+    _safe_audit(conn, user, "v7_delete_project_deliverable", project=proj["slug"], target=f"{pid}:{deliverable_key}")
+    return {"ok": True}
+
+
+@router.patch("/projects/{project_id}/deliverables/{deliverable_key}/status")
+def api_v7_set_project_deliverable_status(
+    project_id: str,
+    deliverable_key: str,
+    body: DeliverableStatusBody,
+    user=Depends(current_user),
+    conn=Depends(db),
+):
+    proj = require_v7_project(conn, user, project_id, write=True)
+    pid = proj["id"]
+    dlv = repo.upsert_deliverable(
+        conn,
+        project_id=pid,
+        unit_id=None,
+        deliverable_key=deliverable_key,
+        review_status="na" if body.status == "na" else "pending",
+    )
+    invalidate_v7_dashboard_cache()
+    return {"ok": True, "deliverable": dlv}
+
+
+# ---------- 项目财务总台账（活动支出 + 非活动支出） ----------
+@router.get("/projects/{project_id}/expenses")
+def api_v7_list_project_expenses(
+    project_id: str,
+    user=Depends(current_user),
+    conn=Depends(db),
+):
+    proj = require_v7_project(conn, user, project_id)
+    pid = proj["id"]
+    items: list[dict[str, Any]] = []
+    for pexp in repo.list_project_expenses(conn, pid):
+        items.append({
+            **pexp,
+            "scope": "project",
+            "unit_id": None,
+            "unit_title": "项目公共/非活动支出",
+        })
+    unit_rows = _db.fetchall_dict(
+        conn,
+        """
+        SELECT e.*, u.title AS unit_title, u.seq_no AS unit_seq_no
+        FROM v7_unit_expenses e
+        JOIN v7_service_units u ON u.id = e.unit_id
+        WHERE u.project_id = %s AND u.deleted_at IS NULL
+        ORDER BY e.invoice_date DESC, u.seq_no DESC
+        """,
+        (pid,),
+    )
+    for r in unit_rows:
+        items.append({
+            "id": r["id"],
+            "project_id": pid,
+            "scope": "unit",
+            "unit_id": r["unit_id"],
+            "unit_title": r.get("unit_title") or "",
+            "item_name": r.get("item_name") or "",
+            "budget_category": r.get("budget_category") or "活动物资费",
+            "amount": round(float(r.get("amount") or 0.0), 2),
+            "incurred_date": r.get("invoice_date") or "",
+            "reimbursement_status": r.get("reimbursement_status") or "unclaimed",
+            "note": r.get("invoice_no") or "",
+            "invoice_asset_id": r.get("invoice_asset_id"),
+        })
+    total = round(sum(float(i["amount"]) for i in items), 2)
+    by_status = {"unclaimed": 0.0, "submitted": 0.0, "paid": 0.0}
+    for i in items:
+        st = str(i.get("reimbursement_status") or "unclaimed")
+        by_status[st] = round(by_status.get(st, 0.0) + float(i["amount"]), 2)
+    return {
+        "total_amount": total,
+        "by_status": by_status,
+        "count": len(items),
+        "items": items,
+    }
+
+
+@router.post("/projects/{project_id}/expenses")
+def api_v7_create_project_expense(
+    project_id: str,
+    body: CreateProjectExpenseBody,
+    user=Depends(current_user),
+    conn=Depends(db),
+):
+    proj = require_v7_project(conn, user, project_id, write=True)
+    rec = repo.create_project_expense(
+        conn,
+        proj["id"],
+        body.item_name,
+        budget_category=body.budget_category,
+        amount=body.amount,
+        incurred_date=body.incurred_date,
+        reimbursement_status=body.reimbursement_status,
+        note=body.note,
+        invoice_asset_id=body.invoice_asset_id,
+    )
+    invalidate_v7_dashboard_cache()
+    _safe_audit(conn, user, "v7_create_project_expense", project=proj["slug"], target=rec["id"], detail={"amount": body.amount})
+    return {"expense": rec}
+
+
+@router.patch("/projects/{project_id}/expenses/{expense_id}")
+def api_v7_update_project_expense(
+    project_id: str,
+    expense_id: str,
+    body: UpdateProjectExpenseBody,
+    user=Depends(current_user),
+    conn=Depends(db),
+):
+    proj = require_v7_project(conn, user, project_id, write=True)
+    patch = body.model_dump(exclude_unset=True)
+    updated = repo.update_project_expense(conn, proj["id"], expense_id, patch)
+    if updated is not None:
+        invalidate_v7_dashboard_cache()
+        return {"expense": updated, "scope": "project"}
+    if "reimbursement_status" in patch and patch["reimbursement_status"] is not None:
+        uexp = repo.update_unit_expense_status(conn, proj["id"], expense_id, patch["reimbursement_status"])
+        if uexp is not None:
+            invalidate_v7_dashboard_cache()
+            return {"expense": uexp, "scope": "unit"}
+    raise HTTPException(404, "支出记录不存在")
+
+
+@router.delete("/projects/{project_id}/expenses/{expense_id}")
+def api_v7_delete_project_expense(
+    project_id: str,
+    expense_id: str,
+    user=Depends(current_user),
+    conn=Depends(db),
+):
+    proj = require_v7_project(conn, user, project_id, write=True)
+    ok = repo.delete_project_expense(conn, proj["id"], expense_id)
+    if not ok:
+        raise HTTPException(404, "项目非活动支出记录不存在")
+    invalidate_v7_dashboard_cache()
+    _safe_audit(conn, user, "v7_delete_project_expense", project=proj["slug"], target=expense_id)
+    return {"ok": True}
 
 
 @router.get("/projects/{project_id}/export-pack/jobs/{job_id}")

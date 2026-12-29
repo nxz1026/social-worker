@@ -88,10 +88,25 @@ def is_admin(user: dict[str, Any]) -> bool:
     return str(user.get("role") or "") == "admin"
 
 
+def is_supervisor(user: dict[str, Any]) -> bool:
+    return str(user.get("role") or "") == "supervisor"
+
+
+def can_review_project(conn: Any, user: dict[str, Any], proj: dict[str, Any]) -> bool:
+    """admin 恒可审阅；supervisor 仅可审阅其已授权的项目。"""
+    if is_readonly_key(user):
+        return False
+    if is_admin(user):
+        return True
+    if is_supervisor(user):
+        return _project_access_level(conn, user, proj) is not None
+    return False
+
+
 def can_global_write(user: dict[str, Any]) -> bool:
     if is_readonly_key(user):
         return False
-    return str(user.get("role") or "") in ("admin", "editor")
+    return str(user.get("role") or "") in ("admin", "supervisor", "editor")
 
 
 def allowed_project_keys(user: dict[str, Any]) -> set[str] | None:

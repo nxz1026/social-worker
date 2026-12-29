@@ -179,4 +179,44 @@ def init_sqlite_v7(
             raise FileNotFoundError(f"缺少 v7 迁移文件：{path}")
         ddl = convert_pg_ddl_to_sqlite(path.read_text(encoding="utf-8"))
         conn.executescript(ddl)
+    # Wave 2 schema extensions (SQLite-compatible idempotent DDL)
+    for stmt in (
+        "ALTER TABLE v7_projects ADD COLUMN status TEXT NOT NULL DEFAULT 'active'",
+        "ALTER TABLE v7_service_units ADD COLUMN deleted_at TEXT",
+        "ALTER TABLE v7_service_units ADD COLUMN audit_summary_json TEXT NOT NULL DEFAULT '{}'",
+        "ALTER TABLE v7_unit_expenses ADD COLUMN reimbursement_status TEXT NOT NULL DEFAULT 'unclaimed'",
+    ):
+        try:
+            conn.execute(stmt)
+        except sqlite3.OperationalError:
+            pass
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS v7_review_comments (
+            id              TEXT PRIMARY KEY,
+            unit_id         TEXT NOT NULL REFERENCES v7_service_units(id) ON DELETE CASCADE,
+            deliverable_key TEXT NOT NULL DEFAULT '',
+            author_id       INTEGER,
+            author_name     TEXT NOT NULL DEFAULT '',
+            action          TEXT NOT NULL DEFAULT 'comment',
+            content         TEXT NOT NULL,
+            created_at      TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE INDEX IF NOT EXISTS idx_v7_review_comments_unit ON v7_review_comments(unit_id, created_at);
+        CREATE TABLE IF NOT EXISTS v7_project_expenses (
+            id                   TEXT PRIMARY KEY,
+            project_id           TEXT NOT NULL REFERENCES v7_projects(id) ON DELETE CASCADE,
+            item_name            TEXT NOT NULL,
+            budget_category      TEXT NOT NULL DEFAULT '',
+            amount               REAL NOT NULL DEFAULT 0,
+            incurred_date        TEXT NOT NULL DEFAULT '',
+            reimbursement_status TEXT NOT NULL DEFAULT 'unclaimed',
+            note                 TEXT NOT NULL DEFAULT '',
+            invoice_asset_id     TEXT,
+            created_at           TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at           TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE INDEX IF NOT EXISTS idx_v7_project_expenses_proj ON v7_project_expenses(project_id, incurred_date);
+        """
+    )
     conn.commit()

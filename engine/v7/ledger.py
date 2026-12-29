@@ -53,6 +53,7 @@ def project_ledger(
             FROM v7_service_units u
             JOIN v7_unit_facts f ON f.unit_id = u.id
             WHERE u.project_id = %s
+              AND u.deleted_at IS NULL
               AND u.indicator_id IS NOT NULL
               AND u.indicator_id <> ''
             GROUP BY u.indicator_id
@@ -69,6 +70,7 @@ def project_ledger(
             FROM v7_unit_expenses e
             JOIN v7_service_units u ON u.id = e.unit_id
             WHERE u.project_id = %s
+              AND u.deleted_at IS NULL
             GROUP BY e.budget_category
             """,
             (pid,),
@@ -78,6 +80,26 @@ def project_ledger(
             amt = round(float(r.get("total_amount") or 0.0), 2)
             spent_by_cat[cat] = round(spent_by_cat.get(cat, 0.0) + amt, 2)
             total_spent += amt
+
+    # 合并项目级非活动支出（薪酬/管理费/税费/督导费/办公费等）
+    try:
+        pexp_rows = _db.fetchall_dict(
+            conn,
+            """
+            SELECT budget_category, SUM(COALESCE(amount, 0)) AS total_amount
+            FROM v7_project_expenses
+            WHERE project_id = %s
+            GROUP BY budget_category
+            """,
+            (pid,),
+        )
+        for r in pexp_rows:
+            cat = str(r.get("budget_category") or "管理费").strip() or "管理费"
+            amt = round(float(r.get("total_amount") or 0.0), 2)
+            spent_by_cat[cat] = round(spent_by_cat.get(cat, 0.0) + amt, 2)
+            total_spent += amt
+    except Exception:
+        pass
 
     total_spent = round(total_spent, 2)
 

@@ -105,8 +105,8 @@ def require_write(user=Depends(current_user)):
 
     if is_readonly_key(user):
         raise HTTPException(403, "该 API Key 为只读权限，不能执行写操作")
-    if user["role"] not in ("admin", "editor"):
-        raise HTTPException(403, "无写权限（需 editor/admin）")
+    if user["role"] not in ("admin", "supervisor", "editor"):
+        raise HTTPException(403, "无写权限（需 editor/supervisor/admin）")
     return user
 
 
@@ -122,8 +122,8 @@ def require_delete(user=Depends(current_user)):
 
     if is_readonly_key(user):
         raise HTTPException(403, "该 API Key 为只读权限，不能删除")
-    if user["role"] not in ("admin", "editor"):
-        raise HTTPException(403, "无删除权限（需 editor/admin）")
+    if user["role"] not in ("admin", "supervisor", "editor"):
+        raise HTTPException(403, "无删除权限（需 editor/supervisor/admin）")
     return user
 
 
@@ -262,6 +262,6 @@ def ensure_write(user, project: str) -> None:
 
     if is_readonly_key(user):
         raise ApiError(403, "READONLY", "该 API Key 为只读权限，不能执行写操作")
-    if user.get("role") not in ("admin", "editor"):
-        raise ApiError(403, "FORBIDDEN", "无写权限（需 editor/admin）")
+    if user.get("role") not in ("admin", "supervisor", "editor"):
+        raise ApiError(403, "FORBIDDEN", "无写权限（需 editor/supervisor/admin）")
     check_project(user, project, write=True)

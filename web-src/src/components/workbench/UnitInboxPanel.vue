@@ -14,6 +14,7 @@ const emit = defineEmits<{
   (e: 'submit-note', text: string): void;
   (e: 'upload-files', files: File[]): void;
   (e: 'resolve', inboxId: string, decision: 'apply' | 'dismiss'): void;
+  (e: 'batch-resolve'): void;
 }>();
 
 const dragging = ref(false);
@@ -79,7 +80,17 @@ function onSubmitNote() {
     </form>
 
     <div v-if="pending.length" class="stack" style="gap: 6px;">
-      <div class="muted"><b>待你确认的材料（{{ pending.length }} 项）</b></div>
+      <div class="row" style="justify-content: space-between; gap: 8px;">
+        <div class="muted"><b>待你确认的材料（{{ pending.length }} 项）</b></div>
+        <button
+          class="btn primary sm"
+          type="button"
+          :disabled="busy === 'inbox' || busy === 'inbox-batch'"
+          @click="emit('batch-resolve')"
+        >
+          {{ busy === 'inbox-batch' ? '确认中…' : '一键全部确认填入' }}
+        </button>
+      </div>
       <div
         v-for="item in pending"
         :key="item.id"

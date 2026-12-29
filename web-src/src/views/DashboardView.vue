@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { v7Api, type ProjectSummary, type ServiceUnit } from '@/api/v7';
 import { WF_LABELS } from '@/api/constants';
-import { session } from '@/stores/session';
+import { canReview, canWrite, session } from '@/stores/session';
 
 const loading = ref(true);
 const errMsg = ref('');
@@ -17,6 +17,12 @@ const summary = ref({
 const projects = ref<ProjectSummary[]>([]);
 const todos = ref<Array<{ priority: string; kind: string; project_id: string; project_name: string; unit_id: string; title: string; detail: string }>>([]);
 const recent = ref<ServiceUnit[]>([]);
+
+const reviewTodos = computed(() => todos.value.filter((t) => t.kind === 'pending_review'));
+
+function openNewProject() {
+  session.openNewProjectTick += 1;
+}
 
 async function load() {
   loading.value = true;
@@ -65,6 +71,32 @@ onMounted(load);
       </div>
     </div>
 
+    <section v-if="canReview" class="card" style="border-color: rgba(47, 125, 109, 0.35); background: var(--brand-soft);">
+      <div class="card-head">
+        <h2 class="card-title">📝 待我审阅（{{ reviewTodos.length }}）</h2>
+        <span class="badge brand">{{ session.user?.role === 'supervisor' ? '项目督导' : '管理员' }}审阅队列</span>
+      </div>
+      <div v-if="loading" class="muted">加载中…</div>
+      <div v-else-if="!reviewTodos.length" class="muted">当前没有等待你审阅的稿件。</div>
+      <div v-else class="stack" style="gap: 8px;">
+        <div
+          v-for="(t, idx) in reviewTodos"
+          :key="`review-${idx}`"
+          class="row"
+          style="justify-content: space-between; padding: 8px 10px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface);"
+        >
+          <div>
+            <div class="row" style="gap: 6px;">
+              <span class="badge warn">待审阅</span>
+              <strong>{{ t.title }}</strong>
+            </div>
+            <div class="muted">{{ t.project_name }} · {{ t.detail || '已提交督导审阅' }}</div>
+          </div>
+          <router-link class="btn primary sm" :to="`/units/${encodeURIComponent(t.unit_id)}`">去审阅 →</router-link>
+        </div>
+      </div>
+    </section>
+
     <section class="card">
       <div class="card-head">
         <h2 class="card-title">需要你立即处理</h2>
@@ -100,7 +132,19 @@ onMounted(load);
 
     <section class="stack" style="gap: 10px;">
       <h2 class="card-title">活跃项目</h2>
-      <div class="grid-cards">
+      <div v-if="!loading && projects.length === 0" class="card stack" style="gap: 10px; text-align: center; padding: 28px 18px; border-style: dashed;">
+        <div style="font-size: 30px;">🌱</div>
+        <h3 class="card-title" style="font-size: 16px;">还没有项目，从上传申报书开始</h3>
+        <div class="muted" style="line-height: 1.7;">
+          上传项目申报书（.docx / .pdf / .md），系统会自动解析项目信息、预算科目与量化指标，<br />
+          并拆分出活动清单，马上就能开始排期与备料。
+        </div>
+        <div class="row" style="justify-content: center; margin-top: 4px;">
+          <button v-if="canWrite" class="btn primary" type="button" @click="openNewProject">上传申报书新建项目</button>
+          <span v-else class="muted">当前账号无新建项目权限，请联系管理员授予项目写权限。</span>
+        </div>
+      </div>
+      <div v-else class="grid-cards">
         <div v-for="p in projects" :key="p.id" class="card stack" style="gap: 10px;">
           <div class="row" style="justify-content: space-between;">
             <div>

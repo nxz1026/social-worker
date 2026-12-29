@@ -257,7 +257,7 @@ def test_form_scans_skip_dhash_but_keep_exact_sha256_and_scene_dhash(tmp_path: P
     assert len(dup_reds_exact) == 1
     assert "sha256" in dup_reds_exact[0]["detail"]
 
-    # 3. 真实活动现场照片跨活动 dHash 相似 -> 仍报红灯
+    # 3. 真实活动现场照片跨活动 dHash 相似 -> 降级为可核实忽略的黄灯（SIMILAR_PHOTO_CROSS_UNIT），不再阻断提交
     scene_a = _make_img("c")
     buf_s2 = BytesIO()
     with Image.open(BytesIO(scene_a)) as im:
@@ -266,5 +266,5 @@ def test_form_scans_skip_dhash_but_keep_exact_sha256_and_scene_dhash(tmp_path: P
     blob_store.put_blob(conn, scene_a, orig_filename="活动现场-01.jpg", project_id=proj["id"], unit_id=u1["id"], blobs_root=broot)
     blob_store.put_blob(conn, scene_a2, orig_filename="活动现场-02.jpg", project_id=proj["id"], unit_id=u2["id"], blobs_root=broot)
     rep_scene = audit_engine.run_unit_audit(conn, u1["id"], blobs_root=broot)
-    dup_reds_scene = [r for r in rep_scene["red_lights"] if r["rule_code"].startswith("DUPLICATE_PHOTO_CROSS_UNIT:")]
-    assert any("活动现场-01.jpg" in r["detail"] for r in dup_reds_scene)
+    sim_ambers = [r for r in rep_scene["amber_lights"] if r["rule_code"].startswith("SIMILAR_PHOTO_CROSS_UNIT:")]
+    assert any("活动现场-01.jpg" in r["detail"] for r in sim_ambers)

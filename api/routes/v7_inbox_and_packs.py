@@ -32,6 +32,7 @@ from .v7_common import (
     v7_blobs_root,
 )
 from .v7_schemas import (
+    BatchResolveInboxBody,
     DismissAuditBody,
     INBOX_OPENAPI_EXTRA,
     MatchPhotosBody,
@@ -80,7 +81,8 @@ async def api_v7_ingest_inbox(
     if "multipart/form-data" in content_type:
         form = await request.form()
         raw_text = str(form.get("raw_text") or "").strip()
-        auto_apply = str(form.get("auto_apply") or "").strip().lower() in ("1", "true", "yes")
+        raw_auto = form.get("auto_apply")
+        explicit_auto = None if raw_auto is None or str(raw_auto).strip() == "" else (str(raw_auto).strip().lower() in ("1", "true", "yes"))
         uploads = list(form.getlist("files")) + list(form.getlist("file"))
         if len(uploads) > 30:
             raise HTTPException(400, "单次收件箱最多上传 30 个文件")
@@ -91,33 +93,42 @@ async def api_v7_ingest_inbox(
             fname = Path(str(getattr(uf, "filename", "") or "upload.bin")).name
             if not data:
                 continue
-            created.append(
-                await run_in_threadpool(
-                    inbox_pipeline.ingest_inbox_item,
-                    conn,
-                    project_id=pid,
-                    unit_id=unit_id,
-                    data=data,
-                    orig_filename=fname,
-                    mime_type=str(getattr(uf, "content_type", "") or ""),
-                    uploaded_by=username,
-                    auto_apply=auto_apply,
-                    blobs_root=broot,
-                )
+            item = await run_in_threadpool(
+                inbox_pipeline.ingest_inbox_item,
+                conn,
+                project_id=pid,
+                unit_id=unit_id,
+                data=data,
+                orig_filename=fname,
+                mime_type=str(getattr(uf, "content_type", "") or ""),
+                uploaded_by=username,
+                auto_apply=bool(explicit_auto) if explicit_auto is not None else False,
+                blobs_root=broot,
             )
+            # 未显式指定 auto_apply=false 时，高置信度的活动照/物资照自动入账，发票/签字扫描件/文档留待确认
+            if (
+                explicit_auto is None
+                and item.get("status") == "pending"
+                and item.get("detected_kind") in ("photo_activity", "photo_material")
+                and float(item.get("confidence") or 0.0) >= 0.8
+            ):
+                try:
+                    item = inbox_pipeline.resolve_inbox_item(conn, item["id"], decision="apply")
+                except Exception:
+                    pass
+            created.append(item)
         if raw_text:
-            created.append(
-                await run_in_threadpool(
-                    inbox_pipeline.ingest_inbox_item,
-                    conn,
-                    project_id=pid,
-                    unit_id=unit_id,
-                    raw_text=raw_text,
-                    uploaded_by=username,
-                    auto_apply=auto_apply,
-                    blobs_root=broot,
-                )
+            item = await run_in_threadpool(
+                inbox_pipeline.ingest_inbox_item,
+                conn,
+                project_id=pid,
+                unit_id=unit_id,
+                raw_text=raw_text,
+                uploaded_by=username,
+                auto_apply=bool(explicit_auto) if explicit_auto is not None else True,
+                blobs_root=broot,
             )
+            created.append(item)
     else:
         raw_body = await request.json()
         try:
@@ -458,3 +469,29 @@ def api_v7_dismiss_audit(
     invalidate_v7_dashboard_cache()
     aud = audit_engine.run_unit_audit(conn, unit_id, blobs_root=v7_blobs_root())
     return {"dismissal": rec, "audit": aud}
+
+
+@router.post("/units/{unit_id}/inbox/batch-resolve")
+def api_v7_batch_resolve_inbox(
+    unit_id: str,
+    body: BatchResolveInboxBody,
+    user=Depends(current_user),
+    conn=Depends(db),
+):
+    """批量确认/忽略服务单元内待处理的收件箱条目。"""
+    require_v7_unit(conn, user, unit_id, write=True)
+    pending = inbox_pipeline.list_inbox_items(conn, unit_id, status="pending")
+    target_ids = {str(x) for x in body.inbox_ids} if body.inbox_ids else None
+    resolved: list[dict[str, Any]] = []
+    errors: list[dict[str, Any]] = []
+    for it in pending:
+        iid = str(it["id"])
+        if target_ids is not None and iid not in target_ids:
+            continue
+        try:
+            resolved.append(inbox_pipeline.resolve_inbox_item(conn, iid, decision=body.decision))
+        except Exception as exc:
+            errors.append({"id": iid, "error": str(exc)})
+    invalidate_v7_dashboard_cache()
+    aud = audit_engine.run_unit_audit(conn, unit_id, blobs_root=v7_blobs_root())
+    return {"resolved_count": len(resolved), "errors": errors, "audit": aud}

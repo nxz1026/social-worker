@@ -20,6 +20,7 @@ const props = defineProps<{
   highlightKey?: string;
   canGeneratePost?: boolean;
   postBlockReason?: string;
+  naKeys?: string[];
 }>();
 
 const emit = defineEmits<{
@@ -29,10 +30,44 @@ const emit = defineEmits<{
   (e: 'preview', asset: AssetItem): void;
   (e: 'open-wps', key: string): void;
   (e: 'rollback', key: string): void;
+  (e: 'upload-deliverable', key: string, file: File, slot: 'primary' | 'signed'): void;
+  (e: 'set-status', key: string, status: 'active' | 'na'): void;
+  (e: 'ai-tone', key: string): void;
 }>();
 
 const overrideInput = ref<HTMLInputElement | null>(null);
 const overrideTargetKey = ref('');
+const deliverableUploadInput = ref<HTMLInputElement | null>(null);
+const uploadTargetKey = ref('');
+const uploadSlot = ref<'primary' | 'signed'>('primary');
+
+function triggerUpload(key: string, slot: 'primary' | 'signed') {
+  uploadTargetKey.value = key;
+  uploadSlot.value = slot;
+  closeMenu();
+  deliverableUploadInput.value?.click();
+}
+
+function onDeliverableUploadPicked(ev: Event) {
+  const inp = ev.target as HTMLInputElement;
+  const f = inp.files?.[0];
+  const k = uploadTargetKey.value;
+  const slot = uploadSlot.value;
+  inp.value = '';
+  uploadTargetKey.value = '';
+  if (f && k) emit('upload-deliverable', k, f, slot);
+}
+
+function isNaKey(key: string): boolean {
+  return (props.naKeys || []).includes(key);
+}
+
+function isDocxDeliverable(key: string): boolean {
+  const dlv = props.dlvByKey[key];
+  if (!dlv?.current_asset_id) return false;
+  const asset = props.assetById[dlv.current_asset_id];
+  return /\.docx$/i.test(String(asset?.orig_filename || ''));
+}
 
 function triggerUploadOverride(key: string) {
   overrideTargetKey.value = key;
@@ -187,6 +222,7 @@ onUnmounted(() => window.removeEventListener('click', onDocClick));
 <template>
   <section ref="panelEl" class="card stack" style="gap: 12px;">
     <input ref="overrideInput" type="file" accept=".docx,.doc,.xlsx,.xls,.pdf" hidden @change="onOverridePicked" />
+    <input ref="deliverableUploadInput" type="file" hidden @change="onDeliverableUploadPicked" />
     <div class="card-head" style="margin: 0; gap: 8px; flex-wrap: wrap;">
       <h3 class="card-title">🌸 生成与材料清单</h3>
       <div class="row" style="gap: 8px;">
@@ -255,115 +291,156 @@ onUnmounted(() => window.removeEventListener('click', onDocClick));
             <span v-else-if="dlvByKey[String(sp.key)]?.signed_asset_id" class="badge ok">已传签字件</span>
             <span v-else class="badge">待生成</span>
             <span v-if="dlvByKey[String(sp.key)]?.current_asset_id && dlvByKey[String(sp.key)]?.signed_asset_id" class="badge ok" style="margin-left: 4px;">含签字件</span>
+            <span v-if="isNaKey(String(sp.key))" class="badge muted" style="margin-left: 4px;">不适用</span>
           </td>
           <td class="muted mono" style="font-size: 12px; white-space: nowrap;">
             {{ lastGeneratedAt(String(sp.key)) }}
           </td>
           <td>
-            <div
-              v-if="dlvByKey[String(sp.key)]?.current_asset_id || dlvByKey[String(sp.key)]?.signed_asset_id"
-              class="row"
-              style="gap: 6px; flex-wrap: nowrap;"
-            >
-              <button class="btn primary sm" type="button" @click="onPrimaryAction(String(sp.key))">
-                {{
-                  dlvByKey[String(sp.key)]?.current_asset_id
-                    ? (inDesktop ? '用 WPS 打开' : '预览')
-                    : '预览签字件'
-                }}
-              </button>
+            <div class="stack" style="gap: 4px;">
+              <div
+                v-if="dlvByKey[String(sp.key)]?.current_asset_id || dlvByKey[String(sp.key)]?.signed_asset_id"
+                class="row"
+                style="gap: 6px; flex-wrap: nowrap;"
+              >
+                <button class="btn primary sm" type="button" @click="onPrimaryAction(String(sp.key))">
+                  {{
+                    dlvByKey[String(sp.key)]?.current_asset_id
+                      ? (inDesktop ? '用 WPS 打开' : '预览')
+                      : '预览签字件'
+                  }}
+                </button>
 
-              <div class="more-menu-wrap">
+                <div class="more-menu-wrap">
+                  <button
+                    class="btn ghost sm"
+                    type="button"
+                    title="更多操作"
+                    @click.stop="toggleMenu(String(sp.key))"
+                  >
+                    ⋯
+                  </button>
+                  <div v-if="openMenuKey === String(sp.key)" class="more-menu-pop">
+                    <template v-if="dlvByKey[String(sp.key)]?.current_asset_id">
+                      <button
+                        class="more-menu-item"
+                        type="button"
+                        @click="closeMenu(); previewAssetById(dlvByKey[String(sp.key)].current_asset_id)"
+                      >
+                        在线预览
+                      </button>
+                      <button
+                        v-if="inDesktop"
+                        class="more-menu-item"
+                        type="button"
+                        @click="closeMenu(); emit('open-wps', String(sp.key))"
+                      >
+                        用 WPS 打开
+                      </button>
+                      <button
+                        class="more-menu-item"
+                        type="button"
+                        @click="closeMenu(); downloadAsset(dlvByKey[String(sp.key)].current_asset_id, assetById[dlvByKey[String(sp.key)].current_asset_id!]?.orig_filename)"
+                      >
+                        下载文件
+                      </button>
+                      <button
+                        v-if="canWrite && isDocxDeliverable(String(sp.key))"
+                        class="more-menu-item"
+                        type="button"
+                        :disabled="Boolean(busy)"
+                        @click="closeMenu(); emit('ai-tone', String(sp.key))"
+                      >
+                        去 AI 味润色
+                      </button>
+                      <button
+                        v-if="canWrite"
+                        class="more-menu-item"
+                        type="button"
+                        @click="triggerUploadOverride(String(sp.key))"
+                      >
+                        上传覆盖（定稿）
+                      </button>
+                      <button
+                        v-if="canWrite"
+                        class="more-menu-item"
+                        type="button"
+                        :disabled="isPostBlocked(packKindForDocKey(String(sp.key))) || Boolean(busy)"
+                        :title="isPostBlocked(packKindForDocKey(String(sp.key))) ? (postBlockReason || '请先录入内容或上传活动照片') : ''"
+                        @click="closeMenu(); emit('run-single', packKindForDocKey(String(sp.key)), String(sp.key), selectedStyle)"
+                      >
+                        重新生成此文件
+                      </button>
+                      <button
+                        v-if="(dlvByKey[String(sp.key)].history_asset_ids || []).length && canWrite"
+                        class="more-menu-item danger"
+                        type="button"
+                        @click="closeMenu(); emit('rollback', String(sp.key))"
+                      >
+                        回滚上一版
+                      </button>
+                    </template>
+                    <template v-if="dlvByKey[String(sp.key)]?.signed_asset_id">
+                      <button
+                        v-if="dlvByKey[String(sp.key)]?.current_asset_id"
+                        class="more-menu-item"
+                        type="button"
+                        @click="closeMenu(); previewAssetById(dlvByKey[String(sp.key)].signed_asset_id)"
+                      >
+                        预览签字件
+                      </button>
+                      <button
+                        class="more-menu-item"
+                        type="button"
+                        @click="closeMenu(); downloadAsset(dlvByKey[String(sp.key)].signed_asset_id, assetById[dlvByKey[String(sp.key)].signed_asset_id!]?.orig_filename)"
+                      >
+                        下载签字件
+                      </button>
+                    </template>
+                  </div>
+                </div>
+              </div>
+              <button
+                v-else-if="canWrite"
+                class="btn sm"
+                type="button"
+                :disabled="isPostBlocked(packKindForDocKey(String(sp.key))) || Boolean(busy)"
+                :title="isPostBlocked(packKindForDocKey(String(sp.key))) ? (postBlockReason || '请先录入内容或上传活动照片') : ''"
+                @click="emit('run-single', packKindForDocKey(String(sp.key)), String(sp.key), selectedStyle)"
+              >
+                {{ busy === String(sp.key) ? '生成中…' : '单独生成' }}
+              </button>
+              <span v-else class="muted">—</span>
+
+              <div v-if="canWrite" class="row" style="gap: 4px; flex-wrap: wrap;">
                 <button
                   class="btn ghost sm"
                   type="button"
-                  title="更多操作"
-                  @click.stop="toggleMenu(String(sp.key))"
+                  title="上传该交付物原件"
+                  :disabled="Boolean(busy)"
+                  @click="triggerUpload(String(sp.key), 'primary')"
                 >
-                  ⋯
+                  上传原件
                 </button>
-                <div v-if="openMenuKey === String(sp.key)" class="more-menu-pop">
-                  <template v-if="dlvByKey[String(sp.key)]?.current_asset_id">
-                    <button
-                      class="more-menu-item"
-                      type="button"
-                      @click="closeMenu(); previewAssetById(dlvByKey[String(sp.key)].current_asset_id)"
-                    >
-                      在线预览
-                    </button>
-                    <button
-                      v-if="inDesktop"
-                      class="more-menu-item"
-                      type="button"
-                      @click="closeMenu(); emit('open-wps', String(sp.key))"
-                    >
-                      用 WPS 打开
-                    </button>
-                    <button
-                      class="more-menu-item"
-                      type="button"
-                      @click="closeMenu(); downloadAsset(dlvByKey[String(sp.key)].current_asset_id, assetById[dlvByKey[String(sp.key)].current_asset_id!]?.orig_filename)"
-                    >
-                      下载文件
-                    </button>
-                    <button
-                      v-if="canWrite"
-                      class="more-menu-item"
-                      type="button"
-                      @click="triggerUploadOverride(String(sp.key))"
-                    >
-                      上传覆盖（定稿）
-                    </button>
-                    <button
-                      v-if="canWrite"
-                      class="more-menu-item"
-                      type="button"
-                      :disabled="isPostBlocked(packKindForDocKey(String(sp.key))) || Boolean(busy)"
-                      :title="isPostBlocked(packKindForDocKey(String(sp.key))) ? (postBlockReason || '请先录入内容或上传活动照片') : ''"
-                      @click="closeMenu(); emit('run-single', packKindForDocKey(String(sp.key)), String(sp.key), selectedStyle)"
-                    >
-                      重新生成此文件
-                    </button>
-                    <button
-                      v-if="(dlvByKey[String(sp.key)].history_asset_ids || []).length && canWrite"
-                      class="more-menu-item danger"
-                      type="button"
-                      @click="closeMenu(); emit('rollback', String(sp.key))"
-                    >
-                      回滚上一版
-                    </button>
-                  </template>
-                  <template v-if="dlvByKey[String(sp.key)]?.signed_asset_id">
-                    <button
-                      v-if="dlvByKey[String(sp.key)]?.current_asset_id"
-                      class="more-menu-item"
-                      type="button"
-                      @click="closeMenu(); previewAssetById(dlvByKey[String(sp.key)].signed_asset_id)"
-                    >
-                      预览签字件
-                    </button>
-                    <button
-                      class="more-menu-item"
-                      type="button"
-                      @click="closeMenu(); downloadAsset(dlvByKey[String(sp.key)].signed_asset_id, assetById[dlvByKey[String(sp.key)].signed_asset_id!]?.orig_filename)"
-                    >
-                      下载签字件
-                    </button>
-                  </template>
-                </div>
+                <button
+                  class="btn ghost sm"
+                  type="button"
+                  title="上传该交付物签字扫描件"
+                  :disabled="Boolean(busy)"
+                  @click="triggerUpload(String(sp.key), 'signed')"
+                >
+                  上传签字件
+                </button>
+                <button
+                  class="btn ghost sm"
+                  type="button"
+                  :disabled="Boolean(busy)"
+                  @click="emit('set-status', String(sp.key), isNaKey(String(sp.key)) ? 'active' : 'na')"
+                >
+                  {{ isNaKey(String(sp.key)) ? '恢复适用' : '标为不适用' }}
+                </button>
               </div>
             </div>
-            <button
-              v-else-if="canWrite"
-              class="btn sm"
-              type="button"
-              :disabled="isPostBlocked(packKindForDocKey(String(sp.key))) || Boolean(busy)"
-              :title="isPostBlocked(packKindForDocKey(String(sp.key))) ? (postBlockReason || '请先录入内容或上传活动照片') : ''"
-              @click="emit('run-single', packKindForDocKey(String(sp.key)), String(sp.key), selectedStyle)"
-            >
-              {{ busy === String(sp.key) ? '生成中…' : '单独生成' }}
-            </button>
-            <span v-else class="muted">—</span>
           </td>
         </tr>
         <tr v-if="!visibleSpecs.length">

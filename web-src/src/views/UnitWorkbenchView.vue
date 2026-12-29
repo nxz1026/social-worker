@@ -1,12 +1,13 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { ApiError, apiDownloadUrl } from '@/api/http';
 import { fetchAuthenticatedPreviewUrl, revokeAllPreviewUrls, revokePreviewUrl } from '@/api/blobPreview';
 import { UNIT_KIND_LABELS, WF_LABELS } from '@/api/constants';
 import { exportUnitToLocal, hasSwHost, openDeliverableInWps } from '@/api/swHost';
-import { v7Api, type AssetItem, type DeliverableItem, type UnitExpense, type UnitWorkspace } from '@/api/v7';
-import { canWrite, isAdmin, session, toast, type WorkbenchStep } from '@/stores/session';
+import { aiToneApi, type AiToneDocType } from '@/api/aiTone';
+import { v7Api, type AssetItem, type AuditFinding, type DeliverableItem, type UnitExpense, type UnitWorkspace } from '@/api/v7';
+import { canReview, canWrite, session, toast, type WorkbenchStep } from '@/stores/session';
 import { finishGenTask, isTaskRunning, startGenTask } from '@/stores/tasks';
 import AuditLightsBar from '@/components/workbench/AuditLightsBar.vue';
 import UnitInboxPanel from '@/components/workbench/UnitInboxPanel.vue';
@@ -70,6 +71,8 @@ const factsForm = ref<FactsFormState>({
 const expensesDraft = ref<UnitExpense[]>([]);
 const rejectComment = ref('');
 const showReject = ref(false);
+const newComment = ref('');
+const postingComment = ref(false);
 
 const unitId = computed(() => String(route.params.unitId || ''));
 const photos = computed(() => (ws.value?.assets || []).filter((a) => a.media_kind === 'photo'));
@@ -86,6 +89,51 @@ const assetById = computed(() => {
 const unitSpecs = computed(() =>
   (ws.value?.profile?.deliverables || []).filter((s) => s.kind !== 'asset_collection'),
 );
+
+const FACTS_FORM_KEYS: Array<keyof FactsFormState> = [
+  'occurred_date', 'time_range', 'location', 'target_audience',
+  'expected_count', 'actual_count', 'volunteer_count', 'questionnaire_count',
+  'satisfaction_score', 'planned_budget', 'settled_amount',
+];
+
+function normField(v: unknown): string {
+  return v === null || v === undefined ? '' : String(v);
+}
+
+const factsDirty = computed(() => {
+  if (!ws.value) return false;
+  const saved = ws.value.facts as unknown as Record<string, unknown>;
+  const form = factsForm.value as unknown as Record<string, unknown>;
+  for (const k of FACTS_FORM_KEYS) {
+    if (normField(saved[k]) !== normField(form[k])) return true;
+  }
+  return false;
+});
+
+function expenseSig(e: UnitExpense): string {
+  return JSON.stringify([
+    e.id || '',
+    e.budget_category || '',
+    e.item_name || '',
+    e.spec || '',
+    Number(e.quantity || 0),
+    Number(e.unit_price || 0),
+    Number(e.amount || 0),
+    e.merchant || '',
+    e.invoice_no || '',
+    e.invoice_date || '',
+    Boolean(e.is_consumable),
+  ]);
+}
+
+const expensesDirty = computed(() => {
+  if (!ws.value) return false;
+  const saved = (ws.value.expenses || []).filter((e) => (e.item_name || '').trim()).map(expenseSig);
+  const cur = expensesDraft.value.filter((e) => (e.item_name || '').trim()).map(expenseSig);
+  return JSON.stringify(saved) !== JSON.stringify(cur);
+});
+
+const hasUnsavedChanges = computed(() => factsDirty.value || expensesDirty.value);
 
 async function ensurePreviewUrl(aid: string) {
   if (!aid || previewUrls.value[aid]) return;
@@ -173,8 +221,8 @@ async function saveTitle() {
   }
 }
 
-async function saveFacts() {
-  if (!ws.value) return;
+async function saveFacts(opts: { silent?: boolean } = {}): Promise<boolean> {
+  if (!ws.value) return false;
   busy.value = 'facts';
   try {
     const toNum = (v: string | number) => (v === '' || v == null ? null : Number(v));
@@ -187,10 +235,12 @@ async function saveFacts() {
       settled_amount: toNum(factsForm.value.settled_amount),
       expenses: expensesDraft.value.filter((e) => e.item_name.trim()),
     });
-    toast('事实卡与支出明细已保存', 'ok');
+    if (!opts.silent) toast('事实卡与支出明细已保存', 'ok');
     await load();
+    return true;
   } catch (err) {
     toast(err instanceof Error ? err.message : '保存失败', 'err');
+    return false;
   } finally {
     busy.value = '';
   }
@@ -235,6 +285,145 @@ async function resolveInbox(inboxId: string, decision: 'apply' | 'dismiss') {
   }
 }
 
+async function batchResolveAllInbox() {
+  if (!ws.value) return;
+  busy.value = 'inbox-batch';
+  try {
+    const res = await v7Api.batchResolveInbox(ws.value.unit.id, 'apply');
+    toast(`已一键确认填入 ${res.resolved_count} 项`, 'ok');
+    await load();
+  } catch (err) {
+    toast(err instanceof Error ? err.message : '一键确认失败', 'err');
+  } finally {
+    busy.value = '';
+  }
+}
+
+async function uploadDeliverable(key: string, file: File, slot: 'primary' | 'signed') {
+  if (!ws.value) return;
+  busy.value = `upload:${key}`;
+  try {
+    await v7Api.uploadUnitDeliverable(ws.value.unit.id, key, file, slot);
+    toast(slot === 'signed' ? '签字件已上传' : '原件已上传', 'ok');
+    await load();
+  } catch (err) {
+    toast(err instanceof Error ? err.message : '上传交付物失败', 'err');
+  } finally {
+    busy.value = '';
+  }
+}
+
+async function setDeliverableStatus(key: string, status: 'active' | 'na') {
+  if (!ws.value) return;
+  busy.value = `status:${key}`;
+  try {
+    await v7Api.setUnitDeliverableStatus(ws.value.unit.id, key, status);
+    toast(status === 'na' ? '已标为不适用' : '已恢复适用', 'ok');
+    await load();
+  } catch (err) {
+    toast(err instanceof Error ? err.message : '更新交付物状态失败', 'err');
+  } finally {
+    busy.value = '';
+  }
+}
+
+const AI_TONE_DOC_TYPE_BY_KEY: Record<string, AiToneDocType> = {
+  plan: 'plan',
+  brief: 'brief',
+  summary: 'summary',
+  supervision: 'supervision',
+  notice: 'notice',
+};
+
+async function aiToneRewrite(key: string) {
+  if (!ws.value) return;
+  busy.value = `ai:${key}`;
+  try {
+    const docType = AI_TONE_DOC_TYPE_BY_KEY[key] || 'brief';
+    const res = await aiToneApi.rewriteDocx(ws.value.unit.id, key, docType);
+    toast(
+      res.guardrail_reverted
+        ? '已完成去 AI 味润色（部分语句因事实约束已回退）'
+        : '已完成去 AI 味润色并生成新版本',
+      'ok',
+    );
+    await load();
+  } catch (err) {
+    toast(err instanceof Error ? err.message : '去 AI 味润色失败', 'err');
+  } finally {
+    busy.value = '';
+  }
+}
+
+async function addReviewComment() {
+  if (!ws.value || postingComment.value) return;
+  const content = newComment.value.trim();
+  if (!content) {
+    toast('请输入审阅留言内容', 'warn');
+    return;
+  }
+  postingComment.value = true;
+  try {
+    const res = await v7Api.addReviewComment(ws.value.unit.id, content);
+    ws.value.review_comments = res.review_comments || [];
+    newComment.value = '';
+    toast('审阅留言已提交', 'ok');
+  } catch (err) {
+    toast(err instanceof Error ? err.message : '提交留言失败', 'err');
+  } finally {
+    postingComment.value = false;
+  }
+}
+
+const REVIEW_ACTION_LABELS: Record<string, string> = {
+  submit: '提交审阅',
+  approve: '审阅通过',
+  reject: '驳回修改',
+  reopen: '退回修改',
+  comment: '留言',
+};
+
+function jumpToLight(light: AuditFinding) {
+  const code = String(light.rule_code || '');
+  let nextStep: WorkbenchStep = 'post';
+  let key = 'facts';
+  if (code.startsWith('FINANCE_THREE_TABLE_MISMATCH')) {
+    nextStep = 'finance';
+    key = 'settlement';
+  } else if (code.startsWith('DUPLICATE_INVOICE_NO')) {
+    nextStep = 'finance';
+    key = 'facts';
+  } else if (code.startsWith('DUPLICATE_PHOTO_CROSS_UNIT') || code.startsWith('SIMILAR_PHOTO_CROSS_UNIT')) {
+    nextStep = 'post';
+    key = 'photos';
+  } else if (code.startsWith('EXPENSE_MISSING_IN_BRIEF')) {
+    nextStep = 'post';
+    key = 'brief';
+  } else if (code.startsWith('HEADCOUNT_MISMATCH')) {
+    nextStep = 'post';
+    key = 'facts';
+  } else if (code.startsWith('DATE_SEQUENCE_WARN')) {
+    nextStep = 'finance';
+    key = 'facts';
+  } else if (code.startsWith('DATE_OUT_OF_CONTRACT')) {
+    nextStep = 'pre';
+    key = 'facts';
+  } else if (code.startsWith('DELIVERABLE_OUT_OF_SYNC:')) {
+    const dkey = code.split(':')[1] || 'brief';
+    key = dkey;
+    if (['plan', 'notice', 'signin', 'satisfaction_raw'].includes(dkey)) nextStep = 'pre';
+    else if (['brief', 'supervision', 'summary'].includes(dkey)) nextStep = 'post';
+    else nextStep = 'finance';
+  }
+  if (ws.value?.unit.unit_kind === 'case') nextStep = 'all';
+  step.value = nextStep;
+  setSpotlight(key);
+  nextTick(() => {
+    const el = document.querySelector(`[data-jump-key="${key}"]`) || document.querySelector(`[data-guide-key="${key}"]`);
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  });
+}
+
 const hasPostContentOrPhotos = computed(() => {
   if (!ws.value) return false;
   const f = ws.value.facts;
@@ -257,6 +446,11 @@ async function runPack(packKind: string, style = '务实', keys?: string[]) {
   if (busy.value || isTaskRunning(taskKey)) {
     toast('当前正在生成中，请等待完成后再试', 'warn');
     return;
+  }
+  if (hasUnsavedChanges.value && canWrite.value) {
+    toast('检测到未保存改动，正在先自动保存…', 'info');
+    const savedOk = await saveFacts({ silent: true });
+    if (!savedOk || !ws.value) return;
   }
   if (packKind === 'post_pack' && (!keys || keys.some((k) => k === 'brief' || k === 'summary')) && !hasPostContentOrPhotos.value) {
     toast('活动后缺少有效内容和活动照片，请先录入实到人数/随手记或上传照片后再生成简报和总结', 'warn');
@@ -475,7 +669,7 @@ onUnmounted(() => {
           >
             提交督导审阅
           </button>
-          <template v-if="isAdmin && ws.unit.workflow_stage === 'submitted'">
+          <template v-if="canReview && ws.unit.workflow_stage === 'submitted'">
             <button class="btn primary sm" type="button" @click="doWorkflow('approve')">督导通过</button>
             <button class="btn danger sm" type="button" @click="showReject = true">驳回批注</button>
           </template>
@@ -530,51 +724,117 @@ onUnmounted(() => {
         <div><b>督导批注（{{ ws.unit.workflow_by || '督导' }}）：</b>{{ ws.unit.workflow_note }}</div>
       </div>
 
-      <AuditLightsBar :red-lights="ws.audit.red_lights" :amber-lights="ws.audit.amber_lights" :busy="busy" @open-wps="openWps" @dismiss="dismissAmber" />
     </section>
 
-    <UnitInboxPanel v-if="canWrite && step !== 'pre'" :pending="ws.inbox_pending" :asset-by-id="assetById" :preview-urls="previewUrls" :busy="busy" :hint="inboxHint" @submit-note="submitNote" @upload-files="handleFiles" @resolve="resolveInbox" />
+    <div class="wb-grid">
+      <div class="wb-left stack">
+        <UnitInboxPanel
+          v-if="canWrite"
+          data-jump-key="inbox"
+          :pending="ws.inbox_pending"
+          :asset-by-id="assetById"
+          :preview-urls="previewUrls"
+          :busy="busy"
+          :hint="inboxHint"
+          @submit-note="submitNote"
+          @upload-files="handleFiles"
+          @resolve="resolveInbox"
+          @batch-resolve="batchResolveAllInbox"
+        />
 
-    <UnitFactsCard
-      ref="factsCardRef"
-      :facts-rev="ws.facts.facts_rev"
-      :facts-form="factsForm"
-      :expenses-draft="expensesDraft"
-      :photos="photos"
-      :notes="ws.notes"
-      :preview-urls="previewUrls"
-      :can-write="canWrite"
-      :busy="busy"
-      :stage="step"
-      :initially-collapsed="ws.unit.workflow_stage === 'approved'"
-      @save-facts="saveFacts"
-      @add-expense="addExpenseRow"
-      @remove-expense="(i) => expensesDraft.splice(i, 1)"
-      @preview="(a) => previewAsset = a"
-      @delete-asset="deleteAsset"
-      @toggle-tag="togglePhotoTag"
-    />
+        <UnitFactsCard
+          ref="factsCardRef"
+          :facts-rev="ws.facts.facts_rev"
+          :facts-form="factsForm"
+          :expenses-draft="expensesDraft"
+          :photos="photos"
+          :notes="ws.notes"
+          :preview-urls="previewUrls"
+          :can-write="canWrite"
+          :busy="busy"
+          :stage="step"
+          :highlight-key="activeHighlight"
+          :initially-collapsed="ws.unit.workflow_stage === 'approved'"
+          @save-facts="saveFacts()"
+          @add-expense="addExpenseRow"
+          @remove-expense="(i) => expensesDraft.splice(i, 1)"
+          @preview="(a) => previewAsset = a"
+          @delete-asset="deleteAsset"
+          @toggle-tag="togglePhotoTag"
+        />
+      </div>
 
-    <UnitDeliverablesPanel
-      :unit-kind="ws.unit.unit_kind"
-      :case-pseudonym="ws.unit.case_pseudonym"
-      :facts-rev="ws.facts.facts_rev"
-      :unit-specs="unitSpecs"
-      :dlv-by-key="dlvByKey"
-      :asset-by-id="assetById"
-      :can-write="canWrite"
-      :busy="busy"
-      :stage="step"
-      :highlight-key="activeHighlight"
-      :can-generate-post="hasPostContentOrPhotos"
-      post-block-reason="请先录入活动内容或上传活动照片"
-      @run-pack="runPack"
-      @run-single="runSingle"
-      @upload-override="uploadOverride"
-      @preview="(a) => previewAsset = a"
-      @open-wps="openWps"
-      @rollback="rollback"
-    />
+      <div class="wb-right stack">
+        <AuditLightsBar
+          :red-lights="ws.audit.red_lights"
+          :amber-lights="ws.audit.amber_lights"
+          :busy="busy"
+          @open-wps="openWps"
+          @dismiss="dismissAmber"
+          @jump="jumpToLight"
+        />
+
+        <UnitDeliverablesPanel
+          :unit-kind="ws.unit.unit_kind"
+          :case-pseudonym="ws.unit.case_pseudonym"
+          :facts-rev="ws.facts.facts_rev"
+          :unit-specs="unitSpecs"
+          :dlv-by-key="dlvByKey"
+          :asset-by-id="assetById"
+          :can-write="canWrite"
+          :busy="busy"
+          :stage="step"
+          :highlight-key="activeHighlight"
+          :can-generate-post="hasPostContentOrPhotos"
+          post-block-reason="请先录入活动内容或上传活动照片"
+          :na-keys="ws.unit.na_deliverables || []"
+          @run-pack="runPack"
+          @run-single="runSingle"
+          @upload-override="uploadOverride"
+          @preview="(a) => previewAsset = a"
+          @open-wps="openWps"
+          @rollback="rollback"
+          @upload-deliverable="uploadDeliverable"
+          @set-status="setDeliverableStatus"
+          @ai-tone="aiToneRewrite"
+        />
+
+        <section class="card stack" style="gap: 10px;">
+          <div class="card-head" style="margin: 0;">
+            <h3 class="card-title">督导审阅轨迹 ({{ (ws.review_comments || []).length }})</h3>
+          </div>
+          <div v-if="!(ws.review_comments || []).length" class="muted">暂无审阅记录或留言</div>
+          <div v-else class="stack" style="gap: 8px; max-height: 280px; overflow-y: auto;">
+            <div
+              v-for="c in ws.review_comments"
+              :key="c.id"
+              style="padding: 7px 10px; border-left: 3px solid var(--brand); background: var(--surface-2); border-radius: 6px;"
+            >
+              <div class="row" style="justify-content: space-between; gap: 6px;">
+                <span class="muted">
+                  <strong>{{ c.author_name || '督导' }}</strong>
+                  · {{ REVIEW_ACTION_LABELS[c.action] || c.action || '留言' }}
+                  <span v-if="c.deliverable_key" class="badge" style="margin-left: 4px;">{{ c.deliverable_key }}</span>
+                </span>
+                <span class="muted mono">{{ String(c.created_at || '').slice(0, 16).replace('T', ' ') }}</span>
+              </div>
+              <div style="white-space: pre-wrap; margin-top: 2px;">{{ c.content }}</div>
+            </div>
+          </div>
+          <div v-if="canWrite" class="row" style="gap: 6px;">
+            <input
+              v-model="newComment"
+              style="flex: 1;"
+              placeholder="追加审阅留言…"
+              @keyup.enter="addReviewComment"
+            />
+            <button class="btn primary sm" type="button" :disabled="postingComment" @click="addReviewComment">
+              {{ postingComment ? '提交中…' : '发送' }}
+            </button>
+          </div>
+        </section>
+      </div>
+    </div>
 
     <div v-if="showReject" class="modal-mask" @click.self="showReject = false">
       <div class="modal-box">
@@ -604,3 +864,32 @@ onUnmounted(() => {
     </div>
   </div>
 </template>
+
+<style scoped>
+.wb-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+.wb-left,
+.wb-right {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+@media (min-width: 1200px) {
+  .wb-grid {
+    grid-template-columns: minmax(0, 1.02fr) minmax(0, 0.98fr);
+  }
+  .wb-right {
+    position: sticky;
+    top: 12px;
+    align-self: start;
+    max-height: calc(100vh - 88px);
+    overflow-y: auto;
+    padding-right: 2px;
+  }
+}
+</style>

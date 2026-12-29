@@ -30,16 +30,24 @@ MAX_UPLOAD = 2 * 1024 * 1024
 
 
 # ---------------------------------------------------------------- 工具
-def _canon_project(name: str) -> str:
-    from engine import projects as _projects
+def _canon_project(name: str, conn=None) -> str:
     raw = str(name or "").strip()
+    if conn is not None:
+        try:
+            from engine.v7 import repo as _v7_repo
+            proj = _v7_repo.get_project(conn, raw)
+            if proj is not None:
+                return str(proj.get("slug") or proj.get("name") or raw)
+        except Exception:
+            pass
+    from engine import projects as _projects
     try:
         return str(_projects.project_meta(raw).get("name") or raw)
     except (FileNotFoundError, ValueError):
         raise PeopleError(400, "VALIDATION", f"项目不存在：{raw}") from None
 
 
-def _canon_list(values: Any) -> list[str]:
+def _canon_list(values: Any, conn=None) -> list[str]:
     if values is None:
         return []
     if isinstance(values, str):
@@ -47,7 +55,7 @@ def _canon_list(values: Any) -> list[str]:
     out: list[str] = []
     for v in values:
         if str(v or "").strip():
-            c = _canon_project(v)
+            c = _canon_project(v, conn)
             if c not in out:
                 out.append(c)
     return out
@@ -163,7 +171,7 @@ def api_people_stats(overdue: int = Query(30, ge=1, le=3650),
 def api_people_by_activity(project: str, activity: str,
                            user=Depends(current_user), conn=Depends(db)):
     def run():
-        proj = _canon_project(project)
+        proj = _canon_project(project, conn)
         return {"items": _people.people_of_activity(conn, _actor(conn, user), proj, activity)}
     return _respond(run)
 
@@ -193,7 +201,7 @@ async def api_people_import(
         return JSONResponse(status_code=413, content={"detail": "文件太大（上限 2MB）"})
 
     def run():
-        proj = _canon_list([p for p in projects.replace("，", ",").split(",") if p.strip()])
+        proj = _canon_list([p for p in projects.replace("，", ",").split(",") if p.strip()], conn)
         actor = _actor(conn, user, proj)
         rows = _people.parse_table(file.filename or "", content)
         report = _people.import_people(conn, actor, rows, default_projects=proj,
@@ -225,7 +233,7 @@ def api_people_create(body: PersonBody, request: Request, user=Depends(current_u
         _write_gate(user)
         data = body.model_dump()
         force = bool(data.pop("force", False))
-        data["projects"] = _canon_list(data.get("projects"))
+        data["projects"] = _canon_list(data.get("projects"), conn)
         out = _people.create_person(conn, _actor(conn, user, data["projects"]), data, force=force)
         _audit(conn, user, "people_create", request, target=out["id"],
                detail={"category": out["category"], "projects": out.get("projects")})
@@ -245,7 +253,7 @@ def api_people_update(person_id: int, body: dict, request: Request,
         _write_gate(user)
         data = dict(body or {})
         if "projects" in data:
-            data["projects"] = _canon_list(data["projects"])
+            data["projects"] = _canon_list(data["projects"], conn)
         actor = _actor(conn, user, data.get("projects"))
         out = _people.update_person(conn, actor, person_id, data)
         _audit(conn, user, "people_update", request, target=person_id,
@@ -300,7 +308,7 @@ def api_people_note_add(person_id: int, body: NoteBody, request: Request,
                         user=Depends(current_user), conn=Depends(db)):
     def run():
         _write_gate(user)
-        act_proj = _canon_project(body.activity_project) if body.activity_project else ""
+        act_proj = _canon_project(body.activity_project, conn) if body.activity_project else ""
         out = _people.add_note(
             conn, _actor(conn, user), person_id, body.content, noted_at=body.noted_at,
             next_follow_at=body.next_follow_at, activity_project=act_proj,
@@ -327,7 +335,7 @@ def api_people_activity_link(person_id: int, body: ActivityLinkBody, request: Re
                              user=Depends(current_user), conn=Depends(db)):
     def run():
         _write_gate(user)
-        proj = _canon_project(body.project)
+        proj = _canon_project(body.project, conn)
         actor = _actor(conn, user, [proj])
         if not actor.is_admin and proj not in actor.write_projects:
             raise PeopleError(403, "READONLY", f"项目 {proj} 你没有写权限")
@@ -343,7 +351,7 @@ def api_people_activity_unlink(person_id: int, project: str, activity_dir: str, 
                                user=Depends(current_user), conn=Depends(db)):
     def run():
         _write_gate(user)
-        proj = _canon_project(project)
+        proj = _canon_project(project, conn)
         actor = _actor(conn, user, [proj])
         if not actor.is_admin and proj not in actor.write_projects:
             raise PeopleError(403, "READONLY", f"项目 {proj} 你没有写权限")

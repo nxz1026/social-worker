@@ -837,6 +837,27 @@ def generate_post_pack(
         for tp in tmp_imgs:
             tp.unlink(missing_ok=True)
 
+    # 2. 满意度测评汇总表（若套系含模板则确定性填充生成）
+    sat_spec = spec_map.get("satisfaction_summary") if (wanted is None or "satisfaction_summary" in wanted) else None
+    if sat_spec and not _is_wps_protected(conn, pid, unit_id, "satisfaction_summary", forced):
+        sat_tpl = _resolve_template(suite_name, str(sat_spec.get("template") or "满意度测评汇总表.docx"), template_resolver)
+        if sat_tpl is not None and sat_tpl.is_file():
+            sat_name = str(sat_spec.get("export_pattern") or "05-满意度测评汇总表.docx").replace("{ext}", sat_tpl.suffix.lower())
+            generated_list.append(
+                _render_and_store(
+                    conn,
+                    project_id=pid,
+                    unit_id=unit_id,
+                    deliverable_key="satisfaction_summary",
+                    tpl_path=sat_tpl,
+                    export_name=sat_name,
+                    fill_data=base_data,
+                    facts=facts,
+                    blobs_root=blobs_root,
+                    uploaded_by=uploaded_by,
+                )
+            )
+
     return {
         "pack": "post_pack",
         "unit_id": unit_id,
@@ -963,6 +984,57 @@ def generate_finance_pack(
     elif (wanted is None or "invoice_detail" in wanted) and not det_tpl.is_file():
         skipped_missing.append("invoice_detail")
 
+    # 3. 报销单（21-报销单.xlsx，自动填充金额明细、动态扩行与人民币大写）
+    r_spec = spec_map.get("reimbursement") if (wanted is None or "reimbursement" in wanted) else None
+    if r_spec and expenses:
+        if _is_wps_protected(conn, pid, unit_id, "reimbursement", forced):
+            skipped_wps.append("reimbursement")
+        else:
+            r_tpl = _resolve_template(suite_name, str(r_spec.get("template") or "报销单.xlsx"), template_resolver)
+            if r_tpl is None or not r_tpl.is_file():
+                skipped_missing.append("reimbursement")
+            else:
+                fd, r_out_name = tempfile.mkstemp(prefix="sw-v7-reimb-", suffix=".xlsx")
+                os.close(fd)
+                r_out_path = Path(r_out_name)
+                try:
+                    _render_reimbursement_xlsx(
+                        r_tpl,
+                        r_out_path,
+                        dept_name=str(proj.get("short_name") or proj.get("name") or ""),
+                        fill_date=str(facts.get("occurred_date") or ""),
+                        expenses=expenses,
+                        total_amount=total_amount,
+                        rmb_upper=fill_data["人民币大写"],
+                    )
+                    r_fname = str(r_spec.get("export_pattern") or "21-报销单.xlsx").replace("{ext}", r_tpl.suffix.lower())
+                    r_asset = _blobs.put_blob(
+                        conn,
+                        r_out_path.read_bytes(),
+                        orig_filename=r_fname,
+                        project_id=pid,
+                        unit_id=unit_id,
+                        media_kind="xlsx",
+                        uploaded_by=uploaded_by,
+                        extracted_meta={"collection_key": "invoices", "deliverable_key": "reimbursement"},
+                        blobs_root=blobs_root,
+                    )
+                    r_dlv = _repo.upsert_deliverable(
+                        conn,
+                        project_id=pid,
+                        unit_id=unit_id,
+                        deliverable_key="reimbursement",
+                        current_asset_id=r_asset["id"],
+                        source="generated",
+                        based_on_facts_rev=int(facts.get("facts_rev") or 1),
+                        facts_snapshot=_snapshot_of(facts),
+                    )
+                    generated_list.append(
+                        {"deliverable_key": "reimbursement", "asset_id": r_asset["id"], "filename": r_fname, "deliverable": r_dlv}
+                    )
+                finally:
+                    r_out_path.unlink(missing_ok=True)
+
     return {
         "pack": "finance_pack",
         "unit_id": unit_id,
@@ -971,3 +1043,75 @@ def generate_finance_pack(
         "skipped_wps_edited": skipped_wps,
         "skipped_missing_template": skipped_missing,
     }
+
+
+def _render_reimbursement_xlsx(
+    template: Path,
+    dst: Path,
+    *,
+    dept_name: str,
+    fill_date: str,
+    expenses: list[dict[str, Any]],
+    total_amount: float,
+    rmb_upper: str,
+) -> None:
+    """渲染报销单.xlsx（支持超过 6 条明细动态插行并修正合计公式与人民币大写）。"""
+    import openpyxl
+
+    wb = openpyxl.load_workbook(str(template))
+    ws = wb.active
+    for row in ws.iter_rows(min_row=1, max_row=5):
+        for cell in row:
+            if isinstance(cell.value, str):
+                if "{{费用归属部门}}" in cell.value:
+                    cell.value = cell.value.replace("{{费用归属部门}}", dept_name)
+                if "{{填表日期}}" in cell.value:
+                    cell.value = cell.value.replace("{{填表日期}}", fill_date)
+
+    base_slots = 6
+    start_row = 6
+    total_row = 12
+    upper_row = 13
+    if len(expenses) > base_slots:
+        extra = len(expenses) - base_slots
+        # 先解绑并平移 total_row 及以下合并单元格，避免 openpyxl insert_rows 后新行成为 MergedCell
+        to_shift = []
+        for rng in list(ws.merged_cells.ranges):
+            if rng.min_row >= total_row:
+                to_shift.append((rng.min_row, rng.max_row, rng.min_col, rng.max_col))
+                ws.unmerge_cells(str(rng))
+        ws.insert_rows(total_row, amount=extra)
+        for min_r, max_r, min_c, max_c in to_shift:
+            ws.merge_cells(start_row=min_r + extra, end_row=max_r + extra, start_column=min_c, end_column=max_c)
+        for i in range(extra):
+            new_r = total_row + i
+            ws.merge_cells(start_row=new_r, end_row=new_r, start_column=3, end_column=10)
+        total_row += extra
+        upper_row += extra
+
+    data_rows = max(base_slots, len(expenses))
+    for i in range(data_rows):
+        r = start_row + i
+        if i < len(expenses):
+            e = expenses[i]
+            cat = str(e.get("budget_category") or "活动物资费").strip()
+            item = str(e.get("item_name") or "").strip()
+            amt = round(float(e.get("amount") or 0.0), 2)
+            note = str(e.get("invoice_no") or "").strip()
+            ws.cell(row=r, column=1, value=cat)
+            ws.cell(row=r, column=2, value=item)
+            ws.cell(row=r, column=3, value=amt)
+            if note:
+                ws.cell(row=r, column=11, value=f"票号:{note}")
+        else:
+            ws.cell(row=r, column=2, value="")
+            ws.cell(row=r, column=3, value="")
+
+    last_data_row = start_row + data_rows - 1
+    ws.cell(row=total_row, column=3, value=f"=SUM(C{start_row}:C{last_data_row})")
+    # 同时写入可读的人民币大写（保留原有“合计金额”/“人民币大写”标签）
+    ws.cell(row=upper_row, column=3, value=rmb_upper or _rmb_upper_safe(total_amount))
+
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    wb.save(str(dst))
+    wb.close()

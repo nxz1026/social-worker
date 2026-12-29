@@ -4,7 +4,7 @@ CREATE TABLE IF NOT EXISTS users(
   username text UNIQUE NOT NULL,
   password_hash text NOT NULL DEFAULT '',
   real_name text DEFAULT '',
-  role text NOT NULL CHECK (role IN ('admin','editor','viewer')),
+  role text NOT NULL CHECK (role IN ('admin','supervisor','editor','viewer')),
   enabled boolean DEFAULT true,
   created_at timestamptz DEFAULT now()
 );

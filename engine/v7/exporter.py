@@ -312,6 +312,9 @@ def export_project_zip(
     target: Path | str | BytesIO,
     *,
     blobs_root: Path | str | None = None,
+    date_start: str | None = None,
+    date_end: str | None = None,
+    unit_ids: list[str] | None = None,
 ) -> dict[str, Any]:
     """将整项目按 `方案/协议/报告/其他` + `活动/<seq>-<title>/` 实时物化为验收 ZIP，含自评报告。"""
     proj = _repo.get_project(conn, project_id)
@@ -349,8 +352,27 @@ def export_project_zip(
             _write_blob_to_zip(zf, rel, asset["blob_rel_path"], blobs_root)
             written_files.append(rel)
 
-        # 2. 全部服务单元（活动 / 小组 / 个案），单元目录名去重防止同名合并
+        # 2. 服务单元（支持按起止日期或勾选 unit_ids 导出阶段验收包）
         units = _repo.list_units(conn, pid)
+        uid_filter = {str(x).strip() for x in unit_ids if str(x).strip()} if unit_ids else None
+        ds = str(date_start or "").strip()
+        de = str(date_end or "").strip()
+        if uid_filter is not None or ds or de:
+            filtered: list[dict[str, Any]] = []
+            for u in units:
+                if uid_filter is not None and u["id"] not in uid_filter:
+                    continue
+                if ds or de:
+                    uf = _repo.get_unit_facts(conn, u["id"]) or {}
+                    occ = str(uf.get("occurred_date") or "").strip()
+                    if not occ:
+                        continue
+                    if ds and occ < ds:
+                        continue
+                    if de and occ > de:
+                        continue
+                filtered.append(u)
+            units = filtered
         used_folders: set[str] = set()
         for u in units:
             base_folder = _unit_export_folder_name(u)

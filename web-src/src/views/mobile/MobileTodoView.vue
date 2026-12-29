@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
 import { v7Api } from '@/api/v7';
-import { isAdmin, toast } from '@/stores/session';
+import { canReview, toast } from '@/stores/session';
 
 interface TodoItem {
   priority: string;
@@ -99,7 +99,7 @@ onMounted(load);
           📷 去现场采
         </router-link>
         <button
-          v-if="isAdmin && t.kind === 'pending_review' && t.unit_id"
+          v-if="canReview && t.kind === 'pending_review' && t.unit_id"
           class="btn sm"
           type="button"
           @click="quickApprove(t.unit_id)"
