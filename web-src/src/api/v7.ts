@@ -384,6 +384,9 @@ export const v7Api = {
   previewPpt(projectId: string, body: Record<string, unknown>) {
     return apiFetch(`/v7/projects/${encodeURIComponent(projectId)}/ppt/preview`, { method: 'POST', body });
   },
+  planPpt(projectId: string, body: Record<string, unknown>) {
+    return apiFetch(`/v7/projects/${encodeURIComponent(projectId)}/ppt/plan`, { method: 'POST', body });
+  },
   submitPptJob(projectId: string, body: Record<string, unknown>) {
     return apiFetch<{ job_id: string; status: string }>(`/v7/projects/${encodeURIComponent(projectId)}/ppt/jobs`, { method: 'POST', body });
   },

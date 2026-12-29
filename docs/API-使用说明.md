@@ -1,7 +1,7 @@
 # 社工工作台 v7 API 使用说明
 
 > **版本基线**：2026-12-28（纯 v7 架构 · 独立模块开关版）  
-> **线上规模**：**114 个路由**（含独立 `v7_ppt` 路由、`ai_tone` v2 工坊与 `/api/features` 开关查询）  
+> **线上规模**：**116 个路由**（含独立 `v7_ppt` v2 两步大纲/渲染路由、`ai_tone` v2 工坊与 `/api/features` 开关查询）  
 > **主机占位**：文中统一使用 `<host>` 表示部署域名，线上入口为 `https://<host>/sw-api`（本机回环 `http://127.0.0.1:8001`）。
 
 本文件为全站唯一 API 文档，`GET /api/public/api-doc.md` 直接返回本文件原文，**不要另建副本**。
@@ -114,15 +114,16 @@
 
 > **跨活动照片查重说明**：标准化表单与票据扫描件（签到表、满意度调查表、物资领取表、排查记录表、发票、签字件等）版式天然雷同，仅比对 `sha256` 同字节重复，不做感知哈希 `dHash` 误报；真实活动现场照片保留 `dHash <= 4` 查重。
 
-### 3.4 异步汇报 PPT（独立可开关：`SW_ENABLE_PPT`）
+### 3.4 异步汇报 PPT（独立可开关：`SW_ENABLE_PPT`，纯原生可编辑 `.pptx`）
 
 | 方法 | 路径 | 权限 | 说明 |
 | --- | --- | --- | --- |
 | `POST` | `/api/v7/projects/{project_id}/ppt/preview` | 登录（项目可读） | 预演筛选结果：时间范围 + 已开展硬校验双过滤，返回 `{included_count, skipped_count, included_titles, stats}` |
-| `POST` | `/api/v7/projects/{project_id}/ppt/jobs` | 登录（项目可读） | 异步提交 `.pptx` 生成任务（`202`），返回 `job_id`；刷新页面不中断（线程池 `max_workers=2`，产物保留 7 天） |
-| `GET` | `/api/v7/ppt/jobs/{job_id}` | 登录（校验项目权限） | 查询任务状态（`running \| done \| error`） |
+| `POST` | `/api/v7/projects/{project_id}/ppt/plan` | 登录（项目可读） | **生成「数字便利贴」大纲 `DeckSpec` JSON**（`use_llm` 默认 `false`，开启最多调 1 次 LLM；多源取证含简报 `.docx` 解包） |
+| `POST` | `/api/v7/projects/{project_id}/ppt/jobs` | 登录（项目可读） | 异步提交 `.pptx` 渲染任务（`202`）；支持传用户微调后的 `deck_spec` 走 **0 Token** 确定性渲染（含 `sky_bright` 亮色调、Bento 布局、4 大评审版式、`notes_slide` 双模块备注与 `verifier` 质检摘要） |
+| `GET` | `/api/v7/ppt/jobs/{job_id}` | 登录（校验项目权限） | 查询任务状态（`running \| done \| error`）与质检报告 `verify` |
 | `GET` | `/api/v7/ppt/jobs/{job_id}/download` | 登录（校验项目权限） | 下载已完成的 `.pptx` 文件 |
-| `POST` | `/api/v7/projects/{project_id}/ppt/generate` | 登录（项目可读） | 同步生成并流式返回 `.pptx`（兼容旧调用；推荐走异步 `/ppt/jobs`） |
+| `POST` | `/api/v7/projects/{project_id}/ppt/generate` | 登录（项目可读） | 同步生成并流式返回 `.pptx`（兼容旧调用；推荐走两步 `/ppt/plan` → `/ppt/jobs`） |
 
 > 模块开关：`SW_ENABLE_PPT=0` 时上述接口统一返回 `503 PPT 模块已关闭`，不影响主线业务。  
 > 打包参数补充：`POST /api/v7/units/{unit_id}/packs/{pack_kind}` 支持 `style`（默认 `"务实"`，可选 `"平实" \| "党建" \| "轻松活泼"`）；`post_pack` 若既无活动内容（实到/满意度/亮点/速记）又无活动照片则返回 `400`。

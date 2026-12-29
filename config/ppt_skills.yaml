@@ -4,6 +4,16 @@
 # 供 planner 生成纯 JSON DeckSpec，再由 renderer 确定性渲染为原生可编辑 .pptx。
 version: 1
 
+readability:
+  min_body_pt: 13
+  max_chars_per_slide: 600
+  bento_gap_in: 0.22
+  available_bento_grids:
+    - two_col
+    - asymmetric
+    - hero_top
+    - three_col
+
 purposes:
   evaluation:
     label: "中期 / 末期评估汇报"
@@ -11,9 +21,11 @@ purposes:
     default_sequence:
       - cover
       - kpi_overview
-      - table_list
+      - alignment_2col
       - story_case
-      - pending_schedule
+      - org_tier_chart
+      - finance_percent
+      - timeline_with_reflection
       - closing
     story_focus: outcome
     max_bullet_chars: 90
@@ -28,8 +40,8 @@ purposes:
     default_sequence:
       - cover
       - kpi_overview
-      - table_list
       - story_case
+      - timeline_with_reflection
       - closing
     story_focus: resident_voice
     max_bullet_chars: 80
@@ -46,7 +58,7 @@ purposes:
       - kpi_overview
       - table_list
       - story_case
-      - pending_schedule
+      - timeline_with_reflection
       - closing
     story_focus: progress
     max_bullet_chars: 90
@@ -61,9 +73,10 @@ purposes:
     default_sequence:
       - cover
       - kpi_overview
-      - table_list
+      - alignment_2col
       - story_case
-      - pending_schedule
+      - org_tier_chart
+      - timeline_with_reflection
       - closing
     story_focus: party_lead
     max_bullet_chars: 90

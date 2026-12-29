@@ -1,7 +1,8 @@
 """PPT 4 层框架 · 第 4 层：确定性模板渲染（仅消费 DeckSpec JSON）。
 
-保留花都配色、多套预设模板、KPI 防换行字号、Pillow 竖图防溢出等比缩放、
-圆角卡片、页眉小标签与页脚页码；通过 LAYOUT_RENDERERS 注册表分发版式。
+保留多套预设模板（含亮色调 sky_bright）、正文 >=13pt、Bento 间距 >=0.22in、
+KPI 防换行字号、Pillow 等比缩放防溢出、圆角卡片、页眉小标签与页脚页码；
+通过 LAYOUT_RENDERERS 注册表分发版式，并为每页写入原生演讲者备注。
 """
 from __future__ import annotations
 
@@ -60,6 +61,19 @@ TEMPLATE_PRESETS: dict[str, dict[str, Any]] = {
         "pill_warn_bg": RGBColor(0xFE, 0xF3, 0xC7),
         "pill_warn_fg": RGBColor(0x92, 0x40, 0x0E),
     },
+    "sky_bright": {
+        "label": "亮色调 · 浅天蓝清爽风",
+        "primary": RGBColor(0x14, 0x4B, 0x63),
+        "accent": RGBColor(0x0E, 0x7C, 0x99),
+        "gold": RGBColor(0xF4, 0xB9, 0x42),
+        "bg": RGBColor(0xE8, 0xF7, 0xFD),
+        "card_bg": RGBColor(0xFF, 0xFF, 0xFF),
+        "soft_bg": RGBColor(0xD7, 0xEE, 0xF7),
+        "pill_ok_bg": RGBColor(0xD4, 0xEF, 0xE6),
+        "pill_ok_fg": RGBColor(0x0E, 0x62, 0x4E),
+        "pill_warn_bg": RGBColor(0xFC, 0xE8, 0xDC),
+        "pill_warn_fg": RGBColor(0xC7, 0x43, 0x1C),
+    },
 }
 
 _TEXT_DARK = RGBColor(0x1F, 0x29, 0x37)
@@ -67,6 +81,9 @@ _TEXT_MUTED = RGBColor(0x6B, 0x72, 0x80)
 _BORDER_SOFT = RGBColor(0xDD, 0xD6, 0xC8)
 _WHITE = RGBColor(0xFF, 0xFF, 0xFF)
 _FONT_NAME = "Microsoft YaHei"
+_BENTO_GAP = 0.22
+_BODY_PT = 13
+_FOOTER_PT = 10.5
 
 
 def _set_bg(slide: Any, color: RGBColor) -> None:
@@ -111,7 +128,7 @@ def _add_tb(
     height: float,
     text: str,
     *,
-    size: int = 15,
+    size: int | float = 15,
     bold: bool = False,
     color: RGBColor = _TEXT_DARK,
     align: PP_ALIGN = PP_ALIGN.LEFT,
@@ -130,6 +147,31 @@ def _add_tb(
     return tb
 
 
+def _add_bullets(
+    slide: Any,
+    left: float,
+    top: float,
+    width: float,
+    height: float,
+    items: list[str],
+    *,
+    size: int = _BODY_PT,
+    color: RGBColor = _TEXT_DARK,
+    bullet: str = "• ",
+) -> Any:
+    lines = [f"{bullet}{str(x).strip()}" for x in items if str(x).strip()]
+    return _add_tb(
+        slide,
+        left,
+        top,
+        width,
+        height,
+        "\n".join(lines),
+        size=size,
+        color=color,
+    )
+
+
 def _add_page_chrome(
     slide: Any,
     kicker: str,
@@ -141,16 +183,16 @@ def _add_page_chrome(
     total_pages: int,
 ) -> None:
     _set_bg(slide, theme["bg"])
-    # 页眉小标签 + 短橙线
-    _add_tb(slide, 0.7, 0.34, 8.0, 0.3, kicker, size=11, bold=True, color=theme["accent"])
+    # 页眉小标签 + 短色线
+    _add_tb(slide, 0.7, 0.34, 8.0, 0.3, kicker, size=_BODY_PT, bold=True, color=theme["accent"])
     _add_rect(slide, 0.7, 0.64, 0.42, 0.05, theme["accent"])
     # 大标题 & 副标题
     _add_tb(slide, 0.7, 0.72, 11.9, 0.58, title, size=24, bold=True, color=_TEXT_DARK)
     if subtitle:
-        _add_tb(slide, 0.7, 1.32, 11.9, 0.35, subtitle, size=12, color=_TEXT_MUTED)
+        _add_tb(slide, 0.7, 1.32, 11.9, 0.35, subtitle, size=_BODY_PT, color=_TEXT_MUTED)
     # 页脚细线 + 元信息 + 页码
     _add_rect(slide, 0.7, 6.95, 11.9, 0.015, _BORDER_SOFT)
-    _add_tb(slide, 0.7, 7.02, 9.5, 0.32, footer_left, size=10, color=_TEXT_MUTED)
+    _add_tb(slide, 0.7, 7.02, 9.5, 0.32, footer_left, size=_FOOTER_PT, color=_TEXT_MUTED)
     _add_tb(
         slide,
         11.2,
@@ -158,7 +200,7 @@ def _add_page_chrome(
         1.4,
         0.32,
         f"{page_no:02d} / {total_pages:02d}",
-        size=10,
+        size=_FOOTER_PT,
         color=_TEXT_MUTED,
         align=PP_ALIGN.RIGHT,
     )
@@ -180,7 +222,6 @@ def _render_cover(prs: Any, blank: Any, spec: dict[str, Any], ctx: dict[str, Any
     range_text = str(payload.get("range_text") or "")
     s1 = prs.slides.add_slide(blank)
     _set_bg(s1, theme["primary"])
-    # 右下几何装饰圆
     deco = s1.shapes.add_shape(MSO_SHAPE.OVAL, Inches(9.8), Inches(4.4), Inches(5.2), Inches(5.2))
     deco.fill.solid()
     deco.fill.fore_color.rgb = RGBColor(
@@ -204,7 +245,6 @@ def _render_cover(prs: Any, blank: Any, spec: dict[str, Any], ctx: dict[str, Any
         color=RGBColor(0xE5, 0xE7, 0xEB),
     )
 
-    # 底部三栏元数据
     _add_rect(s1, 0.9, 5.55, 11.5, 0.015, RGBColor(0x4B, 0x6B, 0x62))
     meta_cols = [
         ("承接 / 汇报项目", proj_short),
@@ -213,7 +253,7 @@ def _render_cover(prs: Any, blank: Any, spec: dict[str, Any], ctx: dict[str, Any
     ]
     for ci, (lbl, val) in enumerate(meta_cols):
         x = 0.9 + ci * 3.9
-        _add_tb(s1, x, 5.75, 3.6, 0.3, lbl, size=11, color=RGBColor(0xB8, 0xC7, 0xC2))
+        _add_tb(s1, x, 5.75, 3.6, 0.3, lbl, size=_BODY_PT, color=RGBColor(0xB8, 0xC7, 0xC2))
         _add_tb(s1, x, 6.08, 3.6, 0.45, val, size=15, bold=True, color=_WHITE)
 
 
@@ -233,7 +273,7 @@ def _render_kpi_overview(prs: Any, blank: Any, spec: dict[str, Any], ctx: dict[s
     )
     kpis = payload.get("kpis") or []
     if kpis:
-        gap = 0.22
+        gap = _BENTO_GAP
         cw = (11.9 - gap * (len(kpis) - 1)) / len(kpis)
         for idx, kpi in enumerate(kpis):
             label = str(kpi.get("label") or "")
@@ -245,19 +285,19 @@ def _render_kpi_overview(prs: Any, blank: Any, spec: dict[str, Any], ctx: dict[s
                 s2,
                 x + 0.18,
                 2.25,
-                min(1.3, cw - 0.36),
+                min(1.55, cw - 0.36),
                 0.32,
                 theme["pill_ok_bg"] if idx % 2 == 0 else theme["pill_warn_bg"],
                 rounded=True,
             )
             _add_tb(
                 s2,
-                x + 0.22,
-                2.28,
-                min(1.22, cw - 0.44),
-                0.26,
+                x + 0.2,
+                2.27,
+                min(1.5, cw - 0.4),
+                0.28,
                 label,
-                size=10,
+                size=_BODY_PT,
                 bold=True,
                 color=theme["pill_ok_fg"] if idx % 2 == 0 else theme["pill_warn_fg"],
                 align=PP_ALIGN.CENTER,
@@ -281,16 +321,15 @@ def _render_kpi_overview(prs: Any, blank: Any, spec: dict[str, Any], ctx: dict[s
                 cw - 0.3,
                 0.32,
                 note,
-                size=11,
+                size=_BODY_PT,
                 color=_TEXT_MUTED,
                 align=PP_ALIGN.CENTER,
             )
 
-    # 下方亮点摘要卡
     _add_rect(s2, 0.7, 4.5, 11.9, 2.0, theme["soft_bg"], line_color=_BORDER_SOFT, rounded=True)
-    _add_tb(s2, 1.0, 4.72, 11.3, 0.35, "本阶段内容覆盖说明", size=14, bold=True, color=_TEXT_DARK)
+    _add_tb(s2, 1.0, 4.72, 11.3, 0.35, "本阶段内容覆盖说明", size=15, bold=True, color=_TEXT_DARK)
     summary_lines = [str(x) for x in (payload.get("summary_lines") or [])]
-    _add_tb(s2, 1.0, 5.18, 11.3, 1.15, "\n".join(summary_lines), size=13, color=_TEXT_DARK)
+    _add_tb(s2, 1.0, 5.18, 11.3, 1.15, "\n".join(summary_lines), size=_BODY_PT, color=_TEXT_DARK)
 
 
 def _render_table_list(prs: Any, blank: Any, spec: dict[str, Any], ctx: dict[str, Any]) -> None:
@@ -317,7 +356,7 @@ def _render_table_list(prs: Any, blank: Any, spec: dict[str, Any], ctx: dict[str
         Inches(0.9),
         Inches(2.0),
         Inches(11.5),
-        Inches(min(4.4, 0.46 * (len(rows) + 1))),
+        Inches(min(4.4, 0.44 * (len(rows) + 1))),
     ).table
     headers = ["日期", "活动名称", "地点", "实到人数"] + ([] if hide_expense else ["决算(元)"])
     for ci, h in enumerate(headers):
@@ -328,7 +367,7 @@ def _render_table_list(prs: Any, blank: Any, spec: dict[str, Any], ctx: dict[str
         for p in cell.text_frame.paragraphs:
             for r in p.runs:
                 r.font.name = _FONT_NAME
-                r.font.size = Pt(11)
+                r.font.size = Pt(_BODY_PT)
                 r.font.bold = True
                 r.font.color.rgb = _WHITE
     for ri, act in enumerate(rows, start=1):
@@ -348,14 +387,146 @@ def _render_table_list(prs: Any, blank: Any, spec: dict[str, Any], ctx: dict[str
             for p in cell.text_frame.paragraphs:
                 for r in p.runs:
                     r.font.name = _FONT_NAME
-                    r.font.size = Pt(11)
+                    r.font.size = Pt(_BODY_PT)
                     r.font.color.rgb = _TEXT_DARK
+
+
+def _add_story_photo(
+    slide: Any,
+    payload: dict[str, Any],
+    spec: dict[str, Any],
+    ctx: dict[str, Any],
+    *,
+    left: float,
+    top: float,
+    width: float,
+    height: float,
+) -> None:
+    theme = ctx["theme"]
+    blobs_root = ctx.get("blobs_root")
+    photos = payload.get("photos") or []
+    if photos:
+        photo = photos[0]
+        try:
+            raw = _blobs.read_blob(photo["blob_rel_path"], blobs_root=blobs_root)
+            cap_h = 0.36
+            max_w, max_h = width, max(0.5, height - cap_h - 0.08)
+            pic_w, pic_h = max_w, None
+            pic_left, pic_top = left, top
+            try:
+                from PIL import Image
+
+                with Image.open(io.BytesIO(raw)) as im:
+                    iw, ih = im.size
+                if iw > 0 and ih > 0:
+                    scale = min(max_w / iw, max_h / ih)
+                    pic_w = iw * scale
+                    pic_h = ih * scale
+                    pic_left = left + (width - pic_w) / 2
+                    pic_top = top + (max_h - pic_h) / 2
+            except Exception as exc:  # noqa: BLE001
+                log.debug("PPT 照片尺寸读取失败，回退固定宽度 (%s): %s", photo.get("orig_filename"), exc)
+                pic_w, pic_h = max_w, None
+            if pic_h is None:
+                slide.shapes.add_picture(io.BytesIO(raw), Inches(left), Inches(top), width=Inches(max_w))
+            else:
+                slide.shapes.add_picture(
+                    io.BytesIO(raw),
+                    Inches(pic_left),
+                    Inches(pic_top),
+                    width=Inches(pic_w),
+                    height=Inches(pic_h),
+                )
+            cap = (str(spec.get("title") or "") + " · 现场记录")[:24]
+            _add_rect(slide, left + 0.15, top + height - cap_h - 0.04, min(4.2, width - 0.3), cap_h, _TEXT_DARK, rounded=True)
+            _add_tb(
+                slide,
+                left + 0.22,
+                top + height - cap_h,
+                min(4.06, width - 0.44),
+                0.28,
+                cap,
+                size=_BODY_PT,
+                color=_WHITE,
+                align=PP_ALIGN.CENTER,
+            )
+            return
+        except Exception as exc:  # noqa: BLE001
+            log.debug("PPT 插图跳过 (%s): %s", photo.get("orig_filename"), exc)
+
+    # 无图：浅底 + 强调边框的图片 Prompt 占位框
+    _add_rect(slide, left, top, width, height, theme["soft_bg"], line_color=theme["accent"], rounded=True)
+    _add_tb(
+        slide,
+        left + 0.25,
+        top + max(0.25, height / 2 - 0.45),
+        width - 0.5,
+        0.4,
+        "[图片Prompt]",
+        size=16,
+        bold=True,
+        color=theme["accent"],
+        align=PP_ALIGN.CENTER,
+    )
+    prompt_hint = str(
+        payload.get("image_prompt")
+        or f"建议配图：{spec.get('title') or ''} 现场互动 / 居民参与真实照片"
+    )
+    _add_tb(
+        slide,
+        left + 0.25,
+        top + max(0.7, height / 2 - 0.02),
+        width - 0.5,
+        max(0.7, height / 2 - 0.1),
+        prompt_hint,
+        size=_BODY_PT,
+        color=_TEXT_MUTED,
+        align=PP_ALIGN.CENTER,
+    )
+
+
+def _add_story_text_card(
+    slide: Any,
+    payload: dict[str, Any],
+    theme: dict[str, Any],
+    *,
+    left: float,
+    top: float,
+    width: float,
+    height: float,
+) -> None:
+    _add_rect(slide, left, top, width, height, theme["card_bg"], line_color=_BORDER_SOFT, rounded=True)
+    _add_rect(slide, left + 0.25, top + 0.22, 1.55, 0.34, theme["pill_warn_bg"], rounded=True)
+    _add_tb(
+        slide,
+        left + 0.25,
+        top + 0.24,
+        1.55,
+        0.28,
+        str(payload.get("story_label") or "执行亮点"),
+        size=_BODY_PT,
+        bold=True,
+        color=theme["pill_warn_fg"],
+        align=PP_ALIGN.CENTER,
+    )
+    bullets = [str(b) for b in (payload.get("bullets") or [])]
+    if not bullets:
+        bullets = ["现场已留存真实照片，可补充具体居民故事与成效数据。"]
+    _add_bullets(
+        slide,
+        left + 0.25,
+        top + 0.7,
+        width - 0.5,
+        max(0.6, height - 0.9),
+        bullets,
+        size=_BODY_PT,
+        color=_TEXT_DARK,
+    )
 
 
 def _render_story_case(prs: Any, blank: Any, spec: dict[str, Any], ctx: dict[str, Any]) -> None:
     theme = ctx["theme"]
     payload = spec.get("payload") or {}
-    blobs_root = ctx.get("blobs_root")
     sa = prs.slides.add_slide(blank)
     _add_page_chrome(
         sa,
@@ -368,73 +539,325 @@ def _render_story_case(prs: Any, blank: Any, spec: dict[str, Any], ctx: dict[str
         ctx["total_pages"],
     )
 
-    # 左栏卡片：要点 / 故事
-    _add_rect(sa, 0.7, 1.85, 5.85, 4.75, theme["card_bg"], line_color=_BORDER_SOFT, rounded=True)
-    _add_rect(sa, 0.95, 2.08, 1.25, 0.32, theme["pill_warn_bg"], rounded=True)
-    _add_tb(
-        sa,
-        0.95,
-        2.11,
-        1.25,
-        0.26,
-        str(payload.get("story_label") or "执行亮点"),
-        size=10,
-        bold=True,
-        color=theme["pill_warn_fg"],
-        align=PP_ALIGN.CENTER,
-    )
-    bullets = [str(b) for b in (payload.get("bullets") or [])]
-    if not bullets:
-        bullets = ["现场已留存真实照片，可补充具体居民故事与成效数据。"]
-    lines = [f"• {b}" for b in bullets]
-    _add_tb(sa, 0.95, 2.58, 5.35, 3.7, "\n\n".join(lines), size=14, color=_TEXT_DARK)
-
-    # 右栏：真实照片 + 底部深色图注；无照片则显示配图 Prompt 占位框
-    photos = payload.get("photos") or []
-    if photos:
-        photo = photos[0]
-        try:
-            raw = _blobs.read_blob(photo["blob_rel_path"], blobs_root=blobs_root)
-            max_w, max_h = 5.7, 4.3
-            pic_w, pic_h = max_w, None
-            pic_left, pic_top = 6.9, 1.85
-            try:
-                from PIL import Image
-
-                with Image.open(io.BytesIO(raw)) as im:
-                    iw, ih = im.size
-                if iw > 0 and ih > 0:
-                    scale = min(max_w / iw, max_h / ih)
-                    pic_w = iw * scale
-                    pic_h = ih * scale
-                    pic_left = 6.9 + (5.7 - pic_w) / 2
-                    pic_top = 1.85 + (4.1 - pic_h) / 2
-            except Exception as exc:  # noqa: BLE001 - Pillow 读取失败回退固定宽度
-                log.debug("PPT 照片尺寸读取失败，回退固定宽度 (%s): %s", photo.get("orig_filename"), exc)
-                pic_w, pic_h = max_w, None
-            if pic_h is None:
-                sa.shapes.add_picture(io.BytesIO(raw), Inches(6.9), Inches(1.85), width=Inches(max_w))
-            else:
-                sa.shapes.add_picture(
-                    io.BytesIO(raw),
-                    Inches(pic_left),
-                    Inches(pic_top),
-                    width=Inches(pic_w),
-                    height=Inches(pic_h),
-                )
-            _add_rect(sa, 7.1, 6.05, 4.0, 0.36, RGBColor(0x1F, 0x29, 0x37), rounded=True)
-            cap = (str(spec.get("title") or "") + " · 现场记录")[:24]
-            _add_tb(sa, 7.18, 6.09, 3.84, 0.28, cap, size=10, color=_WHITE, align=PP_ALIGN.CENTER)
-        except Exception as exc:  # noqa: BLE001
-            log.debug("PPT 插图跳过 (%s): %s", photo.get("orig_filename"), exc)
-    else:
-        _add_rect(sa, 6.9, 1.85, 5.7, 4.75, theme["soft_bg"], line_color=theme["accent"], rounded=True)
-        _add_tb(sa, 7.25, 3.55, 5.0, 0.45, "【待补配图占位框】", size=16, bold=True, color=theme["accent"], align=PP_ALIGN.CENTER)
-        prompt_hint = str(
-            payload.get("image_prompt")
-            or f"建议配图：{spec.get('title') or ''} 现场互动 / 居民参与真实照片"
+    grid = str(spec.get("bento_grid") or "two_col")
+    gap = _BENTO_GAP
+    content_left, content_top, content_w, content_h = 0.7, 1.85, 11.9, 4.85
+    if grid == "hero_top":
+        img_h = 2.6
+        text_top = content_top + img_h + gap
+        text_h = content_top + content_h - text_top
+        _add_story_photo(sa, payload, spec, ctx, left=content_left, top=content_top, width=content_w, height=img_h)
+        _add_story_text_card(sa, payload, theme, left=content_left, top=text_top, width=content_w, height=text_h)
+    elif grid == "asymmetric":
+        left_w = 4.4
+        right_w = content_w - left_w - gap
+        _add_story_text_card(sa, payload, theme, left=content_left, top=content_top, width=left_w, height=content_h)
+        _add_story_photo(
+            sa, payload, spec, ctx,
+            left=content_left + left_w + gap, top=content_top, width=right_w, height=content_h,
         )
-        _add_tb(sa, 7.25, 4.1, 5.0, 1.2, prompt_hint, size=12, color=_TEXT_MUTED, align=PP_ALIGN.CENTER)
+    else:
+        left_w = (content_w - gap) / 2
+        right_w = left_w
+        _add_story_text_card(sa, payload, theme, left=content_left, top=content_top, width=left_w, height=content_h)
+        _add_story_photo(
+            sa, payload, spec, ctx,
+            left=content_left + left_w + gap, top=content_top, width=right_w, height=content_h,
+        )
+
+
+def _render_alignment_2col(prs: Any, blank: Any, spec: dict[str, Any], ctx: dict[str, Any]) -> None:
+    theme = ctx["theme"]
+    payload = spec.get("payload") or {}
+    s = prs.slides.add_slide(blank)
+    _add_page_chrome(
+        s,
+        str(spec.get("kicker") or ""),
+        str(spec.get("title") or ""),
+        str(spec.get("subtitle") or ""),
+        theme,
+        ctx["footer_left"],
+        ctx["page_no"],
+        ctx["total_pages"],
+    )
+    gap = _BENTO_GAP
+    col_w = (11.9 - gap) / 2
+    top, h = 1.85, 4.85
+    left_x = 0.7
+    right_x = 0.7 + col_w + gap
+    for x, title_key, items_key, pill_bg, pill_fg in (
+        (left_x, "left_title", "left_items", theme["pill_ok_bg"], theme["pill_ok_fg"]),
+        (right_x, "right_title", "right_items", theme["pill_warn_bg"], theme["pill_warn_fg"]),
+    ):
+        _add_rect(s, x, top, col_w, h, theme["card_bg"], line_color=_BORDER_SOFT, rounded=True)
+        title = str(payload.get(title_key) or ("项目目标与指标" if x == left_x else "实际落地逐项交账"))
+        _add_rect(s, x + 0.22, top + 0.22, min(2.4, col_w - 0.44), 0.36, pill_bg, rounded=True)
+        _add_tb(
+            s,
+            x + 0.24,
+            top + 0.24,
+            min(2.36, col_w - 0.48),
+            0.3,
+            title,
+            size=_BODY_PT,
+            bold=True,
+            color=pill_fg,
+            align=PP_ALIGN.CENTER,
+        )
+        _add_rect(s, x + 0.22, top + 0.72, col_w - 0.44, 0.02, _BORDER_SOFT)
+        items = [str(v) for v in (payload.get(items_key) or []) if str(v).strip()]
+        _add_bullets(s, x + 0.22, top + 0.88, col_w - 0.44, h - 1.1, items, size=_BODY_PT, color=_TEXT_DARK)
+
+
+def _render_org_tier_chart(prs: Any, blank: Any, spec: dict[str, Any], ctx: dict[str, Any]) -> None:
+    theme = ctx["theme"]
+    payload = spec.get("payload") or {}
+    tiers = list(payload.get("tiers") or [])
+    s = prs.slides.add_slide(blank)
+    _add_page_chrome(
+        s,
+        str(spec.get("kicker") or ""),
+        str(spec.get("title") or ""),
+        str(spec.get("subtitle") or ""),
+        theme,
+        ctx["footer_left"],
+        ctx["page_no"],
+        ctx["total_pages"],
+    )
+    card_w, card_h, vgap = 8.4, 1.0, _BENTO_GAP
+    start_y = 1.85
+    card_x = 0.7 + (11.9 - card_w) / 2
+    # 竖向连接线（先画，卡片覆盖其上，形成梯队串联）
+    total_h = len(tiers) * card_h + max(0, len(tiers) - 1) * vgap
+    if total_h > 0:
+        _add_rect(s, card_x + card_w / 2 - 0.02, start_y, 0.04, total_h, theme["accent"])
+    for idx, tier in enumerate(tiers):
+        y = start_y + idx * (card_h + vgap)
+        _add_rect(s, card_x, y, card_w, card_h, theme["card_bg"], line_color=_BORDER_SOFT, rounded=True)
+        _add_rect(s, card_x + 0.2, y + 0.2, 1.7, 0.38, theme["pill_ok_bg"] if idx % 2 == 0 else theme["pill_warn_bg"], rounded=True)
+        label = str(tier.get("label") or tier.get("key") or "")
+        _add_tb(
+            s,
+            card_x + 0.2,
+            y + 0.23,
+            1.7,
+            0.3,
+            label,
+            size=_BODY_PT,
+            bold=True,
+            color=theme["pill_ok_fg"] if idx % 2 == 0 else theme["pill_warn_fg"],
+            align=PP_ALIGN.CENTER,
+        )
+        desc = str(tier.get("desc") or "")
+        tags = [str(t).strip() for t in (tier.get("tags") or []) if str(t).strip()]
+        if tags:
+            desc = f"{desc}（{' / '.join(tags)}）" if desc else " / ".join(tags)
+        _add_tb(
+            s,
+            card_x + 2.1,
+            y + 0.18,
+            card_w - 2.3,
+            card_h - 0.32,
+            desc,
+            size=_BODY_PT,
+            color=_TEXT_DARK,
+        )
+
+
+def _render_finance_percent(prs: Any, blank: Any, spec: dict[str, Any], ctx: dict[str, Any]) -> None:
+    theme = ctx["theme"]
+    payload = spec.get("payload") or {}
+    cards = list(payload.get("cards") or [])
+    bars = list(payload.get("bars") or [])
+    s = prs.slides.add_slide(blank)
+    _add_page_chrome(
+        s,
+        str(spec.get("kicker") or ""),
+        str(spec.get("title") or ""),
+        str(spec.get("subtitle") or ""),
+        theme,
+        ctx["footer_left"],
+        ctx["page_no"],
+        ctx["total_pages"],
+    )
+    gap = _BENTO_GAP
+    if cards:
+        cw = (11.9 - gap * (len(cards) - 1)) / len(cards)
+        for idx, card in enumerate(cards):
+            x = 0.7 + idx * (cw + gap)
+            _add_rect(s, x, 1.85, cw, 1.95, theme["card_bg"], line_color=_BORDER_SOFT, rounded=True)
+            _add_rect(s, x + 0.2, 2.02, min(2.1, cw - 0.4), 0.34, theme["pill_ok_bg"] if idx % 2 == 0 else theme["pill_warn_bg"], rounded=True)
+            _add_tb(
+                s,
+                x + 0.22,
+                2.05,
+                min(2.06, cw - 0.44),
+                0.28,
+                str(card.get("label") or ""),
+                size=_BODY_PT,
+                bold=True,
+                color=theme["pill_ok_fg"] if idx % 2 == 0 else theme["pill_warn_fg"],
+                align=PP_ALIGN.CENTER,
+            )
+            _add_tb(
+                s,
+                x + 0.15,
+                2.55,
+                cw - 0.3,
+                0.75,
+                str(card.get("value") or ""),
+                size=32,
+                bold=True,
+                color=theme["primary"],
+                align=PP_ALIGN.CENTER,
+            )
+            _add_tb(
+                s,
+                x + 0.15,
+                3.36,
+                cw - 0.3,
+                0.32,
+                str(card.get("note") or ""),
+                size=_BODY_PT,
+                color=_TEXT_MUTED,
+                align=PP_ALIGN.CENTER,
+            )
+
+    _add_rect(s, 0.7, 4.02, 11.9, 2.55, theme["card_bg"], line_color=_BORDER_SOFT, rounded=True)
+    _add_tb(s, 0.95, 4.18, 11.0, 0.34, "预算执行率与任务完成进度条", size=15, bold=True, color=_TEXT_DARK)
+    for idx, bar in enumerate(bars[:2]):
+        y = 4.68 + idx * 0.9
+        _add_tb(s, 0.95, y, 7.0, 0.3, str(bar.get("label") or ""), size=_BODY_PT, bold=True, color=_TEXT_DARK)
+        try:
+            pct = float(bar.get("pct") or 0.0)
+        except (TypeError, ValueError):
+            pct = 0.0
+        pct = max(0.0, min(100.0, pct))
+        _add_tb(
+            s,
+            9.8,
+            y,
+            2.5,
+            0.3,
+            f"{pct:.1f}%",
+            size=14,
+            bold=True,
+            color=theme["accent"],
+            align=PP_ALIGN.RIGHT,
+        )
+        track_w = 11.35
+        _add_rect(s, 0.95, y + 0.38, track_w, 0.26, theme["soft_bg"], rounded=True)
+        if pct > 0:
+            fill_w = max(0.04, track_w * pct / 100.0)
+            _add_rect(s, 0.95, y + 0.38, fill_w, 0.26, theme["accent"], rounded=True)
+        _add_tb(s, 0.95, y + 0.68, 11.0, 0.24, str(bar.get("note") or ""), size=_BODY_PT, color=_TEXT_MUTED)
+
+
+def _render_timeline_with_reflection(prs: Any, blank: Any, spec: dict[str, Any], ctx: dict[str, Any]) -> None:
+    theme = ctx["theme"]
+    payload = spec.get("payload") or {}
+    nodes = list(payload.get("nodes") or [])[:4]
+    gaps = payload.get("gaps") if isinstance(payload.get("gaps"), list) else payload.get("reflection_items")
+    next_steps = payload.get("next_steps") if isinstance(payload.get("next_steps"), list) else payload.get("next_items")
+    gaps = [str(x) for x in (gaps or [])]
+    next_steps = [str(x) for x in (next_steps or [])]
+    s = prs.slides.add_slide(blank)
+    _add_page_chrome(
+        s,
+        str(spec.get("kicker") or ""),
+        str(spec.get("title") or ""),
+        str(spec.get("subtitle") or ""),
+        theme,
+        ctx["footer_left"],
+        ctx["page_no"],
+        ctx["total_pages"],
+    )
+    gap = _BENTO_GAP
+    axis_y = 2.18
+    if nodes:
+        _add_rect(s, 0.95, axis_y, 11.7, 0.03, theme["accent"])
+        n = len(nodes)
+        node_w = (11.9 - gap * (n - 1)) / n
+        for idx, node in enumerate(nodes):
+            x = 0.7 + idx * (node_w + gap)
+            # 轴线上圆点
+            dot = s.shapes.add_shape(
+                MSO_SHAPE.OVAL,
+                Inches(x + node_w / 2 - 0.09),
+                Inches(axis_y - 0.08),
+                Inches(0.18),
+                Inches(0.18),
+            )
+            dot.fill.solid()
+            dot.fill.fore_color.rgb = theme["accent"]
+            dot.line.fill.background()
+            _add_rect(s, x, 2.42, node_w, 1.75, theme["card_bg"], line_color=_BORDER_SOFT, rounded=True)
+            _add_tb(
+                s,
+                x + 0.15,
+                2.56,
+                node_w - 0.3,
+                0.32,
+                str(node.get("date") or "日期待定"),
+                size=_BODY_PT,
+                bold=True,
+                color=theme["accent"],
+            )
+            _add_rect(s, x + 0.15, 2.94, node_w - 0.3, 0.015, _BORDER_SOFT)
+            _add_tb(
+                s,
+                x + 0.15,
+                3.05,
+                node_w - 0.3,
+                0.55,
+                str(node.get("title") or ""),
+                size=14,
+                bold=True,
+                color=_TEXT_DARK,
+            )
+            _add_tb(
+                s,
+                x + 0.15,
+                3.72,
+                node_w - 0.3,
+                0.3,
+                str(node.get("location") or "地点待定"),
+                size=_BODY_PT,
+                color=_TEXT_MUTED,
+            )
+
+    bottom_y = 4.4
+    bottom_h = 2.15
+    col_w = (11.9 - gap) / 2
+    for idx, (title, items, pill_bg, pill_fg) in enumerate((
+        ("当前短板与待补项", gaps or ["部分现场速记与照片仍可继续补充。"], theme["pill_warn_bg"], theme["pill_warn_fg"]),
+        ("下一步计划", next_steps or ["按时间轴推进收口并补齐台账材料。"], theme["pill_ok_bg"], theme["pill_ok_fg"]),
+    )):
+        x = 0.7 + idx * (col_w + gap)
+        _add_rect(s, x, bottom_y, col_w, bottom_h, theme["card_bg"], line_color=_BORDER_SOFT, rounded=True)
+        _add_rect(s, x + 0.2, bottom_y + 0.18, min(2.6, col_w - 0.4), 0.36, pill_bg, rounded=True)
+        _add_tb(
+            s,
+            x + 0.22,
+            bottom_y + 0.2,
+            min(2.56, col_w - 0.44),
+            0.3,
+            title,
+            size=_BODY_PT,
+            bold=True,
+            color=pill_fg,
+            align=PP_ALIGN.CENTER,
+        )
+        _add_bullets(
+            s,
+            x + 0.22,
+            bottom_y + 0.68,
+            col_w - 0.44,
+            bottom_h - 0.86,
+            items,
+            size=_BODY_PT,
+            color=_TEXT_DARK,
+        )
 
 
 def _render_pending_schedule(prs: Any, blank: Any, spec: dict[str, Any], ctx: dict[str, Any]) -> None:
@@ -453,16 +876,16 @@ def _render_pending_schedule(prs: Any, blank: Any, spec: dict[str, Any], ctx: di
         ctx["total_pages"],
     )
     p_cols = 4
-    pw = (11.9 - 0.22 * (p_cols - 1)) / p_cols
+    pw = (11.9 - _BENTO_GAP * (p_cols - 1)) / p_cols
     for idx, u in enumerate(items):
         row, col = divmod(idx, p_cols)
-        x = 0.7 + col * (pw + 0.22)
+        x = 0.7 + col * (pw + _BENTO_GAP)
         y = 1.95 + row * 2.35
         _add_rect(sp, x, y, pw, 2.05, theme["card_bg"], line_color=_BORDER_SOFT, rounded=True)
         _add_tb(sp, x + 0.2, y + 0.2, pw - 0.4, 0.4, str(u.get("occurred_date") or "日期待定"), size=18, bold=True, color=theme["accent"])
         _add_rect(sp, x + 0.2, y + 0.68, pw - 0.4, 0.02, _BORDER_SOFT)
-        _add_tb(sp, x + 0.2, y + 0.85, pw - 0.4, 0.65, str(u.get("title") or ""), size=13, bold=True, color=_TEXT_DARK)
-        _add_tb(sp, x + 0.2, y + 1.55, pw - 0.4, 0.3, str(u.get("location") or "地点待定"), size=11, color=_TEXT_MUTED)
+        _add_tb(sp, x + 0.2, y + 0.85, pw - 0.4, 0.65, str(u.get("title") or ""), size=14, bold=True, color=_TEXT_DARK)
+        _add_tb(sp, x + 0.2, y + 1.55, pw - 0.4, 0.3, str(u.get("location") or "地点待定"), size=_BODY_PT, color=_TEXT_MUTED)
 
 
 def _render_closing(prs: Any, blank: Any, spec: dict[str, Any], ctx: dict[str, Any]) -> None:
@@ -477,7 +900,7 @@ def _render_closing(prs: Any, blank: Any, spec: dict[str, Any], ctx: dict[str, A
     _add_tb(se, 0.9, 2.95, 11.5, 0.9, str(spec.get("title") or "感谢聆听"), size=44, bold=True, color=_WHITE, align=PP_ALIGN.CENTER)
     _add_tb(se, 0.9, 3.95, 11.5, 0.5, str(spec.get("subtitle") or ""), size=18, color=RGBColor(0xE5, 0xE7, 0xEB), align=PP_ALIGN.CENTER)
     _add_rect(se, 6.2, 4.7, 0.93, 0.06, theme["gold"])
-    _add_tb(se, 0.9, 5.2, 11.5, 0.4, f"{proj_name}  |  {range_text}", size=13, color=RGBColor(0xB8, 0xC7, 0xC2), align=PP_ALIGN.CENTER)
+    _add_tb(se, 0.9, 5.2, 11.5, 0.4, f"{proj_name}  |  {range_text}", size=_BODY_PT, color=RGBColor(0xB8, 0xC7, 0xC2), align=PP_ALIGN.CENTER)
 
 
 LAYOUT_RENDERERS: dict[str, Callable[..., None]] = {
@@ -487,7 +910,22 @@ LAYOUT_RENDERERS: dict[str, Callable[..., None]] = {
     "story_case": _render_story_case,
     "pending_schedule": _render_pending_schedule,
     "closing": _render_closing,
+    "alignment_2col": _render_alignment_2col,
+    "org_tier_chart": _render_org_tier_chart,
+    "finance_percent": _render_finance_percent,
+    "timeline_with_reflection": _render_timeline_with_reflection,
 }
+
+
+def _write_speaker_notes(slide: Any, slide_spec: dict[str, Any]) -> None:
+    notes = str(slide_spec.get("speaker_notes") or "").strip()
+    sources = [str(x).strip() for x in (slide_spec.get("data_sources") or []) if str(x).strip()]
+    source_text = "\n".join(sources) if sources else "项目台账与原始留痕"
+    text = f"【串台词】\n{notes}\n\n【数据来源与依据】\n{source_text}"
+    try:
+        slide.notes_slide.notes_text_frame.text = text
+    except Exception as exc:  # noqa: BLE001 - 备注写入失败不阻塞渲染
+        log.debug("写入 PPT 演讲者备注失败：%s", exc)
 
 
 def render_deck_bytes(
@@ -522,6 +960,8 @@ def render_deck_bytes(
             "blobs_root": blobs_root,
         }
         renderer(prs, blank, slide_spec, ctx)
+        if len(prs.slides) > 0:
+            _write_speaker_notes(prs.slides[-1], slide_spec)
 
     buf = io.BytesIO()
     prs.save(buf)

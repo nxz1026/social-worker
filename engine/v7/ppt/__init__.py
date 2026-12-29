@@ -5,9 +5,10 @@ from pathlib import Path
 from typing import Any
 
 from .collector import collect_project_ppt_materials
-from .planner import build_deck_spec, plan_project_ppt
+from .planner import build_deck_spec, plan_project_ppt, render_from_deck_spec
 from .renderer import TEMPLATE_PRESETS, render_deck_bytes
 from .skill import PURPOSE_LABELS, get_purpose_skill, list_available_skills
+from .verifier import verify_pptx_bytes
 
 __all__ = [
     "PURPOSE_LABELS",
@@ -16,6 +17,8 @@ __all__ = [
     "build_deck_spec",
     "plan_project_ppt",
     "render_deck_bytes",
+    "render_from_deck_spec",
+    "verify_pptx_bytes",
     "generate_project_ppt_bytes",
     "get_purpose_skill",
     "list_available_skills",
@@ -39,6 +42,7 @@ def generate_project_ppt_bytes(
     custom_prompt: str = "",
     title: str = "",
     blobs_root: Path | str | None = None,
+    use_llm: bool = False,
 ) -> tuple[bytes, str, dict[str, Any]]:
     """兼容入口：采集 → 策划 DeckSpec → 渲染 .pptx，返回 (bytes, filename, meta)。"""
     mat = collect_project_ppt_materials(
@@ -47,6 +51,7 @@ def generate_project_ppt_bytes(
         unit_ids=unit_ids,
         date_start=date_start,
         date_end=date_end,
+        blobs_root=blobs_root,
     )
     if not mat["included"]:
         raise ValueError("当前时间范围内没有已开展的活动，无法生成汇报 PPT。")
@@ -62,8 +67,9 @@ def generate_project_ppt_bytes(
         include_pending_slide=include_pending_slide,
         custom_prompt=custom_prompt,
         title=title,
+        use_llm=use_llm,
     )
-    data, slide_count = render_deck_bytes(deck_spec, blobs_root=blobs_root)
+    data, verify_report = render_from_deck_spec(deck_spec, blobs_root=blobs_root)
 
     proj = mat["project"]
     proj_short = str(proj.get("short_name") or proj.get("name") or "项目")
@@ -73,5 +79,6 @@ def generate_project_ppt_bytes(
     return data, filename, {
         "included_count": mat["included_count"],
         "skipped_count": mat["skipped_count"],
-        "slide_count": slide_count,
+        "slide_count": int(verify_report.get("slide_count") or 0),
+        "verify": verify_report,
     }

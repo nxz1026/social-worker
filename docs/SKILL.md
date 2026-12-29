@@ -39,7 +39,7 @@
 | 审阅状态流转 | `POST /api/v7/units/{unit_id}/workflow` |
 | 导出单元 / 项目包（含异步任务） | `GET /api/v7/units/{unit_id}/export-zip` · `POST /api/v7/projects/{project_id}/export-pack/jobs` |
 | 对话式 AI 副驾 | `POST /api/copilot/chat` |
-| 异步汇报 PPT（预演/提交/状态/下载） | `POST /api/v7/projects/{project_id}/ppt/preview` · `POST .../ppt/jobs` · `GET /api/v7/ppt/jobs/{job_id}` · `GET .../download` |
+| 异步汇报 PPT v2（预演/大纲/渲染/状态/下载） | `POST /api/v7/projects/{project_id}/ppt/{preview\|plan\|jobs}` · `GET /api/v7/ppt/jobs/{job_id}` · `GET .../download`（纯原生 `.pptx`，支持 `deck_spec` 0-Token 渲染与 `verify` 质检） |
 | 模块开关状态查询 | `GET /api/features` |
 | 文风检测 / 改写 / 说人话工坊 v2 | `POST /api/materials/ai-tone/{detect\|rewrite\|eval}` · `GET .../corpus` · `POST .../feed/example`（全局 `feed/rule` · `feed/exemplar` · `corpus/review` · `corpus/rollback` 仅 `admin`） |
 | 人员通讯录 / 知识库检索 | `GET /api/people` · `GET /api/kb/public/search?q=...` |

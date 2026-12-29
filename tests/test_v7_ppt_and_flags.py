@@ -329,7 +329,10 @@ def test_ppt_build_deck_spec_empty_story_and_custom_prompt_in_brief(v7_ctx):
     assert layouts[-1] == "closing"
     assert "story_case" not in layouts
     assert layouts.count("kpi_overview") == 1
-    assert layouts.count("table_list") == 1
+    assert "alignment_2col" in layouts
+    assert "org_tier_chart" in layouts
+    assert "finance_percent" in layouts
+    assert "timeline_with_reflection" in layouts
 
     cover = spec["slides"][0]
     assert custom not in cover["subtitle"]
@@ -401,3 +404,164 @@ def test_ppt_generate_via_four_layer_framework_valid_pptx(v7_ctx):
     outline = ppt_builder.plan_project_ppt(conn, p["id"], purpose="party")
     assert outline["purpose"] == "party"
     assert any(s["layout"] == "story_case" for s in outline["slides"])
+
+
+def test_ppt_sky_bright_and_new_layouts_render_valid_pptx():
+    from engine.v7.ppt import render_deck_bytes, verify_pptx_bytes
+    from engine.v7.ppt.renderer import LAYOUT_RENDERERS, TEMPLATE_PRESETS
+
+    assert "sky_bright" in TEMPLATE_PRESETS
+    assert TEMPLATE_PRESETS["sky_bright"]["label"] == "亮色调 · 浅天蓝清爽风"
+    for layout in ("alignment_2col", "org_tier_chart", "finance_percent", "timeline_with_reflection"):
+        assert layout in LAYOUT_RENDERERS
+
+    slides = [
+        {
+            "id": "p01",
+            "layout": "alignment_2col",
+            "bento_grid": "two_col",
+            "kicker": "目标 · 交账",
+            "title": "目标与落地对照",
+            "subtitle": "左右双卡",
+            "payload": {
+                "left_title": "项目目标与指标",
+                "left_items": ["指标一：目标 3 场"],
+                "right_title": "实际落地逐项交账",
+                "right_items": ["2026-06-10｜活动一｜中心｜实到 20 人"],
+            },
+            "speaker_notes": "这一页左右对照看目标与落地，左侧是项目指标，右侧是逐项交账，数据均来自台账，便于现场核对。",
+            "data_sources": ["项目指标表", "已开展活动硬校验台账"],
+        },
+        {
+            "id": "p02",
+            "layout": "org_tier_chart",
+            "bento_grid": "two_col",
+            "kicker": "组织 · 梯队",
+            "title": "四级治理梯队",
+            "subtitle": "指导层到共治参与主体",
+            "payload": {
+                "tiers": [
+                    {"key": "guidance", "label": "指导层", "desc": "把方向定标准"},
+                    {"key": "council", "label": "统筹层", "desc": "统筹资源进度"},
+                    {"key": "teams", "label": "执行专班", "desc": "一线落地留痕"},
+                    {"key": "residents", "label": "共治参与主体", "desc": "共同参与评价"},
+                ],
+            },
+            "speaker_notes": "这一页用四级治理梯队说明项目组织方式，指导层把方向，统筹层做协调，执行专班负责落地，共治主体共同参与评价。",
+            "data_sources": ["项目组织架构与职责分工"],
+        },
+        {
+            "id": "p03",
+            "layout": "finance_percent",
+            "bento_grid": "two_col",
+            "kicker": "财务 · 百分比",
+            "title": "经费与任务完成度",
+            "subtitle": "只看百分比",
+            "payload": {
+                "cards": [
+                    {"label": "预算执行率", "value": "50.0%", "note": "已发生 / 预算"},
+                    {"label": "已开展任务占比", "value": "66.7%", "note": "2 / 3 场"},
+                    {"label": "待执行占比", "value": "33.3%", "note": "收口阶段"},
+                ],
+                "bars": [
+                    {"label": "预算执行进度", "pct": 50.0, "note": "已发生 / 预算"},
+                    {"label": "任务完成进度", "pct": 66.7, "note": "已开展 / 总数"},
+                ],
+            },
+            "speaker_notes": "经费部分只看百分比不看流水明细，当前预算执行率与任务完成度通过进度条展示，具体金额与凭证保留在项目台账中。",
+            "data_sources": ["预算行汇总", "已发生经费汇总"],
+        },
+        {
+            "id": "p04",
+            "layout": "timeline_with_reflection",
+            "bento_grid": "two_col",
+            "kicker": "收口 · 反思",
+            "title": "时间坐标线与短板反思",
+            "subtitle": "排期与下一步",
+            "payload": {
+                "nodes": [
+                    {"date": "2026-07-01", "title": "活动待开展", "location": "中心"},
+                    {"date": "2026-07-15", "title": "结项归档", "location": "档案室"},
+                ],
+                "gaps": ["尚有 1 场活动待开展", "部分活动缺少现场照片"],
+                "next_steps": ["按时间轴推进待开展活动", "补齐台账与归档材料"],
+            },
+            "speaker_notes": "最后看时间坐标与反思，上半区是排期节点，下半区左侧梳理短板，右侧列出下一步计划，请重点关注收口节点。",
+            "data_sources": ["待开展活动排期", "当前短板与下一步安排"],
+        },
+    ]
+    spec = {
+        "title": "亮色调测试",
+        "template_id": "sky_bright",
+        "purpose": "evaluation",
+        "footer_left": "测试项目 | 亮色调",
+        "slides": slides,
+    }
+    data, count = render_deck_bytes(spec)
+    assert count == 4
+    assert __import__("zipfile").is_zipfile(__import__("io").BytesIO(data))
+    report = verify_pptx_bytes(data, expected_pages=4)
+    assert report["zip_ok"] is True
+    assert report["slide_count"] == 4
+    assert report["notes_complete_count"] == report["slide_count"]
+    assert report["ok"] is True
+
+
+def test_ppt_plan_route_json_and_zero_token_render_roundtrip(v7_ctx, monkeypatch):
+    from engine.v7.ppt import render_from_deck_spec, verify_pptx_bytes
+
+    client, conn, _user, _tmp = v7_ctx
+    monkeypatch.delenv("SW_ENABLE_PPT", raising=False)
+    p = repo.create_project(conn, slug="PPTPLAN", name="Plan 接口测试项目", total_budget=10000.0)
+    repo.create_unit(
+        conn,
+        project_id=p["id"],
+        title="计划接口活动",
+        seq_no=1,
+        initial_facts={
+            "occurred_date": "2026-06-15",
+            "actual_count": 25,
+            "location": "活动中心",
+            "highlights": ["居民积极参与互动"],
+        },
+    )
+    r = client.post(
+        f"/api/v7/projects/{p['id']}/ppt/plan",
+        json={"purpose": "evaluation", "template_id": "sky_bright"},
+    )
+    assert r.status_code == 200, r.text
+    spec = r.json()
+    assert spec["purpose"] == "evaluation"
+    assert spec["slides"][0]["layout"] == "cover"
+    assert all("data_sources" in s and "speaker_notes" in s for s in spec["slides"])
+    assert all("id" in s and "bento_grid" in s for s in spec["slides"])
+    # 必须可纯 JSON 序列化（不含 bytes）
+    dumped = _json.dumps(spec, ensure_ascii=False)
+    assert "brief_image_blobs" not in dumped
+    assert "brief_images" not in dumped
+
+    # 修改标题后 0-Token 渲染，原样反映到 pptx 文本中
+    spec["slides"][0]["title"] = "改后封面标题ABC"
+    data, report = render_from_deck_spec(spec)
+    assert report["zip_ok"] is True
+    assert report["slide_count"] == len(spec["slides"])
+    assert report["notes_complete_count"] == report["slide_count"]
+    assert report["ok"] is True
+    import io as _io
+    import zipfile as _zipfile
+
+    with _zipfile.ZipFile(_io.BytesIO(data)) as zf:
+        slide1 = zf.read("ppt/slides/slide1.xml").decode("utf-8", errors="replace")
+    assert "改后封面标题ABC" in slide1
+    # 直接质检返回报告结构完整
+    again = verify_pptx_bytes(data, expected_pages=report["slide_count"])
+    assert again["notes_complete_count"] == again["slide_count"]
+
+
+def test_ppt_plan_route_disabled_returns_503(v7_ctx, monkeypatch):
+    client, conn, _user, _tmp = v7_ctx
+    p = repo.create_project(conn, slug="PPTPLAN0", name="Plan 关闭测试项目")
+    monkeypatch.setenv("SW_ENABLE_PPT", "0")
+    r = client.post(f"/api/v7/projects/{p['id']}/ppt/plan", json={})
+    assert r.status_code == 503
+    assert "PPT 模块已关闭" in r.text

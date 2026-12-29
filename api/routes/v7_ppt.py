@@ -1,6 +1,8 @@
 """v7 PPT 预览、同步生成与异步任务路由（独立可开关模块）。"""
 from __future__ import annotations
 
+from typing import Any
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict
 
@@ -25,6 +27,8 @@ class _PptRequestBody(BaseModel):
     include_pending_slide: bool = False
     custom_prompt: str = ""
     title: str = ""
+    use_llm: bool = False
+    deck_spec: dict[str, Any] | None = None
 
 
 @router.post("/projects/{project_id}/ppt/preview")
@@ -52,6 +56,41 @@ def api_v7_ppt_preview(
         "included_titles": [u["title"] for u in mat["included"]],
         "stats": mat["stats"],
     }
+
+
+@router.post("/projects/{project_id}/ppt/plan")
+def api_v7_ppt_plan(
+    project_id: str,
+    body: _PptRequestBody,
+    user=Depends(current_user),
+    conn=Depends(db),
+):
+    """生成纯 JSON 可编辑 DeckSpec（可先改标题/要点，再 0-Token 渲染 .pptx）。"""
+    if not is_ppt_enabled():
+        raise HTTPException(503, "PPT 模块已关闭")
+    require_v7_project(conn, user, project_id)
+    from engine.v7 import ppt_builder
+    try:
+        return ppt_builder.plan_project_ppt(
+            conn,
+            project_id,
+            unit_ids=body.unit_ids,
+            date_start=body.date_start,
+            date_end=body.date_end,
+            purpose=body.purpose,
+            style=body.style,
+            template_id=body.template_id,
+            compact_max_10=body.compact_max_10,
+            hide_expense_detail=body.hide_expense_detail,
+            highlight_stories=body.highlight_stories,
+            include_pending_slide=body.include_pending_slide,
+            custom_prompt=body.custom_prompt,
+            title=body.title,
+            use_llm=body.use_llm,
+            blobs_root=v7_blobs_root(),
+        )
+    except (ValueError, FileNotFoundError) as exc:
+        raise HTTPException(400, str(exc)) from None
 
 
 @router.post("/projects/{project_id}/ppt/generate")
@@ -86,6 +125,7 @@ def api_v7_ppt_generate(
             custom_prompt=body.custom_prompt,
             title=body.title,
             blobs_root=v7_blobs_root(),
+            use_llm=body.use_llm,
         )
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from None

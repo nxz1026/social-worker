@@ -78,6 +78,13 @@ def _cleanup_expired_jobs(max_age_days: int = 7) -> int:
     return removed
 
 
+def _verify_summary_message(report: dict[str, Any]) -> str:
+    pages = int(report.get("slide_count") or 0)
+    pics = int(report.get("pic_count") or 0)
+    notes = int(report.get("notes_complete_count") or 0)
+    return f"已完成（共 {pages} 页，配图 {pics} 张，备注 {notes}/{pages} 页完整）"
+
+
 def submit_ppt_job(
     *,
     dsn: str,
@@ -105,34 +112,59 @@ def submit_ppt_job(
     def _worker() -> None:
         from api.db import get_conn
         from engine.v7 import ppt_builder
+        from engine.v7.ppt import render_from_deck_spec, verify_pptx_bytes
+        from engine.v7.ppt.skill import get_readability_rules
 
         try:
-            with get_conn(dsn) as conn:
-                data, filename, info = ppt_builder.generate_project_ppt_bytes(
-                    conn,
-                    project_id,
-                    unit_ids=params.get("unit_ids"),
-                    date_start=params.get("date_start"),
-                    date_end=params.get("date_end"),
-                    purpose=str(params.get("purpose") or "evaluation"),
-                    style=str(params.get("style") or "务实"),
-                    template_id=str(params.get("template_id") or "huadu_classic"),
-                    compact_max_10=bool(params.get("compact_max_10")),
-                    hide_expense_detail=bool(params.get("hide_expense_detail")),
-                    highlight_stories=bool(params.get("highlight_stories")),
-                    include_pending_slide=bool(params.get("include_pending_slide")),
-                    custom_prompt=str(params.get("custom_prompt") or ""),
-                    title=str(params.get("title") or ""),
-                    blobs_root=blobs_root,
+            deck_spec = params.get("deck_spec")
+            if isinstance(deck_spec, dict) and deck_spec.get("slides"):
+                data, verify = render_from_deck_spec(deck_spec, blobs_root=blobs_root)
+                title = str(deck_spec.get("title") or "项目汇报").strip() or "项目汇报"
+                purpose = str(deck_spec.get("purpose") or "evaluation")
+                filename = f"{title}-{purpose}.pptx"
+                cover = next(
+                    (s for s in (deck_spec.get("slides") or []) if s.get("layout") == "cover"),
+                    {},
+                )
+                included_count = int((cover.get("payload") or {}).get("activity_count") or 0)
+                skipped_count = 0
+            else:
+                with get_conn(dsn) as conn:
+                    data, filename, info = ppt_builder.generate_project_ppt_bytes(
+                        conn,
+                        project_id,
+                        unit_ids=params.get("unit_ids"),
+                        date_start=params.get("date_start"),
+                        date_end=params.get("date_end"),
+                        purpose=str(params.get("purpose") or "evaluation"),
+                        style=str(params.get("style") or "务实"),
+                        template_id=str(params.get("template_id") or "huadu_classic"),
+                        compact_max_10=bool(params.get("compact_max_10")),
+                        hide_expense_detail=bool(params.get("hide_expense_detail")),
+                        highlight_stories=bool(params.get("highlight_stories")),
+                        include_pending_slide=bool(params.get("include_pending_slide")),
+                        custom_prompt=str(params.get("custom_prompt") or ""),
+                        title=str(params.get("title") or ""),
+                        blobs_root=blobs_root,
+                        use_llm=bool(params.get("use_llm")),
+                    )
+                included_count = int(info.get("included_count") or 0)
+                skipped_count = int(info.get("skipped_count") or 0)
+                max_chars = int(get_readability_rules().get("max_chars_per_slide") or 600)
+                verify = verify_pptx_bytes(
+                    data,
+                    expected_pages=int(info.get("slide_count") or 0) or None,
+                    max_chars_per_slide=max_chars,
                 )
             _file_path(job_id).write_bytes(data)
             meta.update({
                 "status": "done",
-                "message": f"已完成（共 {info['slide_count']} 页，纳入 {info['included_count']} 场已开展活动）",
+                "message": _verify_summary_message(verify),
                 "filename": filename,
-                "slide_count": info["slide_count"],
-                "included_count": info["included_count"],
-                "skipped_count": info["skipped_count"],
+                "slide_count": int(verify.get("slide_count") or 0),
+                "included_count": included_count,
+                "skipped_count": skipped_count,
+                "verify": verify,
                 "finished_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             })
             _write_meta(job_id, meta)
