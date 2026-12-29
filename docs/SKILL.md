@@ -25,7 +25,7 @@
 | 申报书无状态预览 / 建项 | `POST /api/v7/projects/parse-proposal` · `POST /api/v7/projects/from-docx` |
 | 项目财务总台账（含非活动支出） | `GET/POST /api/v7/projects/{pid}/expenses` · `PATCH/DELETE .../expenses/{eid}` |
 | 项目阶段汇报一键起草 | `POST /api/v7/projects/{pid}/reports/generate`（`quarterly`/`midterm`/`final`/`progress_table`/`media_list`） |
-| 项目级 19 项档案读写 | `POST/DELETE /api/v7/projects/{pid}/deliverables/{key}` · `PATCH .../status` |
+| 项目级 19 项档案读写 | `POST /api/v7/projects/{pid}/deliverables/{key}/upload` · `DELETE .../deliverables/{key}` · `PATCH .../status` |
 | 服务单元工作台 / 软删恢复 | `GET /api/v7/units/{uid}` · `DELETE .../units/{uid}` · `POST .../restore` |
 | 收件箱投喂 / 批量确认 | `POST /api/v7/units/{uid}/inbox` · `POST .../inbox/batch-resolve` |
 | 显式交付物上传 / 标不适用 | `POST /api/v7/units/{uid}/deliverables/{key}/upload` · `PATCH .../status` |

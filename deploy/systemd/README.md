@@ -1,33 +1,38 @@
 # systemd user 单元
 
-社工工作台的定时任务与常驻服务。**这些文件在仓库里，但实际生效的是 `~/.config/systemd/user/` 下的副本。**
+社工工作台的定时任务与常驻服务。**仓库中的单元文件仅供参考，实际生效的是 `~/.config/systemd/user/` 下的副本。**
 
 ## 安装
 
 ```bash
-cp deploy/systemd/*.service deploy/systemd/*.timer ~/.config/systemd/user/
+cp deploy/systemd/social-work-api.service \
+   deploy/systemd/social-work-nightly.{service,timer} \
+   deploy/systemd/social-work-people-followup.{service,timer} \
+   deploy/systemd/social-work-alert@.service \
+   ~/.config/systemd/user/
 systemctl --user daemon-reload
-systemctl --user enable --now social-work-api.service \
-  social-work-nightly.timer ima-sync.timer
+systemctl --user enable --now \
+  social-work-api.service \
+  social-work-nightly.timer \
+  social-work-people-followup.timer
 ```
 
-## 单元清单
+> 若宿主环境已配置 `sw-drive-watch.{service,timer}`（检测 Google Drive OAuth `refresh_token` 有效性），一并保持启用。
+
+## 在用单元清单
 
 | 单元 | 频率 | 作用 |
-|---|---|---|
-| `social-work-api.service` | 常驻 | FastAPI 后端（127.0.0.1:8001） |
-| `social-work-nightly.timer` | 每天 22:00（`Persistent=true`） | 夜间串行任务：审计摘要 → Google Drive 备份（`audit.py --send → sw_backup_job.py --mode upload`） |
-| `ima-sync.timer` + `.service` | 每天 21:40 | 必要文档单向备份到 IMA（`scripts/ima_sync.py`，只推有写权限的项目），日志 `state/ima-sync.log` |
+| --- | --- | --- |
+| `social-work-api.service` | 常驻 | FastAPI v7 后端（`127.0.0.1:8001`）+ `/app/` PWA 静态前端（内置 ASR/OCR） |
+| `social-work-nightly.timer` | 每天 22:00（`Persistent=true`） | 夜间串行任务：v7 日报审计 → Google Drive 备份（`audit.py --send → sw_backup_job.py --mode upload`） |
+| `social-work-people-followup.timer` | 每天 09:00 | 人员待跟进人数汇总提醒（`scripts/people_followup_notify.py`，不含隐私明细） |
+| `sw-drive-watch.timer` | 每 30 分钟 | 检测 Google Drive OAuth `refresh_token` 临期/失效（`scripts/sw_drive_watch.py`） |
 | `social-work-alert@.service` | 由失败触发 | 任意定时单元失败时经 `OnFailure=` 调 `scripts/notify.py --unit %i` 发飞书私信 |
+
+> **已退役单元**：`ima-sync.timer` / `ima-sync.service` 已随 `scripts/ima_sync.py` 一并退役，**不要再安装或启用**；原 `sw-bridge.service` 亦已退役（ASR/OCR 已迁入主服务）。
 
 ## 注意
 
-- 单元里写死了 `/srv/social-work` 路径，换部署根目录要同步改
-- `ima-sync.service` 的 `PATH` 里带了 node（`/home/ubuntu/.nvm/current/bin`，稳定链接指向 nvm 默认版本），ima-sync 要调 `node` 跑 IMA OpenAPI 脚本；升级 node 后执行 `/home/ubuntu/bin/nvm-current` 更新链接，不要写回具体版本号
-- `ima-sync` 的 `StandardOutput=append:` 指向 `/srv/social-work/state/ima-sync.log`，目录不存在会启动失败
-- 手动跑一轮：`XDG_RUNTIME_DIR=/run/user/1001 systemctl --user start ima-sync.service`
-- `Persistent=true` 的 timer 在机器关机错过触发时间后会补跑；`false` 的不会
-- 所有定时 `.service` 只挂 `OnFailure=social-work-alert@%n.service`：单元非 0 退出才发飞书私信，
-  `%n` 原样带进正文当单元名。**不要加 `Wants=`**——`OnFailure=` 本身就会拉起告警实例，
-  再加 `Wants=` 会让告警每轮启动都跑一次，`notify.py` 不校验结果、无条件发信，变成每 15 分钟一条误报
-  （2026-12-07 事故：scan 成功仍告警 14 次）。新加定时单元只抄 `OnFailure=` 这一行。
+- 单元里写死了 `/srv/social-work` 路径，换部署根目录要同步改。
+- `Persistent=true` 的 timer 在机器关机错过触发时间后会补跑；`false` 的不会。
+- 所有定时 `.service` 只挂 `OnFailure=social-work-alert@%n.service`：单元非 0 退出才发飞书私信，`%n` 原样带进正文当单元名。**不要加 `Wants=`**——`OnFailure=` 本身就会拉起告警实例，再加 `Wants=` 会让告警每轮启动都无条件发信造成误报。新加定时单元只抄 `OnFailure=` 这一行。
