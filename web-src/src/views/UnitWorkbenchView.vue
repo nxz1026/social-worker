@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { ApiError, apiDownloadUrl } from '@/api/http';
-import { fetchAuthenticatedPreviewUrl, revokeAllPreviewUrls } from '@/api/blobPreview';
+import { fetchAuthenticatedPreviewUrl, revokeAllPreviewUrls, revokePreviewUrl } from '@/api/blobPreview';
 import { UNIT_KIND_LABELS, WF_LABELS } from '@/api/constants';
 import { exportUnitToLocal, hasSwHost, notifyPet, openDeliverableInWps } from '@/api/swHost';
 import { v7Api, type AssetItem, type DeliverableItem, type UnitExpense, type UnitWorkspace } from '@/api/v7';
@@ -128,11 +128,25 @@ function syncFormsFromWs(data: UnitWorkspace) {
   factsCardRef.value?.setCollapsed(data.unit.workflow_stage === 'approved');
 }
 
+let loadSeq = 0;
+
+function revokeCurrentPreviewUrls() {
+  const ids = new Set<string>([
+    ...Object.keys(previewUrls.value),
+    ...(ws.value?.assets || []).map((a) => a.id),
+  ]);
+  for (const id of ids) revokePreviewUrl(id);
+  previewUrls.value = {};
+  previewErrors.value = {};
+}
+
 async function load() {
+  const seq = ++loadSeq;
   if (!unitId.value) return;
   loading.value = true;
   try {
     const data = await v7Api.getUnit(unitId.value);
+    if (seq !== loadSeq) return;
     ws.value = data;
     session.activeUnitId = data.unit.id;
     syncFormsFromWs(data);
@@ -140,9 +154,10 @@ async function load() {
       if (a.media_kind === 'photo') ensurePreviewUrl(a.id);
     }
   } catch (err) {
+    if (seq !== loadSeq) return;
     toast(err instanceof Error ? err.message : '加载工作台失败', 'err');
   } finally {
-    loading.value = false;
+    if (seq === loadSeq) loading.value = false;
   }
 }
 
@@ -413,7 +428,11 @@ function onHostDeliverableConflict(ev: Event) {
 }
 
 watch(previewAsset, (a) => { if (a?.id) ensurePreviewUrl(a.id); });
-watch(unitId, load);
+watch(unitId, () => {
+  revokeCurrentPreviewUrls();
+  previewAsset.value = null;
+  load();
+});
 watch(() => session.unitRefreshTick, () => { if (session.unitRefreshTarget === unitId.value) load(); });
 watch(
   () => session.navGuide.tick,

@@ -17,6 +17,7 @@ from api.errors import ApiError
 from api.shared import audit as _audit_mod
 from api.state import PG_DSN
 from engine import llm_client as _llm_client
+from engine.copilot.store import claim_pending_action, finish_claimed_action
 from engine.copilot import (
     CopilotStoreError,
     append_message,
@@ -354,16 +355,23 @@ def api_copilot_confirm_action(
 
     client_ip = _audit_mod.client_ip(request)
     try:
-        exec_res = execute_confirmed_action(action, user, conn, client_ip=client_ip)
-    except ApiError as exc:
-        return JSONResponse(status_code=exc.status_code, content={"detail": exc.message, "code": exc.code})
-    except HTTPException:
-        raise
-
-    try:
-        updated = resolve_pending_action(action_id, uid, "executed", is_admin=admin, result=exec_res)
+        claim_pending_action(action_id, uid, is_admin=admin)
     except CopilotStoreError as exc:
         _handle_store_err(exc)
+
+    try:
+        exec_res = execute_confirmed_action(action, user, conn, client_ip=client_ip)
+    except ApiError as exc:
+        finish_claimed_action(action_id, "failed", result={"error": exc.message, "code": exc.code})
+        return JSONResponse(status_code=exc.status_code, content={"detail": exc.message, "code": exc.code})
+    except HTTPException as exc:
+        finish_claimed_action(action_id, "failed", result={"error": str(exc.detail)})
+        raise
+    except Exception:
+        finish_claimed_action(action_id, "failed", result={"error": "执行异常"})
+        raise
+
+    updated = finish_claimed_action(action_id, "executed", result=exec_res)
     append_message(action["session_id"], "assistant", f"已完成：{action['summary']}")
     return {"ok": True, "status": "executed", "result": exec_res, "action": updated}
 

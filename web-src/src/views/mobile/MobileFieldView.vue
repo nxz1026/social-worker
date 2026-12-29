@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { fetchAuthenticatedPreviewUrl, revokePreviewUrl } from '@/api/blobPreview';
 import { ApiError } from '@/api/http';
@@ -77,6 +77,8 @@ let mediaRecorder: MediaRecorder | null = null;
 let audioChunks: Blob[] = [];
 let activeStream: MediaStream | null = null;
 let suppressNextUnitWatch = false;
+let unitsLoadSeq = 0;
+let workspaceLoadSeq = 0;
 
 const currentProjectName = computed(() => {
   const hit = session.projects.find((p) => p.id === selectedProjectId.value);
@@ -269,6 +271,7 @@ function syncFactsForm(ws: UnitWorkspace) {
 }
 
 async function loadUnitWorkspace(uid: string) {
+  const seq = ++workspaceLoadSeq;
   if (!uid) {
     workspace.value = null;
     audit.value = null;
@@ -276,6 +279,7 @@ async function loadUnitWorkspace(uid: string) {
   }
   try {
     const ws = await v7Api.getUnit(uid);
+    if (seq !== workspaceLoadSeq) return;
     workspace.value = ws;
     audit.value = ws.audit || null;
     cachedProjectName.value = ws.project.short_name || ws.project.name;
@@ -289,12 +293,14 @@ async function loadUnitWorkspace(uid: string) {
 }
 
 async function loadUnits(pid: string, keepUnitId = '') {
+  const seq = ++unitsLoadSeq;
   if (!pid) {
     units.value = [];
     return;
   }
   try {
     const res = await v7Api.getProject(pid);
+    if (seq !== unitsLoadSeq) return;
     units.value = res.units || [];
     cachedProjectName.value = res.project.short_name || res.project.name;
     if (keepUnitId && units.value.some((u) => u.id === keepUnitId)) {
@@ -323,13 +329,20 @@ async function onCreateUnit() {
     const created = res.unit;
     newUnitTitle.value = '';
     showNewUnit.value = false;
-    await loadUnits(selectedProjectId.value, created?.id || '');
     if (created?.id) {
       suppressNextUnitWatch = true;
-      selectedUnitId.value = created.id;
-      await loadUnitWorkspace(created.id);
-      saveCtx();
-      toast(`已新建并切换到「${created.title}」`, 'ok');
+      try {
+        await loadUnits(selectedProjectId.value, created.id);
+        selectedUnitId.value = created.id;
+        await loadUnitWorkspace(created.id);
+        saveCtx();
+        toast(`已新建并切换到「${created.title}」`, 'ok');
+      } finally {
+        await nextTick();
+        suppressNextUnitWatch = false;
+      }
+    } else {
+      await loadUnits(selectedProjectId.value, '');
     }
   } catch (err) {
     toast(err instanceof Error ? err.message : '新建活动失败', 'err');
@@ -569,10 +582,7 @@ watch(selectedProjectId, (pid) => {
 });
 
 watch(selectedUnitId, (uid) => {
-  if (suppressNextUnitWatch) {
-    suppressNextUnitWatch = false;
-    return;
-  }
+  if (suppressNextUnitWatch) return;
   lastReceipts.value = [];
   lastUploadedAssetIds.value = [];
   if (uid) {
@@ -585,50 +595,58 @@ onMounted(async () => {
   await refreshOffline();
   if (!session.projects.length) await refreshProjects();
   const routeUid = String(route.params.unitId || '');
-  if (routeUid) {
-    try {
-      const ws = await v7Api.getUnit(routeUid);
-      suppressNextUnitWatch = true;
-      selectedProjectId.value = ws.project.id;
-      await loadUnits(ws.project.id, routeUid);
-      selectedUnitId.value = routeUid;
-      saveCtx();
-      return;
-    } catch {
-      /* fallback to saved ctx */
-    }
-  }
+  suppressNextUnitWatch = true;
   try {
-    const raw = JSON.parse(localStorage.getItem(CTX_KEY) || '{}') as Partial<SavedMobileCtx>;
-    if (raw.projectId) {
-      suppressNextUnitWatch = true;
-      cachedProjectName.value = raw.projectName || '';
-      cachedUnitTitle.value = raw.unitTitle || '';
-      selectedProjectId.value = raw.projectId;
-      selectedUnitId.value = raw.unitId || '';
-      await loadUnits(raw.projectId, raw.unitId || '');
-      if (raw.ts && Date.now() - Number(raw.ts) > FOUR_HOURS_MS) {
-        staleContext.value = true;
+    if (routeUid) {
+      try {
+        const ws = await v7Api.getUnit(routeUid);
+        selectedProjectId.value = ws.project.id;
+        await loadUnits(ws.project.id, routeUid);
+        selectedUnitId.value = routeUid;
+        saveCtx();
+        return;
+      } catch {
+        /* fallback to saved ctx */
       }
-      suppressNextUnitWatch = false;
-      return;
     }
-  } catch {
+    try {
+      const raw = JSON.parse(localStorage.getItem(CTX_KEY) || '{}') as Partial<SavedMobileCtx>;
+      if (raw.projectId) {
+        cachedProjectName.value = raw.projectName || '';
+        cachedUnitTitle.value = raw.unitTitle || '';
+        selectedProjectId.value = raw.projectId;
+        selectedUnitId.value = raw.unitId || '';
+        await loadUnits(raw.projectId, raw.unitId || '');
+        if (raw.ts && Date.now() - Number(raw.ts) > FOUR_HOURS_MS) {
+          staleContext.value = true;
+        }
+        return;
+      }
+    } catch {
+      /* ignore */
+    }
+    if (session.projects.length) {
+      selectedProjectId.value = session.projects[0].id;
+    }
+  } finally {
+    await nextTick();
     suppressNextUnitWatch = false;
-  }
-  if (session.projects.length) {
-    selectedProjectId.value = session.projects[0].id;
   }
 });
 
 onUnmounted(() => {
-  if (mediaRecorder && recording.value) {
-    try {
-      mediaRecorder.stop();
-    } catch {
-      /* ignore */
+  if (mediaRecorder) {
+    mediaRecorder.onstop = null;
+    if (recording.value) {
+      try {
+        mediaRecorder.stop();
+      } catch {
+        /* ignore */
+      }
     }
+    mediaRecorder = null;
   }
+  recording.value = false;
   stopMediaStream();
   for (const aid of loadedPreviewIds) {
     revokePreviewUrl(aid);

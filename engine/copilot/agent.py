@@ -184,7 +184,7 @@ def _execute_tool_calls(
     executed_tools: list[dict[str, Any]],
     emit: Callable[[str, dict[str, Any]], None],
 ) -> None:
-    for tc in tcs:
+    for tc in tcs[:6]:
         fn = tc.get("function") or {}
         t_name = str(fn.get("name") or "")
         t_args_raw = fn.get("arguments") or "{}"
@@ -198,10 +198,13 @@ def _execute_tool_calls(
         ok = bool(result.get("ok", False))
         emit("tool_done", {"name": t_name, "ok": ok, "label": label})
         executed_tools.append({"name": t_name, "ok": ok})
+        serialized = json.dumps(result, ensure_ascii=False, default=str)
+        if len(serialized) > 16000:
+            serialized = serialized[:16000] + "...[truncated]"
         messages.append({
             "role": "tool",
             "tool_call_id": str(tc.get("id") or ""),
-            "content": json.dumps(result, ensure_ascii=False, default=str),
+            "content": serialized,
         })
 
 

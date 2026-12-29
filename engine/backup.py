@@ -47,7 +47,7 @@ CATEGORIES = ("project", "activity-doc", "photo", "other")
 def find_rclone() -> str:
     p = shutil.which("rclone") or "/home/ubuntu/bin/rclone"
     if not Path(p).exists():
-        sys.exit("找不到 rclone：确认 ~/bin/rclone 存在，或把 rclone 加入 PATH")
+        raise FileNotFoundError("找不到 rclone：确认 ~/bin/rclone 存在，或把 rclone 加入 PATH")
     return p
 
 
@@ -213,14 +213,18 @@ def _log(log, msg: str) -> None:
     (log or (lambda m: print(m, file=sys.stderr)))(msg)
 
 
-def rclone(args, log=None, capture=False):
-    """跑 rclone。capture=True 返回 (rc, stdout, stderr)，否则输出到 log/终端。"""
+def rclone(args, log=None, capture=False, timeout=1800):
+    """跑 rclone（带超时防护）。capture=True 返回 (rc, stdout, stderr)，否则输出到 log/终端。"""
     cmd = [find_rclone()] + list(args)
     _log(log, "+ " + " ".join(cmd))
-    if capture:
-        proc = subprocess.run(cmd, capture_output=True, text=True)
-        return proc.returncode, proc.stdout, proc.stderr
-    return subprocess.call(cmd)
+    try:
+        if capture:
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+            return proc.returncode, proc.stdout, proc.stderr
+        return subprocess.call(cmd, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _log(log, f"[backup] rclone 超时（>{timeout}s）")
+        return (124, "", "timeout") if capture else 124
 
 
 def _listfile(items) -> str:
@@ -237,15 +241,18 @@ def copy_one(src, dest, items, dry_run=False, transfers=8, log=None) -> int:
         _log(log, f"跳过（无文件）：{dest}")
         return 0
     path = _listfile(items)
-    cmd = ["copy", str(src), dest, "--files-from", path,
-           "--create-empty-src-dirs", "--transfers", str(transfers),
-           "--stats", "15s", "--stats-one-line", "--log-level", "INFO"]
-    if dry_run:
-        cmd.append("--dry-run")
-    rc = rclone(cmd, log=log)
-    if not dry_run:
-        os.unlink(path)
-    return rc
+    try:
+        cmd = ["copy", str(src), dest, "--files-from", path,
+               "--create-empty-src-dirs", "--transfers", str(transfers),
+               "--stats", "15s", "--stats-one-line", "--log-level", "INFO"]
+        if dry_run:
+            cmd.append("--dry-run")
+        return rclone(cmd, log=log)
+    finally:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
 
 
 def check_one(src, dest, items, log=None) -> int:
@@ -253,12 +260,16 @@ def check_one(src, dest, items, log=None) -> int:
         _log(log, f"跳过校验（无文件）：{dest}")
         return 0
     path = _listfile(items)
-    cmd = ["check", str(src), dest, "--files-from", path,
-           "--one-way", "--log-level", "INFO"]
-    _log(log, f"校验 {dest}：{len(items)} 个文件")
-    rc = rclone(cmd, log=log)
-    os.unlink(path)
-    return rc
+    try:
+        cmd = ["check", str(src), dest, "--files-from", path,
+               "--one-way", "--log-level", "INFO"]
+        _log(log, f"校验 {dest}：{len(items)} 个文件")
+        return rclone(cmd, log=log)
+    finally:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
 
 
 def backup_v7_state(dest_root: str, *, dry_run: bool = False, transfers: int = 8,
@@ -405,8 +416,17 @@ def remote_tree(remote=DEFAULT_REMOTE, path=DEFAULT_DEST):
 
 # ---------- CLI ----------
 
+def _parse_projects_arg(raw) -> list[str] | None:
+    if not raw:
+        return None
+    if isinstance(raw, str):
+        items = [x.strip() for x in raw.split(",") if x.strip()]
+        return items or None
+    return [str(x).strip() for x in raw if str(x).strip()] or None
+
+
 def cmd_plan(args):
-    projects = gather_projects(args.projects)
+    projects = gather_projects(_parse_projects_arg(args.projects))
     top_items, _ = gather_top() if not args.skip_top else ([], [])
     print_plan(projects, top_items, args.skip_top)
 

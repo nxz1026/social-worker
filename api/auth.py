@@ -23,11 +23,17 @@ router = APIRouter()
 
 # ---------- 密码 ----------
 def hash_pw(pw: str) -> str:
-    return bcrypt.hashpw(pw.encode(), bcrypt.gensalt()).decode()
+    raw = pw.encode("utf-8")
+    if len(raw) > 72:
+        raise HTTPException(400, "密码长度不能超过 72 字节")
+    return bcrypt.hashpw(raw, bcrypt.gensalt()).decode()
 
 def verify_pw(pw: str, h: str) -> bool:
     try:
-        return bcrypt.checkpw(pw.encode(), h.encode())
+        raw = pw.encode("utf-8")
+        if len(raw) > 72:
+            return False
+        return bcrypt.checkpw(raw, h.encode())
     except Exception:
         return False
 

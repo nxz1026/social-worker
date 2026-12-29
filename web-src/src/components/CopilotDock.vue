@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { nextTick, ref, watch } from 'vue';
+import { nextTick, onUnmounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { API_BASE, apiFetch, getStoredToken } from '@/api/http';
 import { absApiUrl, notifyPet, openDeliverableInWps, sanitizeDownloadFilename, swHostCapabilities } from '@/api/swHost';
 import { v7Api, type ServiceUnit } from '@/api/v7';
-import { bumpUnitRefresh, isAdmin, session, toast, triggerNavGuide } from '@/stores/session';
+import { bumpUnitRefresh, clearSession, isAdmin, session, toast, triggerNavGuide } from '@/stores/session';
 import { executeLocatorItem, isNavigationIntent, locateFeaturesAndDocs, type LocatorItem } from '@/utils/featureLocator';
 
 const router = useRouter();
@@ -106,6 +106,24 @@ const statusText = ref('');
 const sessionId = ref('');
 const bodyEl = ref<HTMLElement | null>(null);
 const messages = ref<ChatMsg[]>([]);
+let activeController: AbortController | null = null;
+let unmounted = false;
+
+function abortActiveStream() {
+  if (activeController) {
+    try {
+      activeController.abort();
+    } catch {
+      /* ignore */
+    }
+    activeController = null;
+  }
+}
+
+onUnmounted(() => {
+  unmounted = true;
+  abortActiveStream();
+});
 
 function scrollToBottom() {
   nextTick(() => {
@@ -209,6 +227,7 @@ async function openCardFile(card: Record<string, unknown>) {
 async function send(preset?: string, forceLlm = false) {
   const text = (preset ?? input.value).trim();
   if (!text || sending.value) return;
+  abortActiveStream();
   input.value = '';
   messages.value.push({ role: 'user', content: text });
 
@@ -245,6 +264,8 @@ async function send(preset?: string, forceLlm = false) {
   scrollToBottom();
 
   let hadError = false;
+  const controller = new AbortController();
+  activeController = controller;
   try {
     const tok = getStoredToken();
     const res = await fetch(`${API_BASE}/copilot/chat`, {
@@ -260,60 +281,76 @@ async function send(preset?: string, forceLlm = false) {
         stream: true,
         client_capabilities: swHostCapabilities(),
       }),
+      signal: controller.signal,
     });
+    if (res.status === 401) {
+      clearSession('登录已失效，请重新登录');
+      void router.replace('/login');
+      throw new Error('登录已失效，请重新登录');
+    }
     if (!res.ok || !res.body) {
       throw new Error(`对话请求失败 (${res.status})`);
     }
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
     let buffer = '';
-    while (true) {
+
+    const processBlock = async (block: string) => {
+      const lines = block.split(/\r?\n/);
+      let ev = 'message';
+      let dataStr = '';
+      for (const ln of lines) {
+        if (ln.startsWith('event:')) ev = ln.slice(6).trim();
+        else if (ln.startsWith('data:')) dataStr += ln.slice(5).trim();
+      }
+      if (!dataStr) return;
+      try {
+        const payload = JSON.parse(dataStr) as Record<string, unknown>;
+        if (ev === 'session' && typeof payload.session_id === 'string') {
+          sessionId.value = payload.session_id;
+        } else if (ev === 'status' || ev === 'tool_start') {
+          statusText.value = String(payload.message || payload.label || '正在处理…');
+        } else if (ev === 'delta') {
+          aiMsg.content += String(payload.text || payload.delta || '');
+          scrollToBottom();
+        } else if (ev === 'card') {
+          const idx = (aiMsg.cards || []).length;
+          aiMsg.cards = [...(aiMsg.cards || []), payload];
+          const reactiveCard = aiMsg.cards[idx];
+          await handleCard(reactiveCard);
+          scrollToBottom();
+        } else if (ev === 'done') {
+          if (!aiMsg.content && typeof payload.reply === 'string') {
+            aiMsg.content = payload.reply;
+          }
+          if (typeof payload.active_unit_id === 'string' && payload.active_unit_id) {
+            session.activeUnitId = payload.active_unit_id;
+          }
+          statusText.value = '';
+        } else if (ev === 'error') {
+          hadError = true;
+          aiMsg.content += `\n⚠️ ${String(payload.message || '执行出错')}`;
+          statusText.value = '';
+        }
+      } catch {
+        /* ignore malformed frame */
+      }
+    };
+
+    while (!controller.signal.aborted) {
       const { value, done } = await reader.read();
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
-      const blocks = buffer.split('\n\n');
+      const blocks = buffer.split(/\r?\n\r?\n/);
       buffer = blocks.pop() || '';
       for (const block of blocks) {
-        const lines = block.split('\n');
-        let ev = 'message';
-        let dataStr = '';
-        for (const ln of lines) {
-          if (ln.startsWith('event:')) ev = ln.slice(6).trim();
-          else if (ln.startsWith('data:')) dataStr += ln.slice(5).trim();
-        }
-        if (!dataStr) continue;
-        try {
-          const payload = JSON.parse(dataStr) as Record<string, unknown>;
-          if (ev === 'session' && typeof payload.session_id === 'string') {
-            sessionId.value = payload.session_id;
-          } else if (ev === 'status' || ev === 'tool_start') {
-            statusText.value = String(payload.message || payload.label || '正在处理…');
-          } else if (ev === 'delta') {
-            aiMsg.content += String(payload.text || payload.delta || '');
-            scrollToBottom();
-          } else if (ev === 'card') {
-            const idx = (aiMsg.cards || []).length;
-            aiMsg.cards = [...(aiMsg.cards || []), payload];
-            const reactiveCard = aiMsg.cards[idx];
-            await handleCard(reactiveCard);
-            scrollToBottom();
-          } else if (ev === 'done') {
-            if (!aiMsg.content && typeof payload.reply === 'string') {
-              aiMsg.content = payload.reply;
-            }
-            if (typeof payload.active_unit_id === 'string' && payload.active_unit_id) {
-              session.activeUnitId = payload.active_unit_id;
-            }
-            statusText.value = '';
-          } else if (ev === 'error') {
-            hadError = true;
-            aiMsg.content += `\n⚠️ ${String(payload.message || '执行出错')}`;
-            statusText.value = '';
-          }
-        } catch {
-          /* ignore malformed frame */
-        }
+        if (controller.signal.aborted) break;
+        await processBlock(block);
       }
+    }
+    if (!controller.signal.aborted) {
+      buffer += decoder.decode();
+      if (buffer.trim()) await processBlock(buffer);
     }
     if (!hadError) {
       notifyPet('celebrate', '想好啦，快看看 ✨');
@@ -321,12 +358,20 @@ async function send(preset?: string, forceLlm = false) {
       notifyPet('idle');
     }
   } catch (err) {
+    if (controller.signal.aborted || unmounted) {
+      return;
+    }
     aiMsg.content = err instanceof Error ? err.message : '对话失败';
     notifyPet('idle');
   } finally {
-    sending.value = false;
-    statusText.value = '';
-    scrollToBottom();
+    if (activeController === controller) {
+      activeController = null;
+      if (!unmounted) {
+        sending.value = false;
+        statusText.value = '';
+        scrollToBottom();
+      }
+    }
   }
 }
 </script>

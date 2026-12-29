@@ -18,12 +18,16 @@ from typing import Any
 
 log = logging.getLogger("socialwork.v7.local_ocr")
 
-OCR_TIMEOUT_SECONDS = int(os.environ.get("SW_OCR_TIMEOUT_SECONDS", "30"))
+try:
+    OCR_TIMEOUT_SECONDS = max(1, int(os.environ.get("SW_OCR_TIMEOUT_SECONDS", "30") or "30"))
+except ValueError:
+    OCR_TIMEOUT_SECONDS = 30
 _CANDIDATE_PYTHONS: tuple[str, ...] = ()
 
 _ENGINE: Any = None
-_ENGINE_TRIED = False
+_ENGINE_IMPORT_MISSING = False
 _ENGINE_LOCK = threading.Lock()
+_INFER_LOCK = threading.Lock()
 
 _SUBPROC_CODE = """
 import json, sys
@@ -60,19 +64,26 @@ def _find_ocr_python() -> str | None:
 
 
 def _get_in_process_engine() -> Any:
-    global _ENGINE, _ENGINE_TRIED
-    if _ENGINE_TRIED:
+    global _ENGINE, _ENGINE_IMPORT_MISSING
+    if _ENGINE is not None:
         return _ENGINE
+    if _ENGINE_IMPORT_MISSING:
+        return None
     with _ENGINE_LOCK:
-        if _ENGINE_TRIED:
+        if _ENGINE is not None:
             return _ENGINE
-        _ENGINE_TRIED = True
+        if _ENGINE_IMPORT_MISSING:
+            return None
         try:
             from rapidocr_onnxruntime import RapidOCR
-
+        except ImportError:
+            _ENGINE_IMPORT_MISSING = True
+            return None
+        try:
             _ENGINE = RapidOCR()
-        except Exception:
-            _ENGINE = None
+        except Exception as exc:
+            log.warning("RapidOCR 初始化失败（后续请求可重试）: %s", exc)
+            return None
     return _ENGINE
 
 
@@ -81,7 +92,8 @@ def _run_in_process(data: bytes) -> str | None:
     if eng is None:
         return None
     try:
-        result, _ = eng(data)
+        with _INFER_LOCK:
+            result, _ = eng(data)
     except Exception as exc:
         log.debug("RapidOCR 进程内识别失败: %s", exc)
         return ""

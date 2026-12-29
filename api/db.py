@@ -22,6 +22,7 @@ log = logging.getLogger("socialwork.db")
 _ORIG_CONNECT = psycopg.connect
 _POOL_LOCK = threading.Lock()
 _POOLS: dict[str, queue.LifoQueue] = {}
+_SEMS: dict[str, threading.BoundedSemaphore] = {}
 _DEFAULT_MAX_SIZE = 16
 _MIGRATION_LOCK_KEY = 73829104
 
@@ -55,11 +56,12 @@ def _is_healthy(conn) -> bool:
 
 
 def _conn_ping_ok(conn) -> bool:
-    """探测连接是否真正可用；数据库重启后残留的死连接会被剔除。"""
+    """探测连接是否真正可用；执行 SELECT 1 后立即 rollback，避免借出即 IDLE IN TRANSACTION。"""
     try:
         with conn.cursor() as cur:
             cur.execute("SELECT 1")
             cur.fetchone()
+        conn.rollback()
         return True
     except Exception:
         return False
@@ -80,32 +82,41 @@ def _clean_for_reuse(conn) -> bool:
     return _is_healthy(conn)
 
 
-def _pool_for(dsn: str, max_size: int = _DEFAULT_MAX_SIZE) -> queue.LifoQueue:
+def _pool_for(dsn: str, max_size: int = _DEFAULT_MAX_SIZE) -> tuple[queue.LifoQueue, threading.BoundedSemaphore]:
     with _POOL_LOCK:
         pool = _POOLS.get(dsn)
-        if pool is None:
+        sem = _SEMS.get(dsn)
+        if pool is None or sem is None:
             pool = queue.LifoQueue(maxsize=max_size)
+            sem = threading.BoundedSemaphore(value=max_size)
             _POOLS[dsn] = pool
-        return pool
+            _SEMS[dsn] = sem
+        return pool, sem
 
 
 def checkout_conn(dsn: str):
-    """从连接池借出一条可用连接；若 psycopg.connect 被单测 patch 则直连。"""
+    """从连接池借出一条可用连接（限制最大活跃连接数防打爆 PG max_connections）。"""
     if psycopg.connect is not _ORIG_CONNECT:
         return psycopg.connect(dsn)
-    pool = _pool_for(dsn)
-    while True:
-        try:
-            conn = pool.get_nowait()
-        except queue.Empty:
-            break
-        if _is_healthy(conn) and _conn_ping_ok(conn):
-            return conn
-        try:
-            conn.close()
-        except Exception:
-            pass
-    return psycopg.connect(dsn)
+    pool, sem = _pool_for(dsn)
+    if not sem.acquire(timeout=15):
+        raise RuntimeError("数据库连接池已满，请稍后重试")
+    try:
+        while True:
+            try:
+                conn = pool.get_nowait()
+            except queue.Empty:
+                break
+            if _is_healthy(conn) and _conn_ping_ok(conn):
+                return conn
+            try:
+                conn.close()
+            except Exception:
+                pass
+        return psycopg.connect(dsn)
+    except Exception:
+        sem.release()
+        raise
 
 
 def return_conn(dsn: str, conn) -> None:
@@ -118,19 +129,22 @@ def return_conn(dsn: str, conn) -> None:
         except Exception:
             pass
         return
-    if not _clean_for_reuse(conn):
+    pool, sem = _pool_for(dsn)
+    try:
+        if _clean_for_reuse(conn):
+            try:
+                pool.put_nowait(conn)
+                return
+            except queue.Full:
+                pass
         try:
             conn.close()
         except Exception:
             pass
-        return
-    pool = _pool_for(dsn)
-    try:
-        pool.put_nowait(conn)
-    except queue.Full:
+    finally:
         try:
-            conn.close()
-        except Exception:
+            sem.release()
+        except ValueError:
             pass
 
 

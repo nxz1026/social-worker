@@ -191,10 +191,15 @@ def _soffice() -> str:
 
 
 def _run_soffice(args: list[str], timeout: int = 180) -> subprocess.CompletedProcess:
-    """调用 soffice，用独立用户配置目录避免并发锁冲突。"""
-    return subprocess.run(
-        [_soffice(), "--headless", f"-env:UserInstallation=file://{args[0]}", *args[1:]],
-        capture_output=True, text=True, timeout=timeout,
+    """调用共享隔离 LibreOffice 执行器（独立 profile + 超时 killpg 防僵尸进程）。"""
+    from .office_convert import run_soffice_isolated
+    # args[0] 为旧 profile 占位参数，统一由 run_soffice_isolated 托管
+    proc = run_soffice_isolated(list(args[1:]), timeout=timeout)
+    return subprocess.CompletedProcess(
+        proc.args,
+        proc.returncode,
+        (proc.stdout or b"").decode("utf-8", "replace") if isinstance(proc.stdout, bytes) else (proc.stdout or ""),
+        (proc.stderr or b"").decode("utf-8", "replace") if isinstance(proc.stderr, bytes) else (proc.stderr or ""),
     )
 
 

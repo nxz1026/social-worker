@@ -41,8 +41,16 @@ function openDB(): Promise<IDBDatabase> {
       }
     };
     req.onsuccess = () => {
-      dbInstance = req.result;
-      resolve(req.result);
+      const db = req.result;
+      db.onclose = () => {
+        if (dbInstance === db) dbInstance = null;
+      };
+      db.onversionchange = () => {
+        db.close();
+        if (dbInstance === db) dbInstance = null;
+      };
+      dbInstance = db;
+      resolve(db);
     };
     req.onerror = () => {
       reject(req.error);
@@ -146,25 +154,45 @@ export async function removeOfflineDraft(id: string): Promise<void> {
   await refreshOfflineCount();
 }
 
-export async function flushOfflineDrafts(
+let flushPromise: Promise<{ sent: number; failed: number; remaining: number }> | null = null;
+
+function isAuthOrOfflineError(err: unknown): boolean {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return true;
+  if (err && typeof err === 'object' && 'status' in err) {
+    const status = Number((err as { status?: unknown }).status);
+    if (status === 401 || status === 403) return true;
+  }
+  if (err instanceof TypeError) return true;
+  const msg = err instanceof Error ? err.message : String(err || '');
+  return /offline|network|failed to fetch|网络/i.test(msg);
+}
+
+export function flushOfflineDrafts(
   uploader: (d: MobileOfflineDraft) => Promise<void>,
 ): Promise<{ sent: number; failed: number; remaining: number }> {
-  const drafts = await listOfflineDrafts();
-  let sent = 0;
-  let failed = 0;
-  for (const draft of drafts) {
-    try {
-      await uploader(draft);
-      await removeOfflineDraft(draft.id);
-      sent++;
-    } catch (err) {
-      draft.lastError = err instanceof Error ? err.message : String(err);
-      await updateDraft(draft);
-      failed++;
+  if (flushPromise) return flushPromise;
+  flushPromise = (async () => {
+    const drafts = await listOfflineDrafts();
+    let sent = 0;
+    let failed = 0;
+    for (const draft of drafts) {
+      try {
+        await uploader(draft);
+        await removeOfflineDraft(draft.id);
+        sent++;
+      } catch (err) {
+        draft.lastError = err instanceof Error ? err.message : String(err);
+        await updateDraft(draft);
+        failed++;
+        if (isAuthOrOfflineError(err)) break;
+      }
     }
-  }
-  const remaining = await refreshOfflineCount();
-  return { sent, failed, remaining };
+    const remaining = await refreshOfflineCount();
+    return { sent, failed, remaining };
+  })().finally(() => {
+    flushPromise = null;
+  });
+  return flushPromise;
 }
 
 async function saveDraft(draft: MobileOfflineDraft): Promise<void> {

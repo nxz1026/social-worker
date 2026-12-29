@@ -40,36 +40,58 @@ export async function handleFeishuParams(onToast?: (msg: string, kind: 'ok' | 'e
 
   const bindTok = (qs.get('feishu_bind') || '').trim();
   if (bindTok) {
+    // 立即从地址栏移除绑定口令，避免 token 长期滞留。
+    qs.delete('feishu_bind');
+    const rest = qs.toString();
+    try {
+      history.replaceState(null, '', location.pathname + (rest ? '?' + rest : '') + location.hash);
+    } catch {
+      /* ignore */
+    }
+
+    const maxAttempts = 100; // 最多等待 60s（600ms * 100）
     let attempts = 0;
-    const timer = window.setInterval(async () => {
+    let stopped = false;
+
+    const poll = () => {
+      if (stopped) return;
       attempts += 1;
-      if (attempts > 100) {
-        window.clearInterval(timer);
+      if (attempts > maxAttempts) return;
+      const swTok = getStoredToken();
+      if (!swTok) {
+        window.setTimeout(poll, 600);
         return;
       }
-      const swTok = getStoredToken();
-      if (!swTok) return;
-      window.clearInterval(timer);
-      try {
-        const r = await fetch(`${API_BASE}/feishu/bind`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'x-token': swTok },
-          body: JSON.stringify({ token: bindTok }),
-        });
-        const d = (await r.json()) as Record<string, unknown>;
-        qs.delete('feishu_bind');
-        const rest = qs.toString();
-        history.replaceState(null, '', location.pathname + (rest ? '?' + rest : '') + '#/settings');
-        if (r.ok && d.ok) {
-          onToast?.('飞书账号绑定成功！', 'ok');
-          location.hash = '#/settings';
-        } else {
-          onToast?.(String(d.detail || d.message || '飞书账号绑定失败'), 'err');
-        }
-      } catch {
-        onToast?.('飞书账号绑定失败，请重试', 'err');
+      if (!window.confirm('确认将当前登录账号绑定到该飞书账号？')) {
+        stopped = true;
+        return;
       }
-    }, 600);
+      stopped = true;
+      void (async () => {
+        try {
+          const r = await fetch(`${API_BASE}/feishu/bind`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'x-token': swTok },
+            body: JSON.stringify({ token: bindTok }),
+          });
+          const ct = r.headers.get('content-type') || '';
+          if (!ct.includes('application/json')) {
+            onToast?.('飞书账号绑定失败，请重试', 'err');
+            return;
+          }
+          const d = (await r.json()) as Record<string, unknown>;
+          if (r.ok && d.ok) {
+            onToast?.('飞书账号绑定成功！', 'ok');
+            location.hash = '#/settings';
+          } else {
+            onToast?.(String(d.detail || d.message || '飞书账号绑定失败'), 'err');
+          }
+        } catch {
+          onToast?.('飞书账号绑定失败，请重试', 'err');
+        }
+      })();
+    };
+    window.setTimeout(poll, 600);
   }
 
   return { tokenFromTicket, notice };

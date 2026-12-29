@@ -124,10 +124,25 @@ export async function apiFetch<T = Record<string, unknown>>(
   }
 
   const ct = res.headers.get('content-type') || '';
-  const data = ct.includes('application/json') ? await res.json() : await res.text();
+  const text = await res.text();
+  let data: unknown = undefined;
+  if (text) {
+    if (ct.includes('application/json')) {
+      try {
+        data = JSON.parse(text);
+      } catch {
+        data = text;
+      }
+    } else {
+      data = text;
+    }
+  }
   if (!res.ok) {
     const info = parseErrorMessage(data, res.status);
     throw new ApiError(info.message, res.status, info.code, data);
+  }
+  if (res.status === 204 || !text) {
+    return undefined as T;
   }
   return data as T;
 }
@@ -137,6 +152,11 @@ export async function apiDownloadUrl(path: string, filename?: string): Promise<v
   const res = await fetch(API_BASE + path, {
     headers: tok ? { 'x-token': tok } : {},
   });
+  if (res.status === 401) {
+    setStoredToken('');
+    if (onUnauthorized) onUnauthorized();
+    throw new ApiError('登录已失效，请重新登录', 401, 'UNAUTHORIZED');
+  }
   if (!res.ok) throw new ApiError(`下载失败 (${res.status})`, res.status);
   const blob = await res.blob();
   const url = URL.createObjectURL(blob);

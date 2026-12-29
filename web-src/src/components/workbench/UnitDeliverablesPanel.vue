@@ -5,6 +5,7 @@ import { PULSE_PACKS } from '@/api/constants';
 import { hasSwHost } from '@/api/swHost';
 import type { AssetItem, DeliverableItem } from '@/api/v7';
 import type { WorkbenchStep } from '@/stores/session';
+import { toast } from '@/stores/session';
 
 const props = defineProps<{
   unitKind: string;
@@ -140,16 +141,31 @@ function onDocClick(ev: MouseEvent) {
   if (!t?.closest('.more-menu-wrap')) closeMenu();
 }
 
+function previewAssetById(assetId?: string | null) {
+  if (!assetId) return;
+  const asset = props.assetById[assetId];
+  if (asset) emit('preview', asset);
+}
+
+async function downloadAsset(assetId?: string | null, filename?: string) {
+  if (!assetId) return;
+  try {
+    await apiDownloadUrl(`/v7/assets/${encodeURIComponent(assetId)}/download`, filename);
+  } catch (err) {
+    toast(err instanceof Error ? err.message : '下载失败', 'err');
+  }
+}
+
 function onPrimaryAction(key: string) {
   const dlv = props.dlvByKey[key];
   if (!dlv) return;
   if (dlv.current_asset_id) {
     if (inDesktop.value) emit('open-wps', key);
-    else emit('preview', props.assetById[dlv.current_asset_id]);
+    else previewAssetById(dlv.current_asset_id);
     return;
   }
   if (dlv.signed_asset_id) {
-    emit('preview', props.assetById[dlv.signed_asset_id]);
+    previewAssetById(dlv.signed_asset_id);
   }
 }
 
@@ -272,7 +288,7 @@ onUnmounted(() => window.removeEventListener('click', onDocClick));
                       v-if="inDesktop"
                       class="more-menu-item"
                       type="button"
-                      @click="closeMenu(); emit('preview', assetById[dlvByKey[String(sp.key)].current_asset_id!])"
+                      @click="closeMenu(); previewAssetById(dlvByKey[String(sp.key)].current_asset_id)"
                     >
                       在线预览
                     </button>
@@ -287,7 +303,7 @@ onUnmounted(() => window.removeEventListener('click', onDocClick));
                     <button
                       class="more-menu-item"
                       type="button"
-                      @click="closeMenu(); apiDownloadUrl(`/v7/assets/${dlvByKey[String(sp.key)].current_asset_id}/download`, assetById[dlvByKey[String(sp.key)].current_asset_id!]?.orig_filename)"
+                      @click="closeMenu(); downloadAsset(dlvByKey[String(sp.key)].current_asset_id, assetById[dlvByKey[String(sp.key)].current_asset_id!]?.orig_filename)"
                     >
                       下载文件
                     </button>
@@ -323,14 +339,14 @@ onUnmounted(() => window.removeEventListener('click', onDocClick));
                       v-if="dlvByKey[String(sp.key)]?.current_asset_id"
                       class="more-menu-item"
                       type="button"
-                      @click="closeMenu(); emit('preview', assetById[dlvByKey[String(sp.key)].signed_asset_id!])"
+                      @click="closeMenu(); previewAssetById(dlvByKey[String(sp.key)].signed_asset_id)"
                     >
                       预览签字件
                     </button>
                     <button
                       class="more-menu-item"
                       type="button"
-                      @click="closeMenu(); apiDownloadUrl(`/v7/assets/${dlvByKey[String(sp.key)].signed_asset_id}/download`, assetById[dlvByKey[String(sp.key)].signed_asset_id!]?.orig_filename)"
+                      @click="closeMenu(); downloadAsset(dlvByKey[String(sp.key)].signed_asset_id, assetById[dlvByKey[String(sp.key)].signed_asset_id!]?.orig_filename)"
                     >
                       下载签字件
                     </button>

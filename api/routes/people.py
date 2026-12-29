@@ -344,7 +344,10 @@ def api_people_activity_unlink(person_id: int, project: str, activity_dir: str, 
     def run():
         _write_gate(user)
         proj = _canon_project(project)
-        _people.unlink_activity(conn, _actor(conn, user, [proj]), person_id, proj, activity_dir)
+        actor = _actor(conn, user, [proj])
+        if not actor.is_admin and proj not in actor.write_projects:
+            raise PeopleError(403, "READONLY", f"项目 {proj} 你没有写权限")
+        _people.unlink_activity(conn, actor, person_id, proj, activity_dir)
         _audit(conn, user, "people_activity_unlink", request, target=person_id,
                detail={"project": proj, "activity": activity_dir})
         return {"ok": True}

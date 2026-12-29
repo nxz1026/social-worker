@@ -29,27 +29,37 @@ def _compress_image(data: bytes, max_edge: int = 1600, quality: int = 85) -> tup
 
     if not data:
         raise ValueError("图片内容为空")
-    with Image.open(BytesIO(data)) as img:
-        img.load()
-        exif = img.getexif()
+    with Image.open(BytesIO(data)) as raw_img:
+        raw_img.load()
+        exif = raw_img.getexif()
         has_orient = exif.get(274, 1) not in (1, None)
-        img = ImageOps.exif_transpose(img)
-        if img.mode in ("RGBA", "LA", "P"):
-            bg = Image.new("RGB", img.size, (255, 255, 255))
-            rgba = img.convert("RGBA")
-            bg.paste(rgba, mask=rgba.split()[3])
-            rgb = bg
-        else:
-            rgb = img.convert("RGB")
-        orig_size = img.size
-    if max(rgb.size) > max_edge:
-        rgb.thumbnail((max_edge, max_edge), Image.Resampling.LANCZOS)
-    out = BytesIO()
-    rgb.save(out, format="JPEG", quality=quality, optimize=True)
-    enc = out.getvalue()
-    if len(enc) >= len(data) and not has_orient:
-        return data, orig_size[0], orig_size[1]
-    return enc, rgb.width, rgb.height
+        transposed = ImageOps.exif_transpose(raw_img)
+        try:
+            orig_size = transposed.size
+            if transposed.mode in ("RGBA", "LA", "P"):
+                bg = Image.new("RGB", transposed.size, (255, 255, 255))
+                rgba = transposed.convert("RGBA")
+                try:
+                    bg.paste(rgba, mask=rgba.split()[3])
+                finally:
+                    rgba.close()
+                rgb = bg
+            else:
+                rgb = transposed.convert("RGB")
+        finally:
+            if transposed is not raw_img:
+                transposed.close()
+    try:
+        if max(rgb.size) > max_edge:
+            rgb.thumbnail((max_edge, max_edge), Image.Resampling.LANCZOS)
+        out = BytesIO()
+        rgb.save(out, format="JPEG", quality=quality, optimize=True)
+        enc = out.getvalue()
+        if len(enc) >= len(data) and not has_orient:
+            return data, orig_size[0], orig_size[1]
+        return enc, rgb.width, rgb.height
+    finally:
+        rgb.close()
 from . import blob_store as _blobs
 from . import db as _db
 from . import local_ocr as _local_ocr
@@ -477,8 +487,13 @@ def _ingest_photo_file(
         )
         return asset["id"], "signed_scan", 0.88, {"bind_signed": {"deliverable_key": signed_key, "asset_id": asset["id"]}}
 
+    save_filename = filename
+    save_mime = mime_type
     try:
         compressed, _w, _h = _compress_image(data)
+        if compressed is not data:
+            save_filename = str(Path(filename).with_suffix(".jpg"))
+            save_mime = "image/jpeg"
     except Exception:
         compressed = data
     hay = matched_items_raw
@@ -486,8 +501,8 @@ def _ingest_photo_file(
     is_material = bool(matched_items) or any(kw in hay for kw in _MATERIAL_KEYWORDS)
     ckey = "photos_material" if is_material else "photos_activity"
     asset = _blobs.put_blob(
-        conn, compressed, orig_filename=filename, project_id=pid, unit_id=uid,
-        mime_type=mime_type, media_kind="photo", uploaded_by=uploaded_by,
+        conn, compressed, orig_filename=save_filename, project_id=pid, unit_id=uid,
+        mime_type=save_mime, media_kind="photo", uploaded_by=uploaded_by,
         ocr_text=ocr_stored, extracted_meta={"collection_key": ckey, "matched_items": matched_items},
         blobs_root=blobs_root,
     )

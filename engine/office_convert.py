@@ -60,16 +60,50 @@ def cached_pdf(src: Path, cache_root: Path) -> Path:
     return Path(cache_root) / f"{src.stem}-{_cache_key(src)}.pdf"
 
 
+def run_soffice_isolated(
+    args_after_profile: list[str],
+    *,
+    timeout: int = TIMEOUT_SECONDS,
+) -> subprocess.CompletedProcess:
+    """共享 LibreOffice 隔离执行器：独立 profile、--norestore、独立进程组并在超时后 killpg 防僵尸进程。"""
+    import os
+    import signal
+
+    exe = _soffice()
+    if exe is None:
+        raise ConvertError("服务器未安装 LibreOffice")
+    with tempfile.TemporaryDirectory(prefix="lo-prof-") as prof:
+        cmd = [exe, f"-env:UserInstallation=file://{prof}", "--headless", "--norestore", *args_after_profile]
+        proc = subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            start_new_session=True,
+        )
+        try:
+            out, err = proc.communicate(timeout=timeout)
+            return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except Exception:
+                proc.kill()
+            try:
+                proc.communicate(timeout=5)
+            except Exception:
+                pass
+            raise ConvertError(f"LibreOffice 转换超时（>{timeout}s）") from None
+
+
 def to_pdf(src: Path, cache_root: Path) -> Path:
     """把 Office 文件转成 PDF，返回 PDF 路径。有缓存直接复用。
 
     失败抛 ConvertError，调用方据此回退到「只能下载」。
     """
-    src = Path(src)
+    src = Path(src).resolve()
     if not src.is_file():
         raise ConvertError(f"源文件不存在：{src.name}")
-    exe = _soffice()
-    if exe is None:
+    if not available():
         raise ConvertError("服务器未安装 LibreOffice，无法预览 Office 文件")
 
     pdf = cached_pdf(src, cache_root)
@@ -78,24 +112,11 @@ def to_pdf(src: Path, cache_root: Path) -> Path:
 
     cache_root = Path(cache_root)
     cache_root.mkdir(parents=True, exist_ok=True)
-    # 每个转换任务用独立 LibreOffice profile，避免并发时抢锁
-    with tempfile.TemporaryDirectory(prefix="lo-prof-") as prof, \
-            tempfile.TemporaryDirectory(prefix="lo-out-") as out_dir:
-        cmd = [
-            exe,
-            f"-env:UserInstallation=file://{prof}",
-            "--headless",
-            "--norestore",
-            "--convert-to", "pdf",
-            "--outdir", out_dir,
-            str(src),
-        ]
-        try:
-            proc = subprocess.run(
-                cmd, capture_output=True, timeout=TIMEOUT_SECONDS, check=False)
-        except subprocess.TimeoutExpired:
-            raise ConvertError(
-                f"转换超时（>{TIMEOUT_SECONDS}s）：{src.name}") from None
+    with tempfile.TemporaryDirectory(prefix="lo-out-") as out_dir:
+        proc = run_soffice_isolated(
+            ["--convert-to", "pdf", "--outdir", out_dir, str(src)],
+            timeout=TIMEOUT_SECONDS,
+        )
         produced = Path(out_dir) / f"{src.stem}.pdf"
         if proc.returncode != 0 or not produced.is_file():
             err = (proc.stderr or b"").decode("utf-8", "replace").strip()

@@ -236,6 +236,26 @@ def detect_ai_tone(
         log.debug("读取自定义禁用规则跳过：%s", exc)
         custom_ban_rules = []
 
+    compiled_custom_bans: list[tuple[str, re.Pattern[str], float, str]] = []
+    for cr in custom_ban_rules:
+        allowed_types = cr.get("doc_types")
+        if allowed_types and dt not in allowed_types:
+            continue
+        cr_name = str(cr.get("name") or cr.get("id") or "自定义禁用词").strip()
+        cr_pattern = str(cr.get("pattern") or "")
+        if not cr_name or not cr_pattern or len(cr_pattern) > 200:
+            continue
+        try:
+            cr_compiled = re.compile(cr_pattern)
+        except re.error as exc:
+            log.warning("自定义禁用规则正则非法 (%s): %s", cr_name, exc)
+            continue
+        try:
+            cr_weight = float(cr.get("weight", 1.0)) * dt_weight
+        except (TypeError, ValueError):
+            cr_weight = dt_weight
+        compiled_custom_bans.append((cr_name, cr_compiled, cr_weight, str(cr.get("advice") or "")))
+
     lines = content.splitlines()
     findings: list[dict[str, Any]] = []
     weighted_score = 0.0
@@ -283,24 +303,7 @@ def detect_ai_tone(
             except re.error as exc:
                 log.warning("去 AI 味规则正则非法 (%s): %s", rname, exc)
 
-        for cr in custom_ban_rules:
-            allowed_types = cr.get("doc_types")
-            if allowed_types and dt not in allowed_types:
-                continue
-            cr_name = str(cr.get("name") or cr.get("id") or "自定义禁用词").strip()
-            cr_pattern = str(cr.get("pattern") or "")
-            if not cr_name or not cr_pattern:
-                continue
-            try:
-                cr_compiled = re.compile(cr_pattern)
-            except re.error as exc:
-                log.warning("自定义禁用规则正则非法 (%s): %s", cr_name, exc)
-                continue
-            try:
-                cr_weight = float(cr.get("weight", 1.0)) * dt_weight
-            except (TypeError, ValueError):
-                cr_weight = dt_weight
-            cr_advice = str(cr.get("advice") or "")
+        for cr_name, cr_compiled, cr_weight, cr_advice in compiled_custom_bans:
             for m in cr_compiled.finditer(stripped):
                 start = max(0, m.start() - 6)
                 end = min(len(stripped), m.end() + 18)

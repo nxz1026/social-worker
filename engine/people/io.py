@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import csv
 import io
+import itertools
 import re
 from typing import Any
 
@@ -18,11 +19,11 @@ from .common import (
     _iso,
     _normalize_projects,
     _require_write,
+    _scope_sql,
     _tx,
     mask_phone,
 )
 from .crud import _insert
-from .queries import find_duplicates
 
 _HEADER_MAP = {
     "姓名": "name", "名字": "name", "name": "name",
@@ -48,9 +49,24 @@ def parse_table(filename: str, content: bytes) -> list[dict]:
     rows: list[list[Any]]
     if name.endswith((".xlsx", ".xlsm")):
         from openpyxl import load_workbook
-        wb = load_workbook(io.BytesIO(content), read_only=True, data_only=True)
-        ws = wb.worksheets[0]
-        rows = [list(r) for r in ws.iter_rows(values_only=True)]
+        wb = None
+        try:
+            wb = load_workbook(io.BytesIO(content), read_only=True, data_only=True)
+            if not wb.worksheets:
+                raise PeopleError(400, "VALIDATION", "xlsx 文件里没有工作表")
+            ws = wb.worksheets[0]
+            rows = [list(r) for r in itertools.islice(ws.iter_rows(values_only=True),
+                                                      MAX_IMPORT_ROWS + 50)]
+        except PeopleError:
+            raise
+        except Exception:
+            raise PeopleError(400, "VALIDATION", "xlsx 文件损坏或无法解析") from None
+        finally:
+            if wb is not None:
+                try:
+                    wb.close()
+                except Exception:
+                    pass
     else:
         text = None
         for enc in ("utf-8-sig", "gb18030"):
@@ -93,8 +109,7 @@ def import_people(conn, actor: Actor, rows: list[dict], *, default_projects: lis
     default_projects = _normalize_projects(default_projects)
     report: dict[str, Any] = {"total": len(rows), "created": 0, "skipped": 0, "errors": [],
                               "duplicates": [], "dry_run": dry_run}
-    prepared: list[tuple[int, dict, list[str]]] = []
-    seen: set[tuple] = set()
+    parsed: list[tuple[int, dict, list[str]]] = []
     for idx, raw in enumerate(rows, start=2):  # 行号按表格（表头是第 1 行）
         try:
             projects = _normalize_projects(raw.get("projects")
@@ -107,21 +122,58 @@ def import_people(conn, actor: Actor, rows: list[dict], *, default_projects: lis
                     if p not in actor.write_projects:
                         raise PeopleError(403, "READONLY", f"项目 {p} 你没有写权限")
             fields = _build_fields({k: v for k, v in raw.items() if k != "projects"}, partial=False)
-            key = (fields["name"], fields.get("phone", ""), fields.get("address_building", ""))
-            dups = find_duplicates(conn, actor, name=fields["name"],
-                                   phone=fields.get("phone", ""),
-                                   building=fields.get("address_building", ""))
-            if key in seen:
-                dups = dups or [{"name": fields["name"], "note": "文件内重复"}]
-            seen.add(key)
-            if dups and on_duplicate == "skip":
-                report["skipped"] += 1
-                report["duplicates"].append({"row": idx, "name": fields["name"]})
-                continue
-            prepared.append((idx, fields, projects))
+            parsed.append((idx, fields, projects))
         except PeopleError as e:
             report["errors"].append({"row": idx, "name": str(raw.get("name") or ""),
                                      "message": e.message})
+    existing_by_name: dict[str, list[dict]] = {}
+    names = sorted({f["name"] for _i, f, _p in parsed})
+    if names:
+        scope, sp = _scope_sql(actor)
+        with _cur(conn) as cur:
+            cur.execute(
+                f"SELECT p.name, p.phone, p.address_building FROM people p "
+                f"WHERE p.status = 'active' AND p.name = ANY(%s) AND {scope}",
+                [names] + sp)
+            for r in cur.fetchall():
+                existing_by_name.setdefault(r["name"], []).append(r)
+
+    def _is_duplicate(name: str, phone: str, building: str) -> bool:
+        for r in existing_by_name.get(name, []):
+            if phone and r["phone"] == phone:
+                return True
+            if building and r["address_building"] == building:
+                return True
+            if not phone and not building:
+                return True
+        return False
+
+    prepared: list[tuple[int, dict, list[str]]] = []
+    seen_np: set[tuple] = set()
+    seen_nb: set[tuple] = set()
+    seen_name: set[str] = set()
+    for idx, fields, projects in parsed:
+        name = fields["name"]
+        phone = fields.get("phone", "")
+        building = fields.get("address_building", "")
+        dup = _is_duplicate(name, phone, building)
+        if phone and (name, phone) in seen_np:
+            dup = True
+        if building and (name, building) in seen_nb:
+            dup = True
+        if not phone and not building and name in seen_name:
+            dup = True
+        if phone:
+            seen_np.add((name, phone))
+        if building:
+            seen_nb.add((name, building))
+        if not phone and not building:
+            seen_name.add(name)
+        if dup and on_duplicate == "skip":
+            report["skipped"] += 1
+            report["duplicates"].append({"row": idx, "name": name})
+            continue
+        prepared.append((idx, fields, projects))
     report["created"] = len(prepared)
     if dry_run or not prepared:
         report["preview"] = [{"row": i, "name": f["name"], "category": f.get("category", "resident"),
@@ -173,6 +225,8 @@ def export_csv(conn, actor: Actor, *, status: str = "active") -> str:
 
 
 def _csv_safe(v: Any) -> str:
-    """防 CSV 公式注入：以 = + - @ 开头的文本前面补单引号。"""
+    """防 CSV 公式注入：以 = + - @ / 制表符 / 回车开头（或前导空白后跟公式字符）的文本前补单引号。"""
     s = str(v)
-    return "'" + s if s[:1] in ("=", "+", "-", "@") else s
+    if s[:1] in ("=", "+", "-", "@", "\t", "\r") or s.lstrip()[:1] in ("=", "+", "-", "@"):
+        return "'" + s
+    return s

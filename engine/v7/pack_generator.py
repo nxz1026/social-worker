@@ -394,7 +394,7 @@ def rollback_deliverable(
     prev_sha = str((prev_asset or {}).get("sha256") or "")
     if cur_aid and cur_aid != prev_aid:
         history.append(cur_aid)
-    _db.execute(
+    _db.execute_write(
         conn,
         """
         UPDATE v7_deliverables

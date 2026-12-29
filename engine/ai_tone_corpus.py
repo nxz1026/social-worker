@@ -68,15 +68,23 @@ def _load_raw() -> dict[str, Any]:
 
 
 def _save(data: dict[str, Any]) -> None:
+    import fcntl
+
     path = _corpus_path()
     path.parent.mkdir(parents=True, exist_ok=True)
+    lock_path = path.with_name(f".{path.name}.lock")
     tmp = path.with_name(f"{path.name}.tmp.{os.getpid()}.{uuid.uuid4().hex[:8]}")
     try:
-        tmp.write_text(
-            json.dumps(data, ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
-        os.replace(tmp, path)
+        with open(lock_path, "a+", encoding="utf-8") as lf:
+            fcntl.flock(lf.fileno(), fcntl.LOCK_EX)
+            try:
+                tmp.write_text(
+                    json.dumps(data, ensure_ascii=False, indent=2),
+                    encoding="utf-8",
+                )
+                os.replace(tmp, path)
+            finally:
+                fcntl.flock(lf.fileno(), fcntl.LOCK_UN)
     except Exception:
         try:
             tmp.unlink(missing_ok=True)
@@ -172,6 +180,8 @@ def add_rule(
     pat = str(pattern or "")
     if not pat:
         raise ValueError("pattern 不能为空")
+    if len(pat) > 200:
+        raise ValueError("规则 pattern 长度不能超过 200 字符")
     if kd == "ban":
         try:
             re.compile(pat)

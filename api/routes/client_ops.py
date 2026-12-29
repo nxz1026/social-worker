@@ -536,10 +536,10 @@ _LANDING_VISIT_HEADER = "time_bjt\tip\tsource\tpath\treferrer\tua\n"
 
 
 class LandingVisitBody(BaseModel):
-    path: str = "/"
-    referrer: str = ""
-    query: str = ""
-    lang: str = "zh"
+    path: str = Field(default="/", max_length=300)
+    referrer: str = Field(default="", max_length=500)
+    query: str = Field(default="", max_length=500)
+    lang: str = Field(default="zh", max_length=16)
 
 
 def _tsv_clean(value: Any, limit: int | None = None) -> str:
@@ -593,20 +593,25 @@ async def api_public_landing_visit(request: Request, body: Optional[LandingVisit
     payload = body or LandingVisitBody()
     try:
         now = datetime.now(ZoneInfo("Asia/Shanghai")).strftime("%Y-%m-%d %H:%M:%S")
-        ip = _tsv_clean(_landing_visit_ip(request))
-        source = _tsv_clean(_landing_visit_source(payload.query, payload.referrer))
-        path = _tsv_clean(payload.path or "/")
-        referrer = _tsv_clean(payload.referrer)
+        ip = _tsv_clean(_landing_visit_ip(request), limit=64)
+        source = _tsv_clean(_landing_visit_source(payload.query, payload.referrer), limit=120)
+        path = _tsv_clean(payload.path or "/", limit=300)
+        referrer = _tsv_clean(payload.referrer, limit=500)
         ua = _tsv_clean(request.headers.get("user-agent") or "", limit=160)
         line = "\t".join([now, ip, source, path, referrer, ua]) + "\n"
         target = Path(os.environ.get("SW_LANDING_VISITS_LOG") or "/home/ubuntu/DSH/landing-visits.txt")
-        with _LANDING_VISIT_LOCK:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            need_header = (not target.is_file()) or target.stat().st_size == 0
-            with target.open("a", encoding="utf-8") as fh:
-                if need_header:
-                    fh.write(_LANDING_VISIT_HEADER)
-                fh.write(line)
+
+        def _append() -> None:
+            with _LANDING_VISIT_LOCK:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                need_header = (not target.is_file()) or target.stat().st_size == 0
+                with target.open("a", encoding="utf-8") as fh:
+                    if need_header:
+                        fh.write(_LANDING_VISIT_HEADER)
+                    fh.write(line)
+
+        from starlette.concurrency import run_in_threadpool
+        await run_in_threadpool(_append)
         return {"ok": True}
     except Exception as exc:  # noqa: BLE001
         log.warning("landing visit log failed: %s", exc)

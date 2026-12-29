@@ -79,7 +79,6 @@ def _decrypt_row(enc: str) -> dict[str, str]:
 
 
 def get_user_raw_creds(conn, user_id: int) -> dict[str, dict[str, str]]:
-    ensure_table(conn)
     with conn.cursor() as cur:
         cur.execute(
             "SELECT provider, config_enc FROM user_credentials WHERE user_id = %s",
@@ -311,7 +310,6 @@ def get_user_cred_sources(conn, user_id: int) -> dict[str, str]:
 def upsert_user_cred(conn, user_id: int, provider: str, payload: dict[str, Any]) -> dict[str, Any]:
     if provider not in PROVIDERS:
         raise ValueError(f"不支持的 provider: {provider}")
-    ensure_table(conn)
     existing = get_user_raw_creds(conn, user_id).get(provider, {})
     merged: dict[str, str] = {}
     new_base_url = str(payload.get("base_url") or "").strip() if "base_url" in payload else str(existing.get("base_url") or "").strip()
@@ -363,7 +361,6 @@ def upsert_user_cred(conn, user_id: int, provider: str, payload: dict[str, Any])
 def delete_user_cred(conn, user_id: int, provider: str) -> None:
     if provider not in PROVIDERS:
         raise ValueError(f"不支持的 provider: {provider}")
-    ensure_table(conn)
     with conn.cursor() as cur:
         cur.execute(
             "DELETE FROM user_credentials WHERE user_id = %s AND provider = %s",

@@ -83,6 +83,8 @@ async def api_v7_ingest_inbox(
         raw_text = str(form.get("raw_text") or "").strip()
         auto_apply = str(form.get("auto_apply") or "").strip().lower() in ("1", "true", "yes")
         uploads = list(form.getlist("files")) + list(form.getlist("file"))
+        if len(uploads) > 30:
+            raise HTTPException(400, "单次收件箱最多上传 30 个文件")
         for uf in uploads:
             if not hasattr(uf, "read"):
                 continue
@@ -143,7 +145,7 @@ async def api_v7_ingest_inbox(
     if not created:
         raise HTTPException(400, "未收到有效文件或文本")
     invalidate_v7_dashboard_cache()
-    aud = audit_engine.run_unit_audit(conn, unit_id, blobs_root=broot)
+    aud = await run_in_threadpool(audit_engine.run_unit_audit, conn, unit_id, blobs_root=broot)
     return {"items": created, "audit": aud}
 
 
@@ -355,6 +357,22 @@ async def api_v7_wps_sync_deliverable(
     raw = await read_upload_bounded(file)
     if not raw:
         raise HTTPException(400, "上传文件内容为空")
+    # 上传大文件窗口期结束后复核 expected_sha256，防止并发覆盖远端更新
+    if exp_sha:
+        latest_dlv = repo.get_deliverable(conn, pid, key, unit_id=unit_id)
+        if latest_dlv and latest_dlv.get("current_asset_id"):
+            cur_asset = blob_store.get_asset(conn, latest_dlv["current_asset_id"])
+            cur_sha = str((cur_asset or {}).get("sha256") or "").strip().lower()
+            if cur_sha and cur_sha != exp_sha:
+                raise HTTPException(
+                    409,
+                    {
+                        "code": "SHA256_CONFLICT",
+                        "message": "远端文件已被他人或 AI 更新，为避免覆盖已中止回传",
+                        "current_sha256": cur_sha,
+                        "expected_sha256": exp_sha,
+                    },
+                )
     fname = Path(str(file.filename or f"{key}.docx")).name
     asset = blob_store.put_blob(
         conn,
@@ -397,7 +415,7 @@ async def api_v7_wps_sync_deliverable(
         _audit_mod.audit(conn, user.get("id"), "v7_wps_sync", project=proj["slug"], target=unit_id, detail={"key": key, "asset_id": asset["id"]})
     except Exception:
         pass
-    aud = audit_engine.run_unit_audit(conn, unit_id, blobs_root=broot)
+    aud = await run_in_threadpool(audit_engine.run_unit_audit, conn, unit_id, blobs_root=broot)
     try:
         if is_ai_tone_enabled() and old_bytes and fname.lower().endswith(".docx"):
             dt = key if key in _ai_tone.VALID_DOC_TYPES else "brief"

@@ -42,6 +42,12 @@ def create_person(conn, actor: Actor, data: dict, *, force: bool = False) -> dic
         if bad:
             raise PeopleError(403, "READONLY", f"项目 {bad[0]} 你没有写权限")
     fields = _build_fields(data, partial=False)
+    if fields.get("follow_owner_id") is not None:
+        with _cur(conn) as cur:
+            cur.execute("SELECT 1 FROM users WHERE id=%s AND enabled",
+                        (fields["follow_owner_id"],))
+            if not cur.fetchone():
+                raise PeopleError(400, "VALIDATION", "跟进责任人不存在或已停用")
     if not force:
         dups = find_duplicates(conn, actor, name=fields["name"], phone=fields.get("phone", ""),
                                building=fields.get("address_building", ""))

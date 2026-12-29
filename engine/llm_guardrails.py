@@ -222,8 +222,10 @@ def check_copilot_scope(
 
 
 def validate_copilot_output(text: str) -> str:
-    """输出侧兜底脱敏：防止模型意外回吐密钥前缀或明文身份证号。"""
+    """输出侧兜底脱敏：防止模型意外回吐密钥前缀、手机号、银行卡或明文身份证号。"""
     s = str(text or "")
     s = _OUTPUT_SECRET_RE.sub("sk-***", s)
+    s, _ = mask_phones(s)
     s = _ID_CARD_RE.sub("[已脱敏证件号]", s)
+    s = re.sub(r"(?<!\d)(\d{4})\d{8,11}(\d{4})(?!\d)", r"\1********\2", s)
     return s

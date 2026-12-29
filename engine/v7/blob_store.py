@@ -195,7 +195,7 @@ def put_blob(
     meta_dict = dict(extracted_meta or {})
     inv = str(invoice_no or "").strip()
 
-    _db.execute(
+    _db.execute_write(
         conn,
         """
         INSERT INTO v7_assets (

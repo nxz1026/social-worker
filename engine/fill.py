@@ -1056,30 +1056,38 @@ def _autofill_docx_blank_tables(doc, data: dict, acc: dict) -> None:
 
 
 def ensure_ooxml_template(src: Path, work_dir: Path | None = None) -> Path:
-    """若传入老格式 .doc / .xls，则调用 LibreOffice 静默转换为 .docx / .xlsx。"""
+    """若传入老格式 .doc / .xls，则调用 LibreOffice 隔离转换器静默转换为 .docx / .xlsx。"""
     import shutil
-    import subprocess
 
-    src = Path(src)
+    from .office_convert import ConvertError, available, run_soffice_isolated
+
+    src = Path(src).resolve()
     suffix = src.suffix.lower()
     if suffix in (".docx", ".xlsx"):
         return src
     target_fmt = {".doc": "docx", ".xls": "xlsx"}.get(suffix)
     if not target_fmt:
         raise ValueError(f"不支持的模板格式：{src.name}")
-    soffice = shutil.which("soffice") or shutil.which("libreoffice")
-    if not soffice:
+    if not available():
         raise RuntimeError(f"检测到老格式模板 {src.name}，但宿主机未安装 LibreOffice，请先另存为 .{target_fmt}")
+    owns_dir = work_dir is None
     out_dir = Path(work_dir) if work_dir else Path(tempfile.mkdtemp(prefix=".ooxml-conv-"))
     out_dir.mkdir(parents=True, exist_ok=True)
-    proc = subprocess.run(
-        [soffice, "--headless", "--convert-to", target_fmt, "--outdir", str(out_dir), str(src)],
-        capture_output=True, text=True, timeout=60,
-    )
-    converted = out_dir / f"{src.stem}.{target_fmt}"
-    if proc.returncode != 0 or not converted.is_file():
-        raise RuntimeError(f"老格式转换失败（{src.name}）：{(proc.stderr or proc.stdout)[-200:]}")
-    return converted
+    try:
+        proc = run_soffice_isolated(["--convert-to", target_fmt, "--outdir", str(out_dir), str(src)], timeout=60)
+        converted = out_dir / f"{src.stem}.{target_fmt}"
+        if proc.returncode != 0 or not converted.is_file():
+            err = (proc.stderr or proc.stdout or b"").decode("utf-8", "replace")
+            raise RuntimeError(f"老格式转换失败（{src.name}）：{err[-200:]}")
+        return converted
+    except ConvertError as exc:
+        if owns_dir:
+            shutil.rmtree(out_dir, ignore_errors=True)
+        raise RuntimeError(str(exc)) from None
+    except Exception:
+        if owns_dir:
+            shutil.rmtree(out_dir, ignore_errors=True)
+        raise
 
 
 _XLSX_ERR_TOKENS = ("#REF!", "#NAME?", "#VALUE!", "#DIV/0!", "#N/A", "#NUM!")

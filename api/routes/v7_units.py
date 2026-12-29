@@ -194,7 +194,7 @@ def api_v7_update_unit_facts(
     username = str(user.get("username") or "")
     patch = body.model_dump(exclude_unset=True)
 
-    # 预先校验所有 photo_slots[*].asset_id 归属本项目，杜绝跨项目 IDOR
+    # 预先校验所有 photo_slots[*].asset_id 与 expenses[*].invoice_asset_id 归属本项目，杜绝跨项目 IDOR
     slot_items = [s.model_dump() for s in (body.photo_slots or [])]
     for slt in slot_items:
         if not slt.get("asset_id"):
@@ -202,6 +202,13 @@ def api_v7_update_unit_facts(
         asset = blob_store.get_asset(conn, str(slt["asset_id"]))
         if asset is None or str(asset.get("project_id") or "") != str(proj["id"]):
             raise HTTPException(403, f"配图资产 {slt['asset_id']} 不属于当前项目")
+    for exp in (body.expenses or []):
+        inv_aid = str(exp.invoice_asset_id or "").strip()
+        if not inv_aid:
+            continue
+        inv_asset = blob_store.get_asset(conn, inv_aid)
+        if inv_asset is None or str(inv_asset.get("project_id") or "") != str(proj["id"]):
+            raise HTTPException(403, f"发票资产 {inv_aid} 不属于当前项目")
 
     try:
         res = repo.update_unit_facts(conn, unit_id, patch, updated_by=username, commit=False)

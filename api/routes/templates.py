@@ -112,7 +112,8 @@ def api_upload_template(
     if not content:
         raise HTTPException(400, "上传文件为空")
     dest = suite_dir / filename
-    dest.write_bytes(content)
+    from engine.common import atomic_write_bytes
+    atomic_write_bytes(dest, content)
     _audit_mod.audit(conn, user["id"], "upload_template", target=f"{suite_name}/{filename}")
     return {"ok": True, **_template_entry(dest, suite_name, lib)}
 
@@ -125,8 +126,16 @@ def api_templates_inspect(file: UploadFile = File(...), _user=Depends(current_us
     tmpdir = Path(tempfile.mkdtemp(prefix="tpl-inspect-"))
     tmp_path = tmpdir / raw_name
     try:
+        total = 0
         with tmp_path.open("wb") as out:
-            shutil.copyfileobj(file.file, out)
+            while True:
+                chunk = file.file.read(1024 * 1024)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > _ARCHIVE_MAX_BYTES:
+                    raise HTTPException(413, f"模板文件超过上限（{_ARCHIVE_MAX_BYTES // (1024 * 1024)} MB）")
+                out.write(chunk)
         return _fill.inspect_template(tmp_path)
     except (ValueError, RuntimeError) as exc:
         raise HTTPException(400, str(exc)) from exc

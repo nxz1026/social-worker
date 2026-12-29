@@ -48,14 +48,37 @@ def _find_asr_python() -> str | None:
     return None
 
 
-def _run_in_process(audio_path: Path, language: str, model_name: str) -> dict[str, Any] | None:
+import threading
+
+_MODEL_CACHE: dict[tuple[str, str], Any] = {}
+_MODEL_LOCK = threading.Lock()
+
+
+def _get_whisper_model(model_name: str, compute_type: str = "int8") -> Any | None:
+    key = (model_name, compute_type)
+    cached = _MODEL_CACHE.get(key)
+    if cached is not None:
+        return cached
     try:
         from faster_whisper import WhisperModel
     except ImportError:
         return None
-    model = WhisperModel(model_name, device="cpu", compute_type="int8")
-    segments, info = model.transcribe(str(audio_path), language=language or None, vad_filter=True)
-    text = "".join(seg.text for seg in segments).strip()
+    with _MODEL_LOCK:
+        cached = _MODEL_CACHE.get(key)
+        if cached is not None:
+            return cached
+        model = WhisperModel(model_name, device="cpu", compute_type=compute_type)
+        _MODEL_CACHE[key] = model
+        return model
+
+
+def _run_in_process(audio_path: Path, language: str, model_name: str) -> dict[str, Any] | None:
+    model = _get_whisper_model(model_name, "int8")
+    if model is None:
+        return None
+    with _MODEL_LOCK:
+        segments, info = model.transcribe(str(audio_path), language=language or None, vad_filter=True)
+        text = "".join(seg.text for seg in segments).strip()
     return {"text": text, "language": getattr(info, "language", None) or language}
 
 
@@ -96,19 +119,26 @@ def transcribe_audio_bytes(
         asr_py = _find_asr_python()
         if not asr_py:
             raise AsrUnavailableError("服务端未配置可用的 faster-whisper 语音识别环境")
-        proc = subprocess.run(
-            [asr_py, "-c", _SUBPROC_CODE, str(tmp_path), lang, model],
-            capture_output=True,
-            text=True,
-            timeout=ASR_TIMEOUT_SECONDS,
-        )
+        try:
+            proc = subprocess.run(
+                [asr_py, "-c", _SUBPROC_CODE, str(tmp_path), lang, model],
+                capture_output=True,
+                text=True,
+                timeout=ASR_TIMEOUT_SECONDS,
+                start_new_session=True,
+            )
+        except subprocess.TimeoutExpired:
+            raise AsrUnavailableError(f"语音识别超时（>{ASR_TIMEOUT_SECONDS}s）") from None
         if proc.returncode != 0:
             err = (proc.stderr or proc.stdout or "").strip()[-300:]
             log.warning("faster-whisper 子进程失败: %s", err)
             raise AsrUnavailableError(f"语音识别执行失败：{err or '未知错误'}")
         for line in reversed(proc.stdout.splitlines()):
             if line.startswith("__ASR__"):
-                payload = json.loads(line[len("__ASR__"):])
+                try:
+                    payload = json.loads(line[len("__ASR__"):])
+                except json.JSONDecodeError:
+                    raise AsrUnavailableError("语音识别返回格式异常") from None
                 return {
                     "ok": True,
                     "text": str(payload.get("text") or "").strip(),

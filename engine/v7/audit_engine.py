@@ -122,7 +122,8 @@ def _settlement_docx_total(data: bytes) -> float | None:
     text = _docx_bytes_text(data)
     if not text:
         return None
-    for raw in reversed(re.findall(r"(?:合计|决算金额)[^0-9]*([\d,]+(?:\.\d+)?)", text)):
+    # 限定同行/紧邻 20 字符内匹配，防止跨段误抓年份（如 2026）作为决算金额
+    for raw in reversed(re.findall(r"(?:合计|决算金额)[^\n\r0-9]{0,20}([\d,]+(?:\.\d+)?)", text)):
         try:
             return float(raw.replace(",", ""))
         except ValueError:
@@ -173,13 +174,13 @@ def dismiss_audit_warning(
         (unit_id, rule_code),
     )
     if existing:
-        _db.execute(
+        _db.execute_write(
             conn,
             "UPDATE v7_audit_dismissals SET fingerprint=%s, reason=%s, dismissed_by=%s, dismissed_at=%s WHERE unit_id=%s AND rule_code=%s",
             (fp_val, rsn_val, by_val, now, unit_id, rule_code),
         )
     else:
-        _db.execute(
+        _db.execute_write(
             conn,
             "INSERT INTO v7_audit_dismissals (unit_id, rule_code, fingerprint, reason, dismissed_by, dismissed_at) VALUES (%s,%s,%s,%s,%s,%s)",
             (unit_id, rule_code, fp_val, rsn_val, by_val, now),
@@ -196,7 +197,7 @@ def dismiss_audit_warning(
 
 
 def clear_audit_dismissal(conn: Any, unit_id: str, rule_code: str) -> None:
-    _db.execute(conn, "DELETE FROM v7_audit_dismissals WHERE unit_id = %s AND rule_code = %s", (unit_id, rule_code))
+    _db.execute_write(conn, "DELETE FROM v7_audit_dismissals WHERE unit_id = %s AND rule_code = %s", (unit_id, rule_code))
     conn.commit()
 
 
@@ -505,9 +506,13 @@ def run_unit_audit(
         })
 
     brief_dlv = dlv_map.get("brief")
-    brief_text = _docx_bytes_text(_read_dlv_bytes("brief")) if brief_dlv else ""
+    brief_text = _docx_bytes_text(_read_dlv_bytes("brief")) if (brief_dlv and include_docx_scan) else ""
     amber_raw: list[dict[str, Any]] = [
-        *_check_brief_materials(conn, unit_id, brief_dlv, brief_text, expenses, unit_assets, consumable_wl),
+        *(
+            _check_brief_materials(conn, unit_id, brief_dlv, brief_text, expenses, unit_assets, consumable_wl)
+            if include_docx_scan
+            else []
+        ),
         *_check_headcount_consistency(facts, participants, brief_text),
         *_check_date_sequence(occ_date, p_start, expenses, _read_dlv_bytes),
         *_check_deliverable_sync(facts, dlv_map),

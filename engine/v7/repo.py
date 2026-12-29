@@ -91,13 +91,13 @@ def _insert_ignore_alias(conn: Any, alias_name: str, project_id: str) -> None:
     if not alias:
         return
     if _db.is_sqlite(conn):
-        _db.execute(
+        _db.execute_write(
             conn,
             "INSERT OR IGNORE INTO v7_project_aliases (alias_name, project_id) VALUES (%s, %s)",
             (alias, project_id),
         )
     else:
-        _db.execute(
+        _db.execute_write(
             conn,
             "INSERT INTO v7_project_aliases (alias_name, project_id) VALUES (%s, %s) "
             "ON CONFLICT (alias_name) DO NOTHING",
@@ -186,7 +186,7 @@ def create_project(
     if not slug_s:
         raise ValueError("项目 slug/name 不能为空")
 
-    _db.execute(
+    _db.execute_write(
         conn,
         """
         INSERT INTO v7_projects (
@@ -335,7 +335,7 @@ def update_project(
     sets.append("updated_at = %s")
     params.append(_now_iso())
     params.append(pid)
-    _db.execute(conn, f"UPDATE v7_projects SET {', '.join(sets)} WHERE id = %s", tuple(params))
+    _db.execute_write(conn, f"UPDATE v7_projects SET {', '.join(sets)} WHERE id = %s", tuple(params))
     if commit:
         conn.commit()
     return get_project(conn, pid)
@@ -362,10 +362,10 @@ def replace_budget_lines(
     *,
     commit: bool = True,
 ) -> list[dict[str, Any]]:
-    _db.execute(conn, "DELETE FROM v7_project_budget_lines WHERE project_id = %s", (project_id,))
+    _db.execute_write(conn, "DELETE FROM v7_project_budget_lines WHERE project_id = %s", (project_id,))
     for idx, line in enumerate(lines):
         bid = str(line.get("id") or "").strip() or _db.new_id("bgt")
-        _db.execute(
+        _db.execute_write(
             conn,
             """
             INSERT INTO v7_project_budget_lines (id, project_id, category, planned_amount, notes, sort_order)
@@ -503,7 +503,7 @@ def create_unit(
     if kind not in VALID_UNIT_KINDS:
         raise ValueError(f"非法服务单元类型：{kind!r}")
     uid = unit_id or _db.new_id("unt")
-    _db.execute(
+    _db.execute_write(
         conn,
         """
         INSERT INTO v7_service_units (
@@ -630,7 +630,7 @@ def update_unit(
     sets.append("updated_at = %s")
     params.append(_now_iso())
     params.append(unit_id)
-    _db.execute(conn, f"UPDATE v7_service_units SET {', '.join(sets)} WHERE id = %s", tuple(params))
+    _db.execute_write(conn, f"UPDATE v7_service_units SET {', '.join(sets)} WHERE id = %s", tuple(params))
     if commit:
         conn.commit()
     return get_unit(conn, unit_id)
@@ -644,13 +644,13 @@ def ensure_unit_facts(conn: Any, unit_id: str, *, commit: bool = True) -> dict[s
     existing = _db.fetchone_dict(conn, "SELECT * FROM v7_unit_facts WHERE unit_id = %s", (unit_id,))
     if existing is None:
         if _db.is_sqlite(conn):
-            _db.execute(
+            _db.execute_write(
                 conn,
                 "INSERT OR IGNORE INTO v7_unit_facts (unit_id, facts_rev) VALUES (%s, 1)",
                 (unit_id,),
             )
         else:
-            _db.execute(
+            _db.execute_write(
                 conn,
                 "INSERT INTO v7_unit_facts (unit_id, facts_rev) VALUES (%s, 1) "
                 "ON CONFLICT (unit_id) DO NOTHING",
@@ -762,7 +762,7 @@ def add_unit_note(
 ) -> dict[str, Any]:
     nid = note_id or _db.new_id("not")
     ts = str(created_at or "").strip() or _now_iso()
-    _db.execute(
+    _db.execute_write(
         conn,
         """
         INSERT INTO v7_unit_notes (id, unit_id, source, author, content, audio_asset_id, extracted_patch, created_at)
@@ -821,7 +821,7 @@ def add_unit_expense(
     qty = _to_float(quantity, 1.0)
     up = _to_float(unit_price, 0.0)
     amt = _to_float(amount, 0.0)
-    _db.execute(
+    _db.execute_write(
         conn,
         """
         INSERT INTO v7_unit_expenses (
@@ -860,7 +860,7 @@ def replace_unit_expenses(
     *,
     commit: bool = True,
 ) -> list[dict[str, Any]]:
-    _db.execute(conn, "DELETE FROM v7_unit_expenses WHERE unit_id = %s", (unit_id,))
+    _db.execute_write(conn, "DELETE FROM v7_unit_expenses WHERE unit_id = %s", (unit_id,))
     for idx, it in enumerate(items):
         add_unit_expense(
             conn,
@@ -916,7 +916,7 @@ def set_photo_slot(
     )
     items_json = _db.json_dumps(list(matched_items or []))
     if existing:
-        _db.execute(
+        _db.execute_write(
             conn,
             """
             UPDATE v7_unit_photo_slots
@@ -928,7 +928,7 @@ def set_photo_slot(
         sid = existing["id"]
     else:
         sid = _db.new_id("slt")
-        _db.execute(
+        _db.execute_write(
             conn,
             """
             INSERT INTO v7_unit_photo_slots (id, unit_id, doc_key, slot_role, slot_seq, asset_id, caption, matched_items)
@@ -1091,7 +1091,7 @@ def upsert_deliverable(
                 history.insert(0, old_asset)
             history = history[:HISTORY_LIMIT]
 
-        _db.execute(
+        _db.execute_write(
             conn,
             """
             UPDATE v7_deliverables
@@ -1173,13 +1173,13 @@ def upsert_participant(
         (unit_id, int(person_id)),
     )
     if existing:
-        _db.execute(
+        _db.execute_write(
             conn,
             "UPDATE v7_unit_participants SET role = %s, attended = %s, note = %s WHERE unit_id = %s AND person_id = %s",
             (str(role or "participant").strip(), att_val, str(note or "").strip(), unit_id, int(person_id)),
         )
     else:
-        _db.execute(
+        _db.execute_write(
             conn,
             """
             INSERT INTO v7_unit_participants (unit_id, person_id, role, attended, note)

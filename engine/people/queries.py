@@ -118,31 +118,35 @@ def list_people(conn, actor: Actor, *, q: str = "", category: str = "", tag: str
 def stats(conn, actor: Actor, *, overdue_days: int = 30, today: date | None = None) -> dict:
     today = today or date.today()
     scope, sp = _scope_sql(actor)
+    cats = list(CATEGORIES)
+    cols = ["COUNT(*) FILTER (WHERE p.status = 'active') AS active_total"]
+    params: list[Any] = []
+    for i, c in enumerate(cats):
+        cols.append(f"COUNT(*) FILTER (WHERE p.status = 'active' AND p.category = %s) AS cat_{i}")
+        params.append(c)
+    cols.append("COUNT(*) FILTER (WHERE p.status <> 'active' AND p.status <> 'merged') "
+                "AS archived_total")
+    cols.append("COUNT(*) FILTER (WHERE p.status = 'active' AND p.created_at >= %s) "
+                "AS new_this_week")
+    params.append(datetime.combine(today - timedelta(days=7), datetime.min.time()))
+    if actor.sees_contact:
+        cols.append("COUNT(*) FILTER (WHERE p.status = 'active' "
+                    "AND p.next_follow_at IS NOT NULL AND p.next_follow_at <= %s) AS follow_due")
+        params.append(today)
+        cols.append("COUNT(*) FILTER (WHERE p.status = 'active' AND p.category = 'resident' "
+                    "AND (p.last_contact_at IS NULL OR p.last_contact_at < %s)) AS overdue")
+        params.append(today - timedelta(days=overdue_days))
     with _cur(conn) as cur:
-        cur.execute(f"SELECT category, count(*) AS n FROM people p "
-                    f"WHERE p.status = 'active' AND {scope} GROUP BY category", sp)
-        by_cat = {c: 0 for c in CATEGORIES}
-        for r in cur.fetchall():
-            by_cat[r["category"]] = r["n"]
-        out: dict[str, Any] = {"active_total": sum(by_cat.values()), "by_category": by_cat,
-                               "overdue_days": overdue_days}
-        cur.execute(f"SELECT count(*) AS n FROM people p WHERE p.status <> 'active' "
-                    f"AND p.status <> 'merged' AND {scope}", sp)
-        out["archived_total"] = cur.fetchone()["n"]
-        cur.execute(f"SELECT count(*) AS n FROM people p WHERE p.status='active' "
-                    f"AND p.created_at >= %s AND {scope}",
-                    [datetime.combine(today - timedelta(days=7), datetime.min.time())] + sp)
-        out["new_this_week"] = cur.fetchone()["n"]
-        if actor.sees_contact:
-            cur.execute(f"SELECT count(*) AS n FROM people p WHERE p.status='active' "
-                        f"AND p.next_follow_at IS NOT NULL AND p.next_follow_at <= %s AND {scope}",
-                        [today] + sp)
-            out["follow_due"] = cur.fetchone()["n"]
-            cur.execute(f"SELECT count(*) AS n FROM people p WHERE p.status='active' "
-                        f"AND p.category='resident' AND (p.last_contact_at IS NULL "
-                        f"OR p.last_contact_at < %s) AND {scope}",
-                        [today - timedelta(days=overdue_days)] + sp)
-            out["overdue"] = cur.fetchone()["n"]
+        cur.execute(f"SELECT {', '.join(cols)} FROM people p WHERE {scope}", params + sp)
+        r = cur.fetchone()
+    by_cat = {c: r[f"cat_{i}"] for i, c in enumerate(cats)}
+    out: dict[str, Any] = {"active_total": r["active_total"], "by_category": by_cat,
+                           "overdue_days": overdue_days,
+                           "archived_total": r["archived_total"],
+                           "new_this_week": r["new_this_week"]}
+    if actor.sees_contact:
+        out["follow_due"] = r["follow_due"]
+        out["overdue"] = r["overdue"]
     return out
 
 

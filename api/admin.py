@@ -199,19 +199,20 @@ def admin_delete_user(uid: int, request: Request, conn=Depends(db),
     if uid == user["id"]:
         raise HTTPException(400, "不能删除自己")
     with conn.cursor() as cur:
-        cur.execute("SELECT role FROM users WHERE id = %s", (uid,))
+        cur.execute("SELECT role, enabled FROM users WHERE id = %s FOR UPDATE", (uid,))
         row = cur.fetchone()
         if not row:
             raise HTTPException(404, "用户不存在")
-        if row[0] == "admin":
-            cur.execute("SELECT count(*) FROM users WHERE role = 'admin'")
+        if row[0] == "admin" and row[1]:
+            cur.execute("SELECT count(*) FROM users WHERE role = 'admin' AND enabled = TRUE")
             if int(cur.fetchone()[0]) <= 1:
-                raise HTTPException(400, "不能删除最后一个 admin")
+                raise HTTPException(400, "不能删除最后一个有效管理员")
         cur.execute("DELETE FROM users WHERE id = %s", (uid,))
         removed = cur.rowcount
     conn.commit()
+    ip = request.client.host if request.client else ""
     audit(conn, user["id"], "delete_user", target=str(uid),
-          detail={"removed": removed}, ip=request.client.host)
+          detail={"removed": removed}, ip=ip)
     return {"ok": True, "id": uid, "removed": bool(removed)}
 
 @router.delete("/api/admin/users/{uid}/sessions")
@@ -225,8 +226,9 @@ def admin_revoke_sessions(uid: int, request: Request, conn=Depends(db),
         cur.execute("DELETE FROM sessions WHERE user_id=%s", (uid,))
         removed = cur.rowcount
     conn.commit()
+    ip = request.client.host if request.client else ""
     audit(conn, user["id"], "revoke_sessions", target=str(uid),
-          detail={"removed": removed}, ip=request.client.host)
+          detail={"removed": removed}, ip=ip)
     return {"ok": True, "removed": removed}
 
 @router.get("/api/admin/audit")

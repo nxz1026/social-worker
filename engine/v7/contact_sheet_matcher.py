@@ -237,7 +237,7 @@ def match_expenses_on_contact_sheet(
                 if t not in cur_tags:
                     cur_tags.append(t)
             meta["matched_items"] = cur_tags
-            _db.execute(
+            _db.execute_write(
                 conn,
                 "UPDATE v7_assets SET extracted_meta = %s WHERE id = %s",
                 (_db.json_dumps(meta), aid),

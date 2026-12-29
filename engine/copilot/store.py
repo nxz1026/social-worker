@@ -551,9 +551,92 @@ def resolve_pending_action(
         return cur_act
 
     with _MEM_LOCK:
-        row = _MEM_ACTIONS[action_id]
+        row = _MEM_ACTIONS.get(action_id)
+        if row is None:
+            raise CopilotStoreError(404, "ACTION_NOT_FOUND", "待确认操作不存在")
         if row["status"] != "pending":
-            raise CopilotStoreError(409, "ACTION_ALREADY_RESOLVED", "该操作已被处理，请勿重复确认")
+            raise CopilotStoreError(409, "ACTION_ALREADY_RESOLVED", f"该操作已处理（状态：{row['status']}）")
+        row["status"] = str(status)
+        row["result"] = copy.deepcopy(res_obj)
+        row["resolved_at"] = now
+        return copy.deepcopy(row)
+
+
+def claim_pending_action(
+    action_id: str,
+    user_id: int,
+    *,
+    is_admin: bool = False,
+) -> dict[str, Any]:
+    """原子抢占 pending 动作（pending -> executing），防止并发双击重复执行高风险动作。"""
+    cur_act = get_pending_action(action_id, user_id, is_admin=is_admin)
+    if cur_act["status"] != "pending":
+        raise CopilotStoreError(409, "ACTION_ALREADY_RESOLVED", f"该操作已处理（状态：{cur_act['status']}）")
+    use_pg, dsn = _use_pg()
+    if use_pg:
+        from api.db import get_conn
+
+        with get_conn(dsn) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    UPDATE copilot_pending_actions
+                    SET status = 'executing'
+                    WHERE id = %s AND status = 'pending'
+                    RETURNING id
+                    """,
+                    (action_id,),
+                )
+                row = cur.fetchone()
+            conn.commit()
+        if not row:
+            raise CopilotStoreError(409, "ACTION_ALREADY_RESOLVED", "该操作正在执行或已完成，请勿重复点击")
+        cur_act["status"] = "executing"
+        return cur_act
+
+    with _MEM_LOCK:
+        row = _MEM_ACTIONS.get(action_id)
+        if row is None:
+            raise CopilotStoreError(404, "ACTION_NOT_FOUND", "待确认操作不存在")
+        if row["status"] != "pending":
+            raise CopilotStoreError(409, "ACTION_ALREADY_RESOLVED", "该操作正在执行或已完成，请勿重复点击")
+        row["status"] = "executing"
+        return copy.deepcopy(row)
+
+
+def finish_claimed_action(
+    action_id: str,
+    status: str,
+    *,
+    result: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    res_obj = dict(result) if isinstance(result, dict) else None
+    now = _now_iso()
+    use_pg, dsn = _use_pg()
+    if use_pg:
+        from api.db import get_conn
+
+        with get_conn(dsn) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    UPDATE copilot_pending_actions
+                    SET status = %s,
+                        result = %s::jsonb,
+                        resolved_at = now()
+                    WHERE id = %s AND status = 'executing'
+                    RETURNING resolved_at
+                    """,
+                    (str(status), json.dumps(res_obj, ensure_ascii=False) if res_obj is not None else None, action_id),
+                )
+                row = cur.fetchone()
+            conn.commit()
+        return {"id": action_id, "status": str(status), "result": res_obj, "resolved_at": _iso(row[0]) if row else now}
+
+    with _MEM_LOCK:
+        row = _MEM_ACTIONS.get(action_id)
+        if row is None:
+            return {"id": action_id, "status": str(status), "result": res_obj, "resolved_at": now}
         row["status"] = str(status)
         row["result"] = copy.deepcopy(res_obj)
         row["resolved_at"] = now

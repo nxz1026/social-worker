@@ -12,17 +12,29 @@ const loading = ref(false);
 
 const recordingId = ref<number | null>(null);
 let mediaRecorder: MediaRecorder | null = null;
+let activeStream: MediaStream | null = null;
 let audioChunks: Blob[] = [];
+let loadSeq = 0;
+
+function stopStream() {
+  if (activeStream) {
+    activeStream.getTracks().forEach(t => t.stop());
+    activeStream = null;
+  }
+}
 
 async function load() {
+  const seq = ++loadSeq;
   loading.value = true;
   try {
     const res = await miscApi.peopleList(q.value.trim(), filterMode.value);
+    if (seq !== loadSeq) return;
     items.value = res.items || [];
   } catch (err) {
+    if (seq !== loadSeq) return;
     toast(err instanceof Error ? err.message : '加载失败', 'err');
   } finally {
-    loading.value = false;
+    if (seq === loadSeq) loading.value = false;
   }
 }
 
@@ -56,8 +68,10 @@ async function startRecording(id: number) {
     toast('当前浏览器不支持录音', 'warn');
     return;
   }
+  let stream: MediaStream | null = null;
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    activeStream = stream;
     mediaRecorder = new MediaRecorder(stream);
     audioChunks = [];
     mediaRecorder.ondataavailable = (e) => {
@@ -65,7 +79,8 @@ async function startRecording(id: number) {
     };
     mediaRecorder.onstop = async () => {
       const blob = new Blob(audioChunks, { type: 'audio/webm' });
-      stream.getTracks().forEach(t => t.stop());
+      stream?.getTracks().forEach(t => t.stop());
+      if (activeStream === stream) activeStream = null;
       mediaRecorder = null;
       recordingId.value = null;
       try {
@@ -84,6 +99,8 @@ async function startRecording(id: number) {
     recordingId.value = id;
     mediaRecorder.start();
   } catch (err) {
+    if (stream) stream.getTracks().forEach(t => t.stop());
+    if (activeStream === stream) activeStream = null;
     toast(err instanceof Error ? err.message : '无法访问麦克风', 'warn');
     recordingId.value = null;
   }
@@ -97,10 +114,19 @@ function stopRecording() {
 
 onMounted(load);
 onUnmounted(() => {
-  if (mediaRecorder && mediaRecorder.state !== 'inactive') {
-    mediaRecorder.stop();
+  if (mediaRecorder) {
+    mediaRecorder.onstop = null;
+    if (mediaRecorder.state !== 'inactive') {
+      try {
+        mediaRecorder.stop();
+      } catch {
+        /* ignore */
+      }
+    }
     mediaRecorder = null;
   }
+  stopStream();
+  recordingId.value = null;
 });
 </script>
 

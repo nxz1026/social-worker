@@ -234,6 +234,14 @@ def materialize_unit_dir(
     return written
 
 
+def _write_blob_to_zip(zf: zipfile.ZipFile, arcname: str, rel_path: str, blobs_root: Path | str | None) -> None:
+    abs_path = _blobs.blob_abs_path(rel_path, blobs_root=blobs_root)
+    if abs_path.is_file():
+        zf.write(abs_path, arcname=arcname)
+    else:
+        zf.writestr(arcname, _blobs.read_blob(rel_path, blobs_root=blobs_root))
+
+
 def export_unit_zip(
     conn: Any,
     unit_id: str,
@@ -241,17 +249,34 @@ def export_unit_zip(
     *,
     blobs_root: Path | str | None = None,
 ) -> dict[str, Any]:
-    """将单个服务单元打包为标准中文编号目录 ZIP。"""
+    """将单个服务单元打包为标准中文编号目录 ZIP（流式写入磁盘目标，原子落盘）。"""
+    import os
+    import tempfile
+
     unit = _repo.get_unit(conn, unit_id)
     if unit is None:
         raise FileNotFoundError(f"服务单元不存在：{unit_id}")
     root_name = _unit_export_folder_name(unit)
     plan = build_unit_export_plan(conn, unit_id)
 
-    with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        for entry in plan:
-            data = _blobs.read_blob(entry["blob_rel_path"], blobs_root=blobs_root)
-            zf.writestr(f"{root_name}/{entry['rel_path']}", data)
+    if isinstance(target, (Path, str)):
+        dst = Path(target)
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(prefix=".sw-zip-", suffix=".zip", dir=str(dst.parent))
+        os.close(fd)
+        tmp_path = Path(tmp_name)
+        try:
+            with zipfile.ZipFile(tmp_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                for entry in plan:
+                    _write_blob_to_zip(zf, f"{root_name}/{entry['rel_path']}", entry["blob_rel_path"], blobs_root)
+            os.replace(tmp_path, dst)
+        except Exception:
+            tmp_path.unlink(missing_ok=True)
+            raise
+    else:
+        with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            for entry in plan:
+                _write_blob_to_zip(zf, f"{root_name}/{entry['rel_path']}", entry["blob_rel_path"], blobs_root)
     return {
         "unit_id": unit_id,
         "root_name": root_name,
@@ -324,7 +349,10 @@ def export_project_zip(
     written_files: list[str] = []
     unit_summaries: list[dict[str, Any]] = []
 
-    with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+    import os
+    import tempfile
+
+    def _fill_project_zip(zf: zipfile.ZipFile) -> None:
         # 1. 项目级四目录文件
         for dlv in proj_dlvs:
             aid = dlv.get("current_asset_id")
@@ -338,17 +366,24 @@ def export_project_zip(
             subdir = str(meta.get("export_dir") or spec.get("export_dir") or "其他")
             fname = _safe_segment(str(asset.get("orig_filename") or f"{dlv['deliverable_key']}.bin"))
             rel = _unique_rel_path(f"{_safe_segment(subdir)}/{fname}", taken)
-            zf.writestr(rel, _blobs.read_blob(asset["blob_rel_path"], blobs_root=blobs_root))
+            _write_blob_to_zip(zf, rel, asset["blob_rel_path"], blobs_root)
             written_files.append(rel)
 
-        # 2. 全部服务单元（活动 / 小组 / 个案）
+        # 2. 全部服务单元（活动 / 小组 / 个案），单元目录名去重防止同名合并
         units = _repo.list_units(conn, pid)
+        used_folders: set[str] = set()
         for u in units:
-            folder = _unit_export_folder_name(u)
+            base_folder = _unit_export_folder_name(u)
+            folder = base_folder
+            seq = 2
+            while folder in used_folders:
+                folder = f"{base_folder}({seq})"
+                seq += 1
+            used_folders.add(folder)
             plan = build_unit_export_plan(conn, u["id"])
             for entry in plan:
                 rel = _unique_rel_path(f"活动/{folder}/{entry['rel_path']}", taken)
-                zf.writestr(rel, _blobs.read_blob(entry["blob_rel_path"], blobs_root=blobs_root))
+                _write_blob_to_zip(zf, rel, entry["blob_rel_path"], blobs_root)
                 written_files.append(rel)
             unit_summaries.append(
                 {
@@ -366,6 +401,23 @@ def export_project_zip(
         report_md = _render_self_eval_markdown(proj, proj_specs, proj_dlv_by_key, unit_summaries)
         zf.writestr("00-项目材料完备度自评报告.md", report_md.encode("utf-8"))
         written_files.append("00-项目材料完备度自评报告.md")
+
+    if isinstance(target, (Path, str)):
+        dst = Path(target)
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(prefix=".sw-pzip-", suffix=".zip", dir=str(dst.parent))
+        os.close(fd)
+        tmp_path = Path(tmp_name)
+        try:
+            with zipfile.ZipFile(tmp_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                _fill_project_zip(zf)
+            os.replace(tmp_path, dst)
+        except Exception:
+            tmp_path.unlink(missing_ok=True)
+            raise
+    else:
+        with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            _fill_project_zip(zf)
 
     return {
         "project_id": pid,

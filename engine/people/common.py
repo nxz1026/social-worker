@@ -328,5 +328,8 @@ def _build_fields(data: dict, *, partial: bool) -> dict:
             out[k] = _clean_date(data.get(k), k)
     if has("follow_owner_id"):
         v = data.get("follow_owner_id")
-        out["follow_owner_id"] = int(v) if v not in (None, "") else None
+        try:
+            out["follow_owner_id"] = int(v) if v not in (None, "") else None
+        except (ValueError, TypeError):
+            raise PeopleError(400, "VALIDATION", "follow_owner_id 必须是整数") from None
     return out
