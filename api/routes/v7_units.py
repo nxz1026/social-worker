@@ -17,6 +17,7 @@ from engine.v7 import audit_engine, blob_store, db as _db, exporter, inbox_pipel
 from .v7_common import (
     can_review_project,
     content_disposition,
+    finish_v7_write,
     invalidate_v7_dashboard_cache,
     is_admin,
     read_upload_bounded,
@@ -66,10 +67,7 @@ def _safe_push_event(fn, *args, **kwargs) -> None:
 
 
 def _safe_audit(conn, user, action: str, project: str = "", target: str = "", detail: dict | None = None) -> None:
-    try:
-        _audit_mod.audit(conn, user.get("id"), action, project=project, target=target, detail=detail or {})
-    except Exception:
-        pass
+    finish_v7_write(conn, user, action, project=project, target=target, detail=detail)
 
 
 @router.get("/projects/{project_id}/units")

@@ -37,12 +37,21 @@ def finish_v7_write(
     project: str = "",
     target: str = "",
     detail: dict[str, Any] | None = None,
+    request: Request | None = None,
 ) -> None:
     """写操作统一收尾：立即失效驾驶舱短缓存并安全写入审计日志。"""
     invalidate_v7_dashboard_cache()
     try:
         from api.shared import audit as _audit_mod
-        _audit_mod.audit(conn, user.get("id"), action, project=project, target=target, detail=detail)
+        _audit_mod.audit(
+            conn,
+            user.get("id"),
+            action,
+            project=project,
+            target=target,
+            detail=detail or {},
+            ip=client_ip_of(request),
+        )
     except Exception:
         pass
 

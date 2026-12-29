@@ -28,6 +28,7 @@ from .v7_common import (
     can_review_project,
     client_ip_of,
     content_disposition,
+    finish_v7_write,
     get_v7_dashboard_cache,
     invalidate_v7_dashboard_cache,
     is_admin,
@@ -153,18 +154,7 @@ def _safe_audit(
     *,
     request: Request | None = None,
 ) -> None:
-    try:
-        _audit_mod.audit(
-            conn,
-            user.get("id"),
-            action,
-            project=project,
-            target=target,
-            detail=detail or {},
-            ip=client_ip_of(request),
-        )
-    except Exception:
-        pass
+    finish_v7_write(conn, user, action, project=project, target=target, detail=detail, request=request)
 
 
 def _project_has_proposal(conn: Any, project_id: str) -> bool:

@@ -25,6 +25,7 @@ from engine.v7 import (
     series_and_case,
 )
 from .v7_common import (
+    finish_v7_write,
     invalidate_v7_dashboard_cache,
     read_upload_bounded,
     require_v7_project,
@@ -185,11 +186,7 @@ def api_v7_resolve_inbox(
         )
     except PermissionError as exc:
         raise HTTPException(403, str(exc)) from None
-    invalidate_v7_dashboard_cache()
-    try:
-        _audit_mod.audit(conn, user.get("id"), "v7_resolve_inbox", project=proj["slug"], target=inbox_id, detail={"decision": decision})
-    except Exception:
-        pass
+    finish_v7_write(conn, user, "v7_resolve_inbox", project=proj["slug"], target=inbox_id, detail={"decision": decision})
     aud = audit_engine.run_unit_audit(conn, str(row["unit_id"]), blobs_root=v7_blobs_root()) if row.get("unit_id") else None
     return {"item": item, "audit": aud}
 
@@ -267,18 +264,14 @@ def api_v7_run_pack(
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from None
 
-    invalidate_v7_dashboard_cache()
-    try:
-        _audit_mod.audit(
-            conn,
-            user.get("id"),
-            "v7_run_pack",
-            project=proj["slug"],
-            target=unit_id,
-            detail={"pack_kind": pk, "keys": b.keys, "use_llm": use_llm},
-        )
-    except Exception:
-        pass
+    finish_v7_write(
+        conn,
+        user,
+        "v7_run_pack",
+        project=proj["slug"],
+        target=unit_id,
+        detail={"pack_kind": pk, "keys": b.keys, "use_llm": use_llm},
+    )
     aud = audit_engine.run_unit_audit(conn, unit_id, blobs_root=broot)
     return {"result": res, "audit": aud}
 
@@ -309,18 +302,14 @@ def api_v7_rollback_deliverable(
         raise HTTPException(404, str(exc)) from None
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from None
-    invalidate_v7_dashboard_cache()
-    try:
-        _audit_mod.audit(
-            conn,
-            user.get("id"),
-            "v7_rollback_deliverable",
-            project=proj["slug"],
-            target=unit["id"],
-            detail={**meta, "reason": b.reason, "by": str(user.get("username") or "")},
-        )
-    except Exception:
-        pass
+    finish_v7_write(
+        conn,
+        user,
+        "v7_rollback_deliverable",
+        project=proj["slug"],
+        target=unit["id"],
+        detail={**meta, "reason": b.reason, "by": str(user.get("username") or "")},
+    )
     return {"deliverable": dlv, "rollback": meta}
 
 
@@ -420,11 +409,7 @@ async def api_v7_wps_sync_deliverable(
         repo.update_unit_facts(conn, unit_id, detected_fact_updates, updated_by=str(user.get("username") or ""))
         facts_synced = True
 
-    invalidate_v7_dashboard_cache()
-    try:
-        _audit_mod.audit(conn, user.get("id"), "v7_wps_sync", project=proj["slug"], target=unit_id, detail={"key": key, "asset_id": asset["id"]})
-    except Exception:
-        pass
+    finish_v7_write(conn, user, "v7_wps_sync", project=proj["slug"], target=unit_id, detail={"key": key, "asset_id": asset["id"]})
     aud = await run_in_threadpool(audit_engine.run_unit_audit, conn, unit_id, blobs_root=broot)
     return {
         "deliverable": dlv,
