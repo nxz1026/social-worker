@@ -263,25 +263,18 @@ def generate_stage_report(
 
     asset_id = ""
     if save_as_deliverable:
-        asset = _blobs.put_blob(
+        asset, _dlv = _blobs.store_generated_deliverable(
             conn,
             data,
-            orig_filename=filename,
             project_id=pid,
             unit_id=None,
+            deliverable_key=spec["deliverable_key"],
+            filename=filename,
             mime_type=mime,
             media_kind=media_kind,
             uploaded_by=uploaded_by,
             extracted_meta={"export_dir": spec["export_dir"], "deliverable_key": spec["deliverable_key"]},
             blobs_root=blobs_root,
-        )
-        _repo.upsert_deliverable(
-            conn,
-            project_id=pid,
-            unit_id=None,
-            deliverable_key=spec["deliverable_key"],
-            current_asset_id=asset["id"],
-            source="generated",
         )
         asset_id = asset["id"]
 

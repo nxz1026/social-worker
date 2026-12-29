@@ -54,6 +54,47 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+def _dynamic_update(
+    conn: Any,
+    table: str,
+    where: dict[str, Any],
+    allowed: tuple[str, ...],
+    patch: dict[str, Any],
+    *,
+    transform: Any = None,
+    skip_none: bool = False,
+    touch_updated_at: bool = True,
+    commit: bool = True,
+) -> bool:
+    """通用白名单动态 UPDATE 辅助，消除各表重复拼 SQL 样板。"""
+    sets: list[str] = []
+    params: list[Any] = []
+    for k in allowed:
+        if k not in patch:
+            continue
+        v = patch[k]
+        if skip_none and v is None:
+            continue
+        if transform is not None:
+            keep, tv = transform(k, v)
+            if not keep:
+                continue
+            v = tv
+        sets.append(f"{k} = %s")
+        params.append(v)
+    if not sets:
+        return False
+    if touch_updated_at:
+        sets.append("updated_at = %s")
+        params.append(_now_iso())
+    where_sql = " AND ".join(f"{col} = %s" for col in where)
+    params.extend(where.values())
+    _db.execute_write(conn, f"UPDATE {table} SET {', '.join(sets)} WHERE {where_sql}", tuple(params))
+    if commit:
+        conn.commit()
+    return True
+
+
 def _to_float(val: Any, default: float | None = None) -> float | None:
     if val is None or val == "":
         return default
@@ -308,34 +349,21 @@ def update_project(
         "status",
         "extra_meta",
     )
-    sets: list[str] = []
-    params: list[Any] = []
-    for k in allowed:
-        if k not in patch:
-            continue
-        v = patch[k]
+    def _tx(k: str, v: Any) -> tuple[bool, Any]:
         if k == "extra_meta":
-            sets.append(f"{k} = %s")
-            params.append(_db.json_dumps(dict(v or {})))
-        elif k == "total_budget":
-            sets.append(f"{k} = %s")
-            params.append(float(v or 0.0))
-        else:
-            sets.append(f"{k} = %s")
-            params.append(str(v if v is not None else "").strip())
-    if not sets:
+            return True, _db.json_dumps(dict(v or {}))
+        if k == "total_budget":
+            return True, float(v or 0.0)
+        return True, str(v if v is not None else "").strip()
+
+    new_slug = str(patch.get("slug") or "").strip() if "slug" in patch else ""
+    new_name = str(patch.get("name") or "").strip() if "name" in patch else ""
+    if not _dynamic_update(conn, "v7_projects", {"id": pid}, allowed, patch, transform=_tx, commit=False):
         return cur
-
-    # 自动保留旧名/旧 slug 到别名表
-    if "slug" in patch and str(patch["slug"]).strip() and str(patch["slug"]).strip() != cur["slug"]:
+    if new_slug and new_slug != cur["slug"]:
         _insert_ignore_alias(conn, cur["slug"], pid)
-    if "name" in patch and str(patch["name"]).strip() and str(patch["name"]).strip() != cur["name"]:
+    if new_name and new_name != cur["name"]:
         _insert_ignore_alias(conn, cur["name"], pid)
-
-    sets.append("updated_at = %s")
-    params.append(_now_iso())
-    params.append(pid)
-    _db.execute_write(conn, f"UPDATE v7_projects SET {', '.join(sets)} WHERE id = %s", tuple(params))
     if commit:
         conn.commit()
     return get_project(conn, pid)
@@ -648,37 +676,20 @@ def update_unit(
         "workflow_at",
         "na_deliverables",
     )
-    sets: list[str] = []
-    params: list[Any] = []
-    for k in allowed:
-        if k not in patch:
-            continue
-        v = patch[k]
+    def _tx(k: str, v: Any) -> tuple[bool, Any]:
         if k == "na_deliverables":
-            sets.append(f"{k} = %s")
-            params.append(_db.json_dumps(list(v or [])))
-        elif k == "seq_no":
+            return True, _db.json_dumps(list(v or []))
+        if k == "seq_no":
             parsed_seq = _to_int(v, None)
-            if parsed_seq is not None:
-                sets.append(f"{k} = %s")
-                params.append(parsed_seq)
-        elif k in ("session_no", "case_person_id", "case_owner_id"):
-            sets.append(f"{k} = %s")
-            params.append(_to_int(v, None))
-        elif k in ("indicator_id", "parent_unit_id", "workflow_at"):
-            sets.append(f"{k} = %s")
-            params.append(v)
-        else:
-            sets.append(f"{k} = %s")
-            params.append(str(v if v is not None else "").strip())
-    if not sets:
+            return (parsed_seq is not None), parsed_seq
+        if k in ("session_no", "case_person_id", "case_owner_id"):
+            return True, _to_int(v, None)
+        if k in ("indicator_id", "parent_unit_id", "workflow_at"):
+            return True, v
+        return True, str(v if v is not None else "").strip()
+
+    if not _dynamic_update(conn, "v7_service_units", {"id": unit_id}, allowed, patch, transform=_tx, commit=commit):
         return cur
-    sets.append("updated_at = %s")
-    params.append(_now_iso())
-    params.append(unit_id)
-    _db.execute_write(conn, f"UPDATE v7_service_units SET {', '.join(sets)} WHERE id = %s", tuple(params))
-    if commit:
-        conn.commit()
     return get_unit(conn, unit_id)
 
 
@@ -1401,30 +1412,16 @@ def update_project_expense(
     )
     if cur is None:
         return None
-    sets: list[str] = []
-    params: list[Any] = []
-    for k in ("item_name", "budget_category", "incurred_date", "note", "invoice_asset_id"):
-        if k in patch and patch[k] is not None:
-            sets.append(f"{k} = %s")
-            params.append(str(patch[k]).strip() if k != "invoice_asset_id" else patch[k])
-    if "amount" in patch and patch["amount"] is not None:
-        sets.append("amount = %s")
-        params.append(round(float(patch["amount"]), 2))
-    if "reimbursement_status" in patch and patch["reimbursement_status"] is not None:
-        sets.append("reimbursement_status = %s")
-        params.append(_norm_reimb_status(patch["reimbursement_status"]))
-    if not sets:
+    def _tx(k: str, v: Any) -> tuple[bool, Any]:
+        if k == "amount":
+            return True, round(float(v), 2)
+        if k == "reimbursement_status":
+            return True, _norm_reimb_status(v)
+        return True, (str(v).strip() if k != "invoice_asset_id" else v)
+
+    allowed = ("item_name", "budget_category", "incurred_date", "note", "invoice_asset_id", "amount", "reimbursement_status")
+    if not _dynamic_update(conn, "v7_project_expenses", {"id": expense_id, "project_id": project_id}, allowed, patch, transform=_tx, skip_none=True, commit=commit):
         return cur
-    sets.append("updated_at = %s")
-    params.append(_now_iso())
-    params.extend([expense_id, project_id])
-    _db.execute_write(
-        conn,
-        f"UPDATE v7_project_expenses SET {', '.join(sets)} WHERE id = %s AND project_id = %s",
-        tuple(params),
-    )
-    if commit:
-        conn.commit()
     row = _db.fetchone_dict(conn, "SELECT * FROM v7_project_expenses WHERE id = %s", (expense_id,))
     if row:
         row["amount"] = round(float(row.get("amount") or 0.0), 2)

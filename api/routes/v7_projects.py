@@ -4,8 +4,6 @@ from __future__ import annotations
 import logging
 import os
 import tempfile
-import threading
-import time
 from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import Path
@@ -53,10 +51,19 @@ from .v7_schemas import (
 log = logging.getLogger("social-work.v7.projects")
 router = APIRouter(prefix="/api/v7", tags=["v7-projects"])
 
+from engine.v7.async_jobs import DiskJobStore
+
 _EXPORT_JOBS_DIR = Path("/tmp/sw-export-jobs")
-_EXPORT_JOB_TTL_SEC = 3600.0
-_EXPORT_JOBS_LOCK = threading.Lock()
-_EXPORT_JOBS: dict[str, dict[str, Any]] = {}
+_EXPORT_STORE = DiskJobStore(
+    dir_resolver=lambda: _EXPORT_JOBS_DIR,
+    artifact_ext=".zip",
+    ttl_sec=3600.0,
+    max_workers=2,
+    thread_prefix="export-job",
+    running_timeout_sec=900.0,
+    timeout_status="failed",
+    timeout_patch={"error": "导出任务执行超时或服务已重启，请重新导出"},
+)
 
 
 def _now_iso() -> str:
@@ -64,19 +71,7 @@ def _now_iso() -> str:
 
 
 def _cleanup_expired_export_jobs() -> None:
-    now = time.monotonic()
-    expired: list[tuple[str, Path]] = []
-    with _EXPORT_JOBS_LOCK:
-        for jid, info in list(_EXPORT_JOBS.items()):
-            if (now - float(info.get("_mono") or now)) > _EXPORT_JOB_TTL_SEC:
-                expired.append((jid, Path(str(info.get("_path") or ""))))
-                _EXPORT_JOBS.pop(jid, None)
-    for _jid, p in expired:
-        try:
-            if p.is_file():
-                p.unlink(missing_ok=True)
-        except Exception:
-            pass
+    _EXPORT_STORE.cleanup_expired()
 
 
 def _open_export_conn():
@@ -89,23 +84,22 @@ def _open_export_conn():
 def _run_export_job(
     job_id: str,
     project_id: str,
-    out_path: Path,
+    initial_meta: dict[str, Any],
     blobs_root: Path,
     *,
     date_start: str | None = None,
     date_end: str | None = None,
     unit_ids: list[str] | None = None,
 ) -> None:
-    with _EXPORT_JOBS_LOCK:
-        if job_id not in _EXPORT_JOBS:
-            return
-        _EXPORT_JOBS[job_id]["status"] = "running"
+    out_path = _EXPORT_STORE.artifact_path(job_id)
+    meta = dict(initial_meta)
+    meta["status"] = "running"
+    _EXPORT_STORE.write_meta(job_id, meta)
 
     tmp_path = out_path.with_suffix(".zip.part")
     conn = None
     release = None
     try:
-        out_path.parent.mkdir(parents=True, exist_ok=True)
         conn, release = _open_export_conn()
         with tmp_path.open("wb") as fh:
             exporter.export_project_zip(
@@ -117,25 +111,14 @@ def _run_export_job(
                 date_end=date_end,
                 unit_ids=unit_ids,
             )
-        os.replace(tmp_path, out_path)
-        size = out_path.stat().st_size if out_path.is_file() else 0
-        with _EXPORT_JOBS_LOCK:
-            if job_id in _EXPORT_JOBS:
-                _EXPORT_JOBS[job_id].update({
-                    "status": "ready",
-                    "size_bytes": size,
-                    "finished_at": _now_iso(),
-                })
+        size = _EXPORT_STORE.replace_artifact(tmp_path, job_id)
+        meta.update({"status": "ready", "size_bytes": size, "finished_at": _now_iso()})
+        _EXPORT_STORE.write_meta(job_id, meta)
     except Exception as exc:
         log.warning("异步导出项目包失败 (%s): %s", job_id, exc)
         tmp_path.unlink(missing_ok=True)
-        with _EXPORT_JOBS_LOCK:
-            if job_id in _EXPORT_JOBS:
-                _EXPORT_JOBS[job_id].update({
-                    "status": "failed",
-                    "error": str(exc),
-                    "finished_at": _now_iso(),
-                })
+        meta.update({"status": "failed", "error": str(exc), "finished_at": _now_iso()})
+        _EXPORT_STORE.write_meta(job_id, meta)
     finally:
         if release is not None:
             try:
@@ -910,12 +893,10 @@ def api_v7_create_export_pack_job(
 ):
     """创建整项目/阶段验收包异步导出任务（支持 date_start/date_end/unit_ids 过滤）。"""
     proj = require_v7_project(conn, user, project_id)
-    _cleanup_expired_export_jobs()
     b = body or ExportPackJobBody()
     job_id = _db.new_id("exp")
     tag = f"-{b.date_start or ''}_{b.date_end or ''}" if (b.date_start or b.date_end) else ""
     fname = f"{proj.get('short_name') or proj['slug']}{tag}-验收包.zip"
-    out_path = _EXPORT_JOBS_DIR / f"{job_id}.zip"
     info: dict[str, Any] = {
         "job_id": job_id,
         "project_id": proj["id"],
@@ -925,19 +906,17 @@ def api_v7_create_export_pack_job(
         "error": "",
         "created_at": _now_iso(),
         "finished_at": "",
-        "_mono": time.monotonic(),
-        "_path": str(out_path),
     }
-    with _EXPORT_JOBS_LOCK:
-        _EXPORT_JOBS[job_id] = info
-    t = threading.Thread(
-        target=_run_export_job,
-        args=(job_id, proj["id"], out_path, v7_blobs_root()),
-        kwargs={"date_start": b.date_start, "date_end": b.date_end, "unit_ids": b.unit_ids},
-        daemon=True,
+    broot = v7_blobs_root()
+    snapshot = _EXPORT_STORE.submit(
+        job_id,
+        info,
+        lambda: _run_export_job(
+            job_id, proj["id"], info, broot,
+            date_start=b.date_start, date_end=b.date_end, unit_ids=b.unit_ids,
+        ),
     )
-    t.start()
-    return _public_export_job(info)
+    return _public_export_job(snapshot)
 
 
 @router.post("/projects/{project_id}/units/batch-workflow")
@@ -1225,28 +1204,26 @@ def api_v7_generate_stage_report(
 def api_v7_get_export_pack_job(project_id: str, job_id: str, user=Depends(current_user), conn=Depends(db)):
     proj = require_v7_project(conn, user, project_id)
     _cleanup_expired_export_jobs()
-    with _EXPORT_JOBS_LOCK:
-        info = _EXPORT_JOBS.get(job_id)
-        if not info or info.get("project_id") != proj["id"]:
-            raise HTTPException(404, f"导出任务不存在或已过期：{job_id}")
-        return _public_export_job(info)
+    info = _EXPORT_STORE.read_meta(job_id)
+    if not info or info.get("project_id") != proj["id"]:
+        raise HTTPException(404, f"导出任务不存在或已过期：{job_id}")
+    return _public_export_job(info)
 
 
 @router.get("/projects/{project_id}/export-pack/jobs/{job_id}/download")
 def api_v7_download_export_pack_job(project_id: str, job_id: str, user=Depends(current_user), conn=Depends(db)):
     proj = require_v7_project(conn, user, project_id)
     _cleanup_expired_export_jobs()
-    with _EXPORT_JOBS_LOCK:
-        info = _EXPORT_JOBS.get(job_id)
-        if not info or info.get("project_id") != proj["id"]:
-            raise HTTPException(404, f"导出任务不存在或已过期：{job_id}")
-        status = str(info.get("status") or "")
-        if status != "ready":
-            raise HTTPException(409, f"导出任务尚未完成：{status}")
-        path = Path(str(info.get("_path") or ""))
-        fname = str(info.get("filename") or f"{proj['slug']}-验收包.zip")
-    if not path.is_file():
+    info = _EXPORT_STORE.read_meta(job_id)
+    if not info or info.get("project_id") != proj["id"]:
+        raise HTTPException(404, f"导出任务不存在或已过期：{job_id}")
+    status = str(info.get("status") or "")
+    if status != "ready":
+        raise HTTPException(409, f"导出任务尚未完成：{status}")
+    path = _EXPORT_STORE.get_artifact(job_id)
+    if path is None:
         raise HTTPException(404, "导出文件已过期或不存在")
+    fname = str(info.get("filename") or f"{proj['slug']}-验收包.zip")
     return FileResponse(
         str(path),
         media_type="application/zip",

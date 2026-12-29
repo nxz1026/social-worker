@@ -29,6 +29,24 @@ def invalidate_v7_dashboard_cache() -> None:
         _DASHBOARD_CACHE.clear()
 
 
+def finish_v7_write(
+    conn: Any,
+    user: dict[str, Any],
+    action: str,
+    *,
+    project: str = "",
+    target: str = "",
+    detail: dict[str, Any] | None = None,
+) -> None:
+    """写操作统一收尾：立即失效驾驶舱短缓存并安全写入审计日志。"""
+    invalidate_v7_dashboard_cache()
+    try:
+        from api.shared import audit as _audit_mod
+        _audit_mod.audit(conn, user.get("id"), action, project=project, target=target, detail=detail)
+    except Exception:
+        pass
+
+
 def get_v7_dashboard_cache(user_key: tuple[Any, ...]) -> dict[str, Any] | None:
     now = time.monotonic()
     with _DASHBOARD_CACHE_LOCK:

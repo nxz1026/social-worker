@@ -379,3 +379,48 @@ def find_duplicate_invoices(
             (inv,),
         )
     return [_hydrate_asset_row(r) for r in rows if r is not None]
+
+
+def store_generated_deliverable(
+    conn: Any,
+    data: bytes,
+    *,
+    project_id: str,
+    unit_id: str | None,
+    deliverable_key: str,
+    filename: str,
+    media_kind: str = "docx",
+    mime_type: str = "",
+    uploaded_by: str = "",
+    extracted_meta: dict[str, Any] | None = None,
+    source: str = "generated",
+    based_on_facts_rev: int | None = None,
+    facts_snapshot: dict[str, Any] | None = None,
+    blobs_root: Path | str | None = None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """统一交付物落盘：写入 content-addressed blob 并 upsert v7_deliverables。"""
+    from . import repo as _repo
+
+    asset = put_blob(
+        conn,
+        data,
+        orig_filename=filename,
+        project_id=project_id,
+        unit_id=unit_id,
+        mime_type=mime_type,
+        media_kind=media_kind,
+        uploaded_by=uploaded_by,
+        extracted_meta=extracted_meta,
+        blobs_root=blobs_root,
+    )
+    dlv = _repo.upsert_deliverable(
+        conn,
+        project_id=project_id,
+        unit_id=unit_id,
+        deliverable_key=deliverable_key,
+        current_asset_id=asset["id"],
+        source=source,
+        based_on_facts_rev=based_on_facts_rev,
+        facts_snapshot=facts_snapshot,
+    )
+    return asset, dlv

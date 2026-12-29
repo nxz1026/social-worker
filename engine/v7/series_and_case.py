@@ -316,25 +316,18 @@ def generate_case_deliverables(
         out_path = Path(out_name)
         try:
             _fill.render(Path(tpl_path), out_path, fill_data)
-            asset = _blobs.put_blob(
+            asset, dlv = _blobs.store_generated_deliverable(
                 conn,
                 out_path.read_bytes(),
-                orig_filename=export_name,
-                project_id=unit["project_id"],
-                unit_id=case_unit_id,
-                media_kind="docx",
-                extracted_meta={"deliverable_key": dkey, "anonymized": True},
-                blobs_root=blobs_root,
-            )
-            dlv = _repo.upsert_deliverable(
-                conn,
                 project_id=unit["project_id"],
                 unit_id=case_unit_id,
                 deliverable_key=dkey,
-                current_asset_id=asset["id"],
-                source="generated",
+                filename=export_name,
+                media_kind="docx",
+                extracted_meta={"deliverable_key": dkey, "anonymized": True},
                 based_on_facts_rev=int(facts.get("facts_rev") or 1),
                 facts_snapshot={"pseudonym": pseudonym, "note_count": len(timeline_entries)},
+                blobs_root=blobs_root,
             )
             rendered.append({"deliverable_key": dkey, "asset_id": asset["id"], "deliverable": dlv})
         finally:

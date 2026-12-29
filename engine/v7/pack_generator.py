@@ -439,26 +439,19 @@ def _render_and_store(
     out_path = Path(tmp_name)
     try:
         render_res = _fill.render(tpl_path, out_path, fill_data, images=images)
-        asset = _blobs.put_blob(
+        asset, dlv = _blobs.store_generated_deliverable(
             conn,
             out_path.read_bytes(),
-            orig_filename=export_name,
-            project_id=project_id,
-            unit_id=unit_id,
-            media_kind="xlsx" if suffix == ".xlsx" else "docx",
-            uploaded_by=uploaded_by,
-            extracted_meta={"deliverable_key": deliverable_key, "render_stats": render_res},
-            blobs_root=blobs_root,
-        )
-        dlv = _repo.upsert_deliverable(
-            conn,
             project_id=project_id,
             unit_id=unit_id,
             deliverable_key=deliverable_key,
-            current_asset_id=asset["id"],
-            source="generated",
+            filename=export_name,
+            media_kind="xlsx" if suffix == ".xlsx" else "docx",
+            uploaded_by=uploaded_by,
+            extracted_meta={"deliverable_key": deliverable_key, "render_stats": render_res},
             based_on_facts_rev=int(facts.get("facts_rev") or 1),
             facts_snapshot=_snapshot_of(facts),
+            blobs_root=blobs_root,
         )
         return {"deliverable_key": deliverable_key, "asset_id": asset["id"], "filename": export_name, "deliverable": dlv}
     finally:
@@ -955,26 +948,19 @@ def generate_finance_pack(
             out_path = Path(out_name)
             try:
                 _inv_report.render_detail(inv_rows, out_path, template=det_tpl)
-                asset = _blobs.put_blob(
+                asset, dlv = _blobs.store_generated_deliverable(
                     conn,
                     out_path.read_bytes(),
-                    orig_filename="发票明细表.xlsx",
-                    project_id=pid,
-                    unit_id=unit_id,
-                    media_kind="xlsx",
-                    uploaded_by=uploaded_by,
-                    extracted_meta={"collection_key": "invoices", "deliverable_key": "invoice_detail"},
-                    blobs_root=blobs_root,
-                )
-                dlv = _repo.upsert_deliverable(
-                    conn,
                     project_id=pid,
                     unit_id=unit_id,
                     deliverable_key="invoice_detail",
-                    current_asset_id=asset["id"],
-                    source="generated",
+                    filename="发票明细表.xlsx",
+                    media_kind="xlsx",
+                    uploaded_by=uploaded_by,
+                    extracted_meta={"collection_key": "invoices", "deliverable_key": "invoice_detail"},
                     based_on_facts_rev=int(facts.get("facts_rev") or 1),
                     facts_snapshot=_snapshot_of(facts),
+                    blobs_root=blobs_root,
                 )
                 generated_list.append(
                     {"deliverable_key": "invoice_detail", "asset_id": asset["id"], "filename": "发票明细表.xlsx", "deliverable": dlv}
@@ -1008,26 +994,19 @@ def generate_finance_pack(
                         rmb_upper=fill_data["人民币大写"],
                     )
                     r_fname = str(r_spec.get("export_pattern") or "21-报销单.xlsx").replace("{ext}", r_tpl.suffix.lower())
-                    r_asset = _blobs.put_blob(
+                    r_asset, r_dlv = _blobs.store_generated_deliverable(
                         conn,
                         r_out_path.read_bytes(),
-                        orig_filename=r_fname,
-                        project_id=pid,
-                        unit_id=unit_id,
-                        media_kind="xlsx",
-                        uploaded_by=uploaded_by,
-                        extracted_meta={"collection_key": "invoices", "deliverable_key": "reimbursement"},
-                        blobs_root=blobs_root,
-                    )
-                    r_dlv = _repo.upsert_deliverable(
-                        conn,
                         project_id=pid,
                         unit_id=unit_id,
                         deliverable_key="reimbursement",
-                        current_asset_id=r_asset["id"],
-                        source="generated",
+                        filename=r_fname,
+                        media_kind="xlsx",
+                        uploaded_by=uploaded_by,
+                        extracted_meta={"collection_key": "invoices", "deliverable_key": "reimbursement"},
                         based_on_facts_rev=int(facts.get("facts_rev") or 1),
                         facts_snapshot=_snapshot_of(facts),
+                        blobs_root=blobs_root,
                     )
                     generated_list.append(
                         {"deliverable_key": "reimbursement", "asset_id": r_asset["id"], "filename": r_fname, "deliverable": r_dlv}
