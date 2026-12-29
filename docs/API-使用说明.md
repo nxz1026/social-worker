@@ -86,7 +86,7 @@
 | `DELETE` | `/api/v7/projects/{project_id}/deliverables/{deliverable_key}` | `editor` / `supervisor` / `admin` | 删除项目级档案交付物 |
 | `POST` | `/api/v7/projects/{project_id}/reports/generate` | `editor` / `supervisor` / `admin` | 一键起草阶段汇报（`quarterly`/`midterm`/`final` `.docx` 及 `progress_table`/`media_list` `.xlsx`） |
 | `POST` | `/api/v7/projects/{project_id}/units/batch-workflow` | `editor` / `supervisor` / `admin` | 对项目下多个服务单元执行批量审阅流转 |
-| `POST` | `/api/v7/projects/{project_id}/export-pack/jobs` | 登录 | 创建项目总包异步导出任务（支持按 `date_start` / `date_end` / `unit_ids` 筛选阶段验收包，返回 `202` + `{job_id, status, download_url}`） |
+| `POST` | `/api/v7/projects/{project_id}/export-pack/jobs` | 登录 | 创建项目总包异步导出任务（磁盘持久化元数据，服务重启不丢任务；支持按 `date_start` / `date_end` / `unit_ids` 筛选阶段验收包，返回 `202` + `{job_id, status, download_url}`） |
 | `GET` | `/api/v7/projects/{project_id}/export-pack/jobs/{job_id}` | 登录 | 查询异步导出任务进度（`queued`/`running`/`ready`/`failed`） |
 | `GET` | `/api/v7/projects/{project_id}/export-pack/jobs/{job_id}/download` | 登录 | 流式下载已就绪的异步导出包 `.zip`（未完成返回 `409`，保留 1h） |
 | `GET` | `/api/v7/projects/{project_id}/units` | 登录 | 列出项目下所有服务单元（附 `occurred_date`、`actual_count`、`settled_amount`） |

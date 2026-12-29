@@ -173,6 +173,7 @@ RETIRED_FILES=(
     "scripts/name_parse.py"
     "engine/ai_tone_corpus.py"
     "engine/ai_tone_eval.py"
+    "api/shared/bg_jobs.py"
     "engine/copilot/user_skills.py"
     "engine/copilot/resolver.py"
     "engine/v7/contact_sheet_matcher.py"

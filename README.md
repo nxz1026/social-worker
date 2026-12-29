@@ -33,7 +33,7 @@ api/                FastAPI 后端（116 个路径 / 142 个 OpenAPI 操作）
                     v7_calendar / copilot / ai_tone / people / kb / templates / client_ops
 engine/             业务引擎
   feature_flags.py  独立模块开关（SW_ENABLE_PPT / SW_ENABLE_AI_TONE）
-  v7/               PG+Blob 单一真相源（repo / blob_store / inbox_pipeline /
+  v7/               PG+Blob 单一真相源（repo / blob_store / async_jobs / inbox_pipeline /
                     pack_generator / stage_reports / series_and_case / local_ocr /
                     ppt_builder / ppt_jobs / ppt/ / audit_engine / ledger / exporter）
   kb_backend.py     统一机构资料中心（PG kb_documents 索引）
@@ -41,11 +41,11 @@ engine/             业务引擎
   fill.py           docx/xlsx 模板填充
   ai_tone.py        务实文风改写与去 AI 味
   backup.py         Google Drive 异地备份（供夜间定时任务脚本调用）
-web-src/            Vue 3.5 + TS + Vite + PWA 源码（编译产物输出至 web/）
+web-src/            Vue 3.5 + TS + Vite + PWA 源码（含 BaseModal / useInboxUpload，产物输出至 web/）
 scripts/            audit.py（v7 日报）/ sw_backup*.py / sw_drive_watch.py /
                     people_followup_notify.py / publish_desktop_release.sh /
                     verify_assets.py / run_tests.sh
-config/suites/      声明式归档套系配置（<suite>.yaml）
+config/suites/      声明式归档套系配置（_defaults.yaml 默认基线 + <suite>.yaml）
 migrations/         PostgreSQL schema 迁移（000–016，含 014–016 Wave 2–4 表）
 docs/               API 文档、部署说明、设计方案与协议文档
 tests/              单元测试、资产验证与隐私/契约守卫
