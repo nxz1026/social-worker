@@ -101,12 +101,10 @@ def verify_pptx_bytes(
         return report
 
     page_ok = expected_pages is None or report["slide_count"] == int(expected_pages)
-    notes_ok = report["slide_count"] > 0 and report["notes_complete_count"] >= report["slide_count"]
     report["ok"] = bool(
         report["zip_ok"]
         and report["slide_count"] > 0
         and page_ok
         and not report["over_budget_slides"]
-        and notes_ok
     )
     return report

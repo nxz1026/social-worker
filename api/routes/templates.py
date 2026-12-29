@@ -17,10 +17,6 @@ from engine import suites as _suites
 router = APIRouter(tags=["templates"])
 
 _ARCHIVE_MAX_BYTES = 50 * 1024 * 1024
-NO_GENERATE = {
-    "决算表": "需按实际票据人工填写，系统只做校验不生成",
-    "报销单": "需按实际票据人工填写，系统只做校验不生成",
-}
 
 
 def _lib_dir() -> Path:
@@ -40,8 +36,13 @@ def _template_entry(p: Path, suite_name: str, lib: Path) -> dict:
     except Exception:
         placeholders = []
     name = p.stem
-    canon = _suites.canonical_template_name(name, library_dir=lib)
-    reason = NO_GENERATE.get(name) or NO_GENERATE.get(canon, "")
+    _suites.canonical_template_name(name, library_dir=lib)
+    schema = _suites.load_suite_schema(suite_name, library_dir=lib) if hasattr(_suites, "load_suite_schema") else {}
+    reason = ""
+    if isinstance(schema, dict):
+        disabled = schema.get("no_generate") or {}
+        if isinstance(disabled, dict) and name in disabled:
+            reason = str(disabled[name] or "")
     return {
         "name": name,
         "suite": suite_name,

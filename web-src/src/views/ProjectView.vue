@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { apiDownloadUrl } from '@/api/http';
+import { apiDownloadUrl, apiFetch } from '@/api/http';
 import { UNIT_KIND_LABELS, WF_LABELS } from '@/api/constants';
-import { notifyPet } from '@/api/swHost';
+import { hasSwHost } from '@/api/swHost';
 import { v7Api, type BudgetLine, type IndicatorItem, type ProjectLedger, type ProjectSummary, type ServiceUnit } from '@/api/v7';
 import { canWrite, toast } from '@/stores/session';
 import { getStored, projectLocalDirKey, setStored } from '@/stores/storage';
@@ -56,9 +56,6 @@ async function load() {
     indicators.value = res.indicators || [];
     projDocs.value = res.project_deliverables || [];
     ledger.value = res.ledger;
-    if (project.value && !project.value.has_proposal_doc) {
-      notifyPet('scold', '小本本记好啦，补传项目书就能自动拆活动～');
-    }
   } catch (err) {
     toast(err instanceof Error ? err.message : '加载项目失败', 'err');
   }
@@ -92,16 +89,56 @@ async function createUnit() {
   }
 }
 
+interface ExportPackJob {
+  job_id: string;
+  status: string;
+  filename?: string;
+  download_url?: string;
+  error?: string;
+}
+
+const exportBusy = ref(false);
+
+function normalizeDownloadPath(url: string): string {
+  const s = String(url || '').trim();
+  if (s.startsWith('/sw-api/api/')) return s.slice('/sw-api/api'.length);
+  if (s.startsWith('/api/')) return s.slice(4);
+  return s.startsWith('/') ? s : `/${s}`;
+}
+
 async function exportPack() {
-  if (!project.value) return;
+  if (!project.value || exportBusy.value) return;
+  const pid = project.value.id;
+  exportBusy.value = true;
   try {
-    await apiDownloadUrl(
-      `/v7/projects/${encodeURIComponent(project.value.id)}/export-pack`,
-      `${project.value.short_name || project.value.slug}-验收包.zip`,
+    toast('已开始打包项目验收包，请稍候…', 'info');
+    const created = await apiFetch<ExportPackJob>(
+      `/v7/projects/${encodeURIComponent(pid)}/export-pack/jobs`,
+      { method: 'POST' },
     );
+    const jid = String(created.job_id || '');
+    if (!jid) throw new Error('导出任务创建失败，未返回任务编号');
+    let job = created;
+    for (let i = 0; i < 120; i += 1) {
+      if (job.status === 'ready') break;
+      if (job.status === 'failed') {
+        throw new Error(job.error ? `打包失败：${job.error}` : '打包失败，请稍后重试');
+      }
+      await new Promise((resolve) => window.setTimeout(resolve, 1500));
+      job = await apiFetch<ExportPackJob>(
+        `/v7/projects/${encodeURIComponent(pid)}/export-pack/jobs/${encodeURIComponent(jid)}`,
+      );
+    }
+    if (job.status !== 'ready') throw new Error('打包超时，请稍后重试');
+    const dlPath = normalizeDownloadPath(
+      job.download_url || `/v7/projects/${encodeURIComponent(pid)}/export-pack/jobs/${encodeURIComponent(jid)}/download`,
+    );
+    await apiDownloadUrl(dlPath, job.filename || `${project.value.short_name || project.value.slug}-验收包.zip`);
     toast('验收包已开始下载', 'ok');
   } catch (err) {
-    toast(err instanceof Error ? err.message : '导出失败', 'err');
+    toast(err instanceof Error ? err.message : '导出失败，请稍后重试', 'err');
+  } finally {
+    exportBusy.value = false;
   }
 }
 
@@ -111,16 +148,13 @@ async function onUploadProposal(ev: Event) {
   inp.value = '';
   if (!f || !project.value) return;
   uploadingProposal.value = true;
-  notifyPet('thinking', '正在解析项目书…');
   try {
     const res = await v7Api.uploadProjectProposal(project.value.id, f);
     const cnt = (res.created_units || []).length;
     toast(`项目书已上传，自动拆分 ${cnt} 项活动`, 'ok');
-    notifyPet('celebrate', '项目书拆解完成！');
     await load();
   } catch (err) {
     toast(err instanceof Error ? err.message : '上传项目书失败', 'err');
-    notifyPet('rescue', '解析遇到小状况，再试一次看看');
   } finally {
     uploadingProposal.value = false;
   }
@@ -193,6 +227,7 @@ onMounted(async () => {
             {{ uploadingProposal ? '解析拆分中…' : '上传项目书并拆活动' }}
           </button>
           <button
+            v-if="hasSwHost()"
             class="btn sm"
             type="button"
             :title="localProjectDir ? `已绑定：${localProjectDir}` : '指定 Windows 本地项目目录（按服务端规范补齐缺失文件夹和文件）'"
@@ -210,7 +245,9 @@ onMounted(async () => {
             {{ isTaskRunning(project ? `ppt:${project.id}` : '') ? '⏳ PPT 生成中…' : '📊 生成汇报 PPT' }}
           </button>
           <button v-if="canWrite" class="btn primary sm" type="button" @click="showNewUnit = true">+ 新建活动</button>
-          <button class="btn sm" type="button" @click="exportPack">导出整项目验收包 (.zip)</button>
+          <button class="btn sm" type="button" :disabled="exportBusy" @click="exportPack">
+            {{ exportBusy ? '⏳ 正在打包…' : '导出整项目验收包 (.zip)' }}
+          </button>
         </div>
       </div>
 

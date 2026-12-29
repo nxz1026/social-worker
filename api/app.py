@@ -33,7 +33,6 @@ from api.errors import ApiError  # noqa: E402
 from api.shared import audit as _audit_mod  # noqa: E402
 from api.state import PG_DSN, ROOT  # noqa: E402
 from api.routes import ai_tone as _r_ai_tone  # noqa: E402
-from api.routes import backup as _r_backup  # noqa: E402
 from api.routes import client_ops as _r_client_ops  # noqa: E402
 from api.routes import copilot as _r_copilot  # noqa: E402
 from api.routes import kb as _r_kb  # noqa: E402
@@ -112,7 +111,6 @@ for _router in (
     _r_ai_tone.router,
     _r_kb.router,
     _r_people.router,
-    _r_backup.router,
     _r_client_ops.router,
 ):
     app.include_router(_router)

@@ -209,19 +209,7 @@ class CopilotToolbox:
             self.emit_card(card)
 
     def _user_habit_suffix(self) -> str:
-        try:
-            from . import user_skills as _user_skills
-            prof = _user_skills.get_user_skill(int(self.user["id"])).get("profile") or {}
-            bits: list[str] = []
-            if prof.get("preferred_style"):
-                bits.append(f"优先文风：{prof['preferred_style']}")
-            if prof.get("writing_habits"):
-                bits.append(f"个人写作习惯：{'；'.join(prof['writing_habits'])}")
-            if prof.get("avoid_phrases"):
-                bits.append(f"避免表达：{'；'.join(prof['avoid_phrases'])}")
-            return ("（用户个人习惯参考：" + "，".join(bits) + "）") if bits else ""
-        except Exception:
-            return ""
+        return ""
 
     def execute(self, name: str, raw_args: dict[str, Any] | str) -> dict[str, Any]:
         if isinstance(raw_args, str):

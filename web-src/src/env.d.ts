@@ -10,11 +10,8 @@ interface SwHostBridge {
   platform?: string;
   version?: string;
   capabilities?: string[];
-  openFile?: (opts: Record<string, unknown>) => Promise<unknown>;
   openDeliverable?: (opts: Record<string, unknown>) => Promise<unknown>;
-  openExcelSync?: (opts: Record<string, unknown>) => Promise<unknown>;
   openPrintPdf?: (opts: Record<string, unknown>) => Promise<unknown>;
-  uploadLocalFile?: (opts: Record<string, unknown>) => Promise<unknown>;
   uploadToInbox?: (opts: Record<string, unknown>) => Promise<unknown>;
   exportUnitToLocalDir?: (opts: Record<string, unknown>) => Promise<unknown>;
   peekPendingFiles?: () => Promise<{ ok: boolean; paths: string[] }>;
@@ -30,8 +27,6 @@ interface SwHostBridge {
   setServerConfig?: (opts: Record<string, unknown>) => Promise<Record<string, unknown>>;
   uploadDiagnostics?: () => Promise<unknown>;
   checkUpdate?: () => Promise<unknown>;
-  setPetState?: (state: 'idle' | 'thinking' | 'celebrate' | 'rescue' | 'scold', message?: string) => Promise<unknown>;
-  setPetVisible?: (visible: boolean) => Promise<unknown>;
 }
 
 interface Window {

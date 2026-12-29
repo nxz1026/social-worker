@@ -247,55 +247,31 @@ def admin_audit(limit: int = 100, conn=Depends(db), user=Depends(require_admin))
         for r in rows]}
 
 
-@router.get("/api/admin/users/{uid}/credentials")
-def admin_get_user_credentials(uid: int, conn=Depends(db), user=Depends(require_admin)):
+@router.get("/api/admin/ai-config")
+def admin_get_ai_config(conn=Depends(db), user=Depends(require_admin)):
     from . import user_creds as _uc
-    with conn.cursor() as cur:
-        cur.execute("SELECT id, username, role FROM users WHERE id=%s", (uid,))
-        row = cur.fetchone()
-    if not row:
-        raise HTTPException(404, "用户不存在")
-    return {
-        "user_id": row[0],
-        "username": row[1],
-        "role": row[2],
-        "credentials": _uc.get_user_masked_creds(conn, uid),
-        "sources": _uc.get_user_cred_sources(conn, uid),
-    }
+    return _uc.get_agency_llm_status(conn)
 
 
-@router.put("/api/admin/users/{uid}/credentials")
-def admin_put_user_credentials(uid: int, body: dict, request: Request,
-                               conn=Depends(db), user=Depends(require_admin)):
+@router.put("/api/admin/ai-config")
+def admin_put_ai_config(body: dict, request: Request,
+                        conn=Depends(db), user=Depends(require_admin)):
     from . import user_creds as _uc
-    with conn.cursor() as cur:
-        cur.execute("SELECT id FROM users WHERE id=%s", (uid,))
-        if not cur.fetchone():
-            raise HTTPException(404, "用户不存在")
-    updated = {}
-    for prov in _uc.PROVIDERS:
-        if prov in body and isinstance(body[prov], dict):
-            updated[prov] = _uc.upsert_user_cred(conn, uid, prov, body[prov])
-    audit(conn, user["id"], "update_user_credentials", target=str(uid),
-          detail={"providers": list(updated.keys())}, ip=request.client.host)
-    return {
-        "ok": True,
-        "credentials": _uc.get_user_masked_creds(conn, uid),
-        "sources": _uc.get_user_cred_sources(conn, uid),
-    }
+    try:
+        saved = _uc.upsert_agency_llm(conn, body or {})
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+    audit(conn, user["id"], "update_agency_ai_config", target="agency:llm",
+          detail={"base_url": saved.get("base_url", ""), "model_id": saved.get("model_id", "")},
+          ip=request.client.host if request.client else "")
+    return {"ok": True, **_uc.get_agency_llm_status(conn)}
 
 
-@router.delete("/api/admin/users/{uid}/credentials/{provider}")
-def admin_delete_user_credential(uid: int, provider: str, request: Request,
-                                   conn=Depends(db), user=Depends(require_admin)):
+@router.delete("/api/admin/ai-config")
+def admin_delete_ai_config(request: Request,
+                           conn=Depends(db), user=Depends(require_admin)):
     from . import user_creds as _uc
-    if provider not in _uc.PROVIDERS:
-        raise HTTPException(400, f"不支持的凭据类型: {provider}")
-    _uc.delete_user_cred(conn, uid, provider)
-    audit(conn, user["id"], "delete_user_credential", target=f"{uid}:{provider}",
-          ip=request.client.host)
-    return {
-        "ok": True,
-        "credentials": _uc.get_user_masked_creds(conn, uid),
-        "sources": _uc.get_user_cred_sources(conn, uid),
-    }
+    _uc.delete_agency_llm(conn)
+    audit(conn, user["id"], "delete_agency_ai_config", target="agency:llm",
+          ip=request.client.host if request.client else "")
+    return {"ok": True, **_uc.get_agency_llm_status(conn)}

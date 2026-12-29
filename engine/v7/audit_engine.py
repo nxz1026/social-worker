@@ -353,7 +353,7 @@ def _check_brief_materials(
                 "item_name": name,
                 "amount": amt,
                 "fingerprint": _fp("EXPENSE_MISSING_IN_BRIEF", name, f"{amt:.2f}", brief_dlv.get("current_asset_id")),
-                "actions": ["dismiss", "match_photos", "open_wps"],
+                "actions": ["dismiss", "open_wps"],
             })
     return lights
 

@@ -76,8 +76,18 @@ const LAYOUT_LABELS: Record<string, string> = {
 const BENTO_LABELS: Record<string, string> = {
   two_col: '两栏',
   asymmetric: '主次',
-  hero_top: '顶部英雄',
+  hero_top: '大图置顶',
 };
+
+const PRESETS = [
+  { value: 'progress', label: '季度推进汇报', desc: '按时间线展示已完成活动、进度与下一步安排' },
+  { value: 'evaluation', label: '中期或结项验收汇报', desc: '突出指标完成、经费执行与成效亮点' },
+  { value: 'publicity', label: '对外宣传展示', desc: '突出居民故事与项目特色，适合对外宣讲' },
+];
+
+function applyPreset(purpose: string) {
+  pptForm.value.purpose = purpose;
+}
 
 function layoutLabel(layout: string): string {
   return LAYOUT_LABELS[layout] || layout;
@@ -270,70 +280,79 @@ const canDeleteSlide = computed(() => {
 
       <!-- 步骤 1：参数配置 -->
       <template v-if="wizardStep === 1">
-        <h3 class="card-title" style="margin: 0 0 8px;">📊 生成汇报 PPT（原生可编辑 .pptx）</h3>
+        <h3 class="card-title" style="margin: 0 0 8px;">📊 生成汇报 PPT</h3>
         <div class="stack" style="gap: 10px;">
-          <div class="row" style="gap: 8px;">
-            <label class="field" style="flex: 1;">
-              <span>开始日期</span>
-              <input v-model="pptForm.date_start" type="date" @change="refreshPptPreview" />
-            </label>
-            <label class="field" style="flex: 1;">
-              <span>结束日期</span>
-              <input v-model="pptForm.date_end" type="date" @change="refreshPptPreview" />
-            </label>
+          <div class="muted" style="font-size: 12px;">先选一个用途，系统会按对应结构生成；需要细调再展开「更多选项」。</div>
+          <div class="row" style="gap: 8px; align-items: stretch; flex-wrap: wrap;">
+            <button
+              v-for="p in PRESETS"
+              :key="p.value"
+              class="btn"
+              :class="{ primary: pptForm.purpose === p.value }"
+              type="button"
+              style="flex: 1 1 180px; flex-direction: column; align-items: flex-start; gap: 3px; padding: 10px 12px; text-align: left;"
+              @click="applyPreset(p.value)"
+            >
+              <strong>{{ p.label }}</strong>
+              <span class="muted" style="font-size: 11.5px; white-space: normal;">{{ p.desc }}</span>
+            </button>
           </div>
           <div class="muted" style="font-size: 12px; padding: 6px 8px; background: var(--surface); border-radius: 6px; border: 1px solid var(--border);">
             {{ pptPreviewText || '不填日期默认覆盖全部已开展活动' }}
           </div>
-          <label class="field">
-            <span>PPT 模板</span>
-            <select v-model="pptForm.template_id">
-              <option value="huadu_classic">花都微格 · 深墨绿暖米（默认）</option>
-              <option value="sky_bright">亮色调 · 浅天蓝清爽风</option>
-              <option value="party_red">党建红 · 暖金督导风</option>
-              <option value="civic_blue">政务蓝 · 清晰推进风</option>
-            </select>
-          </label>
-          <div class="row" style="gap: 8px;">
-            <label class="field" style="flex: 1;">
-              <span>会议目的 / 用途</span>
-              <select v-model="pptForm.purpose">
-                <option value="evaluation">中期 / 末期评估汇报</option>
-                <option value="publicity">宣传展示 / 对外宣讲</option>
-                <option value="progress">工作推进 / 内部复盘</option>
-                <option value="party">党建 / 上级督导汇报</option>
-              </select>
+          <details class="stack" style="gap: 8px;">
+            <summary style="cursor: pointer; font-size: 12.5px; font-weight: 600;">更多选项</summary>
+            <div class="row" style="gap: 8px;">
+              <label class="field" style="flex: 1;">
+                <span>开始日期</span>
+                <input v-model="pptForm.date_start" type="date" @change="refreshPptPreview" />
+              </label>
+              <label class="field" style="flex: 1;">
+                <span>结束日期</span>
+                <input v-model="pptForm.date_end" type="date" @change="refreshPptPreview" />
+              </label>
+            </div>
+            <div class="row" style="gap: 8px;">
+              <label class="field" style="flex: 1;">
+                <span>PPT 模板</span>
+                <select v-model="pptForm.template_id">
+                  <option value="huadu_classic">花都微格 · 深墨绿暖米（默认）</option>
+                  <option value="sky_bright">亮色调 · 浅天蓝清爽风</option>
+                  <option value="party_red">党建红 · 暖金督导风</option>
+                  <option value="civic_blue">政务蓝 · 清晰推进风</option>
+                </select>
+              </label>
+              <label class="field" style="flex: 1;">
+                <span>写作风格</span>
+                <select v-model="pptForm.style">
+                  <option value="务实">务实风</option>
+                  <option value="平实">平实风</option>
+                  <option value="党建">党建风</option>
+                  <option value="轻松活泼">轻松活泼</option>
+                </select>
+              </label>
+            </div>
+            <label class="field">
+              <span>自定义标题（可选）</span>
+              <input v-model="pptForm.title" placeholder="留空则按项目名 + 用途自动生成" />
             </label>
-            <label class="field" style="flex: 1;">
-              <span>写作风格</span>
-              <select v-model="pptForm.style">
-                <option value="务实">务实风</option>
-                <option value="平实">平实风</option>
-                <option value="党建">党建风</option>
-                <option value="轻松活泼">轻松活泼</option>
-              </select>
+            <div class="stack" style="gap: 4px; font-size: 13px;">
+              <span class="muted" style="font-size: 12px;">常见补充要求：</span>
+              <label class="row" style="gap: 6px;"><input v-model="pptForm.compact_max_10" type="checkbox" /> 控制在 10 页以内（精简版）</label>
+              <label class="row" style="gap: 6px;"><input v-model="pptForm.hide_expense_detail" type="checkbox" /> 隐藏经费明细</label>
+              <label class="row" style="gap: 6px;"><input v-model="pptForm.highlight_stories" type="checkbox" /> 突出居民反馈与暖心故事</label>
+              <label class="row" style="gap: 6px;"><input v-model="pptForm.include_pending_slide" type="checkbox" /> 末尾附「待开展活动排期」页</label>
+              <label class="row" style="gap: 6px;"><input v-model="pptForm.use_llm" type="checkbox" /> AI 自动优化讲述逻辑</label>
+            </div>
+            <label class="field">
+              <span>自由补充要求（可选）</span>
+              <textarea v-model="pptForm.custom_prompt" rows="2" placeholder="如：给街道领导看，重点突出青少年共治亮点" />
             </label>
-          </div>
-          <label class="field">
-            <span>自定义标题（可选）</span>
-            <input v-model="pptForm.title" placeholder="留空则按项目名 + 用途自动生成" />
-          </label>
-          <div class="stack" style="gap: 4px; font-size: 13px;">
-            <span class="muted" style="font-size: 12px;">常见补充要求：</span>
-            <label class="row" style="gap: 6px;"><input v-model="pptForm.compact_max_10" type="checkbox" /> 控制在 10 页以内（精简版）</label>
-            <label class="row" style="gap: 6px;"><input v-model="pptForm.hide_expense_detail" type="checkbox" /> 隐藏经费明细</label>
-            <label class="row" style="gap: 6px;"><input v-model="pptForm.highlight_stories" type="checkbox" /> 突出居民反馈与暖心故事</label>
-            <label class="row" style="gap: 6px;"><input v-model="pptForm.include_pending_slide" type="checkbox" /> 末尾附「待开展活动排期」页</label>
-            <label class="row" style="gap: 6px;"><input v-model="pptForm.use_llm" type="checkbox" /> 启用 LLM 润色故事线与串台词（整份最多调 1 次）</label>
-          </div>
-          <label class="field">
-            <span>自由补充要求（可选）</span>
-            <textarea v-model="pptForm.custom_prompt" rows="2" placeholder="如：给街道领导看，重点突出青少年共治亮点" />
-          </label>
+          </details>
           <div class="row" style="justify-content: flex-end; gap: 8px;">
             <button class="btn" type="button" @click="emit('update:modelValue', false)">取消</button>
             <button class="btn" type="button" :disabled="pptBusy || planBusy" @click="generatePptDirect">
-              直接生成 .pptx
+              直接生成 PPT
             </button>
             <button class="btn primary" type="button" :disabled="pptBusy || planBusy" @click="generateDeckPlan">
               {{ planBusy ? '生成大纲中…' : '① 生成大纲便利贴' }}
@@ -346,7 +365,7 @@ const canDeleteSlide = computed(() => {
       <template v-else-if="wizardStep === 2 && deckSpec">
         <h3 class="card-title" style="margin: 0 0 4px;">📝 大纲便利贴（{{ deckSpec.slides.length }} 页）</h3>
         <p class="muted" style="font-size: 12px; margin: 0 0 10px;">
-          像便利贴一样撕页、换序、改标题或版式；确认后 0 Token 渲染为原生可编辑 .pptx
+          像便利贴一样撕页、换序、改标题或版式；确认后快速生成可编辑的 PPT
         </p>
         <div class="stack" style="gap: 8px;">
           <!-- 逐页卡片 -->
@@ -382,10 +401,10 @@ const canDeleteSlide = computed(() => {
               <input v-model="slide.subtitle" placeholder="页副标题（可选）" />
             </label>
 
-            <!-- Bento 版式下拉（仅 story_case） -->
+            <!-- 图文排版下拉（仅 story_case） -->
             <div v-if="slide.layout === 'story_case'" style="margin-bottom: 6px;">
               <label class="field">
-                <span style="font-size: 12px;">Bento 版式</span>
+                <span style="font-size: 12px;">图文排版</span>
                 <select v-model="slide.bento_grid">
                   <option value="">（默认）</option>
                   <option value="two_col">{{ bentoLabel('two_col') }}</option>
@@ -419,7 +438,7 @@ const canDeleteSlide = computed(() => {
           <div class="row" style="justify-content: flex-end; gap: 8px; margin-top: 8px;">
             <button class="btn" type="button" @click="backToStep1">← 返回修改参数</button>
             <button class="btn primary" type="button" :disabled="pptBusy" @click="confirmRender">
-              {{ pptBusy ? '渲染中…' : '② 确认渲染 .pptx（0 Token）' }}
+              {{ pptBusy ? '生成中…' : '② 快速生成 PPT' }}
             </button>
           </div>
         </div>

@@ -4,7 +4,7 @@ import { useRoute } from 'vue-router';
 import { ApiError, apiDownloadUrl } from '@/api/http';
 import { fetchAuthenticatedPreviewUrl, revokeAllPreviewUrls, revokePreviewUrl } from '@/api/blobPreview';
 import { UNIT_KIND_LABELS, WF_LABELS } from '@/api/constants';
-import { exportUnitToLocal, hasSwHost, notifyPet, openDeliverableInWps } from '@/api/swHost';
+import { exportUnitToLocal, hasSwHost, openDeliverableInWps } from '@/api/swHost';
 import { v7Api, type AssetItem, type DeliverableItem, type UnitExpense, type UnitWorkspace } from '@/api/v7';
 import { canWrite, isAdmin, session, toast, type WorkbenchStep } from '@/stores/session';
 import { finishGenTask, isTaskRunning, startGenTask } from '@/stores/tasks';
@@ -214,15 +214,12 @@ async function submitNote(text: string) {
 async function handleFiles(files: File[]) {
   if (!ws.value || !files.length) return;
   busy.value = 'inbox';
-  notifyPet('thinking', '正在帮你整理材料…');
   try {
     const res = await v7Api.uploadInbox(ws.value.unit.id, files, '', false);
     toast(`已分拣 ${res.items.length} 项到收件箱`, 'ok');
-    notifyPet('celebrate', '材料整理好啦 ✨');
     await load();
   } catch (err) {
     toast(err instanceof Error ? err.message : '上传分拣失败', 'err');
-    notifyPet('rescue', '整理遇到点小状况，再试一次吧');
   } finally {
     busy.value = '';
   }
@@ -263,13 +260,11 @@ async function runPack(packKind: string, style = '务实', keys?: string[]) {
   }
   if (packKind === 'post_pack' && (!keys || keys.some((k) => k === 'brief' || k === 'summary')) && !hasPostContentOrPhotos.value) {
     toast('活动后缺少有效内容和活动照片，请先录入实到人数/随手记或上传照片后再生成简报和总结', 'warn');
-    notifyPet('scold', '先补一点活动内容或照片再写简报哦～');
     return;
   }
   const label = keys?.length === 1 ? `${ws.value.unit.title} · ${keys[0]}` : `${ws.value.unit.title} · ${packKind}`;
   const tid = startGenTask(`文档：${label}`, taskKey);
   busy.value = keys?.length === 1 ? keys[0] : packKind;
-  notifyPet('thinking', '正在帮你出稿，稍等一下下…');
   try {
     const res = await v7Api.runPack(ws.value.unit.id, packKind, {
       de_ai: true,
@@ -280,13 +275,11 @@ async function runPack(packKind: string, style = '务实', keys?: string[]) {
     const doneMsg = skipped.length ? `已生成，跳过保护定稿：${skipped.join('、')}` : (keys?.length === 1 ? '已单独重新生成，可在材料清单打开' : '材料已同源生成完成');
     finishGenTask(tid, { status: 'done', message: doneMsg });
     toast(doneMsg, skipped.length ? 'warn' : 'ok');
-    notifyPet('celebrate', '文档包出齐啦，辛苦咯 ✨');
     await load();
   } catch (err) {
     const msg = err instanceof Error ? err.message : '生成失败';
     finishGenTask(tid, { status: 'error', message: msg });
     toast(msg, 'err');
-    notifyPet('rescue', '出稿遇到小状况，我来陪你看看');
   } finally {
     busy.value = '';
   }
@@ -302,7 +295,6 @@ async function uploadOverride(docKey: string, file: File) {
   try {
     await v7Api.uploadDeliverableOverride(ws.value.unit.id, docKey, file);
     toast('已上传覆盖并标记为手动定稿', 'ok');
-    notifyPet('celebrate', '手动定稿已上传锁定 ✨');
     await load();
   } catch (err) {
     toast(err instanceof Error ? err.message : '上传覆盖失败', 'err');
@@ -323,7 +315,7 @@ async function deleteAsset(aid: string) {
   try {
     await v7Api.deleteUnitAsset(ws.value.unit.id, aid);
     if (previewAsset.value?.id === aid) previewAsset.value = null;
-    toast('已移除/解绑该资产并刷新体检', 'ok');
+    toast('已移除该文件，核对提醒已更新', 'ok');
     await load();
   } catch (err) { toast(err instanceof Error ? err.message : '移除资产失败', 'err'); }
 }
@@ -334,25 +326,9 @@ async function dismissAmber(ruleCode: string, fp = '') {
   catch (err) { toast(err instanceof Error ? err.message : '忽略失败', 'err'); }
 }
 
-async function matchPhotos() {
-  if (!ws.value) return;
-  busy.value = 'match';
-  notifyPet('thinking', '正在匹配活动照片…');
-  try {
-    const res = await v7Api.matchPhotos(ws.value.unit.id);
-    toast(`九宫格闭卷找图完成${res.match.used_fallback ? '（已降级本地 OCR）' : ''}`, 'ok');
-    notifyPet('celebrate', '照片匹配完成！');
-    await load();
-  } catch (err) {
-    toast(err instanceof Error ? err.message : '找图失败', 'err');
-    notifyPet('rescue', '照片匹配异常');
-  } finally { busy.value = ''; }
-}
-
 async function doWorkflow(action: 'submit' | 'approve' | 'reject' | 'reopen', comment = '') {
   if (!ws.value) return;
   if (action === 'submit' && (ws.value.audit?.red_lights || []).length > 0) {
-    notifyPet('scold', '提交前还差几处小核对哦～');
     toast('提交前还有几处需要核对的小项，处理完就可以啦', 'warn');
     return;
   }
@@ -360,18 +336,16 @@ async function doWorkflow(action: 'submit' | 'approve' | 'reject' | 'reopen', co
     await v7Api.workflow(ws.value.unit.id, action, comment);
     showReject.value = false; rejectComment.value = '';
     toast('状态已更新', 'ok');
-    if (action === 'submit' || action === 'approve') notifyPet('celebrate', '太棒啦！这一步搞定，记得喝口水～');
     await load();
   } catch (err) {
     toast(err instanceof Error ? err.message : '流转失败', 'err');
-    if ((ws.value.audit?.red_lights || []).length > 0) notifyPet('scold', '提交前还差几处小核对哦～');
   }
 }
 
 async function openWps(key: string) {
   if (!ws.value) return;
   const aid = dlvByKey.value[key]?.current_asset_id;
-  if (!aid) { toast('该材料尚未生成，请先点击对应脉冲包按钮', 'warn'); return; }
+  if (!aid) { toast('该材料尚未生成，请先点击上方一键生成按钮', 'warn'); return; }
   const asset = assetById.value[aid];
   const seqPrefix = ws.value.unit.seq_no ? String(ws.value.unit.seq_no).padStart(2, '0') + '-' : '';
   const activitySubdir = `${seqPrefix}${ws.value.unit.title || ws.value.unit.id}`.replace(/[\\/:*?"<>|]/g, '_');
@@ -386,7 +360,6 @@ async function rollback(key: string) {
   try {
     await v7Api.rollbackDeliverable(ws.value.unit.id, key);
     toast('已回滚至上一版本', 'ok');
-    notifyPet('rescue', '已安全回退到上一版，别担心～');
     await load();
   } catch (err) {
     if (err instanceof ApiError && err.status === 409 && err.code === 'WPS_LOCK_ROLLBACK') {
@@ -398,7 +371,6 @@ async function rollback(key: string) {
           reason: '用户在工作台确认回滚 WPS 精修稿',
         });
         toast('已强制回滚至上一版本（原精修稿已留存历史）', 'ok');
-        notifyPet('rescue', '已安全回退到上一版，精修稿还在历史里哦～');
         await load();
       } catch (err2) {
         toast(err2 instanceof Error ? err2.message : '回滚失败', 'err');
@@ -558,7 +530,7 @@ onUnmounted(() => {
         <div><b>督导批注（{{ ws.unit.workflow_by || '督导' }}）：</b>{{ ws.unit.workflow_note }}</div>
       </div>
 
-      <AuditLightsBar :red-lights="ws.audit.red_lights" :amber-lights="ws.audit.amber_lights" :busy="busy" @match-photos="matchPhotos" @open-wps="openWps" @dismiss="dismissAmber" />
+      <AuditLightsBar :red-lights="ws.audit.red_lights" :amber-lights="ws.audit.amber_lights" :busy="busy" @open-wps="openWps" @dismiss="dismissAmber" />
     </section>
 
     <UnitInboxPanel v-if="canWrite && step !== 'pre'" :pending="ws.inbox_pending" :asset-by-id="assetById" :preview-urls="previewUrls" :busy="busy" :hint="inboxHint" @submit-note="submitNote" @upload-files="handleFiles" @resolve="resolveInbox" />
@@ -578,7 +550,6 @@ onUnmounted(() => {
       @save-facts="saveFacts"
       @add-expense="addExpenseRow"
       @remove-expense="(i) => expensesDraft.splice(i, 1)"
-      @match-photos="matchPhotos"
       @preview="(a) => previewAsset = a"
       @delete-asset="deleteAsset"
       @toggle-tag="togglePhotoTag"
@@ -625,7 +596,7 @@ onUnmounted(() => {
         <img v-if="previewAsset.media_kind === 'photo' && previewUrls[previewAsset.id]" :src="previewUrls[previewAsset.id]" referrerpolicy="no-referrer" loading="lazy" style="max-width: 100%; border-radius: 8px;" />
         <iframe v-else-if="previewUrls[previewAsset.id]" :src="previewUrls[previewAsset.id]" referrerpolicy="no-referrer" loading="lazy" title="文件预览" style="width: 100%; height: 65vh; border: 1px solid var(--border); border-radius: 8px;" />
         <div v-else-if="previewErrors[previewAsset.id]" class="muted" style="padding: 24px; text-align: center;">{{ previewErrors[previewAsset.id] }}</div>
-        <div v-else class="muted" style="padding: 24px; text-align: center;">正在加载受鉴权预览…</div>
+        <div v-else class="muted" style="padding: 24px; text-align: center;">正在加载预览…</div>
         <div class="row" style="justify-content: flex-end; margin-top: 8px;">
           <a class="btn sm" href="#" @click.prevent="downloadPreviewAsset(previewAsset)">下载文件</a>
         </div>

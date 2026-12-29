@@ -255,14 +255,7 @@ def _apply_llm_result(
 
 
 def _ensure_notes_len(text: str, fallback: str) -> str:
-    s = str(text or "").strip()
-    if not s:
-        s = fallback
-    if len(s) < 120:
-        pad = "本页内容均以项目台账与原始留痕为依据，具体数字与材料可在现场逐项核对。"
-        s = s + pad
-    if len(s) < 120:
-        s = s + "请各位结合汇报内容提出意见，便于后续补充完善。"
+    s = str(text or "").strip() or fallback
     if len(s) > 250:
         s = s[:250]
     return s
@@ -899,41 +892,6 @@ def build_deck_spec(
                 },
             ))
 
-    def _add_org_tier_chart() -> None:
-        tiers = [
-            {
-                "key": "guidance",
-                "label": "指导层",
-                "desc": "项目指导 / 督导单位：把方向、定标准、抓督导评估",
-                "tags": ["方向把关", "督导评估"],
-            },
-            {
-                "key": "council",
-                "label": "统筹层",
-                "desc": "项目统筹 / 社工机构：统筹资源、进度与质量",
-                "tags": ["资源统筹", "进度管理"],
-            },
-            {
-                "key": "teams",
-                "label": "执行专班",
-                "desc": "一线执行团队与志愿者：按计划落地活动与台账留痕",
-                "tags": ["活动执行", "台账留痕"],
-            },
-            {
-                "key": "residents",
-                "label": "共治参与主体",
-                "desc": "居民骨干与社区参与主体：共同参与、共同评价",
-                "tags": ["居民参与", "共治共享"],
-            },
-        ]
-        slides.append(_slide(
-            "org_tier_chart",
-            kicker="组织 · 梯队",
-            stitle="四级治理梯队：纵向贯通、各负其责",
-            subtitle="指导层 → 统筹层 → 执行专班 → 共治参与主体",
-            payload={"tiers": tiers},
-        ))
-
     def _add_finance_percent() -> None:
         budget_pct = stats.get("budget_exec_pct")
         completion_pct = float(stats.get("completion_pct") or 0.0)
@@ -1085,7 +1043,6 @@ def build_deck_spec(
         "alignment_2col": _add_alignment_2col,
         "table_list": _add_table_list,
         "story_case": _add_story_cases,
-        "org_tier_chart": _add_org_tier_chart,
         "finance_percent": _add_finance_percent,
         "timeline_with_reflection": _add_timeline_with_reflection,
         "pending_schedule": _add_pending_schedule,

@@ -120,9 +120,7 @@ def build_copilot_system_prompt(
     user_profile: dict[str, Any] | None = None,
     client_capabilities: list[str] | None = None,
 ) -> str:
-    """动态拼装 Copilot System Prompt（身份 + 上下文 + 业务红线 + 硬约束 + 本轮命中 Skill + 用户隔离习惯画像）。"""
-    from . import user_skills as _user_skills
-
+    """动态拼装 Copilot System Prompt（身份 + 上下文 + 业务红线 + 硬约束 + 本轮命中 Skill）。"""
     cfg = config if config is not None else load_skills_config()
     policy = cfg.get("scope_policy") or {}
     allowed = [str(x).strip() for x in (policy.get("allowed_domains") or []) if str(x).strip()]
@@ -173,10 +171,6 @@ def build_copilot_system_prompt(
             lines.append(f"### {title}")
             if inst:
                 lines.append(inst)
-            hints = _user_skills.get_skill_hints(user_profile, sid)
-            if hints:
-                lines.append("（该用户专属习惯微调，仅在不违背红线前提下参考：）")
-                lines.extend(f"- {h}" for h in hints)
         lines.append("")
     else:
         lines.append("【常规指引】若用户需求不明确，简短列出你可帮忙的 3–4 项社工工作台业务；若属无关话题，直接礼貌拒答。")
@@ -190,10 +184,5 @@ def build_copilot_system_prompt(
         lines.append("- local_list_dir：只读列出用户本机指定目录下的文件，方便核对本地是否已有材料或一键上传。")
         lines.append("- local_upload_to_activity：将用户本机指定路径的文件上传到工作台活动。")
         lines.append("遇到「拉过来/拉到我本机」这类方向指令时：先用 resolve_activity 定位活动，再用 local_save_workbench_file 直接下发保存动作；如果工作台里没有该文件，再调用 local_list_dir 查看本地目录或询问是否立即生成。")
-
-    personal_block = _user_skills.format_user_skill_for_prompt(user_profile)
-    if personal_block:
-        lines.append("")
-        lines.append(personal_block)
 
     return "\n".join(lines).strip()

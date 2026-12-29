@@ -2,7 +2,7 @@
 import { nextTick, onUnmounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { API_BASE, apiFetch, getStoredToken } from '@/api/http';
-import { absApiUrl, notifyPet, openDeliverableInWps, sanitizeDownloadFilename, swHostCapabilities } from '@/api/swHost';
+import { absApiUrl, openDeliverableInWps, sanitizeDownloadFilename, swHostCapabilities } from '@/api/swHost';
 import { v7Api, type ServiceUnit } from '@/api/v7';
 import { bumpUnitRefresh, clearSession, isAdmin, session, toast, triggerNavGuide } from '@/stores/session';
 import { executeLocatorItem, isNavigationIntent, locateFeaturesAndDocs, type LocatorItem } from '@/utils/featureLocator';
@@ -58,7 +58,6 @@ async function pickUnitForTarget(card: Record<string, unknown>, unit: ServiceUni
     triggerNavGuide({ step: target.step, highlightKey: target.highlightKey, message: target.title });
   }, 120);
   toast(`已打开「${unit.title}」→ ${target.title}`, 'ok');
-  notifyPet('celebrate', `已为你定位到「${target.title}」✨`);
 }
 
 function pushUnitPickerMessage(targetItem: LocatorItem) {
@@ -151,18 +150,6 @@ async function executeLocalFsCard(card: Record<string, unknown>) {
     } else if (card.action === 'list_dir' && window.SW_HOST.listLocalDir) {
       const res = await window.SW_HOST.listLocalDir({ dirPath: String(card.dest_dir || 'desktop') });
       card.result = res ?? { ok: true };
-    } else if (card.action === 'upload_file' && window.SW_HOST.uploadLocalFile) {
-      const localPath = String(card.local_path || card.filename || '').trim();
-      if (!localPath) {
-        throw new Error('缺少本地文件路径');
-      }
-      const res = await window.SW_HOST.uploadLocalFile({
-        project: card.project || '',
-        activity: card.activity || '',
-        localPath,
-        sub: card.sub,
-      });
-      card.result = res ?? { ok: true };
     } else {
       throw new Error('桌面宿主不支持此本地操作');
     }
@@ -207,18 +194,7 @@ async function openCardFile(card: Record<string, unknown>) {
       });
       return;
     }
-    if (window.SW_HOST?.openFile && card.download_url) {
-      await window.SW_HOST.openFile({
-        url: absApiUrl(String(card.download_url)),
-        filename: sanitizeDownloadFilename(String(card.filename || '文档.docx')),
-        project: String(card.project || ''),
-        activity: String(card.activity || ''),
-        relPath: String(card.rel_path || ''),
-        watchForSync: true,
-      });
-      return;
-    }
-    throw new Error('缺少文件标识或桌面宿主未就绪');
+    throw new Error('缺少文件标识');
   } catch (err) {
     toast(err instanceof Error ? err.message : '无法打开本地 WPS', 'warn');
   }
@@ -242,7 +218,6 @@ async function send(preset?: string, forceLlm = false) {
       const top = items[0];
       if (top.needsActiveUnit && !session.activeUnitId) {
         pushUnitPickerMessage(top);
-        notifyPet('thinking', '先选一下项目和活动吧～');
         return;
       }
       messages.value.push({
@@ -250,7 +225,6 @@ async function send(preset?: string, forceLlm = false) {
         content: '帮你找到了对应的入口，点一下就能直达：',
         cards: [{ type: 'nav_guide', items, query: text }],
       });
-      notifyPet('celebrate', '找到入口啦，点一下直达 ✨');
       scrollToBottom();
       return;
     }
@@ -260,10 +234,8 @@ async function send(preset?: string, forceLlm = false) {
   messages.value.push(aiMsg);
   sending.value = true;
   statusText.value = '正在思考…';
-  notifyPet('thinking', '正在帮你想点子…');
   scrollToBottom();
 
-  let hadError = false;
   const controller = new AbortController();
   activeController = controller;
   try {
@@ -328,7 +300,6 @@ async function send(preset?: string, forceLlm = false) {
           }
           statusText.value = '';
         } else if (ev === 'error') {
-          hadError = true;
           aiMsg.content += `\n⚠️ ${String(payload.message || '执行出错')}`;
           statusText.value = '';
         }
@@ -352,17 +323,11 @@ async function send(preset?: string, forceLlm = false) {
       buffer += decoder.decode();
       if (buffer.trim()) await processBlock(buffer);
     }
-    if (!hadError) {
-      notifyPet('celebrate', '想好啦，快看看 ✨');
-    } else {
-      notifyPet('idle');
-    }
   } catch (err) {
     if (controller.signal.aborted || unmounted) {
       return;
     }
     aiMsg.content = err instanceof Error ? err.message : '对话失败';
-    notifyPet('idle');
   } finally {
     if (activeController === controller) {
       activeController = null;

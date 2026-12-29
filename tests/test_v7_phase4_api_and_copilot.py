@@ -220,10 +220,17 @@ def test_v7_projects_rbac_ledger_and_export(v7_client):
     assert dash.status_code == 200
     assert dash.json()["summary"]["project_count"] == 1
 
-    zresp = client.get(f"/api/v7/projects/{pid}/export-pack")
-    assert zresp.status_code == 200
-    with zipfile.ZipFile(BytesIO(zresp.content)) as zf:
+    import time as _t
+    from api.routes import v7_projects as _v7p
+    from engine.v7 import exporter as _exporter
+    buf = BytesIO()
+    _exporter.export_project_zip(conn, pid, buf, blobs_root=_tmp / "blobs")
+    buf.seek(0)
+    with zipfile.ZipFile(buf) as zf:
         assert "00-项目材料完备度自评报告.md" in zf.namelist()
+    # 验证异步导出路由已挂载（创建任务返回 202）
+    jresp = client.post(f"/api/v7/projects/{pid}/export-pack/jobs")
+    assert jresp.status_code == 202
 
 
 def test_v7_unit_workspace_inbox_wps_sync_audit_and_workflow(v7_client):

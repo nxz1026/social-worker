@@ -1,5 +1,4 @@
 import type { Router } from 'vue-router';
-import { notifyPet } from '@/api/swHost';
 import { miscApi, v7Api, type ProjectSummary } from '@/api/v7';
 import { requestUnitPicker, session, toggleTheme, toast, triggerNavGuide, type WorkbenchStep } from '@/stores/session';
 
@@ -144,16 +143,16 @@ const STATIC_CATALOG: LocatorItem[] = [
   },
   {
     id: 'people',
-    title: '人员通讯录',
-    subtitle: '查看居民、志愿者与跟进记录（侧栏「更多工具」）',
+    title: '居民通讯录',
+    subtitle: '查看居民、志愿者与跟进记录（侧栏常用工具）',
     badge: '工具',
     keywords: ['通讯录', '人员', '居民', '名单', '电话', '手机号', '志愿者', '跟进', '走访', '联系人'],
     route: '/people',
   },
   {
     id: 'kb',
-    title: '知识中心 / 政策法规',
-    subtitle: '搜索机构文档、制度与政策资料（侧栏「更多工具」）',
+    title: '政策与资料库',
+    subtitle: '搜索机构文档、制度与政策资料（侧栏常用工具）',
     badge: '工具',
     keywords: ['知识库', '知识中心', '政策', '法规', '资料', '文件', '制度', '范文', '参考'],
     route: '/kb',
@@ -161,18 +160,11 @@ const STATIC_CATALOG: LocatorItem[] = [
   {
     id: 'templates',
     title: '模板与套系',
-    subtitle: '查看与管理 Word / Excel 模板（侧栏「更多工具」）',
+    subtitle: '查看与管理 Word / Excel 模板（仅管理员可见）',
     badge: '工具',
     keywords: ['模板', '套系', 'word模板', 'excel模板', '格式', '表头', '表格模板'],
     route: '/templates',
-  },
-  {
-    id: 'settings',
-    title: '个人中心（密码 / 飞书绑定 / 模型）',
-    subtitle: '修改本人密码、绑定飞书、配置 AI 模型或密钥',
-    badge: '设置',
-    keywords: ['个人中心', '设置', '改密码', '密码', '飞书', '绑定', 'api key', 'token', '模型', 'key', '账号', '凭据'],
-    route: '/settings',
+    adminOnly: true,
   },
   {
     id: 'admin',
@@ -343,7 +335,6 @@ export async function locateFeaturesAndDocs(
 export async function executeLocatorItem(item: LocatorItem, router: Router): Promise<void> {
   if (item.action === 'new-project') {
     session.openNewProjectTick += 1;
-    notifyPet('celebrate', '点这里传项目书就能建好啦～');
     return;
   }
   if (item.action === 'toggle-theme') {
@@ -367,7 +358,6 @@ export async function executeLocatorItem(item: LocatorItem, router: Router): Pro
         triggerNavGuide({ step: item.step, highlightKey: item.highlightKey, message: item.title });
       }, 120);
     }
-    notifyPet('celebrate', `带您找到「${item.title}」啦 ✨`);
     return;
   }
 
@@ -381,12 +371,10 @@ export async function executeLocatorItem(item: LocatorItem, router: Router): Pro
         triggerNavGuide({ step: item.step, highlightKey: item.highlightKey, message: item.title });
       }, 120);
       toast(`已定位到「${item.title}」`, 'ok');
-      notifyPet('celebrate', `就在高亮的位置哦 ✨`);
       return;
     }
 
     requestUnitPicker(item);
-    notifyPet('thinking', '先选一下项目和活动吧～');
     return;
   }
 }

@@ -46,7 +46,6 @@ const emit = defineEmits<{
   (e: 'save-facts'): void;
   (e: 'add-expense'): void;
   (e: 'remove-expense', idx: number): void;
-  (e: 'match-photos'): void;
   (e: 'preview', asset: AssetItem): void;
   (e: 'delete-asset', assetId: string): void;
   (e: 'toggle-tag', asset: AssetItem, tag: string): void;
@@ -102,7 +101,7 @@ defineExpose({ setCollapsed: (v: boolean) => { collapsed.value = v; } });
         </div>
         <table class="tbl">
           <thead>
-            <tr><th>科目</th><th>报销品名</th><th>规格</th><th>金额(元)</th><th>票号</th><th>耗材</th><th></th></tr>
+            <tr><th>科目</th><th>报销品名</th><th>规格</th><th>金额(元)</th><th>票号</th><th>物资核验</th><th></th></tr>
           </thead>
           <tbody>
             <tr v-for="(e, idx) in expensesDraft" :key="e.id || idx">
@@ -115,7 +114,7 @@ defineExpose({ setCollapsed: (v: boolean) => { collapsed.value = v; } });
               <td><input v-model="e.spec" placeholder="10提" style="width: 90px;" /></td>
               <td><input v-model.number="e.amount" type="number" step="0.01" style="width: 96px;" /></td>
               <td><input v-model="e.invoice_no" class="mono" style="min-width: 130px;" /></td>
-              <td><span class="badge" :class="e.is_consumable ? 'ok' : 'muted'">{{ e.is_consumable ? '免检' : '主项' }}</span></td>
+              <td><span class="badge" :class="e.is_consumable ? 'ok' : 'muted'">{{ e.is_consumable ? '无需配图' : '需物资照' }}</span></td>
               <td><button v-if="canWrite" class="btn ghost sm" type="button" @click="emit('remove-expense', idx)">删</button></td>
             </tr>
             <tr v-if="!expensesDraft.length"><td colspan="7" class="muted">暂无经费明细（拖入电子发票 PDF 或点右侧「添加一行」）</td></tr>
@@ -126,9 +125,6 @@ defineExpose({ setCollapsed: (v: boolean) => { collapsed.value = v; } });
       <div v-if="showPhotos && photos.length" class="stack" style="gap: 8px;">
         <div class="row" style="justify-content: space-between;">
           <strong>{{ showPhotoTags ? `现场照片与物资标签（${photos.length} 张）` : `现场照片（${photos.length} 张）` }}</strong>
-          <button v-if="canWrite && showPhotoTags && nonConsumableNames.length" class="btn sm" type="button" :disabled="busy === 'match'" @click="emit('match-photos')">
-            自动识别物资照片
-          </button>
         </div>
         <div class="photo-grid">
           <div v-for="ph in photos" :key="ph.id" class="photo-tile">

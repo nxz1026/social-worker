@@ -41,15 +41,15 @@ onMounted(() => {
   <div class="stack">
     <form class="card row" @submit.prevent="search">
       <input v-model="q" style="flex: 1;" placeholder="检索政策法规、社区治理案例或项目资料…" />
-      <button class="btn primary sm" type="submit" :disabled="loading">{{ loading ? '检索中…' : '语义检索' }}</button>
+      <button class="btn primary sm" type="submit" :disabled="loading">{{ loading ? '搜索中…' : '搜索' }}</button>
     </form>
 
     <div class="stack">
       <div v-for="(r, i) in results" :key="i" class="card">
         <div style="font-weight: 650; margin-bottom: 4px;">{{ r.title || r.source || `结果 #${i + 1}` }}</div>
-        <div class="muted" style="white-space: pre-wrap;">{{ r.snippet || r.content || r.text || JSON.stringify(r) }}</div>
+        <div class="muted" style="white-space: pre-wrap;">{{ r.snippet || r.content || r.text || '暂无摘要' }}</div>
       </div>
-      <div v-if="!results.length && !loading" class="card muted">输入关键词后点击检索（基于 pgvector 语义检索）</div>
+      <div v-if="!results.length && !loading" class="card muted">输入关键词后点击搜索</div>
     </div>
   </div>
 </template>

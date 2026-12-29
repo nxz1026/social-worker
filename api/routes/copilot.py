@@ -26,14 +26,10 @@ from engine.copilot import (
     execute_confirmed_action,
     get_pending_action,
     get_session,
-    get_user_skill,
     list_messages,
     list_sessions,
-    list_user_skill_events,
-    reset_user_skill,
     resolve_pending_action,
     run_copilot_turn,
-    set_user_skill_evolution,
     update_session_context,
 )
 
@@ -72,17 +68,6 @@ class ChatBody(BaseModel):
 
 class ConfirmBody(BaseModel):
     decision: str = Field(..., pattern="^(confirm|cancel)$")
-
-
-class UndoBody(BaseModel):
-    project: str = Field(..., min_length=1)
-    activity: str = Field(..., min_length=1)
-    backup_path: str = Field(..., min_length=1)
-    target_path: str = Field(..., min_length=1)
-
-
-class SkillEvolutionToggleBody(BaseModel):
-    enabled: bool
 
 
 @router.get("/api/copilot/sessions")
@@ -212,7 +197,7 @@ def api_copilot_chat(
     history = list_messages(sess["id"], limit=20)
     append_message(sess["id"], "user", msg_text)
     client_ip = _audit_mod.client_ip(request)
-    llm_ov = _user_creds.resolve_for_user(uid, "llm", conn=conn) if conn is not None else {}
+    llm_ov = _user_creds.resolve_agency_llm(conn=conn) if conn is not None else {}
 
     if not body.stream:
         with _llm_client.llm_override_ctx(llm_ov):
@@ -409,67 +394,3 @@ def api_copilot_undo(
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from None
     return {"ok": True, "deliverable": rolled, "rollback": meta}
-
-
-@router.get("/api/copilot/my-skill")
-def api_copilot_my_skill(limit: int = 20, user=Depends(current_user)):
-    """当前登录用户只读查看自己的隔离 Copilot Skill 画像与进化记录（暂不开放自修改）。"""
-    uid = int(user["id"])
-    skill = get_user_skill(uid)
-    events = list_user_skill_events(uid, limit=limit)
-    return {
-        **skill,
-        "editable": False,
-        "events": events,
-    }
-
-
-@router.get("/api/admin/users/{uid}/copilot-skill")
-def api_admin_get_user_copilot_skill(uid: int, limit: int = 30, user=Depends(require_admin)):
-    skill = get_user_skill(int(uid))
-    events = list_user_skill_events(int(uid), limit=limit)
-    return {
-        **skill,
-        "events": events,
-    }
-
-
-@router.post("/api/admin/users/{uid}/copilot-skill/reset")
-def api_admin_reset_user_copilot_skill(
-    uid: int,
-    request: Request,
-    user=Depends(require_admin),
-    conn=Depends(db),
-):
-    skill = reset_user_skill(int(uid), operator=str(user.get("username") or "admin"))
-    if conn is not None:
-        _audit_mod.audit(
-            conn,
-            user["id"],
-            "copilot_skill_reset",
-            target=str(uid),
-            detail={"version": skill["version"]},
-            ip=_audit_mod.client_ip(request),
-        )
-    return {"ok": True, **skill}
-
-
-@router.put("/api/admin/users/{uid}/copilot-skill/evolution")
-def api_admin_toggle_user_copilot_skill_evolution(
-    uid: int,
-    body: SkillEvolutionToggleBody,
-    request: Request,
-    user=Depends(require_admin),
-    conn=Depends(db),
-):
-    skill = set_user_skill_evolution(int(uid), body.enabled)
-    if conn is not None:
-        _audit_mod.audit(
-            conn,
-            user["id"],
-            "copilot_skill_evolution_toggle",
-            target=str(uid),
-            detail={"evolution_enabled": bool(body.enabled)},
-            ip=_audit_mod.client_ip(request),
-        )
-    return {"ok": True, **skill}

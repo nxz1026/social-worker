@@ -93,56 +93,6 @@ def api_v7_ppt_plan(
         raise HTTPException(400, str(exc)) from None
 
 
-@router.post("/projects/{project_id}/ppt/generate")
-def api_v7_ppt_generate(
-    project_id: str,
-    body: _PptRequestBody,
-    user=Depends(current_user),
-    conn=Depends(db),
-):
-    """按时间范围 + 已开展硬校验生成原生可编辑 .pptx 汇报文件并直接下载。"""
-    if not is_ppt_enabled():
-        raise HTTPException(503, "PPT 模块已关闭")
-    from urllib.parse import quote
-    from fastapi.responses import Response
-    from engine.v7 import ppt_builder
-
-    require_v7_project(conn, user, project_id)
-    try:
-        data, filename, meta = ppt_builder.generate_project_ppt_bytes(
-            conn,
-            project_id,
-            unit_ids=body.unit_ids,
-            date_start=body.date_start,
-            date_end=body.date_end,
-            purpose=body.purpose,
-            style=body.style,
-            template_id=body.template_id,
-            compact_max_10=body.compact_max_10,
-            hide_expense_detail=body.hide_expense_detail,
-            highlight_stories=body.highlight_stories,
-            include_pending_slide=body.include_pending_slide,
-            custom_prompt=body.custom_prompt,
-            title=body.title,
-            blobs_root=v7_blobs_root(),
-            use_llm=body.use_llm,
-        )
-    except ValueError as exc:
-        raise HTTPException(400, str(exc)) from None
-
-    encoded = quote(filename)
-    return Response(
-        content=data,
-        media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
-        headers={
-            "Content-Disposition": f"attachment; filename=\"report.pptx\"; filename*=UTF-8''{encoded}",
-            "X-PPT-Included": str(meta["included_count"]),
-            "X-PPT-Skipped": str(meta["skipped_count"]),
-            "X-PPT-Slides": str(meta["slide_count"]),
-        },
-    )
-
-
 @router.post("/projects/{project_id}/ppt/jobs", status_code=202)
 def api_v7_ppt_job_submit(
     project_id: str,

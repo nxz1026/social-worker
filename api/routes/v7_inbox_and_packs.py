@@ -18,7 +18,6 @@ from engine.feature_flags import is_ai_tone_enabled
 from engine.v7 import (
     audit_engine,
     blob_store,
-    contact_sheet_matcher,
     db as _db,
     inbox_pipeline,
     pack_generator,
@@ -228,9 +227,9 @@ def api_v7_run_pack(
         else None
     )
     llm_ov = None
-    if use_llm and user.get("id") is not None:
+    if use_llm:
         try:
-            llm_ov = _user_creds.resolve_for_user(int(user["id"]), "llm", conn=conn)
+            llm_ov = _user_creds.resolve_agency_llm(conn=conn)
         except Exception:
             llm_ov = None
 
@@ -459,34 +458,3 @@ def api_v7_dismiss_audit(
     invalidate_v7_dashboard_cache()
     aud = audit_engine.run_unit_audit(conn, unit_id, blobs_root=v7_blobs_root())
     return {"dismissal": rec, "audit": aud}
-
-
-@router.post("/units/{unit_id}/audit/match-photos")
-def api_v7_match_photos(
-    unit_id: str,
-    body: MatchPhotosBody | None = None,
-    user=Depends(current_user),
-    conn=Depends(db),
-):
-    """按需触发九宫格编号拼图单次闭卷找图（自动取未匹配的非耗材报销品名）。"""
-    require_v7_unit(conn, user, unit_id, write=True)
-    b = body or MatchPhotosBody()
-    target_items = b.target_items
-    if not target_items:
-        aud_before = audit_engine.run_unit_audit(conn, unit_id, blobs_root=v7_blobs_root())
-        target_items = [
-            str(a["item_name"])
-            for a in aud_before["amber_lights"]
-            if str(a.get("rule_code") or "").startswith("EXPENSE_MISSING_IN_BRIEF:") and a.get("item_name")
-        ]
-    apply_tags = bool(b.apply_tags)
-    res = contact_sheet_matcher.match_expenses_on_contact_sheet(
-        conn,
-        unit_id,
-        [str(x) for x in target_items],
-        blobs_root=v7_blobs_root(),
-        apply_tags=apply_tags,
-    )
-    invalidate_v7_dashboard_cache()
-    aud_after = audit_engine.run_unit_audit(conn, unit_id, blobs_root=v7_blobs_root())
-    return {"match": res, "audit": aud_after}

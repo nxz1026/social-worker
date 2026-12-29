@@ -10,7 +10,7 @@ import openpyxl
 from docx import Document
 from PIL import Image, ImageDraw
 
-from engine.v7 import audit_engine, blob_store, contact_sheet_matcher, db as v7_db, ledger, repo
+from engine.v7 import audit_engine, blob_store, db as v7_db, ledger, repo
 
 
 def _make_conn() -> sqlite3.Connection:
@@ -162,7 +162,7 @@ def test_audit_amber_expense_in_brief_consumables_and_fingerprint_dismiss(tmp_pa
 
     # 忽略纯牛奶黄灯 -> 进入 dismissed
     milk_warn = next(a for a in rep["amber_lights"] if a["rule_code"] == "EXPENSE_MISSING_IN_BRIEF:纯牛奶")
-    assert set(milk_warn["actions"]) == {"dismiss", "match_photos", "open_wps"}
+    assert set(milk_warn["actions"]) == {"dismiss", "open_wps"}
     audit_engine.dismiss_audit_warning(
         conn, u["id"], milk_warn["rule_code"], fingerprint=milk_warn["fingerprint"], reason="已发放在现场照片中", dismissed_by="admin"
     )
@@ -175,47 +175,6 @@ def test_audit_amber_expense_in_brief_consumables_and_fingerprint_dismiss(tmp_pa
     conn.commit()
     rep3 = audit_engine.run_unit_audit(conn, u["id"], blobs_root=broot)
     assert "EXPENSE_MISSING_IN_BRIEF:纯牛奶" in {a["rule_code"] for a in rep3["amber_lights"]}
-
-
-def test_contact_sheet_closed_set_matcher_and_fallback(tmp_path: Path):
-    conn = _make_conn()
-    broot = tmp_path / "blobs"
-    proj = repo.create_project(conn, slug="A社区", name="A社区保障资金项目")
-    u = repo.create_unit(conn, project_id=proj["id"], title="社区茶话会", seq_no=1)
-    p1 = blob_store.put_blob(conn, _make_img("a"), orig_filename="img1.jpg", project_id=proj["id"], unit_id=u["id"], ocr_text="纯牛奶 整提", blobs_root=broot)
-    p2 = blob_store.put_blob(conn, _make_img("b"), orig_filename="img2.jpg", project_id=proj["id"], unit_id=u["id"], ocr_text="活动合影", blobs_root=broot)
-
-    # 1. 验证拼图生成正常（JPEG 合法）
-    sheet = contact_sheet_matcher.build_numbered_contact_sheet([(1, _make_img("a")), (2, _make_img("b"))])
-    assert len(sheet) > 500
-    with Image.open(BytesIO(sheet)) as sim:
-        assert max(sim.size) <= 1280
-
-    # 2. 注入模拟 VLM（故意塞入越界编号 99 和幻觉品名“茅台”，验证严格闭卷过滤）
-    res = contact_sheet_matcher.match_expenses_on_contact_sheet(
-        conn,
-        u["id"],
-        ["纯牛奶", "水果果盘"],
-        blobs_root=broot,
-        vlm_fn=lambda _b, _items: {"matches": {"纯牛奶": [1, 99], "水果果盘": [], "茅台": [2]}, "missing": ["水果果盘"]},
-        apply_tags=True,
-    )
-    assert res["used_fallback"] is False
-    assert res["matches"] == {"纯牛奶": [p1["id"]], "水果果盘": []}
-    assert res["missing"] == ["水果果盘"]
-    assert "纯牛奶" in blob_store.get_asset(conn, p1["id"])["extracted_meta"]["matched_items"]
-    assert "茅台" not in blob_store.get_asset(conn, p2["id"])["extracted_meta"].get("matched_items", [])
-
-    # 3. 视觉调用异常 -> 自动降级本地 ocr_text 关键词匹配
-    def _boom(_b, _i):
-        raise RuntimeError("no vision")
-
-    res_fb = contact_sheet_matcher.match_expenses_on_contact_sheet(
-        conn, u["id"], ["纯牛奶", "水果果盘"], blobs_root=broot, vlm_fn=_boom, apply_tags=False
-    )
-    assert res_fb["used_fallback"] is True
-    assert res_fb["matches"]["纯牛奶"] == [p1["id"]]
-    assert res_fb["missing"] == ["水果果盘"]
 
 
 def test_project_live_ledger():

@@ -104,7 +104,7 @@ function isOutOfSync(dlv: DeliverableItem | undefined): boolean {
 function formatBjt(raw?: string | null): string {
   if (!raw) return '—';
   let s = String(raw).trim();
-  // 若后端返回无时区的 UTC 时间字符串（如 "2026-12-28 01:22:00"），按 UTC 解析再转 BJT
+  // 若后端返回无时区的 UTC 时间字符串（如 "2026-12-28 01:22:00"），按 UTC 解析再转本地时间
   if (/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2})?(\.\d+)?$/.test(s)) {
     s = s.replace(' ', 'T') + 'Z';
   }
@@ -234,7 +234,7 @@ onUnmounted(() => window.removeEventListener('click', onDocClick));
 
     <table class="tbl">
       <thead>
-        <tr><th>材料名称</th><th>进度</th><th style="width: 150px;">上次生成时间 (BJT)</th><th style="width: 170px;">操作</th></tr>
+        <tr><th>材料名称</th><th>进度</th><th style="width: 150px;">上次生成时间</th><th style="width: 170px;">操作</th></tr>
       </thead>
       <tbody>
         <tr
@@ -285,7 +285,6 @@ onUnmounted(() => window.removeEventListener('click', onDocClick));
                 <div v-if="openMenuKey === String(sp.key)" class="more-menu-pop">
                   <template v-if="dlvByKey[String(sp.key)]?.current_asset_id">
                     <button
-                      v-if="inDesktop"
                       class="more-menu-item"
                       type="button"
                       @click="closeMenu(); previewAssetById(dlvByKey[String(sp.key)].current_asset_id)"
@@ -293,7 +292,7 @@ onUnmounted(() => window.removeEventListener('click', onDocClick));
                       在线预览
                     </button>
                     <button
-                      v-else
+                      v-if="inDesktop"
                       class="more-menu-item"
                       type="button"
                       @click="closeMenu(); emit('open-wps', String(sp.key))"

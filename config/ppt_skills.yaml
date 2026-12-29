@@ -23,7 +23,6 @@ purposes:
       - kpi_overview
       - alignment_2col
       - story_case
-      - org_tier_chart
       - finance_percent
       - timeline_with_reflection
       - closing
@@ -75,7 +74,6 @@ purposes:
       - kpi_overview
       - alignment_2col
       - story_case
-      - org_tier_chart
       - timeline_with_reflection
       - closing
     story_focus: party_lead

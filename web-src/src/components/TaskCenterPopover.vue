@@ -92,7 +92,7 @@ function openDownloadsFolder() {
         </div>
         <div class="muted">{{ t.message }}</div>
         <div class="row" style="justify-content: space-between; align-items: center;">
-          <span class="muted mono" style="font-size: 11px;">{{ fmtTaskTime(t.finishedAt || t.startedAt) }} BJT</span>
+          <span class="muted mono" style="font-size: 11px;">{{ fmtTaskTime(t.finishedAt || t.startedAt) }}</span>
           <div class="row" style="gap: 4px;">
             <button
               v-if="t.status === 'done' && t.downloadUrl"

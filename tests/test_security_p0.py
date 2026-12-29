@@ -87,20 +87,13 @@ def test_feishu_bridge_rejected_by_web_session_and_admin_guards() -> None:
     assert ei2.value.status_code == 403
 
 
-def test_readonly_api_key_cannot_modify_credentials() -> None:
+def test_api_key_cannot_modify_agency_ai_config() -> None:
+    from api.deps import require_admin
     ro_key = {"id": 1, "username": "u", "role": "admin", "projects": {},
               "auth_type": "api_key", "scopes": ["readonly"]}
     with pytest.raises(HTTPException) as ei:
-        auth_mod.me_put_credentials(
-            {"llm": {"api_key": "x"}}, request=_FakeReq(),
-            conn=None, user=ro_key,
-        )
+        require_admin(ro_key)
     assert ei.value.status_code == 403
-    with pytest.raises(HTTPException) as ei2:
-        auth_mod.me_delete_credential(
-            "llm", request=_FakeReq(), conn=None, user=ro_key,
-        )
-    assert ei2.value.status_code == 403
 
 
 def test_upload_template_rejects_oversized_file(tmp_path, monkeypatch) -> None:
@@ -142,14 +135,14 @@ def test_batch_a_security_regressions(tmp_path, monkeypatch) -> None:
         with pytest.raises(UnsafeUrlError):
             validate_outbound_url(bad_url, allow_local=False)
 
-    # 2. upsert_user_cred NEVER falls back to sys_def secret on "****"
+    # 2. upsert_agency_llm NEVER falls back to env secret on "****"
     import engine.url_guard as ug
     monkeypatch.setattr(ug, "validate_outbound_url", lambda url, allow_local=False: url)
-    monkeypatch.setattr(uc, "ensure_table", lambda conn: None)
-    monkeypatch.setattr(uc, "get_user_raw_creds", lambda conn, uid: {})
-    monkeypatch.setattr(uc, "get_system_default_creds", lambda: {"llm": {"base_url": f"https://{doc_ip}/v1", "api_key": "sk-SUPER-SECRET"}})
-    with pytest.raises(ValueError, match="不能提交脱敏占位符"):
-        uc.upsert_user_cred(None, 2, "llm", {"base_url": f"https://{doc_ip}/v1", "api_key": "****"})
+    monkeypatch.setattr(uc, "_get_admin_user_id", lambda conn: 1)
+    monkeypatch.setattr(uc, "_get_raw_agency_llm", lambda conn: {})
+    monkeypatch.setenv("LLM_API_KEY", "sk-SUPER-SECRET")
+    with pytest.raises(ValueError, match="脱敏占位符"):
+        uc.upsert_agency_llm(None, {"base_url": f"https://{doc_ip}/v1", "api_key": "****"})
 
     # 3. feishu_bridge preserves readonly scope
     bridge_ro = {"id": 1, "username": "u", "role": "admin", "auth_type": "feishu_bridge", "scopes": ["readonly"]}

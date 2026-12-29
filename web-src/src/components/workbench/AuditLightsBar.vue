@@ -10,7 +10,6 @@ defineProps<{
 }>();
 
 const emit = defineEmits<{
-  (e: 'match-photos'): void;
   (e: 'open-wps', key: string): void;
   (e: 'dismiss', ruleCode: string, fingerprint: string): void;
 }>();
@@ -33,9 +32,6 @@ const emit = defineEmits<{
         <div class="muted" style="color: inherit; opacity: 0.85;">{{ a.detail }}</div>
       </div>
       <div class="row" style="gap: 6px;">
-        <button v-if="a.actions?.includes('match_photos')" class="btn sm" type="button" :disabled="busy === 'match'" @click="emit('match-photos')">
-          帮我挑物资图
-        </button>
         <button v-if="a.actions?.includes('open_wps')" class="btn sm" type="button" @click="emit('open-wps', 'brief')">
           WPS 改简报
         </button>

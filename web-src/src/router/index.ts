@@ -9,9 +9,7 @@ import UnitWorkbenchView from '@/views/UnitWorkbenchView.vue';
 import PeopleView from '@/views/PeopleView.vue';
 import KbView from '@/views/KbView.vue';
 import TemplatesView from '@/views/TemplatesView.vue';
-import SettingsView from '@/views/SettingsView.vue';
 import AdminView from '@/views/AdminView.vue';
-import AiToneView from '@/views/AiToneView.vue';
 import MobileFieldView from '@/views/mobile/MobileFieldView.vue';
 import MobilePeopleView from '@/views/mobile/MobilePeopleView.vue';
 import MobileTodoView from '@/views/mobile/MobileTodoView.vue';
@@ -31,10 +29,9 @@ const router = createRouter({
         { path: 'units/:unitId', component: UnitWorkbenchView, meta: { title: '活动工作台' } },
         { path: 'people', component: PeopleView, meta: { title: '人员通讯录' } },
         { path: 'kb', component: KbView, meta: { title: '知识中心' } },
-        { path: 'templates', component: TemplatesView, meta: { title: '模板与套系' } },
-        { path: 'settings', component: SettingsView, meta: { title: '个人中心' } },
+        { path: 'templates', component: TemplatesView, meta: { title: '模板与套系', requiresAdmin: true } },
+        { path: 'settings', redirect: '/dashboard' },
         { path: 'admin', component: AdminView, meta: { title: '系统管理', requiresAdmin: true } },
-        { path: 'ai-tone', component: AiToneView, meta: { title: '说人话 · 文风工坊' } },
       ],
     },
     {
@@ -62,7 +59,7 @@ router.beforeEach((to) => {
     return '/login';
   }
   if (to.meta.requiresAdmin && session.user.role !== 'admin') {
-    toast('仅管理员可访问系统管理', 'warn');
+    toast(`仅管理员可访问${String(to.meta.title || '该页面')}`, 'warn');
     return '/dashboard';
   }
   return true;

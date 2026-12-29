@@ -170,8 +170,8 @@ def test_ppt_disabled_routes_return_503(v7_ctx, monkeypatch):
     assert r_prev.status_code == 503
     assert "PPT 模块已关闭" in r_prev.text
 
-    r_gen = client.post(f"/api/v7/projects/{p['id']}/ppt/generate", json={})
-    assert r_gen.status_code == 503
+    r_plan = client.post(f"/api/v7/projects/{p['id']}/ppt/plan", json={})
+    assert r_plan.status_code == 503
 
     r_jobs = client.post(f"/api/v7/projects/{p['id']}/ppt/jobs", json={})
     assert r_jobs.status_code == 503
@@ -330,7 +330,7 @@ def test_ppt_build_deck_spec_empty_story_and_custom_prompt_in_brief(v7_ctx):
     assert "story_case" not in layouts
     assert layouts.count("kpi_overview") == 1
     assert "alignment_2col" in layouts
-    assert "org_tier_chart" in layouts
+    assert "org_tier_chart" not in layouts
     assert "finance_percent" in layouts
     assert "timeline_with_reflection" in layouts
 

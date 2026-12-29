@@ -225,16 +225,7 @@ def detect_ai_tone(
     demoted_set = _high_reject_rules() if apply_feedback_demotion else set()
     demoted_hit: set[str] = set()
 
-    try:
-        from . import ai_tone_corpus as _corpus
-
-        custom_ban_rules = [
-            r for r in (_corpus.load_corpus().get("custom_rules") or [])
-            if isinstance(r, dict) and r.get("kind") == "ban" and r.get("enabled")
-        ]
-    except Exception as exc:  # noqa: BLE001 - 语料库异常不影响基础检测
-        log.debug("读取自定义禁用规则跳过：%s", exc)
-        custom_ban_rules = []
+    custom_ban_rules: list[dict[str, Any]] = []
 
     compiled_custom_bans: list[tuple[str, re.Pattern[str], float, str]] = []
     for cr in custom_ban_rules:
@@ -381,30 +372,14 @@ def rewrite_ai_tone(
 
     cfg = _load_rules_config()
     ex_list = cfg.get("few_shot_examples") or []
-    corpus: dict[str, Any] = {}
-    dynamic_examples: list[dict[str, Any]] = []
-    try:
-        from . import ai_tone_corpus as _corpus
-
-        corpus = _corpus.load_corpus()
-        dynamic_examples = _corpus.select_dynamic_examples(original, dt, top_k=4)
-    except Exception as exc:  # noqa: BLE001 - 语料库异常降级为静态样例
-        log.debug("读取动态语料样例跳过：%s", exc)
-
     example_pairs: list[tuple[str, str]] = []
-    for ex in dynamic_examples:
-        if isinstance(ex, dict) and ex.get("before") and ex.get("after"):
-            example_pairs.append((str(ex["before"]), str(ex["after"])))
+    for ex in ex_list:
         if len(example_pairs) >= 4:
             break
-    if len(example_pairs) < 4:
-        for ex in ex_list:
-            if len(example_pairs) >= 4:
-                break
-            if isinstance(ex, dict) and ex.get("before") and ex.get("after"):
-                pair = (str(ex["before"]), str(ex["after"]))
-                if pair not in example_pairs:
-                    example_pairs.append(pair)
+        if isinstance(ex, dict) and ex.get("before") and ex.get("after"):
+            pair = (str(ex["before"]), str(ex["after"]))
+            if pair not in example_pairs:
+                example_pairs.append(pair)
     example_pairs = example_pairs[:4]
 
     ex_block = ""
@@ -412,46 +387,7 @@ def rewrite_ai_tone(
         ex_lines = [f"  改前：{b}\n  改后：{a}" for b, a in example_pairs]
         ex_block = "\n参考改写风格（改前 → 改后）：\n" + "\n".join(ex_lines) + "\n"
 
-    prefer_lines: list[str] = []
-    for cr in corpus.get("custom_rules") or []:
-        if not isinstance(cr, dict):
-            continue
-        if cr.get("kind") != "prefer" or not cr.get("enabled"):
-            continue
-        allowed_types = cr.get("doc_types")
-        if allowed_types and dt not in allowed_types:
-            continue
-        pat = str(cr.get("pattern") or "").strip()
-        adv = str(cr.get("advice") or "").strip()
-        if pat or adv:
-            line = f"- 偏好表达：{pat}"
-            if adv:
-                line += f"（{adv}）"
-            prefer_lines.append(line)
-
-    style_lines: list[str] = []
-    profiles = [
-        p for p in (corpus.get("style_profiles") or [])
-        if isinstance(p, dict) and p.get("doc_type") == dt
-    ]
-    if profiles:
-        latest = sorted(profiles, key=lambda p: str(p.get("created_at") or ""))[-1]
-        avg_len = latest.get("avg_sent_len")
-        verbs = latest.get("preferred_verbs") or []
-        line = f"- 均句长约 {avg_len} 字"
-        if verbs:
-            line += f"，高频动词：{'、'.join(str(v) for v in verbs[:8])}"
-        style_lines.append(line)
-        notes = str(latest.get("structure_notes") or "").strip()
-        if notes:
-            style_lines.append(f"- 结构概要：{notes}")
-
-    aux_parts: list[str] = []
-    if prefer_lines:
-        aux_parts.append("用户偏好表达（自然融入，不改变事实）：\n" + "\n".join(prefer_lines[:10]))
-    if style_lines:
-        aux_parts.append("优秀范文风格画像：\n" + "\n".join(style_lines))
-    aux_block = ("\n" + "\n".join(aux_parts) + "\n") if aux_parts else ""
+    aux_block = ""
 
     doc_label = DOC_TYPE_LABELS[dt]
     prompt = f"""你是一位资深社工督导兼文字编辑。请对下面这篇【{doc_label}】做「最小去 AI 味改写」。
@@ -518,32 +454,8 @@ def harvest_wps_diff_candidates(
         old_paras = [p.text.strip() for p in old_doc.paragraphs if (p.text or "").strip()]
         new_paras = [p.text.strip() for p in new_doc.paragraphs if (p.text or "").strip()]
 
-        matcher = difflib.SequenceMatcher(None, old_paras, new_paras)
-        from . import ai_tone_corpus as _corpus
-
-        added: list[dict[str, Any]] = []
-        for tag, i1, i2, j1, j2 in matcher.get_opcodes():
-            if tag != "replace":
-                continue
-            for old_p, new_p in zip(old_paras[i1:i2], new_paras[j1:j2]):
-                if old_p == new_p:
-                    continue
-                if not (15 <= len(old_p) <= 300 and 15 <= len(new_p) <= 300):
-                    continue
-                ok, _reasons = _verify_fact_preservation(old_p, new_p)
-                if not ok:
-                    continue
-                item = _corpus.add_example(
-                    doc_type=doc_type,
-                    before=old_p,
-                    after=new_p,
-                    source="wps_diff",
-                    status="pending",
-                )
-                added.append(item)
-                if len(added) >= 5:
-                    return added
-        return added
+        # 语料工坊已下线，WPS 差异采集改为静默 no-op
+        return []
     except Exception as exc:  # noqa: BLE001 - 采集失败不得影响主线
         log.debug("WPS 差异语料采集跳过：%s", exc)
         return []
@@ -722,25 +634,6 @@ def record_feedback(
                 conn.commit()
         except Exception as exc:
             log.warning("写入 ai_tone_feedback 失败：%s", exc)
-
-    # 联动用户隔离 Skill 自进化（失败静默不阻断反馈主链路）
-    if user_id:
-        try:
-            from .copilot import user_skills as _usk
-            hint = (
-                f"文书({rec['doc_type']})偏好保留原文风格（规则:{','.join(rec['rules'][:3])}）"
-                if rec["choice"] == "original"
-                else f"文书({rec['doc_type']})认可去 AI 味精简改写"
-            )
-            _usk.evolve_user_skill_after_turn(
-                int(user_id),
-                user_message=hint,
-                assistant_reply=f"ai_tone_feedback:{rec['choice']}",
-                tool_calls=[],
-                use_llm=False,
-            )
-        except Exception as exc:  # noqa: BLE001
-            log.debug("ai_tone 联动 user_skills 跳过：%s", exc)
 
 
 def summarize_feedback(days: int = 30) -> dict[str, Any]:

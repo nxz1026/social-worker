@@ -72,14 +72,6 @@ def test_ai_tone_api_endpoints(monkeypatch):
     )
     assert r2["rewritten"] == "活动共有25名老人参加。"
 
-    r4 = ai_tone_routes.api_materials_ai_tone_adopt(
-        ai_tone_routes.MaterialAdoptRequest(
-            choice="rewritten", text="活动共有25名老人参加。", doc_type="plan"
-        ),
-        _user=user,
-    )
-    assert r4["adopted"] == "rewritten"
-
 
 def test_ai_tone_feedback_summary_flags_false_positives(monkeypatch):
     monkeypatch.setattr(ai_tone, "_pg_dsn", lambda: None)

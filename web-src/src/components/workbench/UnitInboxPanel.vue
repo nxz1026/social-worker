@@ -20,6 +20,18 @@ const dragging = ref(false);
 const noteInput = ref('');
 const fileInput = ref<HTMLInputElement | null>(null);
 
+function kindLabel(kind: string): string {
+  switch (kind) {
+    case 'photo_activity': return '现场照';
+    case 'photo_material': return '物资照';
+    case 'signed_scan': return '签字扫描件';
+    case 'invoice': return '发票';
+    case 'voice_note': return '速记';
+    case 'doc': return '文档';
+    default: return kind || '材料';
+  }
+}
+
 function onDrop(ev: DragEvent) {
   dragging.value = false;
   if (ev.dataTransfer?.files?.length) emit('upload-files', Array.from(ev.dataTransfer.files));
@@ -83,7 +95,7 @@ function onSubmitNote() {
           />
           <div style="min-width: 0; flex: 1;">
             <div class="row" style="gap: 6px; flex-wrap: wrap;">
-              <span class="badge brand">{{ item.detected_kind }}</span>
+              <span class="badge brand">{{ kindLabel(item.detected_kind) }}</span>
               <span style="word-break: break-all;">{{ item.raw_text || assetById[item.asset_id || '']?.orig_filename || item.id }}</span>
             </div>
             <div

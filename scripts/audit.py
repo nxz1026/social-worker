@@ -277,7 +277,6 @@ def main() -> int:
     ap.add_argument("--root", default="/srv/social-work")
     ap.add_argument("--send", action="store_true", help="发飞书汇总")
     ap.add_argument("--json", action="store_true", help="输出原始统计 JSON")
-    ap.add_argument("--legacy", action="store_true", help="强制使用旧版 jsonl 日志模式")
     a = ap.parse_args()
 
     date = a.date or datetime.now(TZ).strftime("%Y-%m-%d")
@@ -287,25 +286,17 @@ def main() -> int:
         print(f"日期格式不对：{date}（要 YYYY-MM-DD）", file=sys.stderr)
         return 2
 
-    s = None
-    is_v7 = False
-    if not a.legacy:
-        try:
-            s = summarize_v7(a.root, date)
-            is_v7 = True
-        except Exception as exc:
-            print(f"audit: v7 汇总失败：{exc}", file=sys.stderr)
-            return 1
-
-    if s is None:
-        records = load_records(a.root, date)
-        s = summarize(records, project_labels(a.root), load_manifest_done_shas(a.root))
+    try:
+        s = summarize_v7(a.root, date)
+    except Exception as exc:
+        print(f"audit: v7 汇总失败：{exc}", file=sys.stderr)
+        return 1
 
     if a.json:
         print(json.dumps(s, ensure_ascii=False, indent=2))
         return 0
 
-    text = render_v7(s, date) if is_v7 else render(s, date)
+    text = render_v7(s, date)
     print(text)
     if a.send:
         # 延迟 import：不发送时不必依赖 notify.py

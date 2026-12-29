@@ -361,12 +361,6 @@ export const v7Api = {
       { method: 'POST', body: { rule_code: ruleCode, fingerprint, reason } },
     );
   },
-  matchPhotos(unitId: string, targetItems?: string[]) {
-    return apiFetch<{ match: Record<string, unknown>; audit: AuditReport }>(
-      `/v7/units/${encodeURIComponent(unitId)}/audit/match-photos`,
-      { method: 'POST', body: targetItems ? { target_items: targetItems, apply_tags: true } : { apply_tags: true } },
-    );
-  },
   updateAssetTags(assetId: string, matchedItems: string[], collectionKey?: string) {
     return apiFetch<AssetItem>(`/v7/assets/${encodeURIComponent(assetId)}/tags`, {
       method: 'PATCH',

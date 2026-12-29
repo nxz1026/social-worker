@@ -44,7 +44,7 @@ export const session = reactive({
   loginError: '',
   theme: readInitialTheme() as ThemeMode,
   projects: [] as ProjectSummary[],
-  copilotOpen: typeof window !== 'undefined' ? window.innerWidth >= 1280 : false,
+  copilotOpen: typeof window !== 'undefined' ? window.innerWidth >= 1680 : false,
   copilotWide: false,
   activeUnitId: '',
   unitRefreshTick: 0,

@@ -2,8 +2,8 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { authApi, miscApi, v7Api } from '@/api/v7';
-import { hasSwHost, notifyPet } from '@/api/swHost';
-import { canWrite, clearSession, isAdmin, refreshProjects, session, setMoreToolsOpen, themeIcon, themeLabel, toast, toggleTheme } from '@/stores/session';
+import { hasSwHost } from '@/api/swHost';
+import { applyTheme, canWrite, clearSession, isAdmin, refreshProjects, session, themeLabel, toast, type ThemeMode } from '@/stores/session';
 import { executeLocatorItem, locateFeaturesAndDocs, searchFeaturesSync, type LocatorItem } from '@/utils/featureLocator';
 import CopilotDock from './CopilotDock.vue';
 import TaskCenterPopover from './TaskCenterPopover.vue';
@@ -13,7 +13,8 @@ const brandHeart = `${import.meta.env.BASE_URL || '/app/'}mascot/brand-heart.png
 
 const route = useRoute();
 const router = useRouter();
-const searchText = ref('');
+const searchInput = ref<HTMLInputElement | null>(null);
+const userMenuOpen = ref(false);
 const showNewProj = ref(false);
 const newProjMode = ref<'docx' | 'blank'>('docx');
 const newProjFile = ref<File | null>(null);
@@ -26,9 +27,18 @@ const creatingProj = ref(false);
 const pendingFiles = ref<string[]>([]);
 const isNarrowViewport = ref(typeof window !== 'undefined' ? window.innerWidth <= 768 : false);
 const showMobileEntry = computed(() => !hasSwHost() && isNarrowViewport.value);
-const moreToolsExpanded = computed(() =>
-  session.moreToolsOpen !== null ? session.moreToolsOpen : isAdmin.value,
-);
+
+const ROLE_LABELS: Record<string, string> = { admin: '管理员', editor: '社工', viewer: '只读' };
+const roleLabel = computed(() => ROLE_LABELS[String(session.user?.role || '')] || '成员');
+const THEME_OPTIONS: Array<{ value: ThemeMode; label: string }> = [
+  { value: 'light', label: '柔白' },
+  { value: 'warm', label: '暖纸' },
+  { value: 'dark', label: '暗色' },
+];
+function setTheme(mode: ThemeMode) {
+  applyTheme(mode);
+  toast(`已切换为${themeLabel()}主题`, 'ok');
+}
 
 const finderQuery = ref('');
 const finderOpen = ref(false);
@@ -86,7 +96,20 @@ function askCopilotFromFinder() {
 
 function onFinderOutside(ev: MouseEvent) {
   const t = ev.target as HTMLElement | null;
-  if (!t?.closest('.sidebar-finder')) finderOpen.value = false;
+  if (!t?.closest('.topbar-finder')) finderOpen.value = false;
+  if (!t?.closest('.user-menu-wrap')) userMenuOpen.value = false;
+}
+
+function onGlobalKeydown(ev: KeyboardEvent) {
+  if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'k') {
+    ev.preventDefault();
+    searchInput.value?.focus();
+    searchInput.value?.select();
+    if (finderQuery.value.trim()) finderOpen.value = true;
+  } else if (ev.key === 'Escape') {
+    finderOpen.value = false;
+    userMenuOpen.value = false;
+  }
 }
 
 function onResize() {
@@ -109,13 +132,8 @@ async function loadSuites() {
 
 const pageTitle = computed(() => String(route.meta.title || '社工工作台'));
 
-function onSearch() {
-  const q = searchText.value.trim();
-  if (!q) return;
-  router.push({ path: '/kb', query: { q } });
-}
-
 async function logout() {
+  userMenuOpen.value = false;
   await authApi.logout();
   clearSession();
   router.replace('/login');
@@ -135,14 +153,12 @@ async function createProject() {
         toast('请先选择项目书（.docx / .pdf / .md）', 'warn');
         return;
       }
-      notifyPet('thinking', '正在解析项目书…');
       const res = await v7Api.createProjectFromDocx(newProjFile.value, newProjSuite.value.trim() || '益嘉仁');
       showNewProj.value = false;
       newProjFile.value = null;
       await refreshProjects();
       const cnt = (res.created_units || []).length;
       toast(`已建项目并自动拆分 ${cnt} 项活动`, 'ok');
-      notifyPet('celebrate', '项目书拆解完成！');
       router.push(`/projects/${encodeURIComponent(res.project.id)}`);
       return;
     }
@@ -164,11 +180,9 @@ async function createProject() {
     newProjBudget.value = 0;
     await refreshProjects();
     toast('已创建空白项目，请尽快补传项目书以拆分活动', 'warn');
-    notifyPet('scold', '小本本记好啦，补传项目书就能自动拆活动～');
     router.push(`/projects/${encodeURIComponent(p.id)}`);
   } catch (err) {
     toast(err instanceof Error ? err.message : '创建项目失败', 'err');
-    notifyPet('rescue', '解析遇到小状况，再试一次看看');
   } finally {
     creatingProj.value = false;
   }
@@ -207,6 +221,7 @@ async function clearPending() {
 
 watch(() => route.fullPath, () => {
   finderOpen.value = false;
+  userMenuOpen.value = false;
 });
 watch(() => session.openNewProjectTick, () => {
   showNewProj.value = true;
@@ -225,11 +240,13 @@ onMounted(() => {
   window.addEventListener('sw-host:external-files', onExternalFiles);
   window.addEventListener('resize', onResize);
   window.addEventListener('click', onFinderOutside);
+  window.addEventListener('keydown', onGlobalKeydown);
 });
 onUnmounted(() => {
   window.removeEventListener('sw-host:external-files', onExternalFiles);
   window.removeEventListener('resize', onResize);
   window.removeEventListener('click', onFinderOutside);
+  window.removeEventListener('keydown', onGlobalKeydown);
 });
 </script>
 
@@ -241,39 +258,6 @@ onUnmounted(() => {
         <div>
           <div class="brand-title">社工工作台</div>
           <div class="brand-sub">温柔陪跑 · 轻松出稿</div>
-        </div>
-      </div>
-
-      <div class="sidebar-finder">
-        <form @submit.prevent="onFinderSubmit">
-          <input
-            v-model="finderQuery"
-            type="search"
-            placeholder="找功能或文档，如：简报在哪…"
-            @focus="finderQuery.trim() && (finderOpen = true)"
-          />
-        </form>
-        <div v-if="finderOpen && finderQuery.trim()" class="finder-pop">
-          <button
-            v-for="item in finderResults"
-            :key="item.id"
-            type="button"
-            class="finder-item"
-            @click="pickFinderItem(item)"
-          >
-            <div class="finder-item-top">
-              <span>{{ item.title }}</span>
-              <span class="badge brand" style="font-size: 10px; padding: 1px 5px;">{{ item.badge }}</span>
-            </div>
-            <div class="finder-item-sub">{{ item.subtitle }}</div>
-          </button>
-          <div v-if="finderSearching" class="muted" style="padding: 6px 8px; font-size: 11.5px;">正在查找活动与资料…</div>
-          <div v-else-if="!finderResults.length" class="muted" style="padding: 6px 8px; font-size: 11.5px;">
-            没找到直接入口，回车搜知识库或问 AI 小搭档
-          </div>
-          <button type="button" class="finder-item" style="border-top: 1px solid var(--border); margin-top: 2px;" @click="askCopilotFromFinder">
-            <div class="finder-item-sub" style="color: var(--brand);">✦ 打开右侧 AI 小搭档继续问</div>
-          </button>
         </div>
       </div>
 
@@ -301,34 +285,19 @@ onUnmounted(() => {
         <div v-if="!session.projects.length" class="muted" style="padding: 4px 8px;">暂无项目</div>
       </div>
 
-      <button
-        class="nav-collapse-btn"
-        type="button"
-        @click="setMoreToolsOpen(!moreToolsExpanded)"
-      >
-        <span>更多工具</span>
-        <span>{{ moreToolsExpanded ? '▾' : '▸' }}</span>
-      </button>
-      <div v-show="moreToolsExpanded" class="stack" style="gap: 2px;">
+      <div class="nav-group-label"><span>常用工具</span></div>
+      <div class="stack" style="gap: 2px;">
         <router-link class="nav-item" :class="{ active: route.path === '/people' }" to="/people">
           <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M3 19a6 6 0 0 1 12 0"/><path d="M16 11.5a3 3 0 1 0 0-6"/><path d="M18 19a5 5 0 0 0-3-4.6"/></svg>
-          <span>人员通讯录</span>
+          <span>居民通讯录</span>
         </router-link>
         <router-link class="nav-item" :class="{ active: route.path === '/kb' }" to="/kb">
           <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2Z"/></svg>
-          <span>知识中心</span>
+          <span>政策与资料库</span>
         </router-link>
-        <router-link class="nav-item" :class="{ active: route.path === '/templates' }" to="/templates">
+        <router-link v-if="isAdmin" class="nav-item" :class="{ active: route.path === '/templates' }" to="/templates">
           <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
           <span>模板与套系</span>
-        </router-link>
-        <router-link class="nav-item" :class="{ active: route.path === '/settings' }" to="/settings">
-          <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M4.9 4.9l2.1 2.1m10 10 2.1 2.1M2 12h3m14 0h3M4.9 19.1 7 17m10-10 2.1-2.1"/></svg>
-          <span>个人中心</span>
-        </router-link>
-        <router-link class="nav-item" :class="{ active: route.path === '/ai-tone' }" to="/ai-tone">
-          <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-          <span>🗣️ 说人话工坊</span>
         </router-link>
         <router-link v-if="showMobileEntry" class="nav-item" to="/m/field">
           <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M12 18h.01"/></svg>
@@ -341,14 +310,31 @@ onUnmounted(() => {
         <span>系统管理</span>
       </router-link>
 
-      <div class="sidebar-foot">
-        <div style="min-width: 0;">
-          <div style="font-weight: 600; font-size: 12.5px;" class="nav-ellipsis">{{ session.user?.username }}</div>
-          <div class="muted" style="font-size: 11px;">{{ session.user?.role }}</div>
-        </div>
-        <div class="row" style="gap: 2px;">
-          <button class="btn ghost sm" type="button" title="重看 3 步新手引导" @click="session.showOnboarding = true">引导</button>
-          <button class="btn ghost sm" type="button" @click="logout">退出</button>
+      <div class="sidebar-foot user-menu-wrap">
+        <button class="user-chip" type="button" @click="userMenuOpen = !userMenuOpen">
+          <span class="user-avatar">{{ String(session.user?.username || '?').slice(0, 1).toUpperCase() }}</span>
+          <span style="min-width: 0; flex: 1; text-align: left;">
+            <span style="display: block; font-weight: 600; font-size: 12.5px;" class="nav-ellipsis">{{ session.user?.username }}</span>
+            <span class="muted" style="display: block; font-size: 11px;">{{ roleLabel }}</span>
+          </span>
+          <span class="muted">▾</span>
+        </button>
+        <div v-if="userMenuOpen" class="user-menu-pop">
+          <div class="muted" style="font-size: 11px; padding: 2px 8px;">界面主题</div>
+          <div class="row" style="gap: 4px; padding: 0 6px 4px;">
+            <button
+              v-for="t in THEME_OPTIONS"
+              :key="t.value"
+              class="btn sm"
+              :class="{ primary: session.theme === t.value }"
+              type="button"
+              @click="setTheme(t.value)"
+            >
+              {{ t.label }}
+            </button>
+          </div>
+          <button class="more-menu-item" type="button" @click="userMenuOpen = false; session.showOnboarding = true">新手引导</button>
+          <button class="more-menu-item danger" type="button" @click="logout">退出登录</button>
         </div>
       </div>
     </aside>
@@ -356,8 +342,36 @@ onUnmounted(() => {
     <div class="main-col">
       <header class="topbar">
         <h1 class="topbar-title">{{ pageTitle }}</h1>
-        <form class="row" style="flex: 0 1 320px;" @submit.prevent="onSearch">
-          <input v-model="searchText" type="search" placeholder="检索知识库 / 政策法规…" />
+        <form class="topbar-finder" @submit.prevent="onFinderSubmit">
+          <input
+            ref="searchInput"
+            v-model="finderQuery"
+            type="search"
+            placeholder="搜功能、项目、活动或知识库（Ctrl+K）"
+            @focus="finderQuery.trim() && (finderOpen = true)"
+          />
+          <div v-if="finderOpen && finderQuery.trim()" class="finder-pop topbar-finder-pop">
+            <button
+              v-for="item in finderResults"
+              :key="item.id"
+              type="button"
+              class="finder-item"
+              @click="pickFinderItem(item)"
+            >
+              <div class="finder-item-top">
+                <span>{{ item.title }}</span>
+                <span class="badge brand" style="font-size: 10px; padding: 1px 5px;">{{ item.badge }}</span>
+              </div>
+              <div class="finder-item-sub">{{ item.subtitle }}</div>
+            </button>
+            <div v-if="finderSearching" class="muted" style="padding: 6px 8px; font-size: 11.5px;">正在查找活动与资料…</div>
+            <div v-else-if="!finderResults.length" class="muted" style="padding: 6px 8px; font-size: 11.5px;">
+              没找到直接入口，回车搜知识库或问 AI 小搭档
+            </div>
+            <button type="button" class="finder-item" style="border-top: 1px solid var(--border); margin-top: 2px;" @click="askCopilotFromFinder">
+              <div class="finder-item-sub" style="color: var(--brand);">✦ 打开右侧 AI 小搭档继续问</div>
+            </button>
+          </div>
         </form>
         <div class="topbar-actions" style="position: relative;">
           <TaskCenterPopover />
@@ -368,9 +382,6 @@ onUnmounted(() => {
             @click="session.copilotOpen = !session.copilotOpen"
           >
             ✦ AI 小搭档
-          </button>
-          <button class="btn ghost sm" type="button" title="切换柔白 / 暖纸护眼 / 暗色主题" @click="toggleTheme">
-            {{ themeIcon() }} {{ themeLabel() }}
           </button>
         </div>
       </header>

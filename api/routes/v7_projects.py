@@ -792,20 +792,6 @@ def api_v7_project_ledger(project_id: str, user=Depends(current_user), conn=Depe
     return ledger.project_ledger(conn, proj["id"])
 
 
-@router.get("/projects/{project_id}/export-pack")
-def api_v7_export_project_pack(project_id: str, user=Depends(current_user), conn=Depends(db)):
-    proj = require_v7_project(conn, user, project_id)
-    buf = BytesIO()
-    exporter.export_project_zip(conn, proj["id"], buf, blobs_root=v7_blobs_root())
-    buf.seek(0)
-    fname = f"{proj.get('short_name') or proj['slug']}-验收包.zip"
-    return Response(
-        content=buf.getvalue(),
-        media_type="application/zip",
-        headers={"Content-Disposition": content_disposition(fname)},
-    )
-
-
 @router.post("/projects/{project_id}/export-pack/jobs", status_code=202)
 def api_v7_create_export_pack_job(project_id: str, user=Depends(current_user), conn=Depends(db)):
     """创建整项目验收包异步导出任务（大包不阻塞请求，轮询状态后流式下载）。"""
