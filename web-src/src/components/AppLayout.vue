@@ -281,6 +281,7 @@ const finderQuery = ref('');
 const finderOpen = ref(false);
 const finderAsyncItems = ref<LocatorItem[]>([]);
 const finderSearching = ref(false);
+let finderSeq = 0;
 
 const finderSyncItems = computed(() =>
   searchFeaturesSync(finderQuery.value, {
@@ -301,19 +302,22 @@ const finderResults = computed(() => {
 async function onFinderSubmit() {
   const q = finderQuery.value.trim();
   if (!q) return;
+  const seq = ++finderSeq;
   finderOpen.value = true;
   finderSearching.value = true;
   try {
-    finderAsyncItems.value = await locateFeaturesAndDocs(q, {
+    const items = await locateFeaturesAndDocs(q, {
       isAdmin: isAdmin.value,
       activeUnitId: session.activeUnitId,
       projects: session.projects,
     });
+    if (seq !== finderSeq) return;
+    finderAsyncItems.value = items;
     if (finderResults.value.length === 1) {
       await pickFinderItem(finderResults.value[0]);
     }
   } finally {
-    finderSearching.value = false;
+    if (seq === finderSeq) finderSearching.value = false;
   }
 }
 
@@ -466,7 +470,12 @@ watch(() => route.fullPath, () => {
 watch(() => session.openNewProjectTick, () => {
   showNewProj.value = true;
 });
+watch(showNewProj, (open) => {
+  if (!open) newProjFile.value = null;
+});
 watch(finderQuery, (val) => {
+  finderSeq += 1;
+  finderSearching.value = false;
   if (!val.trim()) {
     finderAsyncItems.value = [];
   } else {
@@ -479,7 +488,7 @@ onMounted(() => {
   loadSuites();
   void loadNotifications();
   notifTimer = window.setInterval(() => {
-    if (!notifOpen.value) void loadNotifications();
+    if (!notifOpen.value && !document.hidden) void loadNotifications();
   }, 60000);
   offDesktopEvent = onHostDesktopEvent((ev) => pushDesktopNotice(ev));
   window.addEventListener('sw-host:external-files', onExternalFiles);

@@ -3,6 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from
 import { useRoute } from 'vue-router';
 import { fetchAuthenticatedPreviewUrl, revokePreviewUrl } from '@/api/blobPreview';
 import { ApiError } from '@/api/http';
+import { compressAndWatermarkImage, formatWatermarkTime } from '@/composables/useInboxUpload';
 import {
   v7Api,
   type AssetItem,
@@ -17,6 +18,7 @@ import {
   enqueueOfflineNote,
   flushOfflineDrafts,
   listOfflineDrafts,
+  mobileOfflineCount,
   removeOfflineDraft,
   type MobileOfflineDraft,
 } from '@/utils/mobileOfflineQueue';
@@ -244,17 +246,32 @@ function confirmContextOk() {
   toast('已确认当前活动', 'ok');
 }
 
-async function refreshOffline() {
-  offlineDrafts.value = await listOfflineDrafts();
+function clearLoadedPreviews() {
+  for (const aid of loadedPreviewIds) {
+    revokePreviewUrl(aid);
+  }
+  loadedPreviewIds.clear();
+  for (const k of Object.keys(previewUrls)) {
+    delete previewUrls[k];
+  }
 }
 
-async function loadPhotoPreviews(assets: AssetItem[]) {
+async function refreshOffline() {
+  offlineDrafts.value = await listOfflineDrafts(session.user?.id ?? null);
+}
+
+async function loadPhotoPreviews(assets: AssetItem[], seq: number) {
   const photos = assets.filter((a) => a.media_kind === 'photo');
   await Promise.all(
     photos.map(async (a) => {
       if (previewUrls[a.id]) return;
       try {
         const url = await fetchAuthenticatedPreviewUrl(a.id);
+        if (!url) return;
+        if (seq !== workspaceLoadSeq) {
+          revokePreviewUrl(a.id);
+          return;
+        }
         previewUrls[a.id] = url;
         loadedPreviewIds.add(a.id);
       } catch {
@@ -289,7 +306,7 @@ async function loadUnitWorkspace(uid: string) {
     cachedUnitTitle.value = ws.unit.title;
     session.activeUnitId = uid;
     syncFactsForm(ws);
-    await loadPhotoPreviews(ws.assets || []);
+    await loadPhotoPreviews(ws.assets || [], seq);
   } catch {
     /* 弱网保留缓存标题，允许继续离线采集 */
   }
@@ -363,12 +380,6 @@ function readWatermarkEnabled(): boolean {
     return true;
   }
 }
-
-function pad2(n: number): string {
-  return String(n).padStart(2, '0');
-}
-
-import { compressAndWatermarkImage, formatWatermarkTime } from '@/composables/useInboxUpload';
 
 async function processImageFile(file: File): Promise<File> {
   const unitTitle = currentUnitTitle.value || '活动现场';
@@ -485,6 +496,10 @@ async function removeAsset(asset: AssetItem) {
   if (!window.confirm(`确定从本活动移除「${asset.orig_filename}」？`)) return;
   try {
     const res = await v7Api.deleteUnitAsset(selectedUnitId.value, asset.id);
+    revokePreviewUrl(asset.id);
+    loadedPreviewIds.delete(asset.id);
+    delete previewUrls[asset.id];
+    if (previewPhoto.value?.id === asset.id) previewPhoto.value = null;
     audit.value = res.audit || audit.value;
     lastUploadedAssetIds.value = lastUploadedAssetIds.value.filter((id) => id !== asset.id);
     if (workspace.value) {
@@ -554,16 +569,22 @@ async function toggleVoice() {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     activeStream = stream;
     audioChunks = [];
-    mediaRecorder = new MediaRecorder(stream);
+    const preferredTypes = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'];
+    const pickedMime = typeof MediaRecorder.isTypeSupported === 'function'
+      ? (preferredTypes.find((t) => MediaRecorder.isTypeSupported(t)) || '')
+      : '';
+    mediaRecorder = pickedMime ? new MediaRecorder(stream, { mimeType: pickedMime }) : new MediaRecorder(stream);
+    const actualMime = mediaRecorder.mimeType || pickedMime || 'audio/webm';
+    const ext = actualMime.includes('mp4') ? 'm4a' : (actualMime.includes('ogg') ? 'ogg' : 'webm');
     mediaRecorder.ondataavailable = (e) => {
       if (e.data.size > 0) audioChunks.push(e.data);
     };
     mediaRecorder.onstop = async () => {
       stopMediaStream();
-      const blob = new Blob(audioChunks, { type: 'audio/webm' });
+      const blob = new Blob(audioChunks, { type: actualMime });
       if (!blob.size) return;
       try {
-        const res = await v7Api.transcribeAudio(blob, 'field.webm');
+        const res = await v7Api.transcribeAudio(blob, `field.${ext}`);
         if (res.text) {
           noteText.value = (noteText.value ? noteText.value + '\n' : '') + res.text;
           toast('语音已转写，请核对后提交', 'ok');
@@ -613,13 +634,14 @@ async function flushQueue() {
   flushing.value = true;
   try {
     const res = await flushOfflineDrafts(async (d) => {
-      if (d.kind === 'file' && d.blob) {
+      if (d.kind === 'file') {
+        if (!d.blob) throw new Error('离线文件数据已丢失，请重新拍摄上传');
         const f = new File([d.blob], d.fileName || 'offline.jpg', { type: d.fileType || 'image/jpeg' });
         await v7Api.uploadInbox(d.unitId, [f], '', true);
       } else if (d.kind === 'note' && d.rawText) {
         await v7Api.uploadInbox(d.unitId, [], d.rawText, true);
       }
-    });
+    }, session.user?.id ?? null);
     await refreshOffline();
     if (selectedUnitId.value) await loadUnitWorkspace(selectedUnitId.value);
     toast(
@@ -632,13 +654,19 @@ async function flushQueue() {
 }
 
 async function deleteDraft(id: string) {
-  await removeOfflineDraft(id);
+  await removeOfflineDraft(id, session.user?.id ?? null);
   await refreshOffline();
   toast('已移除离线草稿', 'info');
 }
 
+watch(mobileOfflineCount, () => {
+  void refreshOffline();
+});
+
 watch(selectedProjectId, (pid) => {
   if (suppressNextUnitWatch) return;
+  clearLoadedPreviews();
+  previewPhoto.value = null;
   selectedUnitId.value = '';
   workspace.value = null;
   audit.value = null;
@@ -649,6 +677,8 @@ watch(selectedProjectId, (pid) => {
 
 watch(selectedUnitId, (uid) => {
   if (suppressNextUnitWatch) return;
+  clearLoadedPreviews();
+  previewPhoto.value = null;
   lastReceipts.value = [];
   lastUploadedAssetIds.value = [];
   if (uid) {
@@ -701,6 +731,7 @@ onMounted(async () => {
     }
     if (session.projects.length) {
       selectedProjectId.value = session.projects[0].id;
+      await loadUnits(selectedProjectId.value);
     }
   } finally {
     await nextTick();
@@ -722,10 +753,7 @@ onUnmounted(() => {
   }
   recording.value = false;
   stopMediaStream();
-  for (const aid of loadedPreviewIds) {
-    revokePreviewUrl(aid);
-  }
-  loadedPreviewIds.clear();
+  clearLoadedPreviews();
 });
 </script>
 

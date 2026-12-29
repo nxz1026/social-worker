@@ -2,6 +2,7 @@ import { ref } from 'vue';
 
 export interface MobileOfflineDraft {
   id: string;
+  ownerUserId?: number;
   kind: 'file' | 'note';
   projectId: string;
   unitId: string;
@@ -22,23 +23,47 @@ const STORE_NAME = 'drafts';
 
 const memoryDrafts: MobileOfflineDraft[] = [];
 let dbInstance: IDBDatabase | null = null;
+let openingPromise: Promise<IDBDatabase> | null = null;
+let activeOwnerUserId: number | null = null;
+
+export function setOfflineOwnerUserId(userId: number | null | undefined): void {
+  const n = Number(userId);
+  activeOwnerUserId = Number.isFinite(n) && n > 0 ? n : null;
+}
 
 function genId(): string {
   return Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
 }
 
+function resolveOwner(ownerUserId?: number | null): number | null {
+  if (ownerUserId !== undefined) {
+    const n = Number(ownerUserId);
+    return Number.isFinite(n) && n > 0 ? n : null;
+  }
+  return activeOwnerUserId;
+}
+
+function belongsToOwner(d: MobileOfflineDraft, owner: number | null): boolean {
+  if (owner === null) return false;
+  return Number(d.ownerUserId) === owner;
+}
+
 function openDB(): Promise<IDBDatabase> {
   if (dbInstance) return Promise.resolve(dbInstance);
+  if (openingPromise) return openingPromise;
   if (typeof indexedDB === 'undefined') {
     return Promise.reject(new Error('indexedDB not available'));
   }
-  return new Promise((resolve, reject) => {
+  openingPromise = new Promise<IDBDatabase>((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = () => {
       const db = req.result;
       if (!db.objectStoreNames.contains(STORE_NAME)) {
         db.createObjectStore(STORE_NAME, { keyPath: 'id' });
       }
+    };
+    req.onblocked = () => {
+      reject(new Error('indexedDB blocked'));
     };
     req.onsuccess = () => {
       const db = req.result;
@@ -55,7 +80,10 @@ function openDB(): Promise<IDBDatabase> {
     req.onerror = () => {
       reject(req.error);
     };
+  }).finally(() => {
+    openingPromise = null;
   });
+  return openingPromise;
 }
 
 function ensureDB(): Promise<IDBDatabase> {
@@ -64,44 +92,63 @@ function ensureDB(): Promise<IDBDatabase> {
   });
 }
 
-export async function refreshOfflineCount(): Promise<number> {
+export async function refreshOfflineCount(ownerUserId?: number | null): Promise<number> {
+  const owner = resolveOwner(ownerUserId);
+  if (owner === null) {
+    mobileOfflineCount.value = 0;
+    return 0;
+  }
   try {
-    const drafts = await listOfflineDrafts();
+    const drafts = await listOfflineDrafts(owner);
     mobileOfflineCount.value = drafts.length;
     return drafts.length;
   } catch {
-    mobileOfflineCount.value = memoryDrafts.length;
-    return memoryDrafts.length;
+    const cnt = memoryDrafts.filter((d) => belongsToOwner(d, owner)).length;
+    mobileOfflineCount.value = cnt;
+    return cnt;
   }
 }
 
-export async function listOfflineDrafts(): Promise<MobileOfflineDraft[]> {
+export async function listOfflineDrafts(ownerUserId?: number | null): Promise<MobileOfflineDraft[]> {
+  const owner = resolveOwner(ownerUserId);
+  if (owner === null) return [];
+  const merged = new Map<string, MobileOfflineDraft>();
   try {
     const db = await ensureDB();
-    return new Promise((resolve, reject) => {
+    const idbDrafts = await new Promise<MobileOfflineDraft[]>((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, 'readonly');
       const store = tx.objectStore(STORE_NAME);
       const req = store.getAll();
-      req.onsuccess = () => {
-        const drafts = (req.result as MobileOfflineDraft[]).sort((a, b) => a.createdAt - b.createdAt);
-        resolve(drafts);
-      };
+      req.onsuccess = () => resolve((req.result as MobileOfflineDraft[]) || []);
       req.onerror = () => reject(req.error);
     });
+    for (const d of idbDrafts) {
+      if (belongsToOwner(d, owner)) merged.set(d.id, d);
+    }
   } catch {
-    return [...memoryDrafts].sort((a, b) => a.createdAt - b.createdAt);
+    /* ignore idb read failure and merge memory drafts */
   }
+  for (const d of memoryDrafts) {
+    if (belongsToOwner(d, owner)) merged.set(d.id, d);
+  }
+  return Array.from(merged.values()).sort((a, b) => a.createdAt - b.createdAt);
 }
 
 export async function enqueueOfflineFile(params: {
+  ownerUserId?: number;
   projectId: string;
   unitId: string;
   unitTitle: string;
   file: File;
   lastError?: string;
 }): Promise<MobileOfflineDraft> {
+  const owner = resolveOwner(params.ownerUserId);
+  if (owner === null) {
+    throw new Error('未登录账号无法暂存离线材料');
+  }
   const draft: MobileOfflineDraft = {
     id: genId(),
+    ownerUserId: owner,
     kind: 'file',
     projectId: params.projectId,
     unitId: params.unitId,
@@ -117,14 +164,20 @@ export async function enqueueOfflineFile(params: {
 }
 
 export async function enqueueOfflineNote(params: {
+  ownerUserId?: number;
   projectId: string;
   unitId: string;
   unitTitle: string;
   rawText: string;
   lastError?: string;
 }): Promise<MobileOfflineDraft> {
+  const owner = resolveOwner(params.ownerUserId);
+  if (owner === null) {
+    throw new Error('未登录账号无法暂存离线速记');
+  }
   const draft: MobileOfflineDraft = {
     id: genId(),
+    ownerUserId: owner,
     kind: 'note',
     projectId: params.projectId,
     unitId: params.unitId,
@@ -137,21 +190,30 @@ export async function enqueueOfflineNote(params: {
   return draft;
 }
 
-export async function removeOfflineDraft(id: string): Promise<void> {
+export async function removeOfflineDraft(id: string, ownerUserId?: number | null): Promise<void> {
+  const owner = resolveOwner(ownerUserId);
   try {
     const db = await ensureDB();
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, 'readwrite');
       const store = tx.objectStore(STORE_NAME);
-      const req = store.delete(id);
-      req.onsuccess = () => resolve();
-      req.onerror = () => reject(req.error);
+      const getReq = store.get(id);
+      getReq.onsuccess = () => {
+        const existing = getReq.result as MobileOfflineDraft | undefined;
+        if (!existing || (owner !== null && !belongsToOwner(existing, owner))) return;
+        store.delete(id);
+      };
+      getReq.onerror = () => reject(getReq.error);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error || new Error('transaction aborted'));
     });
   } catch {
-    const idx = memoryDrafts.findIndex(d => d.id === id);
-    if (idx >= 0) memoryDrafts.splice(idx, 1);
+    /* ignore and clean memory fallback */
   }
-  await refreshOfflineCount();
+  const idx = memoryDrafts.findIndex((d) => d.id === id && (owner === null || belongsToOwner(d, owner)));
+  if (idx >= 0) memoryDrafts.splice(idx, 1);
+  await refreshOfflineCount(owner);
 }
 
 let flushPromise: Promise<{ sent: number; failed: number; remaining: number }> | null = null;
@@ -169,16 +231,19 @@ function isAuthOrOfflineError(err: unknown): boolean {
 
 export function flushOfflineDrafts(
   uploader: (d: MobileOfflineDraft) => Promise<void>,
+  ownerUserId?: number | null,
 ): Promise<{ sent: number; failed: number; remaining: number }> {
+  const owner = resolveOwner(ownerUserId);
+  if (owner === null) return Promise.resolve({ sent: 0, failed: 0, remaining: 0 });
   if (flushPromise) return flushPromise;
   flushPromise = (async () => {
-    const drafts = await listOfflineDrafts();
+    const drafts = await listOfflineDrafts(owner);
     let sent = 0;
     let failed = 0;
     for (const draft of drafts) {
       try {
         await uploader(draft);
-        await removeOfflineDraft(draft.id);
+        await removeOfflineDraft(draft.id, owner);
         sent++;
       } catch (err) {
         draft.lastError = err instanceof Error ? err.message : String(err);
@@ -187,7 +252,7 @@ export function flushOfflineDrafts(
         if (isAuthOrOfflineError(err)) break;
       }
     }
-    const remaining = await refreshOfflineCount();
+    const remaining = await refreshOfflineCount(owner);
     return { sent, failed, remaining };
   })().finally(() => {
     flushPromise = null;
@@ -201,14 +266,17 @@ async function saveDraft(draft: MobileOfflineDraft): Promise<void> {
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, 'readwrite');
       const store = tx.objectStore(STORE_NAME);
-      const req = store.put(draft);
-      req.onsuccess = () => resolve();
-      req.onerror = () => reject(req.error);
+      store.put(draft);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error || new Error('transaction aborted'));
     });
   } catch {
-    memoryDrafts.push(draft);
+    const idx = memoryDrafts.findIndex((d) => d.id === draft.id);
+    if (idx >= 0) memoryDrafts[idx] = draft;
+    else memoryDrafts.push(draft);
   }
-  await refreshOfflineCount();
+  await refreshOfflineCount(draft.ownerUserId ?? null);
 }
 
 async function updateDraft(draft: MobileOfflineDraft): Promise<void> {
@@ -217,12 +285,13 @@ async function updateDraft(draft: MobileOfflineDraft): Promise<void> {
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, 'readwrite');
       const store = tx.objectStore(STORE_NAME);
-      const req = store.put(draft);
-      req.onsuccess = () => resolve();
-      req.onerror = () => reject(req.error);
+      store.put(draft);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error || new Error('transaction aborted'));
     });
   } catch {
-    const idx = memoryDrafts.findIndex(d => d.id === draft.id);
+    const idx = memoryDrafts.findIndex((d) => d.id === draft.id);
     if (idx >= 0) memoryDrafts[idx] = draft;
     else memoryDrafts.push(draft);
   }

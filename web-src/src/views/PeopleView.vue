@@ -18,6 +18,9 @@ const filter = ref('');
 const items = ref<Array<Record<string, unknown>>>([]);
 const revealed = ref<Record<number, string>>({});
 const loading = ref(false);
+let listSeq = 0;
+let editSeq = 0;
+let detailSeq = 0;
 
 function str(v: unknown): string {
   return v === null || v === undefined ? '' : String(v);
@@ -29,14 +32,24 @@ function num(v: unknown): number {
 }
 
 async function load() {
+  const seq = ++listSeq;
   loading.value = true;
   try {
     const res = await miscApi.peopleList(q.value.trim(), filter.value);
+    if (seq !== listSeq) return;
     items.value = res.items || [];
+    const aliveIds = new Set(items.value.map((p) => num(p.id)));
+    const nextRev: Record<number, string> = {};
+    for (const [k, v] of Object.entries(revealed.value)) {
+      const id = Number(k);
+      if (aliveIds.has(id)) nextRev[id] = v;
+    }
+    revealed.value = nextRev;
   } catch (err) {
+    if (seq !== listSeq) return;
     toast(err instanceof Error ? err.message : '加载通讯录失败', 'err');
   } finally {
-    loading.value = false;
+    if (seq === listSeq) loading.value = false;
   }
 }
 
@@ -92,6 +105,7 @@ async function exportCsv() {
 // ---------------- 新增 / 编辑弹窗 ----------------
 const showForm = ref(false);
 const editingId = ref<number | null>(null);
+const editLoading = ref(false);
 const saving = ref(false);
 const phoneMaskedHint = ref('');
 const phone2MaskedHint = ref('');
@@ -152,14 +166,19 @@ function openCreate() {
 
 async function openEdit(p: Record<string, unknown>) {
   const id = num(p.id);
+  const seq = ++editSeq;
   editingId.value = id;
   resetForm();
+  editLoading.value = true;
   showForm.value = true;
   try {
     const d = await miscApi.peopleDetail(id);
+    if (seq !== editSeq) return;
     fillForm(d);
   } catch {
-    fillForm(p);
+    if (seq === editSeq) fillForm(p);
+  } finally {
+    if (seq === editSeq) editLoading.value = false;
   }
 }
 
@@ -220,6 +239,7 @@ const detailNotes = computed<Array<Record<string, unknown>>>(() => {
 });
 
 async function openDetail(id: number) {
+  const seq = ++detailSeq;
   drawerOpen.value = true;
   detailLoading.value = true;
   detail.value = null;
@@ -228,12 +248,15 @@ async function openDetail(id: number) {
   noteText.value = '';
   noteNextFollow.value = '';
   try {
-    detail.value = await miscApi.peopleDetail(id);
+    const d = await miscApi.peopleDetail(id);
+    if (seq !== detailSeq) return;
+    detail.value = d;
   } catch (err) {
+    if (seq !== detailSeq) return;
     toast(err instanceof Error ? err.message : '加载详情失败', 'err');
     drawerOpen.value = false;
   } finally {
-    detailLoading.value = false;
+    if (seq === detailSeq) detailLoading.value = false;
   }
 }
 
@@ -330,6 +353,7 @@ async function submitImport() {
     importPreview.value = res;
     const errCount = (res.errors || []).length;
     toast(`导入完成：新增 ${res.created ?? 0} 人，跳过 ${res.skipped ?? 0} 人${errCount ? `，错误 ${errCount} 条` : ''}`, errCount ? 'warn' : 'ok');
+    importFile.value = null;
     await load();
   } catch (err) {
     toast(err instanceof Error ? err.message : '导入失败', 'err');
@@ -412,8 +436,8 @@ onMounted(load);
       <label class="field"><span>特征备注</span><textarea v-model="form.traits" rows="2" /></label>
       <template #footer>
         <button class="btn" type="button" @click="showForm = false">取消</button>
-        <button class="btn primary" type="button" :disabled="saving" @click="savePerson">
-          {{ saving ? '保存中…' : '保存' }}
+        <button class="btn primary" type="button" :disabled="saving || editLoading" @click="savePerson">
+          {{ saving ? '保存中…' : (editLoading ? '加载中…' : '保存') }}
         </button>
       </template>
     </BaseModal>

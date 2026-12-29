@@ -83,17 +83,22 @@ const agendaGroups = computed(() =>
     .map((date) => ({ date, items: itemsByDate.value[date] })),
 );
 
+let loadSeq = 0;
+
 async function load() {
+  const seq = ++loadSeq;
   loading.value = true;
   errMsg.value = '';
   try {
     const res = await v7Api.calendar(rangeStart.value, rangeEnd.value);
+    if (seq !== loadSeq) return;
     items.value = res.items || [];
   } catch (err) {
+    if (seq !== loadSeq) return;
     errMsg.value = err instanceof Error ? err.message : '加载日历失败';
     items.value = [];
   } finally {
-    loading.value = false;
+    if (seq === loadSeq) loading.value = false;
   }
 }
 

@@ -54,13 +54,32 @@ export function setStoredToken(tok: string): void {
 }
 
 let onUnauthorized: (() => void) | null = null;
+let unauthorizedInFlight = false;
+
 export function registerUnauthorizedHandler(fn: () => void): void {
   onUnauthorized = fn;
+}
+
+export function triggerUnauthorized(): void {
+  setStoredToken('');
+  if (unauthorizedInFlight) return;
+  unauthorizedInFlight = true;
+  try {
+    if (onUnauthorized) onUnauthorized();
+  } finally {
+    window.setTimeout(() => {
+      unauthorizedInFlight = false;
+    }, 300);
+  }
 }
 
 export interface RequestOptions extends Omit<RequestInit, 'body'> {
   body?: unknown;
   noAuthRedirect?: boolean;
+}
+
+function normalizeHeaders(input?: HeadersInit): Headers {
+  return new Headers(input);
 }
 
 function parseErrorMessage(data: unknown, status: number): { message: string; code: string } {
@@ -94,20 +113,17 @@ export async function apiFetch<T = Record<string, unknown>>(
   path: string,
   opts: RequestOptions = {},
 ): Promise<T> {
-  const headers: Record<string, string> = {};
-  if (opts.headers) {
-    Object.assign(headers, opts.headers as Record<string, string>);
-  }
+  const headers = normalizeHeaders(opts.headers);
   const tok = getStoredToken();
-  if (tok && !headers['x-token']) {
-    headers['x-token'] = tok;
+  if (tok && !headers.has('x-token')) {
+    headers.set('x-token', tok);
   }
 
   let body: BodyInit | undefined;
   if (opts.body instanceof FormData) {
     body = opts.body;
   } else if (opts.body !== undefined) {
-    headers['Content-Type'] = 'application/json';
+    headers.set('Content-Type', 'application/json');
     body = JSON.stringify(opts.body);
   }
 
@@ -118,8 +134,7 @@ export async function apiFetch<T = Record<string, unknown>>(
   });
 
   if (res.status === 401 && !opts.noAuthRedirect) {
-    setStoredToken('');
-    if (onUnauthorized) onUnauthorized();
+    triggerUnauthorized();
     throw new ApiError('登录已失效，请重新登录', 401, 'UNAUTHORIZED');
   }
 
@@ -151,20 +166,17 @@ export async function apiFetchBlob(
   path: string,
   opts: RequestOptions = {},
 ): Promise<{ blob: Blob; filename: string; contentType: string; headers: Headers }> {
-  const headers: Record<string, string> = {};
-  if (opts.headers) {
-    Object.assign(headers, opts.headers as Record<string, string>);
-  }
+  const headers = normalizeHeaders(opts.headers);
   const tok = getStoredToken();
-  if (tok && !headers['x-token']) {
-    headers['x-token'] = tok;
+  if (tok && !headers.has('x-token')) {
+    headers.set('x-token', tok);
   }
 
   let body: BodyInit | undefined;
   if (opts.body instanceof FormData) {
     body = opts.body;
   } else if (opts.body !== undefined) {
-    headers['Content-Type'] = 'application/json';
+    headers.set('Content-Type', 'application/json');
     body = JSON.stringify(opts.body);
   }
 
@@ -175,8 +187,7 @@ export async function apiFetchBlob(
   });
 
   if (res.status === 401 && !opts.noAuthRedirect) {
-    setStoredToken('');
-    if (onUnauthorized) onUnauthorized();
+    triggerUnauthorized();
     throw new ApiError('登录已失效，请重新登录', 401, 'UNAUTHORIZED');
   }
 
@@ -232,7 +243,7 @@ export function downloadBlob(blob: Blob, filename: string): void {
   document.body.appendChild(a);
   a.click();
   a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
 
 export async function apiDownloadUrl(path: string, filename?: string): Promise<void> {
@@ -241,8 +252,7 @@ export async function apiDownloadUrl(path: string, filename?: string): Promise<v
     headers: tok ? { 'x-token': tok } : {},
   });
   if (res.status === 401) {
-    setStoredToken('');
-    if (onUnauthorized) onUnauthorized();
+    triggerUnauthorized();
     throw new ApiError('登录已失效，请重新登录', 401, 'UNAUTHORIZED');
   }
   if (!res.ok) throw new ApiError(`下载失败 (${res.status})`, res.status);
@@ -254,5 +264,5 @@ export async function apiDownloadUrl(path: string, filename?: string): Promise<v
   document.body.appendChild(a);
   a.click();
   a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
 }

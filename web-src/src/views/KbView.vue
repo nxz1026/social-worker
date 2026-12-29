@@ -32,38 +32,48 @@ const uploadFile = ref<File | null>(null);
 const uploadCategory = ref('政策法规');
 const uploading = ref(false);
 const deletingToken = ref('');
+let docsSeq = 0;
+let searchSeq = 0;
+let detailSeq = 0;
 
 async function loadDocs() {
+  const seq = ++docsSeq;
   loading.value = true;
   try {
     const res = await miscApi.kbPublicDocs({ category: category.value, limit: 50 });
+    if (seq !== docsSeq) return;
     docs.value = res.items || [];
     total.value = res.total ?? docs.value.length;
   } catch (err) {
+    if (seq !== docsSeq) return;
     toast(err instanceof Error ? err.message : '加载资料列表失败', 'err');
   } finally {
-    loading.value = false;
+    if (seq === docsSeq) loading.value = false;
   }
 }
 
 async function search() {
   const keyword = q.value.trim();
   if (!keyword) {
+    searchSeq += 1;
     searchQuery.value = '';
     searchResults.value = [];
     await loadDocs();
     return;
   }
+  const seq = ++searchSeq;
   searching.value = true;
   try {
     const res = await miscApi.kbSearch(keyword);
+    if (seq !== searchSeq) return;
     const list = res.items || res.results || [];
     searchResults.value = list;
     searchQuery.value = keyword;
   } catch (err) {
+    if (seq !== searchSeq) return;
     toast(err instanceof Error ? err.message : '检索失败', 'err');
   } finally {
-    searching.value = false;
+    if (seq === searchSeq) searching.value = false;
   }
 }
 
@@ -74,16 +84,20 @@ function clearSearch() {
 }
 
 async function openDoc(item: KbDocItem) {
+  const seq = ++detailSeq;
   detailOpen.value = true;
   detailLoading.value = true;
   detail.value = null;
   try {
-    detail.value = await miscApi.kbPublicDoc(item.token);
+    const d = await miscApi.kbPublicDoc(item.token);
+    if (seq !== detailSeq) return;
+    detail.value = d;
   } catch (err) {
+    if (seq !== detailSeq) return;
     toast(err instanceof Error ? err.message : '加载文档正文失败', 'err');
     detailOpen.value = false;
   } finally {
-    detailLoading.value = false;
+    if (seq === detailSeq) detailLoading.value = false;
   }
 }
 
@@ -152,6 +166,7 @@ watch(
     if (val !== q.value) {
       q.value = val;
       if (val.trim()) void search();
+      else clearSearch();
     }
   },
 );

@@ -3,6 +3,7 @@ import { ref, watch, computed } from 'vue';
 import { v7Api, type ProjectSummary } from '@/api/v7';
 import { toast } from '@/stores/session';
 import { finishGenTask, isTaskRunning, pollServerPptJob, startGenTask } from '@/stores/tasks';
+import BaseModal from '@/components/BaseModal.vue';
 
 const props = defineProps<{
   modelValue: boolean;
@@ -18,6 +19,7 @@ const wizardStep = ref<1 | 2>(1);
 const pptBusy = ref(false);
 const planBusy = ref(false);
 const pptPreviewText = ref('');
+let sessionSeq = 0;
 
 // --- 步骤 2：大纲编辑状态 ---
 interface DeckSlide {
@@ -100,7 +102,9 @@ function bentoLabel(grid: string): string {
 }
 
 watch(() => props.modelValue, (open) => {
+  sessionSeq += 1;
   if (open) {
+    const seq = sessionSeq;
     wizardStep.value = 1;
     deckSpec.value = null;
     slideNotesExpanded.value = new Set();
@@ -119,22 +123,26 @@ watch(() => props.modelValue, (open) => {
       use_llm: false,
       ai_cover_image: false,
     };
-    v7Api.getFeatures().then((f) => { imageGenEnabled.value = Boolean(f.image_gen_enabled); }).catch(() => { imageGenEnabled.value = false; });
+    v7Api.getFeatures()
+      .then((f) => { if (seq === sessionSeq) imageGenEnabled.value = Boolean(f.image_gen_enabled); })
+      .catch(() => { if (seq === sessionSeq) imageGenEnabled.value = false; });
     void refreshPptPreview();
   }
 });
 
 async function refreshPptPreview() {
   if (!props.project) return;
+  const seq = sessionSeq;
   pptPreviewText.value = '正在筛选已开展活动…';
   try {
     const d = await v7Api.previewPpt(props.project.id, {
       date_start: pptForm.value.date_start || null,
       date_end: pptForm.value.date_end || null,
     });
+    if (seq !== sessionSeq) return;
     pptPreviewText.value = `将纳入 ${d.included_count} 场已开展活动（已自动跳过 ${d.skipped_count} 场未开展/范围外活动）`;
   } catch {
-    pptPreviewText.value = '暂无法预览筛选数量';
+    if (seq === sessionSeq) pptPreviewText.value = '暂无法预览筛选数量';
   }
 }
 
@@ -174,6 +182,7 @@ async function generatePptDirect() {
 async function generateDeckPlan() {
   if (!props.project) return;
   if (planBusy.value) return;
+  const seq = sessionSeq;
   planBusy.value = true;
   try {
     const result = await v7Api.planPpt(props.project.id, {
@@ -181,15 +190,17 @@ async function generateDeckPlan() {
       date_start: pptForm.value.date_start || null,
       date_end: pptForm.value.date_end || null,
     });
+    if (seq !== sessionSeq) return;
     deckSpec.value = result as DeckSpec;
     slideNotesExpanded.value = new Set();
     wizardStep.value = 2;
     toast(`大纲已生成，共 ${deckSpec.value?.slides?.length ?? 0} 页`, 'ok');
   } catch (err) {
+    if (seq !== sessionSeq) return;
     const msg = err instanceof Error ? err.message : '生成大纲失败';
     toast(msg, 'err');
   } finally {
-    planBusy.value = false;
+    if (seq === sessionSeq) planBusy.value = false;
   }
 }
 
@@ -279,12 +290,15 @@ const canDeleteSlide = computed(() => {
 </script>
 
 <template>
-  <div v-if="props.modelValue" class="modal-mask" @click.self="emit('update:modelValue', false)">
-    <div class="modal-box" style="max-width: 720px; width: 92vw; max-height: 86vh; overflow-y: auto;">
-
+  <BaseModal
+    :open="props.modelValue"
+    :title="wizardStep === 1 ? '📊 生成汇报 PPT' : `📝 大纲便利贴（${deckSpec?.slides?.length ?? 0} 页）`"
+    max-width="720px"
+    @close="emit('update:modelValue', false)"
+  >
+    <div style="max-height: 70vh; overflow-y: auto;">
       <!-- 步骤 1：参数配置 -->
       <template v-if="wizardStep === 1">
-        <h3 class="card-title" style="margin: 0 0 8px;">📊 生成汇报 PPT</h3>
         <div class="stack" style="gap: 10px;">
           <div class="muted" style="font-size: 12px;">先选一个用途，系统会按对应结构生成；需要细调再展开「更多选项」。</div>
           <div class="row" style="gap: 8px; align-items: stretch; flex-wrap: wrap;">
@@ -368,7 +382,6 @@ const canDeleteSlide = computed(() => {
 
       <!-- 步骤 2：数字便利贴大纲编辑器 -->
       <template v-else-if="wizardStep === 2 && deckSpec">
-        <h3 class="card-title" style="margin: 0 0 4px;">📝 大纲便利贴（{{ deckSpec.slides.length }} 页）</h3>
         <p class="muted" style="font-size: 12px; margin: 0 0 10px;">
           像便利贴一样撕页、换序、改标题或版式；确认后快速生成可编辑的 PPT
         </p>
@@ -450,5 +463,5 @@ const canDeleteSlide = computed(() => {
       </template>
 
     </div>
-  </div>
+  </BaseModal>
 </template>

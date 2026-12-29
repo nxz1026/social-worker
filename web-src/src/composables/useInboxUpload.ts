@@ -26,6 +26,9 @@ export async function compressAndWatermarkImage(
   opts?: { maxSide?: number; quality?: number; watermarkText?: string },
 ): Promise<File> {
   if (!file.type.startsWith('image/')) return file;
+  const lowType = file.type.toLowerCase();
+  if (lowType === 'image/gif' || lowType === 'image/svg+xml') return file;
+  let canvas: HTMLCanvasElement | null = null;
   try {
     const img = await loadImageFromFile(file);
     const srcW = img.naturalWidth || img.width;
@@ -34,7 +37,7 @@ export async function compressAndWatermarkImage(
     const ratio = Math.min(1, maxSide / Math.max(srcW, srcH));
     const w = Math.max(1, Math.round(srcW * ratio));
     const h = Math.max(1, Math.round(srcH * ratio));
-    const canvas = document.createElement('canvas');
+    canvas = document.createElement('canvas');
     canvas.width = w;
     canvas.height = h;
     const ctx = canvas.getContext('2d');
@@ -61,12 +64,18 @@ export async function compressAndWatermarkImage(
     }
 
     const blob = await new Promise<Blob | null>((resolve) => {
-      canvas.toBlob((b) => resolve(b), 'image/jpeg', opts?.quality ?? 0.82);
+      canvas?.toBlob((b) => resolve(b), 'image/jpeg', opts?.quality ?? 0.82);
     });
     if (!blob) return file;
+    if (!text && blob.size >= file.size && ratio === 1) return file;
     const base = file.name.replace(/\.[^.]+$/, '') || 'photo';
     return new File([blob], `${base}.jpg`, { type: 'image/jpeg', lastModified: Date.now() });
   } catch {
     return file;
+  } finally {
+    if (canvas) {
+      canvas.width = 0;
+      canvas.height = 0;
+    }
   }
 }

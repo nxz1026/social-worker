@@ -107,8 +107,12 @@ export async function locateFeaturesAndDocs(
   const inferredStep = inferStepFromText(rawLow);
 
   if (cleanQ.length >= 2) {
-    try {
-      const dash = await v7Api.dashboard();
+    const [dashRes, kbRes] = await Promise.allSettled([
+      v7Api.dashboard(),
+      miscApi.kbSearch(cleanQ),
+    ]);
+    if (dashRes.status === 'fulfilled') {
+      const dash = dashRes.value;
       for (const u of Array.isArray(dash.recent_units) ? dash.recent_units : []) {
         const title = String(u.title || '').toLowerCase();
         if (title && (title.includes(cleanQ) || cleanQ.includes(title))) {
@@ -116,14 +120,14 @@ export async function locateFeaturesAndDocs(
           if (extra.length >= 2) break;
         }
       }
-    } catch { /* ignore */ }
-    try {
-      const kb = await miscApi.kbSearch(cleanQ);
+    }
+    if (kbRes.status === 'fulfilled') {
+      const kb = kbRes.value;
       const rows = Array.isArray(kb.items) ? kb.items : Array.isArray(kb.results) ? kb.results : [];
       if (rows.length > 0) {
         extra.push(loc(`kb-${cleanQ}`, `知识中心找到 ${rows.length} 份资料`, `包含「${String(rows[0].title || rows[0].name || '相关文档')}」等文档`, '知识库', [], { route: `/kb?q=${encodeURIComponent(cleanQ)}` }));
       }
-    } catch { /* ignore */ }
+    }
   }
 
   const seen = new Set<string>();

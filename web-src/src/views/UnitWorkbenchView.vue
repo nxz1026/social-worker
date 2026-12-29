@@ -35,12 +35,24 @@ const imageGenEnabled = ref(false);
 const showAiImage = ref(false);
 const aiImageBusy = ref(false);
 const aiImageResult = ref<{ asset: AssetItem; previewUrl: string; model: string; size: string } | null>(null);
+let aiImageSeq = 0;
+let previewReqSeq = 0;
 const aiImageForm = ref({
   scene: 'poster' as 'poster' | 'cover' | 'illustration',
   style: 'warm_community' as 'warm_community' | 'modern_poster' | 'paper_cut' | 'watercolor',
   size: '1024x1024' as '1024x1024' | '1024x1536' | '1536x1024',
   prompt: '',
 });
+
+function clearAiImageState() {
+  aiImageSeq += 1;
+  if (aiImageResult.value?.asset?.id) {
+    revokePreviewUrl(aiImageResult.value.asset.id);
+  }
+  aiImageResult.value = null;
+  showAiImage.value = false;
+  aiImageBusy.value = false;
+}
 
 async function loadFeaturesFlag() {
   try {
@@ -53,27 +65,37 @@ async function loadFeaturesFlag() {
 
 async function generateAiImage() {
   if (!ws.value || aiImageBusy.value) return;
+  const targetUnitId = ws.value.unit.id;
+  const seq = ++aiImageSeq;
   aiImageBusy.value = true;
   try {
-    const res = await v7Api.generateUnitImage(ws.value.unit.id, {
+    const res = await v7Api.generateUnitImage(targetUnitId, {
       scene: aiImageForm.value.scene,
       style: aiImageForm.value.style,
       size: aiImageForm.value.size,
       prompt: aiImageForm.value.prompt.trim(),
     });
+    if (seq !== aiImageSeq || unitId.value !== targetUnitId) return;
     let pUrl = '';
     try {
       pUrl = await fetchAuthenticatedPreviewUrl(res.asset.id);
     } catch {
       pUrl = '';
     }
+    if (seq !== aiImageSeq || unitId.value !== targetUnitId) {
+      revokePreviewUrl(res.asset.id);
+      return;
+    }
+    if (aiImageResult.value?.asset?.id && aiImageResult.value.asset.id !== res.asset.id) {
+      revokePreviewUrl(aiImageResult.value.asset.id);
+    }
     aiImageResult.value = { asset: res.asset, previewUrl: pUrl, model: res.model, size: res.size };
     toast(`AI 配图已生成并归入「其他佐证」（${res.model}）`, 'ok');
     await load();
   } catch (err) {
-    toast(err instanceof Error ? err.message : '生成 AI 配图失败', 'err');
+    if (seq === aiImageSeq) toast(err instanceof Error ? err.message : '生成 AI 配图失败', 'err');
   } finally {
-    aiImageBusy.value = false;
+    if (seq === aiImageSeq) aiImageBusy.value = false;
   }
 }
 
@@ -330,6 +352,7 @@ const hasUnsavedChanges = computed(() => factsDirty.value || expensesDirty.value
 
 async function ensurePreviewUrl(aid: string) {
   if (!aid || previewUrls.value[aid]) return;
+  const reqSeq = previewReqSeq;
   if (previewErrors.value[aid]) {
     const next = { ...previewErrors.value };
     delete next[aid];
@@ -337,8 +360,14 @@ async function ensurePreviewUrl(aid: string) {
   }
   try {
     const url = await fetchAuthenticatedPreviewUrl(aid);
-    if (url) previewUrls.value = { ...previewUrls.value, [aid]: url };
+    if (!url) return;
+    if (reqSeq !== previewReqSeq) {
+      revokePreviewUrl(aid);
+      return;
+    }
+    previewUrls.value = { ...previewUrls.value, [aid]: url };
   } catch (err) {
+    if (reqSeq !== previewReqSeq) return;
     previewErrors.value = {
       ...previewErrors.value,
       [aid]: err instanceof Error ? err.message : '预览加载失败',
@@ -372,6 +401,7 @@ function syncFormsFromWs(data: UnitWorkspace) {
 let loadSeq = 0;
 
 function revokeCurrentPreviewUrls() {
+  previewReqSeq += 1;
   const ids = new Set<string>([
     ...Object.keys(previewUrls.value),
     ...(ws.value?.assets || []).map((a) => a.id),
@@ -701,6 +731,13 @@ async function deleteAsset(aid: string) {
   if (!ws.value) return;
   try {
     await v7Api.deleteUnitAsset(ws.value.unit.id, aid);
+    revokePreviewUrl(aid);
+    if (previewUrls.value[aid]) {
+      const next = { ...previewUrls.value };
+      delete next[aid];
+      previewUrls.value = next;
+    }
+    if (aiImageResult.value?.asset?.id === aid) aiImageResult.value = null;
     if (previewAsset.value?.id === aid) previewAsset.value = null;
     toast('已移除该文件，核对提醒已更新', 'ok');
     await load();
@@ -788,6 +825,7 @@ function onHostDeliverableConflict(ev: Event) {
 
 watch(previewAsset, (a) => { if (a?.id) ensurePreviewUrl(a.id); });
 watch(unitId, () => {
+  clearAiImageState();
   revokeCurrentPreviewUrls();
   previewAsset.value = null;
   load();
@@ -798,6 +836,8 @@ watch(
   () => {
     if (session.navGuide.step) step.value = session.navGuide.step;
     if (session.navGuide.highlightKey) setSpotlight(session.navGuide.highlightKey);
+    session.navGuide.step = undefined;
+    session.navGuide.highlightKey = '';
   },
 );
 watch(ws, (data) => {
@@ -805,10 +845,14 @@ watch(ws, (data) => {
     stepInitializedFor.value = data.unit.id;
     if (session.navGuide.step) {
       step.value = session.navGuide.step;
+      session.navGuide.step = undefined;
     } else {
       autoSelectStep(data);
     }
-    if (session.navGuide.highlightKey) setSpotlight(session.navGuide.highlightKey);
+    if (session.navGuide.highlightKey) {
+      setSpotlight(session.navGuide.highlightKey);
+      session.navGuide.highlightKey = '';
+    }
   }
 });
 onMounted(() => {
@@ -820,6 +864,8 @@ onMounted(() => {
   window.addEventListener('sw-host:deliverable-conflict', onHostDeliverableConflict);
 });
 onUnmounted(() => {
+  clearAiImageState();
+  previewReqSeq += 1;
   if (highlightTimer != null) window.clearTimeout(highlightTimer);
   if (session.activeUnitId === unitId.value) session.activeUnitId = '';
   window.removeEventListener('click', onExportMenuOutside);

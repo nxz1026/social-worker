@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { authApi, v7Api } from '@/api/v7';
 import { clearSession, session, themeIcon, themeLabel, toggleTheme, toast } from '@/stores/session';
@@ -7,6 +7,7 @@ import {
   flushOfflineDrafts,
   mobileOfflineCount,
   refreshOfflineCount,
+  setOfflineOwnerUserId,
   type MobileOfflineDraft,
 } from '@/utils/mobileOfflineQueue';
 
@@ -32,7 +33,8 @@ const roleText = computed(() => {
 let autoFlushing = false;
 
 async function uploadOfflineDraft(d: MobileOfflineDraft): Promise<void> {
-  if (d.kind === 'file' && d.blob) {
+  if (d.kind === 'file') {
+    if (!d.blob) throw new Error('离线文件数据已丢失，请重新拍摄上传');
     const f = new File([d.blob], d.fileName || 'offline.jpg', { type: d.fileType || 'image/jpeg' });
     await v7Api.uploadInbox(d.unitId, [f], '', true);
   } else if (d.kind === 'note' && d.rawText) {
@@ -41,7 +43,9 @@ async function uploadOfflineDraft(d: MobileOfflineDraft): Promise<void> {
 }
 
 async function onOnline() {
-  const cnt = await refreshOfflineCount();
+  const uid = session.user?.id ?? null;
+  if (!uid) return;
+  const cnt = await refreshOfflineCount(uid);
   if (cnt <= 0) {
     toast('网络已恢复', 'info');
     return;
@@ -49,8 +53,8 @@ async function onOnline() {
   if (autoFlushing) return;
   autoFlushing = true;
   try {
-    const res = await flushOfflineDrafts(uploadOfflineDraft);
-    await refreshOfflineCount();
+    const res = await flushOfflineDrafts(uploadOfflineDraft, uid);
+    await refreshOfflineCount(uid);
     toast(
       `网络已恢复，已自动续传 ${res.sent} 项${res.failed ? `，失败 ${res.failed} 项` : ''}`,
       res.failed ? 'warn' : 'ok',
@@ -79,8 +83,17 @@ function goDesktop() {
   router.push('/dashboard');
 }
 
+watch(
+  () => session.user?.id,
+  (uid) => {
+    setOfflineOwnerUserId(uid ?? null);
+    void refreshOfflineCount(uid ?? null);
+  },
+  { immediate: true },
+);
+
 onMounted(() => {
-  refreshOfflineCount();
+  void refreshOfflineCount(session.user?.id ?? null);
   window.addEventListener('online', onOnline);
 });
 

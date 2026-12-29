@@ -1,7 +1,9 @@
-import { API_BASE, getStoredToken } from './http';
+import { API_BASE, getStoredToken, triggerUnauthorized } from './http';
 
 const blobUrlCache = new Map<string, string>();
 const inflightMap = new Map<string, Promise<string>>();
+const assetEpochMap = new Map<string, number>();
+let globalEpoch = 0;
 
 const ALLOWED_PREVIEW_MIMES = new Set([
   'image/jpeg',
@@ -21,11 +23,18 @@ export async function fetchAuthenticatedPreviewUrl(assetId: string): Promise<str
   const inflight = inflightMap.get(id);
   if (inflight) return inflight;
 
+  const startGlobalEpoch = globalEpoch;
+  const startAssetEpoch = assetEpochMap.get(id) || 0;
+
   const p = (async () => {
     const tok = getStoredToken();
     const res = await fetch(`${API_BASE}/v7/assets/${encodeURIComponent(id)}/preview`, {
       headers: tok ? { 'x-token': tok } : {},
     });
+    if (res.status === 401) {
+      triggerUnauthorized();
+      throw new Error('登录已失效，请重新登录');
+    }
     if (!res.ok) {
       throw new Error(`预览加载失败 (${res.status})`);
     }
@@ -38,6 +47,10 @@ export async function fetchAuthenticatedPreviewUrl(assetId: string): Promise<str
     }
     const blob = await res.blob();
     const url = URL.createObjectURL(blob);
+    if (startGlobalEpoch !== globalEpoch || startAssetEpoch !== (assetEpochMap.get(id) || 0)) {
+      URL.revokeObjectURL(url);
+      return '';
+    }
     blobUrlCache.set(id, url);
     return url;
   })();
@@ -46,7 +59,9 @@ export async function fetchAuthenticatedPreviewUrl(assetId: string): Promise<str
   try {
     return await p;
   } finally {
-    inflightMap.delete(id);
+    if (inflightMap.get(id) === p) {
+      inflightMap.delete(id);
+    }
   }
 }
 
@@ -56,6 +71,7 @@ export function getCachedPreviewUrl(assetId: string): string {
 
 export function revokePreviewUrl(assetId: string): void {
   const id = String(assetId || '').trim();
+  assetEpochMap.set(id, (assetEpochMap.get(id) || 0) + 1);
   const url = blobUrlCache.get(id);
   if (url) {
     URL.revokeObjectURL(url);
@@ -64,6 +80,8 @@ export function revokePreviewUrl(assetId: string): void {
 }
 
 export function revokeAllPreviewUrls(): void {
+  globalEpoch += 1;
+  assetEpochMap.clear();
   for (const url of blobUrlCache.values()) {
     URL.revokeObjectURL(url);
   }

@@ -47,6 +47,7 @@ const keys = ref<ApiKeyRow[]>([]);
 const audits = ref<Array<Record<string, unknown>>>([]);
 const projectsCatalog = ref<ProjectCatalogItem[]>([]);
 const loading = ref(false);
+const busyKey = ref('');
 
 // 机构 AI 配置
 const aiConfig = ref<AgencyAiConfig | null>(null);
@@ -160,9 +161,17 @@ async function loadAiConfig() {
 async function loadAll() {
   loading.value = true;
   try {
-    await Promise.all([loadUsers(), loadKeys(), loadAudits(), loadProjectsCatalog(), loadAiConfig()]);
-  } catch (err) {
-    toast(err instanceof Error ? err.message : '加载管理数据失败', 'err');
+    const results = await Promise.allSettled([
+      loadUsers(),
+      loadKeys(),
+      loadAudits(),
+      loadProjectsCatalog(),
+      loadAiConfig(),
+    ]);
+    const firstErr = results.find((r) => r.status === 'rejected') as PromiseRejectedResult | undefined;
+    if (firstErr) {
+      toast(firstErr.reason instanceof Error ? firstErr.reason.message : '部分管理数据加载失败', 'warn');
+    }
   } finally {
     loading.value = false;
   }
@@ -269,24 +278,34 @@ async function saveUser() {
 }
 
 async function revokeUserSessions(u: AdminUserRow) {
+  const key = `sess:${u.id}`;
+  if (busyKey.value === key) return;
   if (!window.confirm(`确定踢出用户「${u.username}」的所有登录会话？`)) return;
+  busyKey.value = key;
   try {
     const res = await miscApi.adminRevokeSessions(u.id);
     toast(`已踢出 ${res.removed || 0} 个会话`, 'ok');
     await loadAudits();
   } catch (err) {
     toast(err instanceof Error ? err.message : '操作失败', 'err');
+  } finally {
+    if (busyKey.value === key) busyKey.value = '';
   }
 }
 
 async function deleteUser(u: AdminUserRow) {
+  const key = `del:${u.id}`;
+  if (busyKey.value === key) return;
   if (!window.confirm(`确定删除用户「${u.username}」？其关联会话与 Token 将一并清理，操作不可恢复。`)) return;
+  busyKey.value = key;
   try {
     await miscApi.adminDeleteUser(u.id);
     toast(`已删除用户 ${u.username}`, 'ok');
     await loadAll();
   } catch (err) {
     toast(err instanceof Error ? err.message : '删除失败', 'err');
+  } finally {
+    if (busyKey.value === key) busyKey.value = '';
   }
 }
 
@@ -363,7 +382,10 @@ async function copyKey(k: ApiKeyRow) {
 }
 
 async function revokeKey(k: ApiKeyRow) {
+  const key = `key:${k.id}`;
+  if (busyKey.value === key) return;
   if (!window.confirm(`确定吊销 Token「${k.name}」（前缀 ${k.prefix}）？吊销后立即失效。`)) return;
+  busyKey.value = key;
   try {
     await miscApi.revokeKey(k.id);
     delete revealedTokens[k.id];
@@ -371,6 +393,8 @@ async function revokeKey(k: ApiKeyRow) {
     await Promise.all([loadKeys(), loadAudits()]);
   } catch (err) {
     toast(err instanceof Error ? err.message : '吊销失败', 'err');
+  } finally {
+    if (busyKey.value === key) busyKey.value = '';
   }
 }
 

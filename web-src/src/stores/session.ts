@@ -3,6 +3,7 @@ import { getStoredToken, setStoredToken } from '@/api/http';
 import { authApi, v7Api, type ProjectSummary, type UserInfo } from '@/api/v7';
 import { revokeAllPreviewUrls } from '@/api/blobPreview';
 import { resumeServerTasks, stopAllServerPolls } from '@/stores/tasks';
+import { refreshOfflineCount, setOfflineOwnerUserId } from '@/utils/mobileOfflineQueue';
 
 export interface ToastItem {
   id: number;
@@ -169,6 +170,8 @@ export async function hydrateSession(): Promise<boolean> {
   }
   try {
     session.user = await authApi.me();
+    setOfflineOwnerUserId(session.user?.id ?? null);
+    await refreshOfflineCount(session.user?.id ?? null);
     await refreshProjects();
     resumeServerTasks();
     session.ready = true;
@@ -176,6 +179,8 @@ export async function hydrateSession(): Promise<boolean> {
   } catch {
     session.token = '';
     session.user = null;
+    setOfflineOwnerUserId(null);
+    await refreshOfflineCount(null);
     setStoredToken('');
     session.ready = true;
     return false;
@@ -185,6 +190,8 @@ export async function hydrateSession(): Promise<boolean> {
 export function clearSession(errMsg = ''): void {
   stopAllServerPolls();
   revokeAllPreviewUrls();
+  setOfflineOwnerUserId(null);
+  void refreshOfflineCount(null);
   session.token = '';
   session.user = null;
   session.projects = [];

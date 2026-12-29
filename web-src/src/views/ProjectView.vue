@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue';
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { apiDownloadUrl, downloadBlob } from '@/api/http';
 import { UNIT_KIND_LABELS, WF_LABELS } from '@/api/constants';
@@ -44,6 +44,9 @@ const expandedGroups = ref<Record<string, boolean>>({});
 const unitFilter = ref<UnitFilter>('all');
 const selectedIds = ref<string[]>([]);
 const batchBusy = ref(false);
+const creatingUnit = ref(false);
+let loadSeq = 0;
+let exportCancelled = false;
 
 const showNewUnit = ref(false);
 const proposalInput = ref<HTMLInputElement | null>(null);
@@ -225,12 +228,14 @@ const sessionsByParent = computed(() => {
 async function load() {
   const pid = String(route.params.projectId || '');
   if (!pid) return;
+  const seq = ++loadSeq;
   try {
     const [res, unitsRes, expRes] = await Promise.all([
       v7Api.getProject(pid),
       v7Api.listUnits(pid, true).catch(() => null),
       v7Api.listProjectExpenses(pid).catch(() => null),
     ]);
+    if (seq !== loadSeq) return;
     project.value = res.project;
     units.value = unitsRes?.items || res.units || [];
     budgetLines.value = res.budget_lines || [];
@@ -241,6 +246,7 @@ async function load() {
     const validIds = new Set(units.value.map((u) => u.id));
     selectedIds.value = selectedIds.value.filter((id) => validIds.has(id));
   } catch (err) {
+    if (seq !== loadSeq) return;
     toast(err instanceof Error ? err.message : '加载项目失败', 'err');
   }
 }
@@ -361,6 +367,8 @@ async function createUnit() {
     toast('请输入标题', 'warn');
     return;
   }
+  if (creatingUnit.value) return;
+  creatingUnit.value = true;
   try {
     const payload: Record<string, unknown> = {
       title: nuTitle.value.trim(),
@@ -391,6 +399,8 @@ async function createUnit() {
     if (targetId) router.push(`/units/${encodeURIComponent(targetId)}`);
   } catch (err) {
     toast(err instanceof Error ? err.message : '创建失败', 'err');
+  } finally {
+    creatingUnit.value = false;
   }
 }
 
@@ -415,13 +425,16 @@ async function exportPack() {
     if (!jid) throw new Error('导出任务创建失败，未返回任务编号');
     let job: ExportPackJob = created;
     for (let i = 0; i < 120; i += 1) {
+      if (exportCancelled) return;
       if (job.status === 'ready') break;
       if (job.status === 'failed') {
         throw new Error(job.error ? `打包失败：${job.error}` : '打包失败，请稍后重试');
       }
       await new Promise((resolve) => window.setTimeout(resolve, 1500));
+      if (exportCancelled) return;
       job = await v7Api.getExportPackJob(pid, jid);
     }
+    if (exportCancelled) return;
     if (job.status !== 'ready') throw new Error('打包超时，请稍后重试');
     const dlPath = normalizeDownloadPath(
       job.download_url || `/v7/projects/${encodeURIComponent(pid)}/export-pack/jobs/${encodeURIComponent(jid)}/download`,
@@ -675,6 +688,7 @@ const showPptModal = ref(false);
 watch(() => route.params.projectId, load);
 watch(() => project.value?.id, loadLocalDir);
 onMounted(async () => {
+  exportCancelled = false;
   await load();
   try {
     const features = await v7Api.getFeatures();
@@ -682,6 +696,9 @@ onMounted(async () => {
   } catch {
     pptEnabled.value = true;
   }
+});
+onUnmounted(() => {
+  exportCancelled = true;
 });
 </script>
 
