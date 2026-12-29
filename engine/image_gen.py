@@ -16,12 +16,14 @@ import urllib.parse
 import urllib.request
 from typing import Any
 
-from engine.url_guard import validate_outbound_url
+from engine.url_guard import read_response_bounded, safe_urlopen, validate_outbound_url
 
 log = logging.getLogger("social-work.image_gen")
 
 VALID_SIZES = ("1024x1024", "1024x1536", "1536x1024")
 MAX_IMAGE_BYTES = 20 * 1024 * 1024
+MAX_JSON_BODY_BYTES = 32 * 1024 * 1024
+MAX_ERROR_DETAIL_BYTES = 16 * 1024
 
 STYLES: dict[str, str] = {
     "warm_community": "温暖治愈的现代社区插画风格，柔和暖色与鼠尾草绿点缀，人物神态自然亲切，光影柔和",
@@ -62,9 +64,14 @@ def _settings_llm() -> dict[str, Any]:
 def _origin_of(url: str) -> str:
     try:
         parsed = urllib.parse.urlsplit(str(url or "").strip())
-        if not parsed.scheme or not parsed.netloc:
+        scheme = parsed.scheme.lower()
+        host = (parsed.hostname or "").strip().lower()
+        if not scheme or not host:
             return ""
-        return f"{parsed.scheme.lower()}://{parsed.netloc.lower()}"
+        port = parsed.port
+        if port is None:
+            port = 443 if scheme == "https" else (80 if scheme == "http" else 0)
+        return f"{scheme}://{host}:{port}"
     except Exception:
         return ""
 
@@ -153,19 +160,17 @@ def detect_image_format(raw: bytes) -> tuple[str, str]:
 
 
 def _download_image(url: str, gateway_base_url: str, timeout: int) -> bytes:
-    parsed_img = urllib.parse.urlsplit(str(url or "").strip())
-    same_host = bool(
-        parsed_img.hostname
-        and parsed_img.hostname.lower() == (urllib.parse.urlsplit(gateway_base_url).hostname or "").lower()
-    )
+    img_origin = _origin_of(url)
+    gw_origin = _origin_of(gateway_base_url)
+    same_origin = bool(img_origin and gw_origin and img_origin == gw_origin)
     try:
-        validate_outbound_url(url, allow_local=same_host)
+        validate_outbound_url(url, allow_local=same_origin)
     except Exception as exc:
         raise ImageGenError(f"图片下载链接未通过安全校验：{exc}") from exc
 
     req = urllib.request.Request(url, headers={"User-Agent": "social-worker-image-gen/1.0"})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with safe_urlopen(req, timeout=timeout, allow_local=same_origin) as resp:
             chunks: list[bytes] = []
             total = 0
             while True:
@@ -203,7 +208,13 @@ def generate_image(
     use_size = str(size or "").strip() or cfg["default_size"]
     if use_size not in VALID_SIZES:
         raise ImageGenError(f"不支持的图片尺寸：{use_size}（可选：{', '.join(VALID_SIZES)}）")
-    use_timeout = max(10, min(300, int(timeout))) if timeout is not None else cfg["timeout_seconds"]
+    if timeout is not None:
+        try:
+            use_timeout = max(10, min(300, int(timeout)))
+        except (TypeError, ValueError) as exc:
+            raise ImageGenError(f"非法的超时时间：{timeout!r}") from exc
+    else:
+        use_timeout = cfg["timeout_seconds"]
 
     endpoint = f"{cfg['base_url']}/images/generations"
     payload = json.dumps({
@@ -223,10 +234,11 @@ def generate_image(
         method="POST",
     )
     try:
-        with urllib.request.urlopen(req, timeout=use_timeout) as resp:
-            body = json.loads(resp.read().decode("utf-8", errors="replace"))
+        with safe_urlopen(req, timeout=use_timeout, allow_local=True) as resp:
+            raw_json = read_response_bounded(resp, max_bytes=MAX_JSON_BODY_BYTES)
+            body = json.loads(raw_json.decode("utf-8", errors="replace"))
     except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", errors="replace")[:300]
+        detail = exc.read(MAX_ERROR_DETAIL_BYTES).decode("utf-8", errors="replace")[:300]
         raise ImageGenError(f"文生图网关返回 HTTP {exc.code}：{detail}") from exc
     except Exception as exc:
         raise ImageGenError(f"调用文生图网关失败：{exc}") from exc
@@ -239,8 +251,11 @@ def generate_image(
     revised_prompt = str(first.get("revised_prompt") or "").strip()
     raw: bytes
     if first.get("b64_json"):
+        b64_str = str(first["b64_json"]).strip()
+        if len(b64_str) > MAX_IMAGE_BYTES * 2:
+            raise ImageGenError("生成的图片体积超过 20 MB 上限")
         try:
-            raw = base64.b64decode(str(first["b64_json"]), validate=False)
+            raw = base64.b64decode(b64_str, validate=True)
         except Exception as exc:
             raise ImageGenError(f"解析 b64_json 图片失败：{exc}") from exc
     elif first.get("url"):

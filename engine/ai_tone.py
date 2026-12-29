@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import math
+import os
 import re
 from pathlib import Path
 from typing import Any
@@ -256,6 +257,7 @@ def detect_ai_tone(
     filtered_out = 0
     if use_decision and findings:
         findings, filtered_out = _filter_findings_with_decision(findings, dt)
+        weighted_score = sum(float(f.get("weight") or 0.0) for f in findings)
 
     return {
         "doc_type": dt,
@@ -466,9 +468,16 @@ def rewrite_docx_in_place(
                 for para in cell.paragraphs:
                     _process_para(para)
 
-    tmp_path = path.with_suffix(".docx.aitone.tmp")
-    doc.save(str(tmp_path))
-    tmp_path.replace(path)
+    import tempfile as _tempfile
+    fd, tmp_name = _tempfile.mkstemp(prefix=".aitone-", suffix=".tmp", dir=str(path.parent))
+    os.close(fd)
+    tmp_path = Path(tmp_name)
+    try:
+        doc.save(str(tmp_path))
+        tmp_path.replace(path)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
 
     return {
         "path": str(path),

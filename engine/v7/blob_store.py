@@ -117,6 +117,8 @@ def blob_abs_path(blob_rel_path: str, blobs_root: Path | str | None = None) -> P
     # 兼容存成 `blobs/<xx>/<sha>.ext` 或 `<xx>/<sha>.ext` 两种写法
     if rel.startswith("blobs/"):
         rel = rel[len("blobs/"):]
+    if not rel:
+        raise ValueError(f"非法的资产相对路径：{blob_rel_path!r}")
     target = (root / rel).resolve()
     try:
         target.relative_to(root)
@@ -175,6 +177,7 @@ def put_blob(
     invoice_no: str = "",
     extracted_meta: dict[str, Any] | None = None,
     blobs_root: Path | str | None = None,
+    commit: bool = True,
 ) -> dict[str, Any]:
     """将二进制写入内容寻址池并在 `v7_assets` 登记元数据，返回完整资产记录。"""
     raw = data.read_bytes() if isinstance(data, Path) else bytes(data)
@@ -195,35 +198,43 @@ def put_blob(
     meta_dict = dict(extracted_meta or {})
     inv = str(invoice_no or "").strip()
 
-    _db.execute_write(
-        conn,
-        """
-        INSERT INTO v7_assets (
-            id, project_id, unit_id, sha256, phash, blob_rel_path,
-            orig_filename, mime_type, byte_size, width, height,
-            media_kind, ocr_text, invoice_no, extracted_meta, uploaded_by
-        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-        """,
-        (
-            aid,
-            project_id,
-            unit_id,
-            digest,
-            phash,
-            stored_rel,
-            filename,
-            mt,
-            byte_size,
-            width,
-            height,
-            kind,
-            str(ocr_text or ""),
-            inv,
-            _db.json_dumps(meta_dict),
-            str(uploaded_by or ""),
-        ),
-    )
-    conn.commit()
+    try:
+        _db.execute_write(
+            conn,
+            """
+            INSERT INTO v7_assets (
+                id, project_id, unit_id, sha256, phash, blob_rel_path,
+                orig_filename, mime_type, byte_size, width, height,
+                media_kind, ocr_text, invoice_no, extracted_meta, uploaded_by
+            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            """,
+            (
+                aid,
+                project_id,
+                unit_id,
+                digest,
+                phash,
+                stored_rel,
+                filename,
+                mt,
+                byte_size,
+                width,
+                height,
+                kind,
+                str(ocr_text or ""),
+                inv,
+                _db.json_dumps(meta_dict),
+                str(uploaded_by or ""),
+            ),
+        )
+        if commit:
+            conn.commit()
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        raise
     return get_asset(conn, aid) or {
         "id": aid,
         "project_id": project_id,
@@ -398,7 +409,7 @@ def store_generated_deliverable(
     facts_snapshot: dict[str, Any] | None = None,
     blobs_root: Path | str | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    """统一交付物落盘：写入 content-addressed blob 并 upsert v7_deliverables。"""
+    """统一交付物落盘：写入 content-addressed blob 并单事务原子 upsert v7_deliverables。"""
     from . import repo as _repo
 
     asset = put_blob(
@@ -412,15 +423,25 @@ def store_generated_deliverable(
         uploaded_by=uploaded_by,
         extracted_meta=extracted_meta,
         blobs_root=blobs_root,
+        commit=False,
     )
-    dlv = _repo.upsert_deliverable(
-        conn,
-        project_id=project_id,
-        unit_id=unit_id,
-        deliverable_key=deliverable_key,
-        current_asset_id=asset["id"],
-        source=source,
-        based_on_facts_rev=based_on_facts_rev,
-        facts_snapshot=facts_snapshot,
-    )
+    try:
+        dlv = _repo.upsert_deliverable(
+            conn,
+            project_id=project_id,
+            unit_id=unit_id,
+            deliverable_key=deliverable_key,
+            current_asset_id=asset["id"],
+            source=source,
+            based_on_facts_rev=based_on_facts_rev,
+            facts_snapshot=facts_snapshot,
+            commit=False,
+        )
+        conn.commit()
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        raise
     return asset, dlv

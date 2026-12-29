@@ -65,22 +65,21 @@ def validate_outbound_url(raw_url: str, *, allow_local: bool = False) -> str:
             raise UnsafeUrlError("不允许访问内网、回环或保留 IP 地址")
         return url
 
-    # Resolve DNS when checking non-local or link-local metadata hosts
-    if not allow_local:
+    # Always resolve DNS to block link-local/metadata/multicast/reserved IPs even when allow_local=True.
+    try:
+        infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80), type=socket.SOCK_STREAM)
+    except socket.gaierror as exc:
+        raise UnsafeUrlError(f"无法解析接口域名：{host}") from exc
+    if not infos:
+        raise UnsafeUrlError(f"接口域名无可用解析记录：{host}")
+    for info in infos:
+        addr = info[4][0]
         try:
-            infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80), type=socket.SOCK_STREAM)
-        except socket.gaierror as exc:
-            raise UnsafeUrlError(f"无法解析接口域名：{host}") from exc
-        if not infos:
-            raise UnsafeUrlError(f"接口域名无可用解析记录：{host}")
-        for info in infos:
-            addr = info[4][0]
-            try:
-                resolved_ip = ipaddress.ip_address(addr)
-            except ValueError:
-                continue
-            if _is_forbidden_ip(resolved_ip, allow_local=False):
-                raise UnsafeUrlError("接口域名解析到受禁止的内网或保留地址")
+            resolved_ip = ipaddress.ip_address(addr)
+        except ValueError:
+            continue
+        if _is_forbidden_ip(resolved_ip, allow_local=allow_local):
+            raise UnsafeUrlError("接口域名解析到受禁止的内网或保留地址")
     return url
 
 

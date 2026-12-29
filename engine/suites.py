@@ -191,7 +191,11 @@ def extended_plan_rows_for(tpl_stem: str, library_dir: Path | None = None) -> di
     for cfg in load_all_suites(library_dir=library_dir).values():
         ext = cfg.get("extended_plan_rows")
         if isinstance(ext, dict) and isinstance(ext.get(stem), dict):
-            return {str(k): int(v) for k, v in ext[stem].items() if isinstance(v, (int, float))}
+            return {
+                str(k): int(v)
+                for k, v in ext[stem].items()
+                if isinstance(v, (int, float)) and not isinstance(v, bool)
+            }
     return {}
 
 
@@ -319,7 +323,7 @@ def validate_suite_config(data: Any) -> list[str]:
         return ["suite.yaml 顶层必须是字典（mapping）"]
     if "version" in data:
         ver = data["version"]
-        if not isinstance(ver, int) or ver not in (1, 2):
+        if isinstance(ver, bool) or not isinstance(ver, int) or ver not in (1, 2):
             errs.append(f"version 必须是 1 或 2：{ver!r}")
     if "org" in data:
         org = data["org"]
@@ -346,7 +350,7 @@ def validate_suite_config(data: Any) -> list[str]:
                     errs.append(f"extended_plan_rows.{tpl} 必须是字典")
                     continue
                 for col, limit in mapping.items():
-                    if not isinstance(limit, int) or limit <= 0:
+                    if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
                         errs.append(f"extended_plan_rows.{tpl}.{col} 必须是正整数：{limit!r}")
     if "reimburse_consumable_whitelist" in data:
         wl = data["reimburse_consumable_whitelist"]
@@ -415,7 +419,7 @@ def validate_suite_name(suite: str | None = None) -> str:
 
 def list_template_suites(library_dir: Path | None = None) -> list[str]:
     lib = library_dir or _default_library_dir()
-    if not lib.is_dir():
+    if lib is None or not lib.is_dir():
         return []
     return sorted(p.name for p in lib.iterdir() if p.is_dir() and not p.name.startswith("."))
 
@@ -427,6 +431,8 @@ def find_template(name: str, suite: str | None = None, library_dir: Path | None 
         raise ValueError(f"模板名非法：{raw}")
     suite_name = validate_suite_name(suite)
     lib = library_dir or _default_library_dir()
+    if lib is None or not lib.is_dir():
+        raise FileNotFoundError(f"模板库目录不存在：{lib}")
     suite_dir = lib / suite_name
     if not suite_dir.is_dir():
         raise FileNotFoundError(f"模板套不存在：{suite_name}")
@@ -450,7 +456,7 @@ def find_template(name: str, suite: str | None = None, library_dir: Path | None 
     hits = sorted(
         p for p in suite_dir.glob("*")
         if p.is_file() and p.suffix.lower() in (".docx", ".xlsx")
-        and _re.sub(r"^\d+[-_.\s]*", "", p.stem.strip()) == raw
+        and re.sub(r"^\d+[-_.\s]*", "", p.stem.strip()) == raw
     )
     if hits:
         return hits[0]

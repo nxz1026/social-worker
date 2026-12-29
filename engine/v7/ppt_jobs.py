@@ -1,6 +1,7 @@
 """v7 异步 PPT 生成任务队列（基于通用 DiskJobStore 原子落盘，刷新页面不丢任务）。"""
 from __future__ import annotations
 
+import copy
 import logging
 import os
 import time
@@ -51,8 +52,8 @@ def get_ppt_job_file(job_id: str) -> Path | None:
 
 
 def _cleanup_expired_jobs(max_age_days: int = 7) -> int:
-    _STORE._ttl_sec = max(0, int(max_age_days)) * 86400
-    return _STORE.cleanup_expired()
+    ttl_sec = max(0, int(max_age_days)) * 86400
+    return _STORE.cleanup_expired(ttl_sec=ttl_sec)
 
 
 def _verify_summary_message(report: dict[str, Any]) -> str:
@@ -69,6 +70,7 @@ def submit_ppt_job(
     blobs_root: Path | str | None,
     params: dict[str, Any],
 ) -> dict[str, Any]:
+    job_params = copy.deepcopy(params)
     job_id = f"ppt_{int(time.time())}_{uuid.uuid4().hex[:8]}"
     now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     meta: dict[str, Any] = {
@@ -92,15 +94,15 @@ def submit_ppt_job(
 
         try:
             cover_image_bytes: bytes | None = None
-            if params.get("ai_cover_image"):
+            if job_params.get("ai_cover_image"):
                 try:
                     from engine.feature_flags import is_image_gen_enabled
                     from engine import image_gen as _image_gen
 
                     if is_image_gen_enabled():
                         deck_title = str(
-                            (params.get("deck_spec") or {}).get("title")
-                            or params.get("title")
+                            (job_params.get("deck_spec") or {}).get("title")
+                            or job_params.get("title")
                             or "社区服务项目汇报"
                         ).strip()
                         prompt = _image_gen.build_activity_image_prompt(
@@ -115,7 +117,7 @@ def submit_ppt_job(
                     log.warning("PPT 封面 AI 配图生成失败，已降级为默认封面 (%s): %s", job_id, exc)
                     cover_image_bytes = None
 
-            deck_spec = params.get("deck_spec")
+            deck_spec = job_params.get("deck_spec")
             if isinstance(deck_spec, dict) and deck_spec.get("slides"):
                 data, verify = render_from_deck_spec(
                     deck_spec,
@@ -136,20 +138,20 @@ def submit_ppt_job(
                     data, filename, info = ppt_builder.generate_project_ppt_bytes(
                         conn,
                         project_id,
-                        unit_ids=params.get("unit_ids"),
-                        date_start=params.get("date_start"),
-                        date_end=params.get("date_end"),
-                        purpose=str(params.get("purpose") or "evaluation"),
-                        style=str(params.get("style") or "务实"),
-                        template_id=str(params.get("template_id") or "huadu_classic"),
-                        compact_max_10=bool(params.get("compact_max_10")),
-                        hide_expense_detail=bool(params.get("hide_expense_detail")),
-                        highlight_stories=bool(params.get("highlight_stories")),
-                        include_pending_slide=bool(params.get("include_pending_slide")),
-                        custom_prompt=str(params.get("custom_prompt") or ""),
-                        title=str(params.get("title") or ""),
+                        unit_ids=job_params.get("unit_ids"),
+                        date_start=job_params.get("date_start"),
+                        date_end=job_params.get("date_end"),
+                        purpose=str(job_params.get("purpose") or "evaluation"),
+                        style=str(job_params.get("style") or "务实"),
+                        template_id=str(job_params.get("template_id") or "huadu_classic"),
+                        compact_max_10=bool(job_params.get("compact_max_10")),
+                        hide_expense_detail=bool(job_params.get("hide_expense_detail")),
+                        highlight_stories=bool(job_params.get("highlight_stories")),
+                        include_pending_slide=bool(job_params.get("include_pending_slide")),
+                        custom_prompt=str(job_params.get("custom_prompt") or ""),
+                        title=str(job_params.get("title") or ""),
                         blobs_root=blobs_root,
-                        use_llm=bool(params.get("use_llm")),
+                        use_llm=bool(job_params.get("use_llm")),
                         cover_image_bytes=cover_image_bytes,
                     )
                 included_count = int(info.get("included_count") or 0)
@@ -174,11 +176,12 @@ def submit_ppt_job(
             })
             _STORE.write_meta(job_id, done_meta)
         except Exception as exc:
-            log.warning("异步 PPT 任务失败 (%s): %s", job_id, exc)
+            log.warning("异步 PPT 任务失败 (%s): %s", job_id, exc, exc_info=True)
+            err_msg = str(exc) if isinstance(exc, (ValueError, FileNotFoundError)) else "PPT 生成失败，请稍后重试或联系管理员"
             err_meta = dict(meta)
             err_meta.update({
                 "status": "error",
-                "message": str(exc) or "PPT 生成失败",
+                "message": err_msg,
                 "finished_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             })
             _STORE.write_meta(job_id, err_meta)

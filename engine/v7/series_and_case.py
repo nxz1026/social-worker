@@ -360,21 +360,34 @@ def add_group_session(
     next_seq = max((int(u.get("seq_no") or 0) for u in all_units), default=0) + 1
     s_title = str(title or "").strip() or f"{group.get('title') or '小组'}·第{next_session_no}节"
     init_facts = {"occurred_date": str(occurred_date).strip()} if str(occurred_date or "").strip() else None
-    sess = _repo.create_unit(
-        conn,
-        project_id=pid,
-        title=s_title,
-        unit_kind="group_session",
-        indicator_id=group.get("indicator_id"),
-        parent_unit_id=group_unit_id,
-        seq_no=next_seq,
-        session_no=next_session_no,
-        initial_facts=init_facts,
-    )
-    synced = 0
-    for p in _repo.list_participants(conn, group_unit_id):
-        _repo.upsert_participant(conn, sess["id"], int(p["person_id"]), role=str(p.get("role") or "participant"), attended=False, note="")
-        synced += 1
+    base_members = _repo.list_participants(conn, group_unit_id)
+    try:
+        sess = _repo.create_unit(
+            conn,
+            project_id=pid,
+            title=s_title,
+            unit_kind="group_session",
+            indicator_id=group.get("indicator_id"),
+            parent_unit_id=group_unit_id,
+            seq_no=next_seq,
+            session_no=next_session_no,
+            initial_facts=init_facts,
+            commit=False,
+        )
+        synced = 0
+        for p in base_members:
+            _repo.upsert_participant(
+                conn, sess["id"], int(p["person_id"]),
+                role=str(p.get("role") or "group_member"), attended=False, note="", commit=False,
+            )
+            synced += 1
+        conn.commit()
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        raise
     return {"session": sess, "synced_members": synced}
 
 
@@ -391,10 +404,6 @@ def build_group_attendance_matrix(conn: Any, group_unit_id: str) -> dict[str, An
     base_members = _repo.list_participants(conn, group_unit_id)
     member_ids: list[int] = [int(m["person_id"]) for m in base_members]
     member_names: dict[int, str] = {}
-    if _table_exists(conn, "people") and member_ids:
-        for mid in member_ids:
-            row = _db.fetchone_dict(conn, "SELECT name FROM people WHERE id = %s", (mid,))
-            member_names[mid] = str((row or {}).get("name") or f"组员#{mid}")
     sess_att: dict[str, dict[int, bool]] = {}
     for s in sessions:
         ps = _repo.list_participants(conn, s["id"])
@@ -403,7 +412,13 @@ def build_group_attendance_matrix(conn: Any, group_unit_id: str) -> dict[str, An
             mid = int(p["person_id"])
             if mid not in member_ids:
                 member_ids.append(mid)
-                member_names.setdefault(mid, f"组员#{mid}")
+    if _table_exists(conn, "people") and member_ids:
+        for mid in member_ids:
+            row = _db.fetchone_dict(conn, "SELECT name FROM people WHERE id = %s", (mid,))
+            member_names[mid] = str((row or {}).get("name") or f"组员#{mid}")
+    else:
+        for mid in member_ids:
+            member_names[mid] = f"组员#{mid}"
 
     matrix: list[dict[str, Any]] = []
     total_cells = 0

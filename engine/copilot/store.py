@@ -214,7 +214,9 @@ def update_session_context(
         cur_sess.update(title=new_title, active_project=new_proj, active_activity=new_act, context=new_ctx, updated_at=_iso(ua))
         return cur_sess
     with _MEM_LOCK:
-        row = _MEM_SESSIONS[session_id]
+        row = _MEM_SESSIONS.get(session_id)
+        if row is None:
+            raise CopilotStoreError(404, "SESSION_NOT_FOUND", "会话不存在或已被删除")
         row.update(title=new_title, active_project=new_proj, active_activity=new_act, context=copy.deepcopy(new_ctx), updated_at=_now_iso())
         return copy.deepcopy(row)
 
@@ -363,8 +365,10 @@ def _transition_action(
         )
         if not row:
             raise CopilotStoreError(409, "ACTION_ALREADY_RESOLVED", err_msg)
-        cur_act["status"] = str(new_status)
-        return cur_act
+        if cur_act is not None:
+            cur_act["status"] = str(new_status)
+            return cur_act
+        return {"id": action_id, "status": str(new_status)}
     with _MEM_LOCK:
         mem = _MEM_ACTIONS.get(action_id)
         if mem is None:

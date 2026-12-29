@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -13,12 +15,14 @@ from engine.common import atomic_write_bytes
 
 log = logging.getLogger("social-work.v7.async_jobs")
 
+_JOB_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
+
 
 def safe_job_id(job_id: str) -> str:
-    safe = "".join(ch for ch in str(job_id or "") if ch.isalnum() or ch in ("_", "-"))
-    if not safe:
+    raw = str(job_id or "")
+    if not _JOB_ID_RE.fullmatch(raw):
         raise ValueError("非法的任务 ID")
-    return safe
+    return raw
 
 
 class DiskJobStore:
@@ -43,6 +47,7 @@ class DiskJobStore:
         self._timeout_status = timeout_status
         self._timeout_patch = dict(timeout_patch or {})
         self._suffixes = {".json", self._ext, ".tmp", ".part"}
+        self._lock = threading.Lock()
         self._executor = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix=thread_prefix)
 
     def jobs_dir(self) -> Path:
@@ -57,26 +62,28 @@ class DiskJobStore:
         return self.jobs_dir() / f"{safe_job_id(job_id)}{self._ext}"
 
     def write_meta(self, job_id: str, meta: dict[str, Any]) -> None:
-        atomic_write_bytes(self.meta_path(job_id), json.dumps(meta, ensure_ascii=False).encode("utf-8"))
+        with self._lock:
+            atomic_write_bytes(self.meta_path(job_id), json.dumps(meta, ensure_ascii=False).encode("utf-8"))
 
     def read_meta(self, job_id: str) -> dict[str, Any] | None:
         try:
             p = self.meta_path(job_id)
         except ValueError:
             return None
-        if not p.is_file():
-            return None
-        try:
-            meta = json.loads(p.read_text(encoding="utf-8"))
-            if not isinstance(meta, dict):
+        with self._lock:
+            if not p.is_file():
                 return None
-            if meta.get("status") == "running" and (time.time() - p.stat().st_mtime) > self._running_timeout_sec:
-                meta["status"] = self._timeout_status
-                meta.update(self._timeout_patch)
-                self.write_meta(job_id, meta)
-            return meta
-        except Exception:
-            return None
+            try:
+                meta = json.loads(p.read_text(encoding="utf-8"))
+                if not isinstance(meta, dict):
+                    return None
+                if meta.get("status") == "running" and (time.time() - p.stat().st_mtime) > self._running_timeout_sec:
+                    meta["status"] = self._timeout_status
+                    meta.update(self._timeout_patch)
+                    atomic_write_bytes(p, json.dumps(meta, ensure_ascii=False).encode("utf-8"))
+                return meta
+            except Exception:
+                return None
 
     def get_artifact(self, job_id: str) -> Path | None:
         try:
@@ -85,10 +92,11 @@ class DiskJobStore:
             return None
         return p if p.is_file() else None
 
-    def cleanup_expired(self) -> int:
+    def cleanup_expired(self, ttl_sec: float | None = None) -> int:
         removed = 0
+        eff_ttl = self._ttl_sec if ttl_sec is None else max(0.0, float(ttl_sec))
         try:
-            cutoff = time.time() - self._ttl_sec
+            cutoff = time.time() - eff_ttl
             for p in self.jobs_dir().iterdir():
                 try:
                     if not p.is_file() or p.suffix not in self._suffixes:

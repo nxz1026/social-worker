@@ -229,8 +229,14 @@ def build_fill_data_from_facts(
             data[f"物资类别_{idx}"] = str(m.get("类别") or "")
             data[f"物资名称_{idx}"] = str(m.get("名称") or "")
             data[f"物资规格_{idx}"] = str(m.get("规格") or "")
-            price = float(m.get("单价") or 0.0)
-            qty = float(m.get("数量") or 1.0)
+            try:
+                price = float(str(m.get("单价") or "0").replace("元", "").strip() or 0.0)
+            except (TypeError, ValueError):
+                price = 0.0
+            try:
+                qty = float(str(m.get("数量") or "1").replace("份", "").replace("个", "").strip() or 1.0)
+            except (TypeError, ValueError):
+                qty = 1.0
             sub = round(price * qty, 2)
             total += sub
             data[f"物资单价_{idx}"] = f"{price:.2f}" if price else ""
@@ -774,23 +780,31 @@ def generate_post_pack(
     images_map: dict[str, Path] = {}
     try:
         for idx, p in enumerate(act_photos, start=1):
-            raw = _blobs.read_blob(p["blob_rel_path"], blobs_root=blobs_root)
+            try:
+                raw = _blobs.read_blob(p["blob_rel_path"], blobs_root=blobs_root)
+            except Exception as exc:
+                log.warning("读取活动配图缺失，已跳过 (%s): %s", p.get("blob_rel_path"), exc)
+                continue
             ext = Path(p["orig_filename"]).suffix.lower() or ".jpg"
             fd, tname = tempfile.mkstemp(prefix=f"sw-img-{idx}-", suffix=ext)
-            os.close(fd)
             tp = Path(tname)
-            tp.write_bytes(raw)
             tmp_imgs.append(tp)
+            os.close(fd)
+            tp.write_bytes(raw)
             images_map[f"图注_{idx}"] = tp
             images_map[f"活动图片_{idx}"] = tp
         for idx, p in enumerate(mat_photos, start=1):
-            raw = _blobs.read_blob(p["blob_rel_path"], blobs_root=blobs_root)
+            try:
+                raw = _blobs.read_blob(p["blob_rel_path"], blobs_root=blobs_root)
+            except Exception as exc:
+                log.warning("读取物资配图缺失，已跳过 (%s): %s", p.get("blob_rel_path"), exc)
+                continue
             ext = Path(p["orig_filename"]).suffix.lower() or ".jpg"
             fd, tname = tempfile.mkstemp(prefix=f"sw-mat-{idx}-", suffix=ext)
-            os.close(fd)
             tp = Path(tname)
-            tp.write_bytes(raw)
             tmp_imgs.append(tp)
+            os.close(fd)
+            tp.write_bytes(raw)
             images_map[f"物资图注_{idx}"] = tp
             images_map[f"物资图片_{idx}"] = tp
 

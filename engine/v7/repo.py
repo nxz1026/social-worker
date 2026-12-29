@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from decimal import Decimal
+import re
 from typing import Any, Iterable
 
 from . import db as _db
@@ -54,6 +55,16 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+_IDENT_RE = re.compile(r"^[a-z_][a-z0-9_]*$")
+_ALLOWED_UPDATE_TABLES = frozenset({
+    "v7_projects",
+    "v7_service_units",
+    "v7_unit_facts",
+    "v7_project_expenses",
+    "v7_unit_expenses",
+})
+
+
 def _dynamic_update(
     conn: Any,
     table: str,
@@ -67,9 +78,15 @@ def _dynamic_update(
     commit: bool = True,
 ) -> bool:
     """通用白名单动态 UPDATE 辅助，消除各表重复拼 SQL 样板。"""
+    if table not in _ALLOWED_UPDATE_TABLES:
+        raise ValueError(f"不允许动态更新表：{table}")
+    if not where:
+        raise ValueError(f"动态更新 {table} 必须提供 where 条件")
     sets: list[str] = []
     params: list[Any] = []
     for k in allowed:
+        if not _IDENT_RE.fullmatch(k):
+            raise ValueError(f"非法列名：{k}")
         if k not in patch:
             continue
         v = patch[k]
@@ -87,8 +104,13 @@ def _dynamic_update(
     if touch_updated_at:
         sets.append("updated_at = %s")
         params.append(_now_iso())
-    where_sql = " AND ".join(f"{col} = %s" for col in where)
-    params.extend(where.values())
+    where_cols: list[str] = []
+    for col, val in where.items():
+        if not _IDENT_RE.fullmatch(col):
+            raise ValueError(f"非法 where 列名：{col}")
+        where_cols.append(f"{col} = %s")
+        params.append(val)
+    where_sql = " AND ".join(where_cols)
     _db.execute_write(conn, f"UPDATE {table} SET {', '.join(sets)} WHERE {where_sql}", tuple(params))
     if commit:
         conn.commit()
@@ -353,9 +375,13 @@ def update_project(
         if k == "extra_meta":
             return True, _db.json_dumps(dict(v or {}))
         if k == "total_budget":
-            return True, float(v or 0.0)
+            return True, _to_float(v, 0.0)
         return True, str(v if v is not None else "").strip()
 
+    if "slug" in patch and not str(patch.get("slug") or "").strip():
+        raise ValueError("项目 slug 不能为空")
+    if "name" in patch and not str(patch.get("name") or "").strip():
+        raise ValueError("项目 name 不能为空")
     new_slug = str(patch.get("slug") or "").strip() if "slug" in patch else ""
     new_name = str(patch.get("name") or "").strip() if "name" in patch else ""
     if not _dynamic_update(conn, "v7_projects", {"id": pid}, allowed, patch, transform=_tx, commit=False):
@@ -1113,10 +1139,23 @@ def upsert_deliverable(
                 ON CONFLICT (project_id, COALESCE(unit_id, ''), deliverable_key) DO UPDATE SET
                     current_asset_id = COALESCE(EXCLUDED.current_asset_id, v7_deliverables.current_asset_id),
                     signed_asset_id = COALESCE(EXCLUDED.signed_asset_id, v7_deliverables.signed_asset_id),
-                    source = COALESCE(EXCLUDED.source, v7_deliverables.source),
+                    source = CASE
+                        WHEN CAST(%s AS TEXT) IS NOT NULL THEN EXCLUDED.source
+                        ELSE v7_deliverables.source
+                    END,
                     based_on_facts_rev = COALESCE(EXCLUDED.based_on_facts_rev, v7_deliverables.based_on_facts_rev),
                     facts_snapshot = CASE WHEN EXCLUDED.facts_snapshot = '{}'::jsonb THEN v7_deliverables.facts_snapshot ELSE EXCLUDED.facts_snapshot END,
-                    review_status = COALESCE(EXCLUDED.review_status, v7_deliverables.review_status),
+                    history_asset_ids = CASE
+                        WHEN EXCLUDED.current_asset_id IS NOT NULL
+                             AND v7_deliverables.current_asset_id IS NOT NULL
+                             AND v7_deliverables.current_asset_id <> EXCLUDED.current_asset_id
+                        THEN jsonb_build_array(v7_deliverables.current_asset_id) || COALESCE(v7_deliverables.history_asset_ids, '[]'::jsonb)
+                        ELSE v7_deliverables.history_asset_ids
+                    END,
+                    review_status = CASE
+                        WHEN CAST(%s AS TEXT) IS NOT NULL THEN EXCLUDED.review_status
+                        ELSE v7_deliverables.review_status
+                    END,
                     reviewed_by = CASE WHEN EXCLUDED.reviewed_by = '' THEN v7_deliverables.reviewed_by ELSE EXCLUDED.reviewed_by END,
                     reviewed_at = COALESCE(EXCLUDED.reviewed_at, v7_deliverables.reviewed_at),
                     updated_at = EXCLUDED.updated_at
@@ -1136,6 +1175,8 @@ def upsert_deliverable(
                     str(reviewed_by or ""),
                     reviewed_at,
                     now,
+                    source,
+                    review_status,
                 ),
             )
     else:
@@ -1414,7 +1455,10 @@ def update_project_expense(
         return None
     def _tx(k: str, v: Any) -> tuple[bool, Any]:
         if k == "amount":
-            return True, round(float(v), 2)
+            num = _to_float(v, None)
+            if num is None:
+                raise ValueError(f"非法的支出金额：{v!r}")
+            return True, round(num, 2)
         if k == "reimbursement_status":
             return True, _norm_reimb_status(v)
         return True, (str(v).strip() if k != "invoice_asset_id" else v)

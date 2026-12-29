@@ -495,7 +495,7 @@ def _render_cover(prs: Any, blank: Any, spec: dict[str, Any], ctx: dict[str, Any
     has_cover_img = bool(isinstance(cover_img, (bytes, bytearray)) and cover_img)
     title_text = str(spec.get("title") or "")
     left_w = 7.25 if (highlights or has_cover_img) else 11.2
-    title_size = 36 if (highlights and len(title_text) > 14) else (38 if len(title_text) > 16 else 42)
+    title_size = 36 if ((highlights or has_cover_img) and len(title_text) > 14) else (38 if len(title_text) > 16 else 42)
     _add_tb(s1, 0.85, 1.4, left_w, 0.4, str(spec.get("kicker") or ""), size=14, bold=True, color=theme["gold"])
     _add_tb(s1, 0.85, 2.05, left_w, 1.65, title_text, size=title_size, bold=True, color=_WHITE)
     _add_rect(s1, 0.85, 3.85, 0.9, 0.08, theme["gold"])
@@ -512,8 +512,9 @@ def _render_cover(prs: Any, blank: Any, spec: dict[str, Any], ctx: dict[str, Any
 
     if has_cover_img:
         try:
-            _add_rect(s1, 8.35, 1.28, 4.2, 4.02, theme["card_bg"], line_color=_BORDER_SOFT, rounded=True)
-            _fit_picture(s1, bytes(cover_img), 8.48, 1.41, 3.94, 3.76)
+            card = _add_rect(s1, 8.35, 1.28, 4.2, 4.02, theme["card_bg"], line_color=_BORDER_SOFT, rounded=True)
+            if not _fit_picture(s1, bytes(cover_img), 8.48, 1.41, 3.94, 3.76):
+                card._element.getparent().remove(card._element)
         except Exception as exc:  # noqa: BLE001 - 封面 AI 配图异常不影响 PPT 渲染
             log.debug("PPT 封面 AI 配图插入跳过：%s", exc)
     elif highlights:

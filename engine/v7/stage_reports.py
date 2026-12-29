@@ -89,18 +89,22 @@ def _render_docx_report(
     if proj.get("leader_name"):
         doc.add_paragraph(f"项目负责人：{proj.get('leader_name')}")
 
-    # 区分活动 / 小组 / 个案统计口径
+    # 区分活动 / 小组 / 个案统计口径（若筛选后有分节但父小组无开展日期，仍按 parent_unit_id 计小组数）
     act_rows = [r for r in rows if r["unit"].get("unit_kind") == "activity"]
     grp_containers = [r for r in rows if r["unit"].get("unit_kind") == "group"]
     grp_sessions = [r for r in rows if r["unit"].get("unit_kind") == "group_session"]
     case_rows = [r for r in rows if r["unit"].get("unit_kind") == "case"]
+    grp_ids = {str(r["unit"].get("id") or "") for r in grp_containers}
+    grp_ids.update(str(r["unit"].get("parent_unit_id") or "") for r in grp_sessions if r["unit"].get("parent_unit_id"))
+    grp_ids.discard("")
+    grp_count = max(len(grp_containers), len(grp_ids))
 
     total_people = sum(r["actual_count"] for r in act_rows + grp_sessions)
     total_vols = sum(r["volunteer_count"] for r in act_rows + grp_sessions)
 
     doc.add_heading("一、执行概况", level=1)
     doc.add_paragraph(
-        f"本周期共开展社区活动 {len(act_rows)} 场，连续小组 {len(grp_containers)} 组（{len(grp_sessions)} 节），"
+        f"本周期共开展社区活动 {len(act_rows)} 场，连续小组 {grp_count} 组（{len(grp_sessions)} 节），"
         f"个案服务 {len(case_rows)} 例（按社工保密伦理仅统计例数，不展示案主个人信息）。"
         f"累计直接服务 {total_people} 人次，联动志愿者 {total_vols} 人次。"
     )
@@ -250,7 +254,8 @@ def generate_stage_report(
     )
     report_title = str(title or "").strip() or f"{p_short} · {spec['label']}"
     ext = spec["ext"]
-    filename = f"{p_short}-{spec['label']}{ext}"
+    safe_short = "".join(ch for ch in p_short if ch not in '\\/:*?"<>|\r\n').strip() or "项目"
+    filename = f"{safe_short}-{spec['label']}{ext}"
 
     if ext == ".docx":
         data = _render_docx_report(proj, led, rows, report_title=report_title, range_label=range_label)
@@ -262,21 +267,26 @@ def generate_stage_report(
         media_kind = "xlsx"
 
     asset_id = ""
+    skipped_wps_edited = False
     if save_as_deliverable:
-        asset, _dlv = _blobs.store_generated_deliverable(
-            conn,
-            data,
-            project_id=pid,
-            unit_id=None,
-            deliverable_key=spec["deliverable_key"],
-            filename=filename,
-            mime_type=mime,
-            media_kind=media_kind,
-            uploaded_by=uploaded_by,
-            extracted_meta={"export_dir": spec["export_dir"], "deliverable_key": spec["deliverable_key"]},
-            blobs_root=blobs_root,
-        )
-        asset_id = asset["id"]
+        existing_dlv = _repo.get_deliverable(conn, pid, spec["deliverable_key"], unit_id=None)
+        if existing_dlv and existing_dlv.get("source") == "wps_edited":
+            skipped_wps_edited = True
+        else:
+            asset, _dlv = _blobs.store_generated_deliverable(
+                conn,
+                data,
+                project_id=pid,
+                unit_id=None,
+                deliverable_key=spec["deliverable_key"],
+                filename=filename,
+                mime_type=mime,
+                media_kind=media_kind,
+                uploaded_by=uploaded_by,
+                extracted_meta={"export_dir": spec["export_dir"], "deliverable_key": spec["deliverable_key"]},
+                blobs_root=blobs_root,
+            )
+            asset_id = asset["id"]
 
     return {
         "filename": filename,
@@ -285,4 +295,5 @@ def generate_stage_report(
         "asset_id": asset_id,
         "deliverable_key": spec["deliverable_key"],
         "unit_count": len(rows),
+        "skipped_wps_edited": skipped_wps_edited,
     }

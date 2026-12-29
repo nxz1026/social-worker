@@ -83,14 +83,14 @@ def test_generate_image_b64_and_url_modes(monkeypatch):
             return False
 
     # 1) b64_json 返回
-    def fake_urlopen_b64(req, timeout=0):
+    def fake_urlopen_b64(req, timeout=0, allow_local=False):
         return _FakeResp(
             json.dumps({
                 "data": [{"b64_json": base64.b64encode(_PNG_1X1).decode(), "revised_prompt": "revised"}]
             }).encode("utf-8")
         )
 
-    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen_b64)
+    monkeypatch.setattr(image_gen, "safe_urlopen", fake_urlopen_b64)
     res = image_gen.generate_image("社区活动海报", size="1024x1536")
     assert res["bytes"] == _PNG_1X1
     assert res["mime_type"] == "image/png"
@@ -101,7 +101,7 @@ def test_generate_image_b64_and_url_modes(monkeypatch):
     # 2) url 返回：外网 HTTPS URL 正常下载
     calls = []
 
-    def fake_urlopen_url(req, timeout=0):
+    def fake_urlopen_url(req, timeout=0, allow_local=False):
         url = req.full_url if hasattr(req, "full_url") else str(req)
         calls.append(url)
         if url.endswith("/images/generations"):
@@ -110,17 +110,17 @@ def test_generate_image_b64_and_url_modes(monkeypatch):
             )
         return _FakeResp(_PNG_1X1)
 
-    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen_url)
+    monkeypatch.setattr(image_gen, "safe_urlopen", fake_urlopen_url)
     monkeypatch.setattr(image_gen, "validate_outbound_url", lambda url, allow_local=False: url)
     res2 = image_gen.generate_image("活动插画")
     assert res2["bytes"] == _PNG_1X1
     assert len(calls) == 2
 
     # 3) SSRF 拦截非同源内网 URL
-    def fake_urlopen_ssrf(req, timeout=0):
+    def fake_urlopen_ssrf(req, timeout=0, allow_local=False):
         return _FakeResp(json.dumps({"data": [{"url": "http://169.254.169.254/latest/meta-data/"}]}).encode("utf-8"))
 
-    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen_ssrf)
+    monkeypatch.setattr(image_gen, "safe_urlopen", fake_urlopen_ssrf)
     monkeypatch.setattr(
         image_gen,
         "validate_outbound_url",

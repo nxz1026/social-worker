@@ -496,10 +496,17 @@ class CopilotToolbox:
         uid = self._v7_ctx_unit_id(args)
         require_v7_unit(self.conn, self.user, uid, write=True)
         raw_patch = args.get("facts_patch") if isinstance(args.get("facts_patch"), dict) else {}
-        patch = {
-            k: (_v7_inb.mask_high_risk_pii(v) if isinstance(v, str) else v)
-            for k, v in raw_patch.items()
-        }
+
+        def _mask_val(v: Any) -> Any:
+            if isinstance(v, str):
+                return _v7_inb.mask_high_risk_pii(v)
+            if isinstance(v, list):
+                return [_mask_val(x) for x in v]
+            if isinstance(v, dict):
+                return {mk: _mask_val(mv) for mk, mv in v.items()}
+            return v
+
+        patch = {k: _mask_val(v) for k, v in raw_patch.items()}
         note_text = str(args.get("note") or "").strip()
         username = str(self.user.get("username") or "")
         res = _v7_repo.update_unit_facts(self.conn, uid, patch, updated_by=username)
@@ -541,7 +548,7 @@ class CopilotToolbox:
         llm_fn = _v7_packs.default_llm_writer
         if habit:
             base_fn = _v7_packs.default_llm_writer
-            llm_fn = lambda task, data, ctx="", de_ai=True: base_fn(task, data, f"{ctx}\n{habit}".strip(), de_ai=de_ai)
+            llm_fn = lambda task, data, context_block="", de_ai=True: base_fn(task, data, context_block=f"{context_block}\n{habit}".strip(), de_ai=de_ai)
 
         if pack_kind == "pre_pack":
             res = _v7_packs.generate_pre_pack(self.conn, uid, force_overwrite_keys=forced, llm_fn=llm_fn, blobs_root=broot, uploaded_by=username)
