@@ -73,9 +73,21 @@ def test_mask_and_digits():
 def test_category_alias():
     assert P.normalize_category("居民") == "resident"
     assert P.normalize_category("合作单位") == "partner"
+    assert P.normalize_category("网格员") == "grid_member"
+    assert P.normalize_category("微网格员") == "grid_member"
+    assert P.normalize_category("grid_member") == "grid_member"
     assert P.normalize_category("") == "resident"
-    with pytest.raises(PeopleError):
+    with pytest.raises(PeopleError) as exc:
         P.normalize_category("外星人")
+    assert "网格员" in exc.value.message
+
+
+def test_create_grid_member_via_alias(conn):
+    p = P.create_person(conn, ED_A(), {"name": "陈示例", "category": "微网格员", "projects": ["A"]}, force=True)
+    assert p["category"] == "grid_member"
+    assert p["category_label"] == "网格员"
+    st = P.stats(conn, ED_A())
+    assert st["by_category"]["grid_member"] == 1
 
 
 # ------------------------------------------------------------------ 增删改查

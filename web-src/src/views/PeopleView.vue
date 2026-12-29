@@ -48,7 +48,7 @@ onMounted(load);
         <tbody>
           <tr v-for="p in items" :key="String(p.id)">
             <td><strong>{{ p.name }}</strong></td>
-            <td><span class="badge">{{ p.category || 'resident' }}</span></td>
+            <td><span class="badge">{{ p.category_label || p.category || '居民' }}</span></td>
             <td>{{ p.address_building || '—' }}</td>
             <td class="mono">{{ revealed[Number(p.id)] || p.phone_masked || (p.phone_tail4 ? '****' + p.phone_tail4 : '—') }}</td>
             <td><button class="btn sm" type="button" @click="reveal(Number(p.id))">解锁号码</button></td>

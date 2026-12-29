@@ -9,7 +9,7 @@ from typing import Any, Iterable
 
 from psycopg.rows import dict_row
 
-CATEGORIES = ("resident", "staff", "volunteer", "partner")
+CATEGORIES = ("resident", "staff", "volunteer", "partner", "grid_member")
 STATUSES = ("active", "moved", "left", "deceased", "archived", "merged")
 # 手动可设的状态（merged 只能由合并产生）
 SETTABLE_STATUSES = ("active", "moved", "left", "deceased", "archived")
@@ -18,6 +18,7 @@ ACTIVITY_ROLES = ("participant", "organizer")
 CATEGORY_LABELS = {
     "resident": "居民", "staff": "工作人员",
     "volunteer": "志愿者", "partner": "合作单位",
+    "grid_member": "网格员",
 }
 STATUS_LABELS = {
     "active": "在册", "moved": "已搬离", "left": "已离职",
@@ -28,6 +29,8 @@ _CATEGORY_ALIASES = {
     **{k: k for k in CATEGORIES},
     "工作者": "staff", "职工": "staff", "社工": "staff", "干部": "staff",
     "单位": "partner", "机构": "partner", "社区居民": "resident",
+    "微网格员": "grid_member", "微网格": "grid_member",
+    "网格": "grid_member", "网格长": "grid_member", "grid": "grid_member",
 }
 
 MAX_NAME = 50
@@ -164,7 +167,7 @@ def normalize_category(value: Any) -> str:
         return "resident"
     cat = _CATEGORY_ALIASES.get(raw) or _CATEGORY_ALIASES.get(raw.lower())
     if not cat:
-        raise PeopleError(400, "VALIDATION", f"未知类别：{raw}（可选：居民/工作人员/志愿者/合作单位）")
+        raise PeopleError(400, "VALIDATION", f"未知类别：{raw}（可选：{'/'.join(CATEGORY_LABELS.values())}）")
     return cat
 
 
