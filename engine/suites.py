@@ -36,270 +36,37 @@ VALID_DELIVERABLE_KINDS = (
     "asset_collection",
 )
 
-DEFAULT_REIMBURSE_CONSUMABLE_WHITELIST: tuple[str, ...] = (
-    "打印",
-    "复印",
-    "装订",
-    "签字笔",
-    "中性笔",
-    "胶带",
-    "双面胶",
-    "电池",
-    "垃圾袋",
-    "纸杯",
-    "餐巾纸",
-)
+def _load_defaults_yaml() -> dict[str, Any]:
+    path = BUILTIN_SUITES_DIR / "_defaults.yaml"
+    if not path.is_file():
+        return {}
+    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    return raw if isinstance(raw, dict) else {}
 
-DEFAULT_PROJECT_DELIVERABLES: tuple[dict[str, Any], ...] = (
-    {"key": "proj_agreement", "seq": 1, "name": "项目协议", "export_dir": "协议", "keywords": ["协议"], "required": True},
-    {"key": "proj_plan", "seq": 2, "name": "项目方案书", "export_dir": "方案", "keywords": ["方案书", "申报书"], "required": True},
-    {"key": "proj_labor_contract", "seq": 3, "name": "项目人员劳动合同", "export_dir": "协议", "keywords": ["劳动合同"], "required": True},
-    {"key": "proj_rules", "seq": 4, "name": "项目管理制度", "export_dir": "方案", "keywords": ["管理制度"], "required": True},
-    {"key": "proj_notice", "seq": 5, "name": "项目立项通知", "export_dir": "方案", "keywords": ["立项通知"], "required": True},
-    {"key": "proj_change", "seq": 6, "name": "项目变更申请表", "export_dir": "其他", "keywords": ["变更申请"], "required": True},
-    {"key": "proj_progress", "seq": 7, "name": "项目进度管理表", "export_dir": "其他", "keywords": ["进度管理"], "required": True},
-    {"key": "proj_resource_db", "seq": 8, "name": "项目资源信息库", "export_dir": "其他", "keywords": ["资源信息库"], "required": True},
-    {"key": "proj_client_db", "seq": 9, "name": "项目服务对象数据库", "export_dir": "其他", "keywords": ["服务对象数据库"], "required": True},
-    {"key": "proj_supervision", "seq": 10, "name": "督导记录表", "export_dir": "报告", "keywords": ["督导记录"], "required": True},
-    {"key": "proj_comm", "seq": 11, "name": "项目沟通记录表", "export_dir": "报告", "keywords": ["沟通记录"], "required": True},
-    {"key": "proj_procurement", "seq": 12, "name": "活动物资采购协议书", "export_dir": "协议", "keywords": ["采购协议"], "required": True},
-    {"key": "proj_eval", "seq": 13, "name": "项目服务相关方评价表", "export_dir": "报告", "keywords": ["相关方评价"], "required": True},
-    {"key": "proj_media", "seq": 14, "name": "媒体宣传信息清单", "export_dir": "报告", "keywords": ["媒体宣传", "宣传清单"], "required": True},
-    {"key": "proj_exchange", "seq": 15, "name": "项目交流台账", "export_dir": "其他", "keywords": ["交流台账"], "required": True},
-    {"key": "proj_cases", "seq": 16, "name": "项目案例", "export_dir": "报告", "keywords": ["案例"], "required": True},
-    {
-        "key": "proj_self_eval",
-        "seq": 17,
-        "name": "项目中期（结项）自评报告",
-        "export_dir": "报告",
-        "keywords": ["自评报告", "中期质效评估", "中期评估", "质效评估", "中期检查", "结项自评"],
-        "required": True,
-    },
-    {"key": "proj_quarterly", "seq": 18, "name": "保障资金项目季度汇报", "export_dir": "报告", "keywords": ["季度汇报"], "required": True},
-    {"key": "proj_closing", "seq": 19, "name": "项目结项申请", "export_dir": "报告", "keywords": ["结项申请"], "required": True},
-)
 
-DEFAULT_ACTIVITY_DELIVERABLES: tuple[dict[str, Any], ...] = (
-    {
-        "key": "plan",
-        "seq": 1,
-        "prefix": "01-",
-        "name": "活动计划",
-        "kind": "generated_doc",
-        "template": "活动计划书.docx",
-        "llm_task": "plan",
-        "export_pattern": "01-活动计划书.docx",
-        "keywords": ["计划书", "活动计划"],
-    },
-    {
-        "key": "notice",
-        "seq": 2,
-        "prefix": "02-",
-        "name": "活动通知",
-        "kind": "generated_doc",
-        "template": "活动通知.docx",
-        "llm_task": "notice",
-        "export_pattern": "02-活动通知.docx",
-        "keywords": ["活动通知", "通知"],
-    },
-    {
-        "key": "signin",
-        "seq": 3,
-        "prefix": "03-",
-        "name": "签到表",
-        "kind": "signed_scan",
-        "blank_template": "签到表.docx",
-        "export_pattern": "03-签到表{ext}",
-        "keywords": ["签到表", "签到"],
-    },
-    {
-        "key": "satisfaction_raw",
-        "seq": 14,
-        "prefix": "04-",
-        "name": "满意度测评表",
-        "kind": "signed_scan",
-        "blank_template": "服务对象满意度调查表.docx",
-        "export_pattern": "04-满意度测评表{ext}",
-        "keywords": ["满意度测评表", "满意度调查表"],
-    },
-    {
-        "key": "satisfaction_summary",
-        "seq": 4,
-        "prefix": "05-",
-        "name": "满意度测评汇总表",
-        "kind": "numeric_sheet",
-        "template": "满意度测评汇总表.docx",
-        "export_pattern": "05-满意度测评汇总表.docx",
-        "keywords": ["满意度测评汇总表", "满意度汇总"],
-    },
-    {
-        "key": "summary",
-        "seq": 5,
-        "prefix": "06-",
-        "name": "总结报告",
-        "kind": "generated_doc",
-        "template": "总结报告.docx",
-        "llm_task": "summary",
-        "export_pattern": "06-总结报告.docx",
-        "keywords": ["总结报告", "活动总结"],
-    },
-    {
-        "key": "brief",
-        "seq": 6,
-        "prefix": "07-",
-        "name": "简报",
-        "kind": "generated_doc",
-        "template": "简报.docx",
-        "llm_task": "brief",
-        "with_images": True,
-        "export_pattern": "07-简报.docx",
-        "keywords": ["简报", "新闻稿"],
-    },
-    {
-        "key": "settlement",
-        "seq": 7,
-        "prefix": "08-",
-        "name": "决算表",
-        "kind": "numeric_sheet",
-        "template": "决算表.docx",
-        "export_pattern": "08-决算表.docx",
-        "keywords": ["决算表"],
-    },
-    {
-        "key": "supervision",
-        "seq": 8,
-        "prefix": "09-",
-        "name": "监督记录表",
-        "kind": "signed_scan",
-        "draft_template": "监督记录表.docx",
-        "llm_task": "supervision",
-        "with_images": True,
-        "export_pattern": "09-监督记录表{ext}",
-        "keywords": ["监督记录", "监督纪律", "监督"],
-    },
-    {
-        "key": "reimbursement",
-        "seq": 9,
-        "prefix": "21-",
-        "prefixes": ["21-", "09-"],
-        "name": "报销单",
-        "kind": "numeric_sheet",
-        "template": "报销单.xlsx",
-        "export_pattern": "21-报销单.xlsx",
-        "keywords": ["报销单"],
-    },
-    {
-        "key": "photos_material",
-        "seq": 10,
-        "prefix": "10-",
-        "name": "物资照片",
-        "kind": "asset_collection",
-        "export_dir": "10-物资照片资料",
-        "keywords": ["物资照片", "物资实物", "物资图"],
-    },
-    {
-        "key": "photos_activity",
-        "seq": 11,
-        "prefix": "11-",
-        "name": "活动照片",
-        "kind": "asset_collection",
-        "export_dir": "11-活动照片资料",
-        "keywords": ["活动照片", "照片", "图片"],
-    },
-    {
-        "key": "invoices",
-        "seq": 12,
-        "prefix": "12-",
-        "name": "发票照片",
-        "kind": "asset_collection",
-        "export_dir": "12-发票",
-        "keywords": ["发票"],
-    },
-    {
-        "key": "extra_evidence",
-        "seq": 13,
-        "prefix": "13-",
-        "name": "其他佐证",
-        "kind": "asset_collection",
-        "export_dir": "13-其他佐证",
-        "keywords": ["其他佐证", "佐证", "证明", "资质"],
-    },
+_DEFAULTS = _load_defaults_yaml()
+DEFAULT_REIMBURSE_CONSUMABLE_WHITELIST: tuple[str, ...] = tuple(
+    _DEFAULTS.get("reimburse_consumable_whitelist") or ()
 )
-
-DEFAULT_CASE_DELIVERABLES: tuple[dict[str, Any], ...] = (
-    {
-        "key": "case_intake",
-        "seq": 1,
-        "prefix": "01-",
-        "name": "个案接案登记表",
-        "kind": "generated_doc",
-        "template": "个案接案登记表.docx",
-        "export_pattern": "01-个案接案登记表.docx",
-        "keywords": ["接案"],
-    },
-    {
-        "key": "case_plan",
-        "seq": 2,
-        "prefix": "02-",
-        "name": "个案服务计划",
-        "kind": "generated_doc",
-        "template": "个案服务计划.docx",
-        "export_pattern": "02-个案服务计划.docx",
-        "keywords": ["服务计划"],
-    },
-    {
-        "key": "case_records",
-        "seq": 3,
-        "prefix": "03-",
-        "name": "个案跟进记录",
-        "kind": "generated_doc",
-        "template": "个案跟进记录表.docx",
-        "export_pattern": "03-个案跟进记录.docx",
-        "keywords": ["跟进记录", "个案记录"],
-    },
-    {
-        "key": "case_closing",
-        "seq": 4,
-        "prefix": "04-",
-        "name": "个案结案评估表",
-        "kind": "generated_doc",
-        "template": "个案结案评估表.docx",
-        "export_pattern": "04-个案结案评估表.docx",
-        "keywords": ["结案", "典型案例"],
-    },
+DEFAULT_PROJECT_DELIVERABLES: tuple[dict[str, Any], ...] = tuple(
+    _DEFAULTS.get("project_deliverables") or ()
 )
-
+DEFAULT_ACTIVITY_DELIVERABLES: tuple[dict[str, Any], ...] = tuple(
+    _DEFAULTS.get("activity_deliverables") or ()
+)
+DEFAULT_CASE_DELIVERABLES: tuple[dict[str, Any], ...] = tuple(
+    _DEFAULTS.get("case_deliverables") or ()
+)
+_RAW_UNIT_PROFILES: dict[str, dict[str, Any]] = dict(_DEFAULTS.get("unit_profiles") or {})
 DEFAULT_UNIT_PROFILES: dict[str, dict[str, Any]] = {
     "activity": {
-        "packs": {
-            "pre_pack": ["plan", "notice", "signin_blank", "satisfaction_blank"],
-            "post_pack": ["brief", "supervision", "summary"],
-            "finance_pack": ["settlement", "invoice_detail"],
-        },
+        "packs": copy.deepcopy((_RAW_UNIT_PROFILES.get("activity") or {}).get("packs") or {}),
         "deliverables": [copy.deepcopy(d) for d in DEFAULT_ACTIVITY_DELIVERABLES],
     },
-    "group": {
-        "packs": {
-            "pre_pack": ["plan"],
-            "post_pack": ["summary"],
-            "finance_pack": ["settlement", "invoice_detail"],
-        },
-        "deliverables": ["plan", "settlement", "reimbursement", "invoices", "summary"],
-    },
-    "group_session": {
-        "packs": {
-            "pre_pack": ["signin_blank"],
-            "post_pack": ["brief"],
-            "finance_pack": [],
-        },
-        "deliverables": ["signin", "photos_activity", "brief"],
-    },
+    "group": copy.deepcopy(_RAW_UNIT_PROFILES.get("group") or {}),
+    "group_session": copy.deepcopy(_RAW_UNIT_PROFILES.get("group_session") or {}),
     "case": {
-        "packs": {
-            "pre_pack": ["case_intake", "case_plan"],
-            "post_pack": ["case_records", "case_closing"],
-            "finance_pack": [],
-        },
+        "packs": copy.deepcopy((_RAW_UNIT_PROFILES.get("case") or {}).get("packs") or {}),
         "deliverables": [copy.deepcopy(d) for d in DEFAULT_CASE_DELIVERABLES],
     },
 }
@@ -368,7 +135,7 @@ def load_all_suites(library_dir: Path | None = None) -> dict[str, dict[str, Any]
     names: set[str] = set()
     if BUILTIN_SUITES_DIR.is_dir():
         for p in BUILTIN_SUITES_DIR.glob("*.yaml"):
-            if p.is_file():
+            if p.is_file() and not p.stem.startswith("_"):
                 names.add(p.stem)
     lib = library_dir if library_dir is not None else _default_library_dir()
     if lib is not None and Path(lib).is_dir():

@@ -104,15 +104,6 @@ def _hydrate_inbox_row(row: dict[str, Any] | None) -> dict[str, Any] | None:
     return out
 
 
-def _extract_item_tokens(text: str) -> list[str]:
-    """从 OCR/品名中清洗出可用于包含匹配的短词根。"""
-    s = str(text or "").strip()
-    if not s:
-        return []
-    parts = [p.strip() for p in re.split(r"[、,，/；;\s*()（）]+", s) if p.strip()]
-    return [p for p in parts if len(p) >= 2]
-
-
 def _match_expense_items(text: str, known_items: list[str]) -> list[str]:
     """用本地文本（文件名 + OCR）匹配本场已知采购/报销品名与常见物资词。"""
     hay = str(text or "").lower()

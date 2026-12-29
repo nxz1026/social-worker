@@ -426,12 +426,6 @@ async def api_v7_wps_sync_deliverable(
     except Exception:
         pass
     aud = await run_in_threadpool(audit_engine.run_unit_audit, conn, unit_id, blobs_root=broot)
-    try:
-        if is_ai_tone_enabled() and old_bytes and fname.lower().endswith(".docx"):
-            dt = key if key in _ai_tone.VALID_DOC_TYPES else "brief"
-            _ai_tone.harvest_wps_diff_candidates(old_bytes, raw, doc_type=dt)
-    except Exception as exc:  # noqa: BLE001 - 语料采集失败绝不影响 wps-sync 返回
-        log.debug("WPS 回传差异语料采集跳过: %s", exc)
     return {
         "deliverable": dlv,
         "asset": asset,

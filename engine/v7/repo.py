@@ -549,19 +549,6 @@ def get_unit(conn: Any, unit_id: str) -> dict[str, Any] | None:
     return _hydrate_unit(row)
 
 
-def get_unit_by_legacy(
-    conn: Any,
-    project_id: str,
-    legacy_dirname: str,
-) -> dict[str, Any] | None:
-    row = _db.fetchone_dict(
-        conn,
-        "SELECT * FROM v7_service_units WHERE project_id = %s AND legacy_dirname = %s",
-        (project_id, legacy_dirname),
-    )
-    return _hydrate_unit(row)
-
-
 def list_units(
     conn: Any,
     project_id: str,

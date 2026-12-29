@@ -1,4 +1,4 @@
-"""去 AI 味引擎 v2 单元测试：7 类文书、事实零篡改回退、.docx 原位改写、反馈降权与 Skill 联动。"""
+"""去 AI 味引擎 v2 单元测试：7 类文书、事实零篡改回退与 .docx 原位改写。"""
 from __future__ import annotations
 
 import io
@@ -12,10 +12,7 @@ from fastapi import HTTPException
 from engine import ai_tone
 
 
-def test_seven_doc_types_and_specific_rules(monkeypatch):
-    monkeypatch.setattr(ai_tone, "_pg_dsn", lambda: None)
-    ai_tone._MEM_FEEDBACK.clear()
-
+def test_seven_doc_types_and_specific_rules():
     assert ai_tone.VALID_DOC_TYPES == {
         "plan", "brief", "summary", "supervision", "case_record", "notice", "report"
     }
@@ -42,7 +39,6 @@ def test_seven_doc_types_and_specific_rules(monkeypatch):
 
 
 def test_fact_preservation_guardrail_reverts(monkeypatch):
-    monkeypatch.setattr(ai_tone, "_pg_dsn", lambda: None)
     original = (
         "2026年12月20日，项目 CDYJR2026005-C-16010018 开展活动，共 32 人参与，"
         "支出 1280.50 元。值得一提的是，赋能基层治理。"
@@ -70,7 +66,6 @@ def test_fact_preservation_guardrail_reverts(monkeypatch):
 
 
 def test_docx_in_place_rewrite_preserves_font_and_table(tmp_path: Path, monkeypatch):
-    monkeypatch.setattr(ai_tone, "_pg_dsn", lambda: None)
     docx_path = tmp_path / "活动总结.docx"
     doc = Document()
     p = doc.add_paragraph()
@@ -99,27 +94,7 @@ def test_docx_in_place_rewrite_preserves_font_and_table(tmp_path: Path, monkeypa
     assert reloaded.tables[0].cell(0, 1).text == "共服务 25 位居民。"
 
 
-def test_feedback_demotion(monkeypatch):
-    monkeypatch.setattr(ai_tone, "_pg_dsn", lambda: None)
-    ai_tone._MEM_FEEDBACK.clear()
-
-    for _ in range(3):
-        ai_tone.record_feedback(
-            doc_type="summary",
-            choice="original",
-            rules=["套话衔接"],
-            issue_count=1,
-            user_id=99,
-        )
-
-    rep = ai_tone.detect_ai_tone("值得一提的是，今天来了 12 位居民。", "summary")
-    assert "套话衔接" in rep["demoted_rules"]
-    assert all(f["rule"] != "套话衔接" for f in rep["findings"])
-
-
 def test_polish_generated_fields_graceful_degrade(monkeypatch):
-    monkeypatch.setattr(ai_tone, "_pg_dsn", lambda: None)
-    ai_tone._MEM_FEEDBACK.clear()
     monkeypatch.setattr(ai_tone, "_chat", lambda prompt: (_ for _ in ()).throw(RuntimeError("boom")))
     data = {"标题": "短", "正文": "值得一提的是，这次活动共有 20 名居民到场参与并完成签到。"}
     out, stats = ai_tone.polish_generated_fields(data, "brief")
@@ -127,10 +102,7 @@ def test_polish_generated_fields_graceful_degrade(monkeypatch):
     assert stats["errors"] == 1
 
 
-def test_humanizer_zh_rules_and_no_fabricated_examples(monkeypatch):
-    monkeypatch.setattr(ai_tone, "_pg_dsn", lambda: None)
-    ai_tone._MEM_FEEDBACK.clear()
-
+def test_humanizer_zh_rules_and_no_fabricated_examples():
     # 新增中文检查点
     r = ai_tone.detect_ai_tone(
         "随着社会的发展，我们对问题进行了沟通，也许可能被社区反馈后被转介，充分体现了专业担当。以下是改写后的内容：",
@@ -154,9 +126,6 @@ def test_humanizer_zh_rules_and_no_fabricated_examples(monkeypatch):
 
 
 def test_uncertainty_and_planned_status_guardrail_reverts(monkeypatch):
-    monkeypatch.setattr(ai_tone, "_pg_dsn", lambda: None)
-    ai_tone._MEM_FEEDBACK.clear()
-
     # 计划/尚未确认 不得被改写为 已完成/已确认
     orig = "该问题可能与设施老化有关，原因尚未确认，计划下周进行排查。"
     captured_prompts: list[str] = []

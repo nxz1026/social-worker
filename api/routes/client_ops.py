@@ -412,28 +412,6 @@ def _query_target_user_ids(conn, sql: str, params: tuple[Any, ...] = ()) -> list
         return []
 
 
-def push_desktop_event_to_admins(
-    conn,
-    *,
-    kind: str,
-    title: str,
-    body: str = "",
-    route: str = "",
-    payload: dict[str, Any] | None = None,
-    exclude_user_id: int | None = None,
-) -> int:
-    uids = _query_target_user_ids(
-        conn, "SELECT id FROM users WHERE role = 'admin' AND enabled = TRUE"
-    )
-    sent = 0
-    for uid in uids:
-        if exclude_user_id and uid == int(exclude_user_id):
-            continue
-        if push_desktop_event(uid, kind=kind, title=title, body=body, route=route, payload=payload):
-            sent += 1
-    return sent
-
-
 def push_desktop_event_to_project_writers(
     conn,
     project_name: str,

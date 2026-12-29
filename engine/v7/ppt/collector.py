@@ -159,10 +159,6 @@ def _extract_docx_image_entries(raw: bytes) -> list[tuple[str, bytes]]:
     return out
 
 
-def _extract_docx_images(raw: bytes) -> list[bytes]:
-    return [blob for _name, blob in _extract_docx_image_entries(raw)]
-
-
 def _extract_brief_from_deliverables(
     conn: Any,
     deliverables: list[dict[str, Any]],

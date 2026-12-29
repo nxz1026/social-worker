@@ -196,11 +196,6 @@ def dismiss_audit_warning(
     }
 
 
-def clear_audit_dismissal(conn: Any, unit_id: str, rule_code: str) -> None:
-    _db.execute_write(conn, "DELETE FROM v7_audit_dismissals WHERE unit_id = %s AND rule_code = %s", (unit_id, rule_code))
-    conn.commit()
-
-
 # ----------------------------------------------------------------------
 # 单规则检查器（红灯 1-4 / 黄灯 1-4）
 # ----------------------------------------------------------------------

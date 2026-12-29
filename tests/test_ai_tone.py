@@ -72,19 +72,3 @@ def test_ai_tone_api_endpoints(monkeypatch):
     )
     assert r2["rewritten"] == "活动共有25名老人参加。"
 
-
-def test_ai_tone_feedback_summary_flags_false_positives(monkeypatch):
-    monkeypatch.setattr(ai_tone, "_pg_dsn", lambda: None)
-    ai_tone._MEM_FEEDBACK.clear()
-    ai_tone.record_feedback(doc_type="brief", choice="original", rules=["套话衔接"], issue_count=1)
-    ai_tone.record_feedback(doc_type="brief", choice="original", rules=["套话衔接"], issue_count=1)
-    ai_tone.record_feedback(doc_type="brief", choice="original", rules=["套话衔接"], issue_count=1)
-    ai_tone.record_feedback(doc_type="brief", choice="rewritten", rules=["起手式"], issue_count=1)
-
-    s = ai_tone.summarize_feedback(days=30)
-    assert s["total_decisions"] == 4
-    assert s["adopted_rewritten"] == 1
-    assert s["acceptance_rate"] == 0.25
-    fp_rules = {item["rule"] for item in s["false_positive_candidates"]}
-    assert "套话衔接" in fp_rules
-    assert "起手式" not in fp_rules

@@ -3,19 +3,14 @@
 
 能力：
 1. 7 类社工文书差异化规则与权重：plan / brief / summary / supervision / case_record / notice / report；
-2. 反馈驱动自动降权：根据 ai_tone_feedback 统计的高误报规则自动跳过或降级；
-3. 事实零篡改护栏：校验改写前后数字、金额、日期、项目编号一致性，被篡改/丢失自动回退原文；
-4. .docx 原位去 AI 味：复用 engine/fill.py 保护图片、页眉页脚与首 run 格式，写入前防膨胀备份；
-5. 受控进化：反馈复用 PostgreSQL ai_tone_feedback（无 DB 回退内存），并联动 user_copilot_skills。
+2. 事实零篡改护栏：校验改写前后数字、金额、日期、项目编号一致性，被篡改/丢失自动回退原文；
+3. .docx 原位去 AI 味：复用 engine/fill.py 保护图片、页眉页脚与首 run 格式，写入前防膨胀备份。
 """
 from __future__ import annotations
 
-import json
 import logging
 import math
 import re
-import threading
-import time
 from pathlib import Path
 from typing import Any
 
@@ -58,10 +53,6 @@ _DATE_RE = re.compile(r"\d{4}[-年/.]\d{1,2}[-月/.]\d{1,2}日?")
 _MONEY_RE = re.compile(r"(?:[¥￥]\s*\d+(?:\.\d+)?|\d+(?:\.\d+)?\s*(?:元|万元|块))")
 _NUM_UNIT_RE = re.compile(r"\d+(?:\.\d+)?\s*(?:%|人次|位|名|人|户|份|辆|场|次|箱|个|张|天|小时|分钟|分)")
 
-_FB_LOCK = threading.Lock()
-_MEM_FEEDBACK: list[dict[str, Any]] = []
-_MAX_MEM_FEEDBACK = 500
-
 
 def _load_rules_config(path: Path | None = None) -> dict[str, Any]:
     p = path or RULES_PATH
@@ -90,19 +81,6 @@ def _cv(values: list[int]) -> float | None:
         return None
     var = sum((v - mean) ** 2 for v in values) / len(values)
     return round(math.sqrt(var) / mean, 3)
-
-
-def _high_reject_rules(days: int = 30) -> set[str]:
-    """返回近 N 天误报拒绝率 >= 70%（且命中 >= 3 次）的规则名集合。"""
-    try:
-        summary = summarize_feedback(days=days)
-        return {
-            str(it.get("rule") or "")
-            for it in (summary.get("false_positive_candidates") or [])
-            if it.get("rule")
-        }
-    except Exception:
-        return set()
 
 
 def _normalize_token(s: str) -> str:
@@ -222,30 +200,7 @@ def detect_ai_tone(
     whitelist = tuple(str(w) for w in (cfg.get("colon_whitelist") or []))
     dt_weight = float((cfg.get("doc_type_weights") or {}).get(dt, 1.0))
     rules = cfg.get("rules") or []
-    demoted_set = _high_reject_rules() if apply_feedback_demotion else set()
     demoted_hit: set[str] = set()
-
-    custom_ban_rules: list[dict[str, Any]] = []
-
-    compiled_custom_bans: list[tuple[str, re.Pattern[str], float, str]] = []
-    for cr in custom_ban_rules:
-        allowed_types = cr.get("doc_types")
-        if allowed_types and dt not in allowed_types:
-            continue
-        cr_name = str(cr.get("name") or cr.get("id") or "自定义禁用词").strip()
-        cr_pattern = str(cr.get("pattern") or "")
-        if not cr_name or not cr_pattern or len(cr_pattern) > 200:
-            continue
-        try:
-            cr_compiled = re.compile(cr_pattern)
-        except re.error as exc:
-            log.warning("自定义禁用规则正则非法 (%s): %s", cr_name, exc)
-            continue
-        try:
-            cr_weight = float(cr.get("weight", 1.0)) * dt_weight
-        except (TypeError, ValueError):
-            cr_weight = dt_weight
-        compiled_custom_bans.append((cr_name, cr_compiled, cr_weight, str(cr.get("advice") or "")))
 
     lines = content.splitlines()
     findings: list[dict[str, Any]] = []
@@ -267,13 +222,6 @@ def detect_ai_tone(
                 continue
             if not rname or not pattern or level == "X":
                 continue
-            if rname in demoted_set:
-                try:
-                    if re.search(pattern, stripped):
-                        demoted_hit.add(rname)
-                except re.error:
-                    pass
-                continue
             r_weight = float(rule.get("weight", 1.0)) * dt_weight
             try:
                 for m in re.finditer(pattern, stripped):
@@ -293,20 +241,6 @@ def detect_ai_tone(
                     weighted_score += r_weight
             except re.error as exc:
                 log.warning("去 AI 味规则正则非法 (%s): %s", rname, exc)
-
-        for cr_name, cr_compiled, cr_weight, cr_advice in compiled_custom_bans:
-            for m in cr_compiled.finditer(stripped):
-                start = max(0, m.start() - 6)
-                end = min(len(stripped), m.end() + 18)
-                findings.append({
-                    "rule": cr_name,
-                    "level": "B",
-                    "weight": round(cr_weight, 2),
-                    "line": line_no,
-                    "excerpt": stripped[start:end],
-                    "advice": cr_advice,
-                })
-                weighted_score += cr_weight
 
     hanzi_count = len(_HANZI_RE.findall(content))
     k = max(hanzi_count / 1000.0, 0.001)
@@ -435,32 +369,6 @@ def rewrite_ai_tone(
     }
 
 
-def harvest_wps_diff_candidates(
-    old_docx_bytes: bytes,
-    new_docx_bytes: bytes,
-    doc_type: str = "brief",
-) -> list[dict[str, Any]]:
-    """对比 WPS 回传前后 .docx 段落差异，将事实未变的改写对作为待审样例入库。"""
-    try:
-        import difflib
-        import io
-
-        from docx import Document
-
-        if not old_docx_bytes or not new_docx_bytes:
-            return []
-        old_doc = Document(io.BytesIO(old_docx_bytes))
-        new_doc = Document(io.BytesIO(new_docx_bytes))
-        old_paras = [p.text.strip() for p in old_doc.paragraphs if (p.text or "").strip()]
-        new_paras = [p.text.strip() for p in new_doc.paragraphs if (p.text or "").strip()]
-
-        # 语料工坊已下线，WPS 差异采集改为静默 no-op
-        return []
-    except Exception as exc:  # noqa: BLE001 - 采集失败不得影响主线
-        log.debug("WPS 差异语料采集跳过：%s", exc)
-        return []
-
-
 def polish_generated_fields(
     generated: dict[str, Any],
     doc_type: str = "summary",
@@ -570,126 +478,3 @@ def rewrite_docx_in_place(
         "paragraphs_reverted": paras_reverted,
     }
 
-
-# --------------------------------------------------------------------------
-# 受控进化反馈采集与统计（复用 PostgreSQL ai_tone_feedback + 联动 user_copilot_skills）
-# --------------------------------------------------------------------------
-
-def _pg_dsn() -> str | None:
-    try:
-        from api.db import is_postgres_dsn
-        from api.settings import SETTINGS
-
-        return SETTINGS.db_dsn if is_postgres_dsn(SETTINGS.db_dsn) else None
-    except Exception:
-        return None
-
-
-def record_feedback(
-    *,
-    doc_type: str,
-    choice: str,
-    rules: list[str],
-    issue_count: int = 0,
-    project: str = "",
-    activity: str = "",
-    excerpt: str = "",
-    user_id: int | None = None,
-) -> None:
-    """记录社工采纳/保留选择，写入 ai_tone_feedback 并联动个人 Copilot Skill 自进化。"""
-    rec = {
-        "doc_type": str(doc_type or "summary"),
-        "project": str(project or ""),
-        "activity": str(activity or ""),
-        "choice": str(choice or "rewritten"),
-        "rules": [str(r) for r in (rules or [])],
-        "issue_count": int(issue_count or 0),
-        "excerpt": str(excerpt or "")[:200],
-        "ts": time.time(),
-    }
-    dsn = _pg_dsn()
-    if not dsn:
-        with _FB_LOCK:
-            _MEM_FEEDBACK.append(rec)
-            if len(_MEM_FEEDBACK) > _MAX_MEM_FEEDBACK:
-                del _MEM_FEEDBACK[: len(_MEM_FEEDBACK) - _MAX_MEM_FEEDBACK]
-    else:
-        try:
-            from api.db import get_conn
-
-            with get_conn(dsn) as conn:
-                with conn.cursor() as cur:
-                    cur.execute(
-                        """
-                        INSERT INTO ai_tone_feedback
-                            (doc_type, project, activity, choice, rules_json, issue_count, excerpt)
-                        VALUES (%s, %s, %s, %s, %s, %s, %s)
-                        """,
-                        (
-                            rec["doc_type"], rec["project"], rec["activity"], rec["choice"],
-                            json.dumps(rec["rules"], ensure_ascii=False),
-                            rec["issue_count"], rec["excerpt"],
-                        ),
-                    )
-                conn.commit()
-        except Exception as exc:
-            log.warning("写入 ai_tone_feedback 失败：%s", exc)
-
-
-def summarize_feedback(days: int = 30) -> dict[str, Any]:
-    """汇总去 AI 味采纳率与高误报候选规则。"""
-    days = max(1, min(365, int(days or 30)))
-    dsn = _pg_dsn()
-    rows: list[dict[str, Any]] = []
-    if not dsn:
-        cutoff = time.time() - days * 86400
-        with _FB_LOCK:
-            rows = [dict(r) for r in _MEM_FEEDBACK if r.get("ts", 0) >= cutoff]
-    else:
-        try:
-            from api.db import get_conn
-
-            with get_conn(dsn) as conn:
-                with conn.cursor() as cur:
-                    cur.execute(
-                        """
-                        SELECT choice, rules_json
-                        FROM ai_tone_feedback
-                        WHERE created_at >= now() - (%s || ' days')::interval
-                        """,
-                        (str(days),),
-                    )
-                    for ch, rj in cur.fetchall():
-                        try:
-                            rlist = json.loads(rj or "[]")
-                        except Exception:
-                            rlist = []
-                        rows.append({"choice": ch, "rules": rlist})
-        except Exception as exc:
-            log.warning("查询 ai_tone_feedback 失败：%s", exc)
-
-    total = len(rows)
-    adopted = sum(1 for r in rows if r.get("choice") == "rewritten")
-    rule_stats: dict[str, dict[str, int]] = {}
-    for r in rows:
-        for rname in set(r.get("rules") or []):
-            st = rule_stats.setdefault(rname, {"hits": 0, "adopted": 0, "kept_original": 0})
-            st["hits"] += 1
-            if r.get("choice") == "rewritten":
-                st["adopted"] += 1
-            else:
-                st["kept_original"] += 1
-
-    false_positive_candidates = [
-        {"rule": k, **v, "reject_rate": round(v["kept_original"] / v["hits"], 3)}
-        for k, v in sorted(rule_stats.items())
-        if v["hits"] >= 3 and (v["kept_original"] / v["hits"]) >= 0.7
-    ]
-    return {
-        "days": days,
-        "total_decisions": total,
-        "adopted_rewritten": adopted,
-        "acceptance_rate": round(adopted / total, 4) if total else 0.0,
-        "rule_stats": rule_stats,
-        "false_positive_candidates": false_positive_candidates,
-    }
