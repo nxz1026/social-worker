@@ -11,7 +11,7 @@ import json
 import logging
 from typing import Any, Callable
 
-from .collector import collect_project_ppt_materials
+from .collector import _clean_text_list, _is_dirty_stub_or_header, collect_project_ppt_materials
 from .skill import (
     PURPOSE_LABELS,
     build_planner_constraints_text,
@@ -43,7 +43,13 @@ _BENTO_CYCLE = ("two_col", "asymmetric", "hero_top")
 def _clip(text: str, limit: int) -> str:
     s = str(text or "").strip()
     if limit > 0 and len(s) > limit:
-        return s[:limit]
+        cut = s[:limit]
+        # 优先在句末标点处截断，避免半截话
+        for sep in ("。", "；", "！", "，"):
+            pos = cut.rfind(sep)
+            if pos >= int(limit * 0.55):
+                return cut[: pos + (1 if sep != "，" else 0)]
+        return cut.rstrip("，、 ") + "…"
     return s
 
 
@@ -69,19 +75,37 @@ def _story_bullets(
     prefer_notes: bool,
     max_chars: int,
     max_bullets: int,
+    allow_fallback: bool = True,
 ) -> list[str]:
+    title = str(act.get("title") or "")
+    raw: list[str] = []
     if prefer_notes and act.get("notes"):
-        raw = act["notes"]
-    elif act.get("highlights"):
-        raw = act["highlights"]
-    elif act.get("brief_excerpt"):
-        raw = _split_brief_excerpt(str(act.get("brief_excerpt") or ""))
-    elif act.get("notes"):
-        raw = act["notes"]
-    else:
+        raw = _clean_text_list(list(act["notes"]), title=title)
+    if not raw and act.get("highlights"):
+        raw = _clean_text_list(list(act["highlights"]), title=title)
+    if not raw and act.get("brief_excerpt"):
+        raw = _clean_text_list(_split_brief_excerpt(str(act.get("brief_excerpt") or "")), title=title)
+    if not raw and act.get("notes"):
+        raw = _clean_text_list(list(act["notes"]), title=title)
+    cleaned = [
+        _clip(str(x), max_chars)
+        for x in raw
+        if str(x).strip() and not _is_dirty_stub_or_header(str(x), title=title)
+    ]
+    if cleaned:
+        # 总字数软预算，避免双图窄卡底部溢出
+        capped: list[str] = []
+        used = 0
+        total_budget = 255
+        for item in cleaned[:max_bullets]:
+            if capped and used + len(item) > total_budget:
+                break
+            capped.append(item)
+            used += len(item)
+        return capped
+    if allow_fallback:
         return ["现场已留存真实照片，可补充具体居民故事与成效数据。"]
-    cleaned = [_clip(str(x), max_chars) for x in raw if str(x).strip()]
-    return cleaned[:max_bullets] if cleaned else ["现场已留存真实照片，可补充具体居民故事与成效数据。"]
+    return []
 
 
 def _image_prompt(skill: dict[str, Any], title: str) -> str:
@@ -277,11 +301,24 @@ def _speaker_notes(layout: str, slide: dict[str, Any], ctx: dict[str, Any]) -> s
             "做到目标不悬空、执行有回音。"
         )
     elif layout == "story_case":
-        base = (
-            f"接下来看一个具体案例：{title}。活动于{date_text}在{loc_text}开展，"
-            f"服务对象为{aud_text}，实到{count_text}人。这里重点讲现场亮点与真实反馈，"
-            "相关照片与记录来自活动留痕，既能说明服务温度，也能印证执行质量。"
-        )
+        bullets = [str(b).strip() for b in (payload.get("bullets") or []) if str(b).strip()]
+        snippet = _clip(bullets[0], 55) if bullets else ""
+        meta_parts = [date_text]
+        if str(payload.get("location") or "").strip():
+            meta_parts.append(f"在{loc_text}")
+        if int(count_text or 0) > 0:
+            meta_parts.append(f"实到{count_text}人")
+        meta_str = "，".join(meta_parts)
+        if snippet:
+            base = (
+                f"这一页聚焦具体实践案例：{title}。活动于{meta_str}。"
+                f"核心进展为：{snippet}。相关内容与配图均来自活动原始留痕，可用于现场核对与经验复盘。"
+            )
+        else:
+            base = (
+                f"这一页聚焦具体实践案例：{title}。活动于{meta_str}，服务对象为{aud_text}。"
+                "这里重点呈现现场记录与执行质量，相关留痕材料可随时溯源核对。"
+            )
     elif layout == "org_tier_chart":
         base = (
             "这一页用四级治理梯队说明项目怎么组织起来：指导层把方向，统筹层做资源与进度协调，"
@@ -493,9 +530,18 @@ def build_deck_spec(
 ) -> dict[str, Any]:
     proj = materials.get("project") or {}
     included = materials.get("included") or []
-    pending = materials.get("pending_units") or []
+    pending = sorted(
+        list(materials.get("pending_units") or []),
+        key=lambda x: (
+            str(x.get("occurred_date") or "").strip() or "9999-99-99",
+            int(x.get("seq_no") or 0),
+            str(x.get("title") or ""),
+        ),
+    )
     stats = materials.get("stats") or {}
     indicators = materials.get("indicators") or []
+    indicator_progress = list(materials.get("indicator_progress") or [])
+    hero_photo = materials.get("hero_photo")
     budget_lines = materials.get("budget_lines") or []
     skipped_count = int(materials.get("skipped_count") or 0)
 
@@ -525,15 +571,32 @@ def build_deck_spec(
     story_focus = str(skill.get("story_focus") or "outcome")
     prefer_notes = bool(highlight_stories) or story_focus == "resident_voice"
 
+    photo_unit_count = sum(1 for a in included if a.get("photos"))
     if allow_empty_story:
         candidate_acts = list(included)
     else:
         candidate_acts = [
             a for a in included
-            if a.get("highlights") or a.get("notes") or a.get("photos") or a.get("brief_excerpt")
+            if a.get("photos")
+            or _story_bullets(
+                a,
+                prefer_notes=prefer_notes,
+                max_chars=max_bullet_chars,
+                max_bullets=max_bullets,
+                allow_fallback=False,
+            )
         ]
-    max_detail = 4 if compact_max_10 else 8
-    detail_acts = candidate_acts[:max_detail]
+    max_detail = 3 if compact_max_10 else 4
+    with_photos = [a for a in candidate_acts if a.get("photos")]
+    text_only = [a for a in candidate_acts if not a.get("photos")]
+    if with_photos:
+        picked = list(with_photos[:max_detail])
+        if len(picked) < 2 and text_only:
+            picked.extend(text_only[: 2 - len(picked)])
+        picked_ids = {str(x.get("id")) for x in picked}
+        detail_acts = [a for a in candidate_acts if str(a.get("id")) in picked_ids]
+    else:
+        detail_acts = text_only[: min(3, max_detail)]
 
     constraints_text = build_planner_constraints_text(p_key, custom_prompt)
     ctx = {
@@ -564,96 +627,187 @@ def build_deck_spec(
         }
 
     def _add_cover() -> None:
+        done = int(stats.get("activity_count", len(included)) or 0)
+        total = int(stats.get("total_units", 0) or 0)
+        comp_pct = float(stats.get("completion_pct") or (round(done / total * 100.0, 1) if total > 0 else 0.0))
+        period_start = str(proj.get("period_start") or "").strip()
+        period_end = str(proj.get("period_end") or "").strip()
+        if period_start or period_end:
+            period_text = f"{period_start or '起始'} 至 {period_end or '至今'}"
+            sub_line = (
+                f"项目周期：{period_text}  |  已完成 {done} / {total} 项（{comp_pct:.1f}%）"
+                if total > 0
+                else f"项目周期：{period_text}  |  已纳入 {done} 场已开展活动"
+            )
+        else:
+            sub_line = (
+                f"统计区间：{range_text}  |  已完成 {done} / {total} 项（{comp_pct:.1f}%）"
+                if total > 0
+                else f"统计区间：{range_text}  |  已纳入 {done} 场已开展活动"
+            )
+        hl_items: list[str] = []
+        if indicators:
+            hl_items.append(f"覆盖 {len(indicators)} 类核心指标")
+        if photo_unit_count > 0:
+            hl_items.append(f"实景留痕配图 {photo_unit_count} 场")
+        total_actual = int(stats.get("total_actual") or 0)
+        if total_actual > 0:
+            hl_items.append(f"已登记实到 {total_actual} 人次")
+        if pending:
+            hl_items.append(f"后程待开展排期 {len(pending)} 场")
         slides.append(_slide(
             "cover",
             kicker=f"{proj.get('name') or proj_short} · {purpose_label}",
             stitle=deck_title,
-            subtitle=f"写作风格：{style}  |  已纳入 {stats.get('activity_count', len(included))} 场已开展活动",
+            subtitle=sub_line,
             payload={
                 "project_short": proj_short,
                 "project_name": str(proj.get("name") or ""),
                 "purpose_label": purpose_label,
                 "style": style,
                 "range_text": range_text,
-                "activity_count": stats.get("activity_count", len(included)),
+                "activity_count": done,
+                "cover_highlights": {
+                    "eyebrow": f"{purpose_label} · 阶段进展",
+                    "hero_num": f"{done}",
+                    "hero_unit": f"/ {total} 项" if total > 0 else "场已开展",
+                    "pct": comp_pct,
+                    "items": hl_items[:3] or ["台账口径一致、原生可编辑"],
+                },
             },
         ))
 
     def _add_kpi_overview() -> None:
-        kpis = [
-            {"label": "已开展活动", "value": f"{stats.get('activity_count', len(included))} 场", "note": "按实绩硬校验"},
-            {"label": "累计服务人次", "value": f"{stats.get('total_actual', 0)} 人次", "note": "现场实到汇总"},
-            {"label": "志愿者参与", "value": f"{stats.get('total_volunteers', 0)} 人次", "note": "多方协同参与"},
+        done = int(stats.get("activity_count", len(included)) or 0)
+        total = int(stats.get("total_units", 0) or 0)
+        comp_pct = float(stats.get("completion_pct") or (round(done / total * 100.0, 1) if total > 0 else 0.0))
+        total_actual = int(stats.get("total_actual") or 0)
+        total_vol = int(stats.get("total_volunteers") or 0)
+        avg_sat = stats.get("avg_satisfaction")
+        budget_exec_pct = stats.get("budget_exec_pct")
+
+        kpis: list[dict[str, Any]] = [
             {
-                "label": "平均满意度",
-                "value": f"{stats.get('avg_satisfaction')} 分" if stats.get("avg_satisfaction") is not None else "待补评分",
-                "note": "服务对象测评",
-            },
+                "label": "任务完成",
+                "value": f"{done} / {total}" if total > 0 else f"{done} 场",
+                "pct": comp_pct if total > 0 else None,
+                "note": f"完成率 {comp_pct:.1f}%" if total > 0 else "按实绩硬校验",
+            }
         ]
-        if not effective_hide_expense:
+        if total_actual > 0:
+            kpis.append({"label": "累计服务人次", "value": f"{total_actual} 人次", "note": "现场实到汇总"})
+        else:
+            kpis.append({"label": "已开展活动", "value": f"{done} 场", "note": "按实绩硬校验"})
+        if avg_sat is not None:
+            kpis.append({"label": "平均满意度", "value": f"{avg_sat} 分", "note": "服务对象测评"})
+        if total_vol > 0:
+            kpis.append({"label": "志愿者参与", "value": f"{total_vol} 人次", "note": "多方协同参与"})
+        if (
+            not effective_hide_expense
+            and budget_exec_pct is not None
+            and float(budget_exec_pct) > 0
+        ):
+            b_pct = float(budget_exec_pct)
             kpis.append({
-                "label": "已发生经费",
-                "value": f"¥{float(stats.get('total_expense') or 0):.0f}",
-                "note": "已录入报销汇总",
+                "label": "预算执行率",
+                "value": f"{b_pct:.1f}%",
+                "pct": b_pct,
+                "note": "已录入决算占比",
             })
-        summary_lines = [
-            f"• 纳入专题图文页的活动：{len(detail_acts)} 场（仅展示有真实速记、亮点或现场照片的活动，杜绝空凑页）",
-            "• 其余已开展活动已全部汇总在执行交账页中，确保数据完整可核对",
+        fallbacks = [
+            {"label": "实景留痕活动", "value": f"{photo_unit_count} 场", "note": "含现场原图 / 简报图"},
+            {"label": "项目指标类别", "value": f"{len(indicators)} 类", "note": "对标项目目标表"},
+            {"label": "后程待办排期", "value": f"{len(pending)} 场", "note": "尚未发生不计实绩"},
+        ]
+        for fb in fallbacks:
+            if len(kpis) >= 4:
+                break
+            if fb["label"] not in {k["label"] for k in kpis}:
+                kpis.append(fb)
+        kpis = kpis[:4]
+
+        anchor_lines = [
+            f"纳入专题图文页 {len(detail_acts)} 场（优先展示含现场照片与实质记录的活动），其余 {max(0, done - len(detail_acts))} 场见交账清单。",
         ]
         if pending:
-            summary_lines.append(f"• 另有 {len(pending)} 场待开展 / 排期中活动，未计入上方执行统计")
+            anchor_lines.append(f"另有 {len(pending)} 场待开展 / 排期中活动，未计入上方执行统计。")
+        else:
+            anchor_lines.append("当前统计区间内所有已开展活动均已纳入核对口径。")
+
+        title_stat = f"累计服务 {total_actual} 人次" if total_actual > 0 else f"指标完成率 {comp_pct:.1f}%"
         slides.append(_slide(
             "kpi_overview",
             kicker="总览 · 实绩",
-            stitle=f"阶段实绩：{stats.get('activity_count', len(included))} 场已开展活动，累计服务 {stats.get('total_actual', 0)} 人次",
+            stitle=f"阶段实绩：{done} 场已开展，{title_stat}",
             subtitle=f"已自动排除 {skipped_count} 场未开展或超出时间范围的活动",
             payload={
                 "kpis": kpis,
-                "summary_lines": summary_lines,
+                "anchor_card": {
+                    "title": "阶段盘点与实物留痕",
+                    "lines": anchor_lines,
+                },
+                "hero_photo": dict(hero_photo) if isinstance(hero_photo, dict) else None,
+                "summary_lines": [f"• {x}" for x in anchor_lines],
                 "hide_expense_detail": effective_hide_expense,
             },
         ))
 
     def _add_alignment_2col() -> None:
+        done = int(stats.get("activity_count", len(included)) or 0)
+        total = int(stats.get("total_units", len(included)) or 0)
+        comp_pct = float(stats.get("completion_pct") or (round(done / total * 100.0, 1) if total > 0 else 0.0))
         left_items: list[str] = []
-        for ind in indicators[:6]:
+        for ind in indicators[:7]:
             name = str(ind.get("name") or "指标").strip()
             units = ind.get("target_units", 0)
             sessions = ind.get("target_sessions", 0)
             people = ind.get("target_people", 0)
             budget = float(ind.get("planned_budget") or 0.0)
-            line = f"{name}：目标 {units} 场 / {sessions} 次，覆盖 {people} 人"
+            line = f"{name}：目标 {units} 场"
+            if int(sessions or 0) > 1:
+                line += f" / {sessions} 次"
+            if int(people or 0) > 0:
+                line += f"，覆盖 {people} 人"
             if budget > 0 and not effective_hide_expense:
-                line += f"，计划预算 ¥{budget:.2f}"
-            left_items.append(_clip(line, 60))
+                line += f"，预算 ¥{budget:.0f}"
+            left_items.append(_clip(line, 56))
         if not left_items:
             period = f"{proj.get('period_start') or '起始'} 至 {proj.get('period_end') or '至今'}"
             left_items = [
                 f"项目周期：{period}",
-                f"项目活动总数：{stats.get('total_units', len(included))} 场，已完成 {stats.get('activity_count', len(included))} 场",
-                f"服务覆盖：累计服务 {stats.get('total_actual', 0)} 人次，志愿者 {stats.get('total_volunteers', 0)} 人次",
+                f"项目活动总数：{total} 场，已完成 {done} 场",
+                f"服务覆盖：累计服务 {stats.get('total_actual', 0)} 人次",
             ]
-            if not effective_hide_expense:
-                left_items.append(f"项目预算：¥{float(stats.get('total_budget') or 0):.2f}")
+            if not effective_hide_expense and float(stats.get("total_budget") or 0) > 0:
+                left_items.append(f"项目预算：¥{float(stats.get('total_budget') or 0):.0f}")
         right_items: list[str] = []
-        for act in included[:10]:
-            line = (
-                f"{act.get('occurred_date') or '日期待补'}｜{act.get('title') or ''}｜"
-                f"{act.get('location') or '地点待补'}｜实到 {act.get('actual_count', 0)} 人"
-            )
-            if not effective_hide_expense:
-                line += f"｜决算 ¥{float(act.get('expense_total') or 0):.2f}"
-            right_items.append(_clip(line, 64))
+        for act in included[:9]:
+            parts = [
+                str(act.get("occurred_date") or "日期待补"),
+                str(act.get("title") or ""),
+            ]
+            loc = str(act.get("location") or "").strip()
+            if loc:
+                parts.append(loc)
+            act_cnt = int(act.get("actual_count") or 0)
+            if act_cnt > 0:
+                parts.append(f"实到 {act_cnt} 人")
+            exp_val = float(act.get("expense_total") or 0.0)
+            if not effective_hide_expense and exp_val > 0:
+                parts.append(f"决算 ¥{exp_val:.0f}")
+            right_items.append(_clip("｜".join(parts), 52))
         if not right_items:
             right_items = ["当前时间范围内暂无已开展活动记录，待后续补充交账。"]
         slides.append(_slide(
             "alignment_2col",
             kicker="目标 · 交账",
-            stitle="项目目标与实际落地逐项交账",
-            subtitle=f"左：项目指标 / 目标  |  右：已开展活动逐项交账（共 {len(included)} 场）",
+            stitle=f"对标项目指标：{done} / {total} 项逐项交账",
+            subtitle=f"左：分项指标完成进度  |  右：已开展活动明细（共 {len(included)} 场）",
             payload={
-                "left_title": "项目目标与指标",
+                "left_title": "项目指标完成进度",
                 "left_items": left_items,
+                "indicator_bars": indicator_progress[:7],
+                "indicator_total": {"done": done, "target": total, "pct": comp_pct} if indicator_progress else None,
                 "right_title": "实际落地逐项交账",
                 "right_items": right_items,
                 "hide_expense_detail": effective_hide_expense,
@@ -685,16 +839,39 @@ def build_deck_spec(
     def _add_story_cases() -> None:
         for idx, act in enumerate(detail_acts):
             act_title = str(act.get("title") or "")
-            sub = (
-                f"{act.get('occurred_date') or ''}  |  {act.get('location') or '待补地点'}  |  "
-                f"服务对象：{act.get('target_audience') or '居民'}  |  实到 {act.get('actual_count', 0)} 人"
-            )
+            sub_parts: list[str] = []
+            if str(act.get("occurred_date") or "").strip():
+                sub_parts.append(str(act.get("occurred_date")))
+            loc = str(act.get("location") or "").strip()
+            if loc:
+                sub_parts.append(loc)
+            aud = str(act.get("target_audience") or "").strip()
+            if aud:
+                sub_parts.append(f"服务对象：{aud}")
+            act_cnt = int(act.get("actual_count") or 0)
+            if act_cnt > 0:
+                sub_parts.append(f"实到 {act_cnt} 人")
+            sub = "  |  ".join(sub_parts)
             bullets = _story_bullets(
                 act,
                 prefer_notes=prefer_notes,
                 max_chars=max_bullet_chars,
                 max_bullets=max_bullets,
             )
+            photos = list(act.get("photos") or [])[:2]
+            key_facts: list[tuple[str, str]] = [
+                ("开展日期", str(act.get("occurred_date") or "日期待补")),
+            ]
+            if loc:
+                key_facts.append(("活动地点", loc))
+            if aud:
+                key_facts.append(("服务对象", aud))
+            if act_cnt > 0:
+                key_facts.append(("实到人数", f"{act_cnt} 人"))
+            vol_cnt = int(act.get("volunteer_count") or 0)
+            if vol_cnt > 0:
+                key_facts.append(("志愿者", f"{vol_cnt} 人"))
+            key_facts.append(("核查状态", "已开展硬校验纳入"))
             grid = _BENTO_CYCLE[idx % len(_BENTO_CYCLE)]
             slides.append(_slide(
                 "story_case",
@@ -705,15 +882,16 @@ def build_deck_spec(
                 payload={
                     "id": act.get("id"),
                     "occurred_date": act.get("occurred_date") or "",
-                    "location": act.get("location") or "",
-                    "target_audience": act.get("target_audience") or "",
-                    "actual_count": act.get("actual_count", 0),
-                    "volunteer_count": act.get("volunteer_count", 0),
+                    "location": loc,
+                    "target_audience": aud,
+                    "actual_count": act_cnt,
+                    "volunteer_count": vol_cnt,
                     "satisfaction_score": act.get("satisfaction_score"),
                     "expense_total": act.get("expense_total", 0.0),
                     "highlights": list(act.get("highlights") or []),
                     "notes": list(act.get("notes") or []),
-                    "photos": list(act.get("photos") or []),
+                    "photos": photos,
+                    "key_facts": [{"label": k, "value": v} for k, v in key_facts[:5]],
                     "brief_excerpt": str(act.get("brief_excerpt") or ""),
                     "bullets": bullets,
                     "image_prompt": _image_prompt(skill, act_title),
@@ -760,29 +938,37 @@ def build_deck_spec(
         budget_pct = stats.get("budget_exec_pct")
         completion_pct = float(stats.get("completion_pct") or 0.0)
         pending_pct = round(max(0.0, 100.0 - completion_pct), 1)
-        budget_val = f"{float(budget_pct or 0.0):.1f}%"
+        b_pct_val = round(float(budget_pct or 0.0), 1)
+        budget_val = f"{b_pct_val:.1f}%"
         cards = [
             {
                 "label": "预算执行率",
                 "value": budget_val,
-                "note": "已发生经费 / 项目预算" if budget_pct is not None else "项目预算待录入",
+                "pct": b_pct_val,
+                "note": "已录入支出占总预算" if (budget_pct is not None and b_pct_val > 0) else "预算支出待归集录入",
             },
             {
                 "label": "已开展任务占比",
                 "value": f"{completion_pct:.1f}%",
-                "note": f"已开展 {stats.get('activity_count', len(included))} 场 / 共 {stats.get('total_units', len(included))} 场",
+                "pct": completion_pct,
+                "note": f"已完成 {stats.get('activity_count', len(included))} / {stats.get('total_units', len(included))} 项",
             },
             {
                 "label": "待执行占比",
                 "value": f"{pending_pct:.1f}%",
+                "pct": pending_pct,
                 "note": "尚未开展 / 项目收口阶段",
             },
         ]
         bars = [
             {
                 "label": "预算执行进度",
-                "pct": round(float(budget_pct or 0.0), 1),
-                "note": f"已发生 ¥{float(stats.get('total_expense') or 0):.2f} / 预算 ¥{float(stats.get('total_budget') or 0):.2f}",
+                "pct": b_pct_val,
+                "note": (
+                    "按项目总预算口径核算执行比例（金额明细备查）"
+                    if (budget_pct is not None and b_pct_val > 0)
+                    else "预算支出明细待归集录入，仅展示口径进度"
+                ),
             },
             {
                 "label": "任务完成进度",
@@ -790,12 +976,17 @@ def build_deck_spec(
                 "note": f"已开展 {stats.get('activity_count', len(included))} 场 / 项目活动 {stats.get('total_units', len(included))} 场",
             },
         ]
+        governance_notes = [
+            "按协议口径分阶段核算，本页仅呈现百分比进度",
+            "决算明细与报销凭证归档于项目台账，现场可逐项核查",
+            "结合任务完成率动态跟踪后续场次资金执行",
+        ]
         slides.append(_slide(
             "finance_percent",
             kicker="财务 · 百分比",
             stitle="经费与任务完成度：只看百分比进度",
-            subtitle="仅呈现百分比指标与预算执行率进度条，不展示流水明细",
-            payload={"cards": cards, "bars": bars},
+            subtitle="仅呈现百分比指标与执行率进度条，不展示流水明细",
+            payload={"cards": cards, "bars": bars, "governance_notes": governance_notes},
         ))
 
     def _add_timeline_with_reflection() -> None:
@@ -847,11 +1038,21 @@ def build_deck_spec(
     def _add_pending_schedule() -> None:
         if not pending:
             return
+        if "timeline_with_reflection" in sequence:
+            rest = pending[4:12]
+            if not rest:
+                return
+            stitle = f"其余待办排期：{len(rest)} 场活动（续前页）"
+            subtitle = "前 4 场已列于时间坐标线，以下为其余未开展排期，未计入实绩统计"
+        else:
+            rest = pending[:8]
+            stitle = f"近期收口：{len(pending)} 场活动待开展"
+            subtitle = "以下活动尚未发生，未计入上方执行统计"
         slides.append(_slide(
             "pending_schedule",
             kicker="实施计划 · 待办排期",
-            stitle=f"近期收口：{len(pending)} 场活动待开展",
-            subtitle="以下活动尚未发生，未计入上方执行统计",
+            stitle=stitle,
+            subtitle=subtitle,
             payload={
                 "items": [
                     {
@@ -860,7 +1061,7 @@ def build_deck_spec(
                         "occurred_date": u.get("occurred_date") or "",
                         "location": u.get("location") or "",
                     }
-                    for u in pending[:8]
+                    for u in rest
                 ],
             },
         ))

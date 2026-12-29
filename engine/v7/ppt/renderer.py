@@ -10,6 +10,7 @@ import copy
 import io
 import logging
 import os
+import zipfile
 from pathlib import Path
 from typing import Any, Callable
 
@@ -148,6 +149,21 @@ def _set_bg(slide: Any, color: RGBColor) -> None:
     fill.fore_color.rgb = color
 
 
+def _normalize_pptx_zip_bytes(path: Path) -> io.BytesIO:
+    """规范化 .pptx ZIP（跳过目录项、反斜杠转正斜杠），兼容腾讯文档等导出的母版。"""
+    out = io.BytesIO()
+    with zipfile.ZipFile(path, "r") as zin, zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as zout:
+        for info in zin.infolist():
+            name = info.filename.replace("\\", "/")
+            if name.endswith("/"):
+                continue
+            new_info = zipfile.ZipInfo(name, date_time=info.date_time)
+            new_info.compress_type = zipfile.ZIP_DEFLATED
+            zout.writestr(new_info, zin.read(info.filename))
+    out.seek(0)
+    return out
+
+
 def _add_rect(
     slide: Any,
     left: float,
@@ -173,7 +189,157 @@ def _add_rect(
             sh.adjustments[0] = 0.06
         except Exception:
             pass
+    # 关闭默认主题阴影，确保扁平清爽质感
+    try:
+        sh.shadow.inherit = False
+        style_el = sh._element.find(qn("p:style"))
+        if style_el is not None:
+            eff = style_el.find(qn("a:effectRef"))
+            if eff is not None:
+                eff.set("idx", "0")
+    except Exception:
+        pass
     return sh
+
+
+def _add_progress_bar(
+    slide: Any,
+    left: float,
+    top: float,
+    width: float,
+    height: float,
+    pct: float,
+    fill_color: RGBColor,
+    track_color: RGBColor,
+) -> None:
+    try:
+        val = max(0.0, min(100.0, float(pct or 0.0)))
+    except (TypeError, ValueError):
+        val = 0.0
+    _add_rect(slide, left, top, width, height, track_color, rounded=True)
+    if val > 0:
+        fill_w = max(min(height * 1.4, width), width * val / 100.0)
+        _add_rect(slide, left, top, fill_w, height, fill_color, rounded=True)
+
+
+def _add_anchor_card(
+    slide: Any,
+    left: float,
+    top: float,
+    width: float,
+    height: float,
+    title: str,
+    lines: list[str],
+    theme: dict[str, Any],
+    *,
+    accent_title_color: RGBColor | None = None,
+) -> None:
+    _add_rect(slide, left, top, width, height, theme["primary"], rounded=True)
+    _add_tb(
+        slide,
+        left + 0.28,
+        top + 0.22,
+        width - 0.56,
+        0.34,
+        title,
+        size=15,
+        bold=True,
+        color=accent_title_color or theme["gold"],
+    )
+    clean_lines = [str(x).strip() for x in lines if str(x).strip()]
+    if clean_lines:
+        _add_tb(
+            slide,
+            left + 0.28,
+            top + 0.64,
+            width - 0.56,
+            max(0.4, height - 0.84),
+            "\n".join(clean_lines),
+            size=_BODY_PT,
+            color=RGBColor(0xEE, 0xF3, 0xF1),
+        )
+
+
+def _load_photo_bytes(photo: dict[str, Any] | None, blobs_root: Path | str | None) -> bytes | None:
+    if not isinstance(photo, dict):
+        return None
+    rel = str(photo.get("blob_rel_path") or "").strip()
+    if not rel:
+        return None
+    try:
+        raw = _blobs.read_blob(rel, blobs_root=blobs_root)
+    except Exception as exc:  # noqa: BLE001
+        log.debug("读取照片 blob 失败 (%s): %s", rel, exc)
+        return None
+    member = str(photo.get("docx_member") or "").strip()
+    if member:
+        try:
+            with zipfile.ZipFile(io.BytesIO(raw)) as zf:
+                return zf.read(member)
+        except Exception as exc:  # noqa: BLE001
+            log.debug("读取 docx 内嵌图片失败 (%s#%s): %s", rel, member, exc)
+            return None
+    return raw
+
+
+def _fit_picture(
+    slide: Any,
+    raw: bytes,
+    left: float,
+    top: float,
+    width: float,
+    height: float,
+) -> bool:
+    try:
+        pic_w, pic_h = width, None
+        pic_left, pic_top = left, top
+        img_bytes = raw
+        try:
+            from PIL import Image, ImageOps
+
+            with Image.open(io.BytesIO(raw)) as im:
+                im = ImageOps.exif_transpose(im)
+                fmt = str(im.format or "").upper()
+                iw, ih = im.size
+                # 统一转标准 JPEG（兼容 MPO / WebP 等手机相机格式并控体积）
+                if fmt not in ("JPEG", "PNG") or max(iw, ih) > 1920 or len(raw) > 800_000:
+                    work = im.copy()
+                    if max(work.size) > 1920:
+                        work.thumbnail((1920, 1920), Image.Resampling.LANCZOS)
+                    if fmt == "PNG" and work.mode in ("RGBA", "LA", "PA"):
+                        out_buf = io.BytesIO()
+                        work.save(out_buf, format="PNG", optimize=True)
+                        img_bytes = out_buf.getvalue()
+                    else:
+                        if work.mode != "RGB":
+                            work = work.convert("RGB")
+                        out_buf = io.BytesIO()
+                        work.save(out_buf, format="JPEG", quality=88)
+                        img_bytes = out_buf.getvalue()
+                    iw, ih = work.size
+            if iw > 0 and ih > 0:
+                scale = min(width / iw, height / ih)
+                pic_w = iw * scale
+                pic_h = ih * scale
+                pic_left = left + (width - pic_w) / 2
+                pic_top = top + (height - pic_h) / 2
+        except Exception as exc:  # noqa: BLE001
+            log.debug("PPT 照片预处理失败，回退原始字节：%s", exc)
+            pic_w, pic_h = width, None
+        if pic_h is None:
+            slide.shapes.add_picture(io.BytesIO(img_bytes), Inches(left), Inches(top), width=Inches(pic_w))
+        else:
+            slide.shapes.add_picture(
+                io.BytesIO(img_bytes),
+                Inches(pic_left),
+                Inches(pic_top),
+                width=Inches(pic_w),
+                height=Inches(pic_h),
+            )
+        return True
+    except Exception as exc:  # noqa: BLE001
+        log.debug("PPT 插图渲染失败：%s", exc)
+        return False
 
 
 def _add_tb(
@@ -237,8 +403,11 @@ def _add_page_chrome(
     footer_left: str,
     page_no: int,
     total_pages: int,
+    *,
+    use_master_template: bool = False,
 ) -> None:
-    _set_bg(slide, theme["bg"]) if not slide._element.find(qn("p:cSld")).find(qn("p:bg")) is not None else None
+    if slide._element.find(qn("p:cSld")).find(qn("p:bg")) is None:
+        _set_bg(slide, theme["bg"])
     # 页眉小标签 + 短色线
     _add_tb(slide, 0.7, 0.34, 8.0, 0.3, kicker, size=_BODY_PT, bold=True, color=theme["accent"])
     _add_rect(slide, 0.7, 0.64, 0.42, 0.05, theme["accent"])
@@ -246,15 +415,19 @@ def _add_page_chrome(
     _add_tb(slide, 0.7, 0.72, 11.9, 0.58, title, size=24, bold=True, color=_TEXT_DARK)
     if subtitle:
         _add_tb(slide, 0.7, 1.32, 11.9, 0.35, subtitle, size=_BODY_PT, color=_TEXT_MUTED)
-    # 页脚细线 + 元信息 + 页码
-    _add_rect(slide, 0.7, 6.95, 11.9, 0.015, _BORDER_SOFT)
-    _add_tb(slide, 0.7, 7.02, 9.5, 0.32, footer_left, size=_FOOTER_PT, color=_TEXT_MUTED)
+    # 页脚：真母版底板已有底线时避免重复画线
+    if use_master_template:
+        footer_y, footer_h = 7.18, 0.26
+    else:
+        _add_rect(slide, 0.7, 6.95, 11.9, 0.015, _BORDER_SOFT)
+        footer_y, footer_h = 7.02, 0.32
+    _add_tb(slide, 0.7, footer_y, 9.5, footer_h, footer_left, size=_FOOTER_PT, color=_TEXT_MUTED)
     _add_tb(
         slide,
         11.2,
-        7.02,
+        footer_y,
         1.4,
-        0.32,
+        footer_h,
         f"{page_no:02d} / {total_pages:02d}",
         size=_FOOTER_PT,
         color=_TEXT_MUTED,
@@ -288,36 +461,160 @@ def _render_cover(prs: Any, blank: Any, spec: dict[str, Any], ctx: dict[str, Any
         )
         deco.line.fill.background()
 
-    _add_tb(s1, 0.9, 1.35, 10.0, 0.4, str(spec.get("kicker") or ""), size=14, bold=True, color=theme["gold"])
-    _add_tb(s1, 0.9, 2.05, 11.2, 1.4, str(spec.get("title") or ""), size=42, bold=True, color=_WHITE)
-    _add_rect(s1, 0.9, 3.45, 0.9, 0.08, theme["gold"])
+    highlights = payload.get("cover_highlights") if isinstance(payload.get("cover_highlights"), dict) else None
+    title_text = str(spec.get("title") or "")
+    left_w = 7.25 if highlights else 11.2
+    title_size = 36 if (highlights and len(title_text) > 14) else (38 if len(title_text) > 16 else 42)
+    _add_tb(s1, 0.85, 1.4, left_w, 0.4, str(spec.get("kicker") or ""), size=14, bold=True, color=theme["gold"])
+    _add_tb(s1, 0.85, 2.05, left_w, 1.65, title_text, size=title_size, bold=True, color=_WHITE)
+    _add_rect(s1, 0.85, 3.85, 0.9, 0.08, theme["gold"])
     _add_tb(
         s1,
-        0.9,
-        3.8,
-        10.5,
-        0.9,
+        0.85,
+        4.15,
+        left_w,
+        0.85,
         str(spec.get("subtitle") or ""),
         size=15,
         color=RGBColor(0xE5, 0xE7, 0xEB),
     )
 
-    _add_rect(s1, 0.9, 5.55, 11.5, 0.015, RGBColor(0x4B, 0x6B, 0x62))
+    if highlights:
+        cx, cy, cw, ch = 8.45, 1.35, 4.05, 3.95
+        _add_rect(s1, cx, cy, cw, ch, theme["card_bg"], line_color=_BORDER_SOFT, rounded=True)
+        _add_rect(s1, cx + 0.3, cy + 0.3, 0.42, 0.06, theme["accent"])
+        _add_tb(
+            s1,
+            cx + 0.3,
+            cy + 0.48,
+            cw - 0.6,
+            0.34,
+            str(highlights.get("eyebrow") or "阶段进展"),
+            size=_BODY_PT,
+            bold=True,
+            color=theme["accent"],
+        )
+        hero_num = str(highlights.get("hero_num") or "")
+        hero_unit = str(highlights.get("hero_unit") or "")
+        _add_tb(s1, cx + 0.3, cy + 1.0, 1.45, 0.85, hero_num, size=48, bold=True, color=theme["primary"])
+        _add_tb(s1, cx + 1.75, cy + 1.28, 2.0, 0.45, hero_unit, size=18, bold=True, color=_TEXT_MUTED)
+        if highlights.get("pct") is not None:
+            _add_progress_bar(
+                s1,
+                cx + 0.3,
+                cy + 2.0,
+                cw - 0.6,
+                0.2,
+                float(highlights.get("pct") or 0.0),
+                theme["accent"],
+                theme["soft_bg"],
+            )
+            _add_tb(
+                s1,
+                cx + 0.3,
+                cy + 2.26,
+                cw - 0.6,
+                0.28,
+                f"完成进度 {float(highlights.get('pct') or 0.0):.1f}%",
+                size=_BODY_PT,
+                color=_TEXT_MUTED,
+            )
+        hl_items = [str(x).strip() for x in (highlights.get("items") or []) if str(x).strip()]
+        if hl_items:
+            _add_rect(s1, cx + 0.3, cy + 2.66, cw - 0.6, 0.015, _BORDER_SOFT)
+            _add_bullets(
+                s1,
+                cx + 0.3,
+                cy + 2.82,
+                cw - 0.6,
+                0.98,
+                hl_items[:3],
+                size=_BODY_PT,
+                color=_TEXT_DARK,
+            )
+
+    _add_rect(s1, 0.85, 5.65, 11.65, 0.015, RGBColor(0x4B, 0x6B, 0x62))
     meta_cols = [
         ("承接 / 汇报项目", proj_short),
         ("统计区间", range_text),
         ("生成模式", "母版模板 · 原生可编辑" if ctx.get("use_master_template") else "原生可编辑 .pptx"),
     ]
     for ci, (lbl, val) in enumerate(meta_cols):
-        x = 0.9 + ci * 3.9
-        _add_tb(s1, x, 5.75, 3.6, 0.3, lbl, size=_BODY_PT, color=RGBColor(0xB8, 0xC7, 0xC2))
-        _add_tb(s1, x, 6.08, 3.6, 0.45, val, size=15, bold=True, color=_WHITE)
+        x = 0.85 + ci * 3.9
+        _add_tb(s1, x, 5.85, 3.6, 0.3, lbl, size=_BODY_PT, color=RGBColor(0xB8, 0xC7, 0xC2))
+        _add_tb(s1, x, 6.18, 3.6, 0.45, val, size=15, bold=True, color=_WHITE)
+
+
+def _render_kpi_card(
+    slide: Any,
+    x: float,
+    y: float,
+    w: float,
+    h: float,
+    kpi: dict[str, Any],
+    idx: int,
+    theme: dict[str, Any],
+) -> None:
+    label = str(kpi.get("label") or "")
+    val = str(kpi.get("value") or "")
+    note = str(kpi.get("note") or "")
+    pct = kpi.get("pct")
+    _add_rect(slide, x, y, w, h, theme["card_bg"], line_color=_BORDER_SOFT, rounded=True)
+    pill_w = min(1.8, w - 0.36)
+    _add_rect(
+        slide,
+        x + 0.18,
+        y + 0.14,
+        pill_w,
+        0.3,
+        theme["pill_ok_bg"] if idx % 2 == 0 else theme["pill_warn_bg"],
+        rounded=True,
+    )
+    _add_tb(
+        slide,
+        x + 0.2,
+        y + 0.16,
+        pill_w - 0.04,
+        0.26,
+        label,
+        size=_BODY_PT,
+        bold=True,
+        color=theme["pill_ok_fg"] if idx % 2 == 0 else theme["pill_warn_fg"],
+        align=PP_ALIGN.CENTER,
+    )
+    val_y = y + (0.48 if pct is not None else 0.56)
+    _add_tb(
+        slide,
+        x + 0.12,
+        val_y,
+        w - 0.24,
+        0.52,
+        val,
+        size=_kpi_font_size(val),
+        bold=True,
+        color=theme["primary"],
+        align=PP_ALIGN.CENTER,
+    )
+    if pct is not None:
+        _add_progress_bar(
+            slide,
+            x + 0.24,
+            y + h - 0.5,
+            w - 0.48,
+            0.1,
+            float(pct),
+            theme["accent"] if idx % 2 == 0 else theme["primary"],
+            theme["soft_bg"],
+        )
+        _add_tb(slide, x + 0.15, y + h - 0.34, w - 0.3, 0.26, note, size=_BODY_PT, color=_TEXT_MUTED, align=PP_ALIGN.CENTER)
+    else:
+        _add_tb(slide, x + 0.15, y + h - 0.38, w - 0.3, 0.28, note, size=_BODY_PT, color=_TEXT_MUTED, align=PP_ALIGN.CENTER)
 
 
 def _render_kpi_overview(prs: Any, blank: Any, spec: dict[str, Any], ctx: dict[str, Any]) -> None:
     theme = ctx["theme"]
     payload = spec.get("payload") or {}
-    s2 = prs.slides.add_slide(blank)
+    s2 = _add_slide(prs, blank, ctx, role="content")
     _add_page_chrome(
         s2,
         str(spec.get("kicker") or ""),
@@ -327,66 +624,40 @@ def _render_kpi_overview(prs: Any, blank: Any, spec: dict[str, Any], ctx: dict[s
         ctx["footer_left"],
         ctx["page_no"],
         ctx["total_pages"],
+        use_master_template=bool(ctx.get("use_master_template")),
     )
-    kpis = payload.get("kpis") or []
-    if kpis:
-        gap = _BENTO_GAP
-        cw = (11.9 - gap * (len(kpis) - 1)) / len(kpis)
-        for idx, kpi in enumerate(kpis):
-            label = str(kpi.get("label") or "")
-            val = str(kpi.get("value") or "")
-            note = str(kpi.get("note") or "")
-            x = 0.7 + idx * (cw + gap)
-            _add_rect(s2, x, 2.05, cw, 2.1, theme["card_bg"], line_color=_BORDER_SOFT, rounded=True)
-            _add_rect(
-                s2,
-                x + 0.18,
-                2.25,
-                min(1.55, cw - 0.36),
-                0.32,
-                theme["pill_ok_bg"] if idx % 2 == 0 else theme["pill_warn_bg"],
-                rounded=True,
-            )
-            _add_tb(
-                s2,
-                x + 0.2,
-                2.27,
-                min(1.5, cw - 0.4),
-                0.28,
-                label,
-                size=_BODY_PT,
-                bold=True,
-                color=theme["pill_ok_fg"] if idx % 2 == 0 else theme["pill_warn_fg"],
-                align=PP_ALIGN.CENTER,
-            )
-            _add_tb(
-                s2,
-                x + 0.12,
-                2.82,
-                cw - 0.24,
-                0.65,
-                val,
-                size=_kpi_font_size(val),
-                bold=True,
-                color=theme["primary"],
-                align=PP_ALIGN.CENTER,
-            )
-            _add_tb(
-                s2,
-                x + 0.15,
-                3.6,
-                cw - 0.3,
-                0.32,
-                note,
-                size=_BODY_PT,
-                color=_TEXT_MUTED,
-                align=PP_ALIGN.CENTER,
-            )
+    kpis = list(payload.get("kpis") or payload.get("cards") or [])[:4]
+    anchor = payload.get("anchor_card") if isinstance(payload.get("anchor_card"), dict) else None
+    anchor_title = str((anchor or {}).get("title") or "本阶段内容覆盖说明")
+    anchor_lines = [str(x) for x in ((anchor or {}).get("lines") or payload.get("summary_lines") or [])]
+    hero_photo = payload.get("hero_photo")
+    hero_raw = _load_photo_bytes(hero_photo, ctx.get("blobs_root")) if hero_photo else None
 
-    _add_rect(s2, 0.7, 4.5, 11.9, 2.0, theme["soft_bg"], line_color=_BORDER_SOFT, rounded=True)
-    _add_tb(s2, 1.0, 4.72, 11.3, 0.35, "本阶段内容覆盖说明", size=15, bold=True, color=_TEXT_DARK)
-    summary_lines = [str(x) for x in (payload.get("summary_lines") or [])]
-    _add_tb(s2, 1.0, 5.18, 11.3, 1.15, "\n".join(summary_lines), size=_BODY_PT, color=_TEXT_DARK)
+    if hero_raw:
+        # 左：2x2 KPI + 深色锚点卡；右：大幅实景照片卡
+        gap = _BENTO_GAP
+        left_w = 6.3
+        cw = (left_w - gap) / 2
+        ch = 1.42
+        for idx, kpi in enumerate(kpis):
+            row, col = divmod(idx, 2)
+            _render_kpi_card(s2, 0.7 + col * (cw + gap), 1.85 + row * (ch + gap), cw, ch, kpi, idx, theme)
+        _add_anchor_card(s2, 0.7, 5.13, left_w, 1.56, anchor_title, anchor_lines, theme)
+
+        rx, ry, rw, rh = 7.22, 1.85, 5.38, 4.84
+        _add_rect(s2, rx, ry, rw, rh, theme["card_bg"], line_color=_BORDER_SOFT, rounded=True)
+        _fit_picture(s2, hero_raw, rx + 0.22, ry + 0.22, rw - 0.44, 3.65)
+        _add_rect(s2, rx + 0.22, ry + 4.0, 1.15, 0.3, theme["pill_warn_bg"], rounded=True)
+        _add_tb(s2, rx + 0.22, ry + 4.02, 1.15, 0.26, "现场影像", size=_BODY_PT, bold=True, color=theme["pill_warn_fg"], align=PP_ALIGN.CENTER)
+        caption = str((hero_photo or {}).get("caption") or "活动现场实景记录")
+        _add_tb(s2, rx + 0.22, ry + 4.36, rw - 0.44, 0.36, caption, size=_BODY_PT, color=_TEXT_DARK)
+    else:
+        if kpis:
+            gap = _BENTO_GAP
+            cw = (11.9 - gap * (len(kpis) - 1)) / len(kpis)
+            for idx, kpi in enumerate(kpis):
+                _render_kpi_card(s2, 0.7 + idx * (cw + gap), 1.95, cw, 2.05, kpi, idx, theme)
+        _add_anchor_card(s2, 0.7, 4.35, 11.9, 2.25, anchor_title, anchor_lines, theme)
 
 
 def _render_table_list(prs: Any, blank: Any, spec: dict[str, Any], ctx: dict[str, Any]) -> None:
@@ -394,7 +665,7 @@ def _render_table_list(prs: Any, blank: Any, spec: dict[str, Any], ctx: dict[str
     payload = spec.get("payload") or {}
     rows = payload.get("rows") or []
     hide_expense = bool(payload.get("hide_expense_detail"))
-    s3 = prs.slides.add_slide(blank)
+    s3 = _add_slide(prs, blank, ctx, role="content")
     _add_page_chrome(
         s3,
         str(spec.get("kicker") or ""),
@@ -404,6 +675,7 @@ def _render_table_list(prs: Any, blank: Any, spec: dict[str, Any], ctx: dict[str
         ctx["footer_left"],
         ctx["page_no"],
         ctx["total_pages"],
+        use_master_template=bool(ctx.get("use_master_template")),
     )
     _add_rect(s3, 0.7, 1.82, 11.9, 4.85, theme["card_bg"], line_color=_BORDER_SOFT, rounded=True)
     cols = 4 if hide_expense else 5
@@ -581,10 +853,105 @@ def _add_story_text_card(
     )
 
 
+def _render_story_photo_panel(
+    slide: Any,
+    photo_blobs: list[bytes],
+    spec: dict[str, Any],
+    theme: dict[str, Any],
+    *,
+    left: float,
+    top: float,
+    width: float,
+    height: float,
+) -> None:
+    _add_rect(slide, left, top, width, height, theme["card_bg"], line_color=_BORDER_SOFT, rounded=True)
+    _add_rect(slide, left + 0.22, top + 0.2, 1.25, 0.3, theme["pill_warn_bg"], rounded=True)
+    _add_tb(
+        slide,
+        left + 0.22,
+        top + 0.22,
+        1.25,
+        0.26,
+        "现场影像" if len(photo_blobs) == 1 else "实景双图",
+        size=_BODY_PT,
+        bold=True,
+        color=theme["pill_warn_fg"],
+        align=PP_ALIGN.CENTER,
+    )
+    img_top = top + 0.62
+    cap_h = 0.42
+    if len(photo_blobs) >= 2:
+        inner_gap = 0.2
+        slot_w = (width - 0.44 - inner_gap) / 2
+        img_h = max(1.0, height - 0.62 - cap_h - 0.24)
+        for i, raw in enumerate(photo_blobs[:2]):
+            sx = left + 0.22 + i * (slot_w + inner_gap)
+            _add_rect(slide, sx, img_top, slot_w, img_h, theme["soft_bg"], rounded=True)
+            _fit_picture(slide, raw, sx + 0.04, img_top + 0.04, slot_w - 0.08, img_h - 0.08)
+            _add_tb(
+                slide,
+                sx,
+                img_top + img_h + 0.08,
+                slot_w,
+                cap_h - 0.08,
+                f"现场实景 0{i + 1}",
+                size=_BODY_PT,
+                bold=True,
+                color=_TEXT_MUTED,
+                align=PP_ALIGN.CENTER,
+            )
+    else:
+        img_h = max(1.0, height - 0.62 - cap_h - 0.26)
+        _fit_picture(slide, photo_blobs[0], left + 0.22, img_top, width - 0.44, img_h)
+        cap = (str(spec.get("title") or "") + " · 现场记录")[:28]
+        _add_tb(
+            slide,
+            left + 0.22,
+            img_top + img_h + 0.1,
+            width - 0.44,
+            cap_h - 0.06,
+            cap,
+            size=_BODY_PT,
+            color=_TEXT_DARK,
+        )
+
+
+def _render_story_facts_card(
+    slide: Any,
+    payload: dict[str, Any],
+    theme: dict[str, Any],
+    *,
+    left: float,
+    top: float,
+    width: float,
+    height: float,
+) -> None:
+    facts = list(payload.get("key_facts") or [])
+    if not facts:
+        if payload.get("occurred_date"):
+            facts.append({"label": "开展日期", "value": str(payload.get("occurred_date"))})
+        if payload.get("location"):
+            facts.append({"label": "活动地点", "value": str(payload.get("location"))})
+        if payload.get("target_audience"):
+            facts.append({"label": "服务对象", "value": str(payload.get("target_audience"))})
+        if int(payload.get("actual_count") or 0) > 0:
+            facts.append({"label": "实到人数", "value": f"{int(payload.get('actual_count'))} 人"})
+        facts.append({"label": "核查状态", "value": "已开展硬校验纳入"})
+    _add_rect(slide, left, top, width, height, theme["primary"], rounded=True)
+    _add_tb(slide, left + 0.28, top + 0.24, width - 0.56, 0.36, "活动关键信息", size=15, bold=True, color=theme["gold"])
+    _add_rect(slide, left + 0.28, top + 0.66, width - 0.56, 0.015, RGBColor(0x4B, 0x6B, 0x62))
+    y = top + 0.86
+    step = min(0.76, max(0.56, (height - 1.0) / max(1, len(facts))))
+    for fact in facts[:5]:
+        _add_tb(slide, left + 0.28, y, width - 0.56, 0.26, str(fact.get("label") or ""), size=_BODY_PT, color=RGBColor(0xB8, 0xC7, 0xC2))
+        _add_tb(slide, left + 0.28, y + 0.24, width - 0.56, 0.32, str(fact.get("value") or ""), size=14, bold=True, color=_WHITE)
+        y += step
+
+
 def _render_story_case(prs: Any, blank: Any, spec: dict[str, Any], ctx: dict[str, Any]) -> None:
     theme = ctx["theme"]
     payload = spec.get("payload") or {}
-    sa = prs.slides.add_slide(blank)
+    sa = _add_slide(prs, blank, ctx, role="content")
     _add_page_chrome(
         sa,
         str(spec.get("kicker") or ""),
@@ -594,31 +961,47 @@ def _render_story_case(prs: Any, blank: Any, spec: dict[str, Any], ctx: dict[str
         ctx["footer_left"],
         ctx["page_no"],
         ctx["total_pages"],
+        use_master_template=bool(ctx.get("use_master_template")),
     )
 
-    grid = str(spec.get("bento_grid") or "two_col")
+    photo_blobs: list[bytes] = []
+    for p in (payload.get("photos") or [])[:2]:
+        raw = _load_photo_bytes(p, ctx.get("blobs_root"))
+        if raw:
+            photo_blobs.append(raw)
+
     gap = _BENTO_GAP
     content_left, content_top, content_w, content_h = 0.7, 1.85, 11.9, 4.85
-    if grid == "hero_top":
-        img_h = 2.6
-        text_top = content_top + img_h + gap
-        text_h = content_top + content_h - text_top
-        _add_story_photo(sa, payload, spec, ctx, left=content_left, top=content_top, width=content_w, height=img_h)
-        _add_story_text_card(sa, payload, theme, left=content_left, top=text_top, width=content_w, height=text_h)
-    elif grid == "asymmetric":
-        left_w = 4.4
+    if len(photo_blobs) >= 2:
+        left_w = 5.2
         right_w = content_w - left_w - gap
         _add_story_text_card(sa, payload, theme, left=content_left, top=content_top, width=left_w, height=content_h)
-        _add_story_photo(
-            sa, payload, spec, ctx,
+        _render_story_photo_panel(
+            sa, photo_blobs, spec, theme,
             left=content_left + left_w + gap, top=content_top, width=right_w, height=content_h,
         )
+    elif len(photo_blobs) == 1:
+        grid = str(spec.get("bento_grid") or "two_col")
+        if grid == "hero_top":
+            img_h = 2.75
+            text_top = content_top + img_h + gap
+            text_h = content_top + content_h - text_top
+            _render_story_photo_panel(sa, photo_blobs, spec, theme, left=content_left, top=content_top, width=content_w, height=img_h)
+            _add_story_text_card(sa, payload, theme, left=content_left, top=text_top, width=content_w, height=text_h)
+        else:
+            left_w = 5.65 if grid == "two_col" else 5.0
+            right_w = content_w - left_w - gap
+            _add_story_text_card(sa, payload, theme, left=content_left, top=content_top, width=left_w, height=content_h)
+            _render_story_photo_panel(
+                sa, photo_blobs, spec, theme,
+                left=content_left + left_w + gap, top=content_top, width=right_w, height=content_h,
+            )
     else:
-        left_w = (content_w - gap) / 2
-        right_w = left_w
+        left_w = 7.4
+        right_w = content_w - left_w - gap
         _add_story_text_card(sa, payload, theme, left=content_left, top=content_top, width=left_w, height=content_h)
-        _add_story_photo(
-            sa, payload, spec, ctx,
+        _render_story_facts_card(
+            sa, payload, theme,
             left=content_left + left_w + gap, top=content_top, width=right_w, height=content_h,
         )
 
@@ -626,7 +1009,7 @@ def _render_story_case(prs: Any, blank: Any, spec: dict[str, Any], ctx: dict[str
 def _render_alignment_2col(prs: Any, blank: Any, spec: dict[str, Any], ctx: dict[str, Any]) -> None:
     theme = ctx["theme"]
     payload = spec.get("payload") or {}
-    s = prs.slides.add_slide(blank)
+    s = _add_slide(prs, blank, ctx, role="content")
     _add_page_chrome(
         s,
         str(spec.get("kicker") or ""),
@@ -636,41 +1019,102 @@ def _render_alignment_2col(prs: Any, blank: Any, spec: dict[str, Any], ctx: dict
         ctx["footer_left"],
         ctx["page_no"],
         ctx["total_pages"],
+        use_master_template=bool(ctx.get("use_master_template")),
     )
     gap = _BENTO_GAP
     col_w = (11.9 - gap) / 2
     top, h = 1.85, 4.85
     left_x = 0.7
     right_x = 0.7 + col_w + gap
-    for x, title_key, items_key, pill_bg, pill_fg in (
-        (left_x, "left_title", "left_items", theme["pill_ok_bg"], theme["pill_ok_fg"]),
-        (right_x, "right_title", "right_items", theme["pill_warn_bg"], theme["pill_warn_fg"]),
-    ):
-        _add_rect(s, x, top, col_w, h, theme["card_bg"], line_color=_BORDER_SOFT, rounded=True)
-        title = str(payload.get(title_key) or ("项目目标与指标" if x == left_x else "实际落地逐项交账"))
-        _add_rect(s, x + 0.22, top + 0.22, min(2.4, col_w - 0.44), 0.36, pill_bg, rounded=True)
-        _add_tb(
-            s,
-            x + 0.24,
-            top + 0.24,
-            min(2.36, col_w - 0.48),
-            0.3,
-            title,
-            size=_BODY_PT,
-            bold=True,
-            color=pill_fg,
-            align=PP_ALIGN.CENTER,
-        )
-        _add_rect(s, x + 0.22, top + 0.72, col_w - 0.44, 0.02, _BORDER_SOFT)
-        items = [str(v) for v in (payload.get(items_key) or []) if str(v).strip()]
-        _add_bullets(s, x + 0.22, top + 0.88, col_w - 0.44, h - 1.1, items, size=_BODY_PT, color=_TEXT_DARK)
+
+    # 左卡：优先水平分项进度条
+    _add_rect(s, left_x, top, col_w, h, theme["card_bg"], line_color=_BORDER_SOFT, rounded=True)
+    left_title = str(payload.get("left_title") or "项目指标完成进度")
+    _add_rect(s, left_x + 0.22, top + 0.22, min(2.4, col_w - 0.44), 0.36, theme["pill_ok_bg"], rounded=True)
+    _add_tb(
+        s,
+        left_x + 0.24,
+        top + 0.24,
+        min(2.36, col_w - 0.48),
+        0.3,
+        left_title,
+        size=_BODY_PT,
+        bold=True,
+        color=theme["pill_ok_fg"],
+        align=PP_ALIGN.CENTER,
+    )
+    _add_rect(s, left_x + 0.22, top + 0.72, col_w - 0.44, 0.015, _BORDER_SOFT)
+    bars = list(payload.get("indicator_bars") or [])[:7]
+    if bars:
+        by = top + 0.88
+        step = min(0.46, 3.15 / max(1, len(bars)))
+        bar_w = col_w - 0.48
+        for idx, b in enumerate(bars):
+            name = str(b.get("name") or "指标")
+            done = int(b.get("done") or 0)
+            target = max(1, int(b.get("target") or 1))
+            pct = float(b.get("pct") or (done / target * 100.0))
+            _add_tb(s, left_x + 0.24, by, bar_w - 1.0, 0.24, name, size=_BODY_PT, color=_TEXT_DARK)
+            _add_tb(
+                s,
+                left_x + 0.24 + bar_w - 1.0,
+                by,
+                1.0,
+                0.24,
+                f"{done} / {target}",
+                size=_BODY_PT,
+                bold=True,
+                color=theme["primary"] if done >= target else theme["accent"],
+                align=PP_ALIGN.RIGHT,
+            )
+            _add_progress_bar(
+                s,
+                left_x + 0.24,
+                by + 0.26,
+                bar_w,
+                0.11,
+                pct,
+                theme["primary"] if done >= target else theme["accent"],
+                theme["soft_bg"],
+            )
+            by += step
+        ind_total = payload.get("indicator_total")
+        if isinstance(ind_total, dict):
+            ty = top + h - 0.66
+            _add_rect(s, left_x + 0.22, ty, col_w - 0.44, 0.46, theme["pill_warn_bg"], rounded=True)
+            _add_tb(s, left_x + 0.4, ty + 0.1, 1.5, 0.28, "合计", size=_BODY_PT, bold=True, color=theme["pill_warn_fg"])
+            total_txt = f"{int(ind_total.get('done') or 0)} / {int(ind_total.get('target') or 0)}   {float(ind_total.get('pct') or 0.0):.1f}%"
+            _add_tb(s, left_x + 1.8, ty + 0.1, col_w - 2.2, 0.28, total_txt, size=14, bold=True, color=theme["primary"], align=PP_ALIGN.RIGHT)
+    else:
+        left_items = [str(v) for v in (payload.get("left_items") or []) if str(v).strip()]
+        _add_bullets(s, left_x + 0.22, top + 0.88, col_w - 0.44, h - 1.1, left_items, size=_BODY_PT, color=_TEXT_DARK)
+
+    # 右卡：落地交账明细
+    _add_rect(s, right_x, top, col_w, h, theme["card_bg"], line_color=_BORDER_SOFT, rounded=True)
+    right_title = str(payload.get("right_title") or "实际落地逐项交账")
+    _add_rect(s, right_x + 0.22, top + 0.22, min(2.4, col_w - 0.44), 0.36, theme["pill_warn_bg"], rounded=True)
+    _add_tb(
+        s,
+        right_x + 0.24,
+        top + 0.24,
+        min(2.36, col_w - 0.48),
+        0.3,
+        right_title,
+        size=_BODY_PT,
+        bold=True,
+        color=theme["pill_warn_fg"],
+        align=PP_ALIGN.CENTER,
+    )
+    _add_rect(s, right_x + 0.22, top + 0.72, col_w - 0.44, 0.015, _BORDER_SOFT)
+    right_items = [str(v) for v in (payload.get("right_items") or []) if str(v).strip()]
+    _add_bullets(s, right_x + 0.22, top + 0.88, col_w - 0.44, h - 1.1, right_items, size=_BODY_PT, color=_TEXT_DARK)
 
 
 def _render_org_tier_chart(prs: Any, blank: Any, spec: dict[str, Any], ctx: dict[str, Any]) -> None:
     theme = ctx["theme"]
     payload = spec.get("payload") or {}
     tiers = list(payload.get("tiers") or [])
-    s = prs.slides.add_slide(blank)
+    s = _add_slide(prs, blank, ctx, role="content")
     _add_page_chrome(
         s,
         str(spec.get("kicker") or ""),
@@ -680,6 +1124,7 @@ def _render_org_tier_chart(prs: Any, blank: Any, spec: dict[str, Any], ctx: dict
         ctx["footer_left"],
         ctx["page_no"],
         ctx["total_pages"],
+        use_master_template=bool(ctx.get("use_master_template")),
     )
     card_w, card_h, vgap = 8.4, 1.0, _BENTO_GAP
     start_y = 1.85
@@ -726,7 +1171,14 @@ def _render_finance_percent(prs: Any, blank: Any, spec: dict[str, Any], ctx: dic
     payload = spec.get("payload") or {}
     cards = list(payload.get("cards") or [])
     bars = list(payload.get("bars") or [])
-    s = prs.slides.add_slide(blank)
+    governance_notes = [str(x).strip() for x in (payload.get("governance_notes") or []) if str(x).strip()]
+    if not governance_notes:
+        governance_notes = [
+            "按协议口径分阶段核算，本页仅呈现百分比进度",
+            "决算明细与报销凭证归档于项目台账，现场可逐项核查",
+            "结合任务完成率动态跟踪后续场次资金执行",
+        ]
+    s = _add_slide(prs, blank, ctx, role="content")
     _add_page_chrome(
         s,
         str(spec.get("kicker") or ""),
@@ -736,18 +1188,27 @@ def _render_finance_percent(prs: Any, blank: Any, spec: dict[str, Any], ctx: dic
         ctx["footer_left"],
         ctx["page_no"],
         ctx["total_pages"],
+        use_master_template=bool(ctx.get("use_master_template")),
     )
     gap = _BENTO_GAP
     if cards:
         cw = (11.9 - gap * (len(cards) - 1)) / len(cards)
         for idx, card in enumerate(cards):
             x = 0.7 + idx * (cw + gap)
-            _add_rect(s, x, 1.85, cw, 1.95, theme["card_bg"], line_color=_BORDER_SOFT, rounded=True)
-            _add_rect(s, x + 0.2, 2.02, min(2.1, cw - 0.4), 0.34, theme["pill_ok_bg"] if idx % 2 == 0 else theme["pill_warn_bg"], rounded=True)
+            _add_rect(s, x, 1.85, cw, 1.98, theme["card_bg"], line_color=_BORDER_SOFT, rounded=True)
+            _add_rect(
+                s,
+                x + 0.2,
+                2.02,
+                min(2.1, cw - 0.4),
+                0.32,
+                theme["pill_ok_bg"] if idx % 2 == 0 else theme["pill_warn_bg"],
+                rounded=True,
+            )
             _add_tb(
                 s,
                 x + 0.22,
-                2.05,
+                2.04,
                 min(2.06, cw - 0.44),
                 0.28,
                 str(card.get("label") or ""),
@@ -756,58 +1217,69 @@ def _render_finance_percent(prs: Any, blank: Any, spec: dict[str, Any], ctx: dic
                 color=theme["pill_ok_fg"] if idx % 2 == 0 else theme["pill_warn_fg"],
                 align=PP_ALIGN.CENTER,
             )
+            val_str = str(card.get("value") or "")
             _add_tb(
                 s,
                 x + 0.15,
-                2.55,
+                2.44,
                 cw - 0.3,
-                0.75,
-                str(card.get("value") or ""),
+                0.65,
+                val_str,
                 size=32,
                 bold=True,
                 color=theme["primary"],
                 align=PP_ALIGN.CENTER,
             )
+            pct_num = card.get("pct")
+            if pct_num is None:
+                try:
+                    pct_num = float(val_str.replace("%", "").strip())
+                except (TypeError, ValueError):
+                    pct_num = 0.0
+            _add_progress_bar(
+                s,
+                x + 0.32,
+                3.18,
+                cw - 0.64,
+                0.12,
+                float(pct_num),
+                theme["accent"] if idx == 1 else theme["primary"],
+                theme["soft_bg"],
+            )
             _add_tb(
                 s,
                 x + 0.15,
-                3.36,
+                3.4,
                 cw - 0.3,
-                0.32,
+                0.3,
                 str(card.get("note") or ""),
                 size=_BODY_PT,
                 color=_TEXT_MUTED,
                 align=PP_ALIGN.CENTER,
             )
 
-    _add_rect(s, 0.7, 4.02, 11.9, 2.55, theme["card_bg"], line_color=_BORDER_SOFT, rounded=True)
-    _add_tb(s, 0.95, 4.18, 11.0, 0.34, "预算执行率与任务完成进度条", size=15, bold=True, color=_TEXT_DARK)
+    # 下左：深色总体执行锚点卡（宽松行距防重叠）
+    lx, ly, lw, lh = 0.7, 4.05, 7.0, 2.62
+    _add_rect(s, lx, ly, lw, lh, theme["primary"], rounded=True)
+    _add_tb(s, lx + 0.3, ly + 0.22, lw - 0.6, 0.34, "总体执行进度", size=15, bold=True, color=theme["gold"])
     for idx, bar in enumerate(bars[:2]):
-        y = 4.68 + idx * 0.9
-        _add_tb(s, 0.95, y, 7.0, 0.3, str(bar.get("label") or ""), size=_BODY_PT, bold=True, color=_TEXT_DARK)
+        y = ly + 0.72 + idx * 0.98
+        _add_tb(s, lx + 0.3, y, 4.6, 0.28, str(bar.get("label") or ""), size=_BODY_PT, bold=True, color=_WHITE)
         try:
             pct = float(bar.get("pct") or 0.0)
         except (TypeError, ValueError):
             pct = 0.0
         pct = max(0.0, min(100.0, pct))
-        _add_tb(
-            s,
-            9.8,
-            y,
-            2.5,
-            0.3,
-            f"{pct:.1f}%",
-            size=14,
-            bold=True,
-            color=theme["accent"],
-            align=PP_ALIGN.RIGHT,
-        )
-        track_w = 11.35
-        _add_rect(s, 0.95, y + 0.38, track_w, 0.26, theme["soft_bg"], rounded=True)
-        if pct > 0:
-            fill_w = max(0.04, track_w * pct / 100.0)
-            _add_rect(s, 0.95, y + 0.38, fill_w, 0.26, theme["accent"], rounded=True)
-        _add_tb(s, 0.95, y + 0.68, 11.0, 0.24, str(bar.get("note") or ""), size=_BODY_PT, color=_TEXT_MUTED)
+        _add_tb(s, lx + lw - 1.5, y, 1.2, 0.28, f"{pct:.1f}%", size=14, bold=True, color=theme["gold"], align=PP_ALIGN.RIGHT)
+        _add_progress_bar(s, lx + 0.3, y + 0.34, lw - 0.6, 0.2, pct, theme["gold"], RGBColor(0x2F, 0x5A, 0x4E))
+        _add_tb(s, lx + 0.3, y + 0.6, lw - 0.6, 0.26, str(bar.get("note") or ""), size=_BODY_PT, color=RGBColor(0xC9, 0xD8, 0xD3))
+
+    # 下右：配套管理与口径说明卡
+    rx, ry, rw, rh = 7.92, 4.05, 4.68, 2.62
+    _add_rect(s, rx, ry, rw, rh, theme["card_bg"], line_color=_BORDER_SOFT, rounded=True)
+    _add_rect(s, rx + 0.24, ry + 0.22, 2.25, 0.34, theme["pill_ok_bg"], rounded=True)
+    _add_tb(s, rx + 0.26, ry + 0.24, 2.21, 0.28, "配套管理与口径说明", size=_BODY_PT, bold=True, color=theme["pill_ok_fg"], align=PP_ALIGN.CENTER)
+    _add_bullets(s, rx + 0.24, ry + 0.72, rw - 0.48, rh - 0.9, governance_notes[:4], size=_BODY_PT, color=_TEXT_DARK)
 
 
 def _render_timeline_with_reflection(prs: Any, blank: Any, spec: dict[str, Any], ctx: dict[str, Any]) -> None:
@@ -818,7 +1290,7 @@ def _render_timeline_with_reflection(prs: Any, blank: Any, spec: dict[str, Any],
     next_steps = payload.get("next_steps") if isinstance(payload.get("next_steps"), list) else payload.get("next_items")
     gaps = [str(x) for x in (gaps or [])]
     next_steps = [str(x) for x in (next_steps or [])]
-    s = prs.slides.add_slide(blank)
+    s = _add_slide(prs, blank, ctx, role="content")
     _add_page_chrome(
         s,
         str(spec.get("kicker") or ""),
@@ -828,6 +1300,7 @@ def _render_timeline_with_reflection(prs: Any, blank: Any, spec: dict[str, Any],
         ctx["footer_left"],
         ctx["page_no"],
         ctx["total_pages"],
+        use_master_template=bool(ctx.get("use_master_template")),
     )
     gap = _BENTO_GAP
     axis_y = 2.18
@@ -921,7 +1394,7 @@ def _render_pending_schedule(prs: Any, blank: Any, spec: dict[str, Any], ctx: di
     theme = ctx["theme"]
     payload = spec.get("payload") or {}
     items = payload.get("items") or []
-    sp = prs.slides.add_slide(blank)
+    sp = _add_slide(prs, blank, ctx, role="content")
     _add_page_chrome(
         sp,
         str(spec.get("kicker") or ""),
@@ -931,6 +1404,7 @@ def _render_pending_schedule(prs: Any, blank: Any, spec: dict[str, Any], ctx: di
         ctx["footer_left"],
         ctx["page_no"],
         ctx["total_pages"],
+        use_master_template=bool(ctx.get("use_master_template")),
     )
     p_cols = 4
     pw = (11.9 - _BENTO_GAP * (p_cols - 1)) / p_cols
@@ -1013,7 +1487,7 @@ def render_deck_bytes(
     base_shell_count = 0
     if tpl_path is not None:
         try:
-            prs = Presentation(str(tpl_path))
+            prs = Presentation(_normalize_pptx_zip_bytes(tpl_path))
             if len(prs.slides) >= 3:
                 use_master_template = True
                 base_shell_count = len(prs.slides)
@@ -1052,17 +1526,6 @@ def render_deck_bytes(
         }
         before_cnt = len(prs.slides)
         renderer(prs, blank, slide_spec, ctx)
-        # 内容页若使用了真母版，把底板背景和装饰层补在最底层
-        if use_master_template and layout not in ("cover", "closing") and len(prs.slides) > before_cnt:
-            new_slide = prs.slides[-1]
-            src = prs.slides[1]
-            src_bg = src._element.find(qn("p:cSld")).find(qn("p:bg"))
-            if src_bg is not None:
-                dst_csld = new_slide._element.find(qn("p:cSld"))
-                old_bg = dst_csld.find(qn("p:bg"))
-                if old_bg is not None:
-                    dst_csld.remove(old_bg)
-                dst_csld.insert(0, copy.deepcopy(src_bg))
         if len(prs.slides) > before_cnt:
             tpl_notes_src = prs.slides[0] if use_master_template else None
             _write_speaker_notes(prs.slides[-1], slide_spec, notes_template_slide=tpl_notes_src)

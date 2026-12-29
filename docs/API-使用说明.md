@@ -119,13 +119,17 @@
 | 方法 | 路径 | 权限 | 说明 |
 | --- | --- | --- | --- |
 | `POST` | `/api/v7/projects/{project_id}/ppt/preview` | 登录（项目可读） | 预演筛选结果：时间范围 + 已开展硬校验双过滤，返回 `{included_count, skipped_count, included_titles, stats}` |
-| `POST` | `/api/v7/projects/{project_id}/ppt/plan` | 登录（项目可读） | **生成「数字便利贴」大纲 `DeckSpec` JSON**（`use_llm` 默认 `false`，开启最多调 1 次 LLM；多源取证含简报 `.docx` 解包） |
-| `POST` | `/api/v7/projects/{project_id}/ppt/jobs` | 登录（项目可读） | 异步提交 `.pptx` 渲染任务（`202`）；支持传用户微调后的 `deck_spec` 走 **0 Token** 确定性渲染（含 `sky_bright` 亮色调、Bento 布局、4 大评审版式、`notes_slide` 双模块备注与 `verifier` 质检摘要） |
+| `POST` | `/api/v7/projects/{project_id}/ppt/plan` | 登录（项目可读） | **生成「数字便利贴」大纲 `DeckSpec` JSON**（`use_llm` 默认 `false`，开启最多调 1 次 LLM；自动清洗简报 `.docx` 并提取内嵌图引用 `brief_photo_refs`，按日期升序排期并计算分项指标进度） |
+| `POST` | `/api/v7/projects/{project_id}/ppt/jobs` | 登录（项目可读） | 异步提交 `.pptx` 渲染任务（`202`）；支持传用户微调后的 `deck_spec` 走 **0 Token** 确定性渲染（真母版 ZIP 规范化克隆、扁平锚点卡、`sky_bright` 亮色调、分项进度条/双图实景/纯百分比财务版式、`MPO`/大图自动转码、`notes_slide` 双模块备注与 `verifier` 质检摘要） |
 | `GET` | `/api/v7/ppt/jobs/{job_id}` | 登录（校验项目权限） | 查询任务状态（`running \| done \| error`）与质检报告 `verify` |
 | `GET` | `/api/v7/ppt/jobs/{job_id}/download` | 登录（校验项目权限） | 下载已完成的 `.pptx` 文件 |
 | `POST` | `/api/v7/projects/{project_id}/ppt/generate` | 登录（项目可读） | 同步生成并流式返回 `.pptx`（兼容旧调用；推荐走两步 `/ppt/plan` → `/ppt/jobs`） |
 
-> 模块开关：`SW_ENABLE_PPT=0` 时上述接口统一返回 `503 PPT 模块已关闭`，不影响主线业务。  
+> **PPT v2.1 流水线要点**：
+> - **采集清洗**：自动过滤 Markdown 索引桩、简报抬头套话与异常地点字段；提取简报 `.docx` 内嵌图为 JSON 安全引用（`brief_photo_refs`）；照片智能排序自动降权签到表/物资实物照、优先现场照；待办排期按日期升序。
+> - **策划与版式**：封面右侧进展摘要卡（不再泄露内部风格参数）；KPI 智能剔除空/零值卡片并配左 2×2 + 深色锚点卡 + 右实景大图；目标交账页水平分项指标进度条；专题页支持双图并排与无图关键信息卡（不生成空 `[图片Prompt]` 凑数页）；财务页严守纯百分比口径不露金额；待办排期与时间轴自动去重。
+> - **渲染与兼容**：支持真母版克隆与 ZIP 规范化（兼容非标导出母版）；关闭默认形状阴影；自动对 `MPO`/超大图执行 EXIF 矫正与 RGB JPEG 压缩转码。
+> - **模块开关**：`SW_ENABLE_PPT=0` 时上述接口统一返回 `503 PPT 模块已关闭`，不影响主线业务。  
 > 打包参数补充：`POST /api/v7/units/{unit_id}/packs/{pack_kind}` 支持 `style`（默认 `"务实"`，可选 `"平实" \| "党建" \| "轻松活泼"`）；`post_pack` 若既无活动内容（实到/满意度/亮点/速记）又无活动照片则返回 `400`。
 
 ### 3.5 常用请求示例

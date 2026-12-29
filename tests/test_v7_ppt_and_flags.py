@@ -336,7 +336,9 @@ def test_ppt_build_deck_spec_empty_story_and_custom_prompt_in_brief(v7_ctx):
 
     cover = spec["slides"][0]
     assert custom not in cover["subtitle"]
-    assert cover["subtitle"].startswith("写作风格：")
+    assert "写作风格" not in cover["subtitle"]
+    assert "1" in cover["subtitle"]
+    assert isinstance(cover["payload"].get("cover_highlights"), dict)
 
     # 有实质内容时才生成 story_case，且 llm_plan_fn 不篡改真实事实字段
     repo.create_unit(
@@ -658,4 +660,220 @@ def test_ppt_master_template_cloning_preserves_deco_and_notes(tmp_path, monkeypa
     assert len(out_prs.slides) == 3
     assert any(sh.name == "master_arc_marker" for sh in out_prs.slides[0].shapes)
     assert any(sh.name == "master_closing_marker" for sh in out_prs.slides[2].shapes)
+
+
+def test_ppt_collector_sanitizes_stubs_sorts_pending_and_extracts_docx_photos(v7_ctx):
+    import io as _io
+    import zipfile as _zipfile
+    from docx import Document
+    from PIL import Image
+    from engine.v7 import blob_store
+    from engine.v7.ppt import render_from_deck_spec
+
+    _client, conn, _user, tmp_path = v7_ctx
+    blobs_root = tmp_path / "blobs"
+    blobs_root.mkdir(exist_ok=True)
+    p = repo.create_project(conn, slug="PPTHYG", name="数据清洗与内嵌图测试项目", total_budget=50000.0)
+    repo.replace_indicators(
+        conn,
+        p["id"],
+        [
+            {"name": "走访调研", "target_units": 1, "target_sessions": 1},
+            {"name": "爱邻议事会", "target_units": 3, "target_sessions": 1},
+        ],
+    )
+
+    u1 = repo.create_unit(
+        conn,
+        project_id=p["id"],
+        title="走访调研-第一期",
+        seq_no=1,
+        initial_facts={
+            "occurred_date": "2026-07-14",
+            "location": "参与对象：",
+            "actual_count": 20,
+            "highlights": [
+                "# 07-简报 > 类型：Word 文档 | 大小：41.5 MB | 修改：2026-11-23 > 原件：[[07-简报.doc]]",
+                "走访调研-第一期顺利开展，居民积极参与",
+            ],
+        },
+    )
+    # 生成含真实内嵌大图与抬头套话的 .docx 简报
+    img_buf = _io.BytesIO()
+    Image.new("RGB", (640, 480), (40, 120, 110)).save(img_buf, format="JPEG", quality=92)
+    # 确保 > 5000 bytes
+    if len(img_buf.getvalue()) < 6000:
+        import random
+        rng = random.Random(42)
+        px = bytes(rng.getrandbits(8) for _ in range(300 * 200 * 3))
+        im_noisy = Image.frombytes("RGB", (300, 200), px)
+        img_buf = _io.BytesIO()
+        im_noisy.save(img_buf, format="JPEG", quality=90)
+
+    doc = Document()
+    doc.add_paragraph("项目服务简报")
+    doc.add_paragraph("成都市益嘉仁社会工作服务中心 2026年07月14日")
+    doc.add_paragraph("走访调研-第一期")
+    doc.add_paragraph("社工白天走店铺、夜里走夜市，收集居民与商户核心诉求共 11 条。")
+    doc.add_picture(_io.BytesIO(img_buf.getvalue()))
+    doc_buf = _io.BytesIO()
+    doc.save(doc_buf)
+    doc_bytes = doc_buf.getvalue()
+
+    asset = blob_store.put_blob(
+        conn,
+        doc_bytes,
+        orig_filename="07-简报.docx",
+        project_id=p["id"],
+        unit_id=u1["id"],
+        mime_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        blobs_root=blobs_root,
+    )
+    repo.upsert_deliverable(conn, project_id=p["id"], unit_id=u1["id"], deliverable_key="brief", current_asset_id=asset["id"])
+
+    # 未开展活动：故意乱序插入日期
+    repo.create_unit(conn, project_id=p["id"], title="爱邻议事会-第二期", seq_no=2, initial_facts={"occurred_date": "2027-03-15"})
+    repo.create_unit(conn, project_id=p["id"], title="爱邻议事会-第一期", seq_no=3, initial_facts={"occurred_date": "2027-01-15"})
+    repo.create_unit(conn, project_id=p["id"], title="爱邻议事会-第三期", seq_no=4, initial_facts={"occurred_date": "2027-02-15"})
+
+    mat = ppt_builder.collect_project_ppt_materials(conn, p["id"], blobs_root=blobs_root)
+    inc = mat["included"][0]
+    assert inc["location"] == ""
+    assert inc["highlights"] == []
+    assert "原件：" not in inc["brief_excerpt"]
+    assert "项目服务简报" not in inc["brief_excerpt"]
+    assert "社会工作服务中心" not in inc["brief_excerpt"]
+    assert "11 条" in inc["brief_excerpt"]
+    assert len(inc["brief_photo_refs"]) == 1
+    assert inc["photos"][0]["docx_member"].startswith("word/media/")
+    assert [u["occurred_date"] for u in mat["pending_units"]] == ["2027-01-15", "2027-02-15", "2027-03-15"]
+    assert mat["hero_photo"] is not None
+
+    # 指标进度按标题最长匹配回填
+    prog = {x["name"]: x for x in mat["indicator_progress"]}
+    assert prog["走访调研"]["done"] == 1 and prog["走访调研"]["target"] == 1
+    assert prog["爱邻议事会"]["done"] == 0 and prog["爱邻议事会"]["target"] == 3
+
+    # 可纯 JSON 序列化，且渲染时真实嵌入 docx 图片
+    spec = ppt_builder.build_deck_spec(mat, purpose="evaluation", include_pending_slide=True)
+    _json.dumps(spec, ensure_ascii=False)
+    assert all(s["layout"] != "pending_schedule" for s in spec["slides"])  # <=4 待办不重复页
+
+    data, report = render_from_deck_spec(spec, blobs_root=blobs_root)
+    assert report["ok"] is True
+    assert report["pic_count"] >= 1
+    assert report["prompt_placeholder_count"] == 0
+
+
+def test_ppt_p0_p1_layout_hygiene_and_dual_photo(tmp_path):
+    import io as _io
+    import random
+    import zipfile as _zipfile
+    from PIL import Image
+    from engine.v7.ppt import render_deck_bytes, verify_pptx_bytes
+
+    blobs_root = tmp_path / "blobs"
+    blobs_root.mkdir()
+    photo_refs = []
+    for idx in range(2):
+        px = bytes(random.Random(10 + idx).getrandbits(8) for _ in range(240 * 180 * 3))
+        buf = _io.BytesIO()
+        Image.frombytes("RGB", (240, 180), px).save(buf, format="JPEG", quality=88)
+        rel = f"test_{idx}.jpg"
+        out = blobs_root / rel
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(buf.getvalue())
+        photo_refs.append({"blob_rel_path": f"blobs/{rel}", "orig_filename": f"test_{idx}.jpg"})
+
+    mat = {
+        "project": {
+            "id": "p_test",
+            "name": "测试项目",
+            "short_name": "测试项目",
+            "period_start": "2026-07-01",
+            "period_end": "2027-03-31",
+            "total_budget": 69800.0,
+        },
+        "date_start": "",
+        "date_end": "",
+        "indicators": [{"id": "i1", "name": "共治行动", "target_units": 2}],
+        "indicator_progress": [{"id": "i1", "name": "共治行动", "done": 2, "target": 2, "pct": 100.0}],
+        "hero_photo": {**photo_refs[0], "caption": "共治行动 · 现场实景"},
+        "budget_lines": [],
+        "included": [
+            {
+                "id": "u1",
+                "title": "共治行动-第一期",
+                "occurred_date": "2026-11-10",
+                "location": "民乐北巷",
+                "target_audience": "居民",
+                "actual_count": 19,
+                "volunteer_count": 5,
+                "satisfaction_score": None,
+                "expense_total": 0.0,
+                "highlights": ["完成通道疏通与标线施划。"],
+                "notes": [],
+                "photos": photo_refs,
+                "brief_excerpt": "",
+            },
+            {
+                "id": "u2",
+                "title": "无图记录活动",
+                "occurred_date": "2026-11-12",
+                "location": "",
+                "target_audience": "商户",
+                "actual_count": 0,
+                "volunteer_count": 0,
+                "satisfaction_score": None,
+                "expense_total": 0.0,
+                "highlights": ["建立商户共治名册与公约清单。"],
+                "notes": [],
+                "photos": [],
+                "brief_excerpt": "",
+            },
+        ],
+        "pending_units": [
+            {"id": f"p{i}", "seq_no": i, "title": f"待办{i}", "occurred_date": f"2027-0{i}-15", "location": ""}
+            for i in range(1, 5)
+        ],
+        "included_count": 2,
+        "skipped_count": 4,
+        "stats": {
+            "activity_count": 2,
+            "total_actual": 19,
+            "total_volunteers": 5,
+            "total_expense": 2851.0,
+            "avg_satisfaction": None,
+            "total_units": 6,
+            "completion_pct": 33.3,
+            "total_budget": 69800.0,
+            "budget_exec_pct": 4.1,
+            "evidence_sources": ["已开展活动硬校验台账"],
+        },
+    }
+
+    spec = ppt_builder.build_deck_spec(mat, purpose="evaluation", include_pending_slide=True)
+    layouts = [s["layout"] for s in spec["slides"]]
+    assert "pending_schedule" not in layouts  # 4 个待办已在 timeline_with_reflection 中展示
+
+    fin = next(s for s in spec["slides"] if s["layout"] == "finance_percent")
+    for b in fin["payload"]["bars"]:
+        assert "¥" not in str(b.get("note") or "")
+
+    data, count = render_deck_bytes(spec, blobs_root=blobs_root)
+    report = verify_pptx_bytes(data, expected_pages=count)
+    assert report["ok"] is True
+    assert report["prompt_placeholder_count"] == 0
+    # hero_photo (1) + dual photo story (2) >= 3
+    assert report["pic_count"] >= 3
+
+    # 确认财务页 slide 正文不含 ¥ 金额
+    fin_idx = layouts.index("finance_percent") + 1
+    with _zipfile.ZipFile(_io.BytesIO(data)) as zf:
+        fin_xml = zf.read(f"ppt/slides/slide{fin_idx}.xml").decode("utf-8", errors="replace")
+    assert "¥" not in fin_xml
+
+    # 确认 0 图 story_case 渲染不含图片Prompt占位符
+    story_no_pic = [s for s in spec["slides"] if s["layout"] == "story_case" and not s["payload"].get("photos")]
+    assert len(story_no_pic) == 1
 
