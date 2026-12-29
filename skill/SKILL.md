@@ -19,7 +19,8 @@ description: 操作社工工作台 v7（项目建项拆分、三脉冲与报销�
 4. **出稿、阶段汇报与 PPT**：
    - 三脉冲：`POST /api/v7/units/{uid}/packs/{pre_pack|post_pack|finance_pack|case_pack}`（`finance_pack` 自动生成 `21-报销单.xlsx` 与动态扩行 `发票明细表.xlsx`；`post_pack` 含 `满意度测评汇总表.docx`；均尊重 `wps_edited` 锁）；
    - 阶段汇报：`POST /api/v7/projects/{pid}/reports/generate`（季度/中期/结项 `.docx` 与进度表/媒体清单 `.xlsx`）；
-   - 汇报 PPT：`POST .../ppt/preview` → `.../ppt/plan` → `.../ppt/jobs`（自动剔除保密个案与重复小组父容器）。
+   - 汇报 PPT：`POST .../ppt/preview` → `.../ppt/plan` → `.../ppt/jobs`（自动剔除保密个案与重复小组父容器；可选 `ai_cover_image: true` 生成封面配图）；
+   - 活动宣传海报/配图：`POST /api/v7/units/{uid}/ai-image`（严格归入 `extra_evidence` 并标 `ai_generated: true`，不混入真实活动照）。
 5. **体检、审阅与交付**：无红灯后 `POST .../workflow` 提交；`admin`/`supervisor` 执行通过/驳回并写入 `v7_review_comments`；阶段验收包走 `POST /api/v7/projects/{pid}/export-pack/jobs`（支持 `date_start`/`date_end`/`unit_ids`）。
 6. **辅助能力**：`POST /api/copilot/chat`（PII 自动脱敏不硬拒答）、`POST /api/materials/ai-tone/{detect|rewrite|rewrite-docx}`、`GET /api/kb/public/{docs|search}`、`POST /api/kb/public/from-deliverable`、`GET /api/people`。
 

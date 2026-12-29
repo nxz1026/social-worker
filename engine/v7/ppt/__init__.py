@@ -43,6 +43,7 @@ def generate_project_ppt_bytes(
     title: str = "",
     blobs_root: Path | str | None = None,
     use_llm: bool = False,
+    cover_image_bytes: bytes | None = None,
 ) -> tuple[bytes, str, dict[str, Any]]:
     """兼容入口：采集 → 策划 DeckSpec → 渲染 .pptx，返回 (bytes, filename, meta)。"""
     mat = collect_project_ppt_materials(
@@ -69,7 +70,11 @@ def generate_project_ppt_bytes(
         title=title,
         use_llm=use_llm,
     )
-    data, verify_report = render_from_deck_spec(deck_spec, blobs_root=blobs_root)
+    data, verify_report = render_from_deck_spec(
+        deck_spec,
+        blobs_root=blobs_root,
+        cover_image_bytes=cover_image_bytes,
+    )
 
     proj = mat["project"]
     proj_short = str(proj.get("short_name") or proj.get("name") or "项目")

@@ -45,6 +45,13 @@ DEFAULTS = {
         "timeout_seconds": 240,
         "temperature": 0.3,
     },
+    "image_gen": {
+        "base_url": "",
+        "model_id": "",
+        "api_key": "",
+        "default_size": "1024x1024",
+        "timeout_seconds": 90,
+    },
     "search": {"timeout_seconds": 90, "snippet_chars": 4000, "material_chars": 3000},
     "upload": {"max_mb": 50},
     "tasks": {
@@ -67,6 +74,7 @@ class Settings:
     db_dsn: str
     server: dict
     llm: dict
+    image_gen: dict
     search: dict
     upload: dict
     tasks: dict
@@ -139,6 +147,7 @@ def load(path: str | Path | None = None) -> Settings:
     auth = section("auth")
     db = section("db")
     llm = section("llm")
+    image_gen = section("image_gen")
     search = section("search")
     upload = section("upload")
     tasks = section("tasks")
@@ -191,6 +200,7 @@ def load(path: str | Path | None = None) -> Settings:
                 "port": to_int(os.environ.get("PORT") or server["port"],
                                "server.port（或环境变量 PORT）")},
         llm=llm,
+        image_gen=image_gen,
         search=search,
         upload=upload,
         tasks=tasks,

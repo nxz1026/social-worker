@@ -45,6 +45,7 @@ interface DeckSpec {
 const deckSpec = ref<DeckSpec | null>(null);
 const slideNotesExpanded = ref<Set<number>>(new Set());
 
+const imageGenEnabled = ref(false);
 const pptForm = ref({
   date_start: '',
   date_end: '',
@@ -58,6 +59,7 @@ const pptForm = ref({
   custom_prompt: '',
   title: '',
   use_llm: false,
+  ai_cover_image: false,
 });
 
 const LAYOUT_LABELS: Record<string, string> = {
@@ -115,7 +117,9 @@ watch(() => props.modelValue, (open) => {
       custom_prompt: '',
       title: '',
       use_llm: false,
+      ai_cover_image: false,
     };
+    v7Api.getFeatures().then((f) => { imageGenEnabled.value = Boolean(f.image_gen_enabled); }).catch(() => { imageGenEnabled.value = false; });
     void refreshPptPreview();
   }
 });
@@ -343,6 +347,7 @@ const canDeleteSlide = computed(() => {
               <label class="row" style="gap: 6px;"><input v-model="pptForm.highlight_stories" type="checkbox" /> 突出居民反馈与暖心故事</label>
               <label class="row" style="gap: 6px;"><input v-model="pptForm.include_pending_slide" type="checkbox" /> 末尾附「待开展活动排期」页</label>
               <label class="row" style="gap: 6px;"><input v-model="pptForm.use_llm" type="checkbox" /> AI 自动优化讲述逻辑</label>
+              <label v-if="imageGenEnabled" class="row" style="gap: 6px;"><input v-model="pptForm.ai_cover_image" type="checkbox" /> 🎨 为封面生成 AI 主题配图</label>
             </div>
             <label class="field">
               <span>自由补充要求（可选）</span>

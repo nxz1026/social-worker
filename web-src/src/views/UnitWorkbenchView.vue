@@ -31,6 +31,52 @@ const showExportMenu = ref(false);
 const activeHighlight = ref('');
 let highlightTimer: number | null = null;
 
+const imageGenEnabled = ref(false);
+const showAiImage = ref(false);
+const aiImageBusy = ref(false);
+const aiImageResult = ref<{ asset: AssetItem; previewUrl: string; model: string; size: string } | null>(null);
+const aiImageForm = ref({
+  scene: 'poster' as 'poster' | 'cover' | 'illustration',
+  style: 'warm_community' as 'warm_community' | 'modern_poster' | 'paper_cut' | 'watercolor',
+  size: '1024x1024' as '1024x1024' | '1024x1536' | '1536x1024',
+  prompt: '',
+});
+
+async function loadFeaturesFlag() {
+  try {
+    const f = await v7Api.getFeatures();
+    imageGenEnabled.value = Boolean(f.image_gen_enabled);
+  } catch {
+    imageGenEnabled.value = false;
+  }
+}
+
+async function generateAiImage() {
+  if (!ws.value || aiImageBusy.value) return;
+  aiImageBusy.value = true;
+  try {
+    const res = await v7Api.generateUnitImage(ws.value.unit.id, {
+      scene: aiImageForm.value.scene,
+      style: aiImageForm.value.style,
+      size: aiImageForm.value.size,
+      prompt: aiImageForm.value.prompt.trim(),
+    });
+    let pUrl = '';
+    try {
+      pUrl = await fetchAuthenticatedPreviewUrl(res.asset.id);
+    } catch {
+      pUrl = '';
+    }
+    aiImageResult.value = { asset: res.asset, previewUrl: pUrl, model: res.model, size: res.size };
+    toast(`AI 配图已生成并归入「其他佐证」（${res.model}）`, 'ok');
+    await load();
+  } catch (err) {
+    toast(err instanceof Error ? err.message : '生成 AI 配图失败', 'err');
+  } finally {
+    aiImageBusy.value = false;
+  }
+}
+
 // 连续小组：新增节次与考勤矩阵
 const showNewSession = ref(false);
 const newSessionTitle = ref('');
@@ -768,6 +814,7 @@ watch(ws, (data) => {
 onMounted(() => {
   load();
   loadPeopleOptions();
+  loadFeaturesFlag();
   window.addEventListener('click', onExportMenuOutside);
   window.addEventListener('sw-host:file-auto-synced', onHostAutoSynced);
   window.addEventListener('sw-host:deliverable-conflict', onHostDeliverableConflict);
@@ -823,6 +870,14 @@ onUnmounted(() => {
           </template>
           <button v-if="canWrite && (ws.unit.workflow_stage === 'approved' || ws.unit.workflow_stage === 'submitted')" class="btn ghost sm" type="button" @click="doWorkflow('reopen')">退回修改</button>
 
+          <button
+            v-if="canWrite && imageGenEnabled"
+            class="btn sm"
+            type="button"
+            @click="showAiImage = true"
+          >
+            🎨 AI 海报/配图
+          </button>
           <template v-if="ws.unit.unit_kind === 'group'">
             <button class="btn sm" type="button" @click="openNewSessionModal">+ 新增节次</button>
             <button class="btn sm" type="button" :disabled="exportingMatrix" @click="exportAttendanceMatrix">
@@ -1084,6 +1139,64 @@ onUnmounted(() => {
         </section>
       </div>
     </div>
+
+    <BaseModal :open="showAiImage" title="🎨 AI 海报 / 活动配图" max-width="620px" @close="showAiImage = false">
+      <div class="muted" style="font-size: 12px;">
+        根据当前活动信息生成宣传海报底图、推文封面或主题插画。生成图将自动标记为 AI 产物并归入「其他佐证」，不会混入真实活动现场照。
+      </div>
+      <div class="form-grid">
+        <label class="field">
+          <span>使用场景</span>
+          <select v-model="aiImageForm.scene">
+            <option value="poster">宣传海报底图</option>
+            <option value="cover">推文 / 汇报封面</option>
+            <option value="illustration">活动主题插画</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>视觉风格</span>
+          <select v-model="aiImageForm.style">
+            <option value="warm_community">暖心社区插画</option>
+            <option value="modern_poster">简洁海报底图</option>
+            <option value="paper_cut">节庆剪纸风格</option>
+            <option value="watercolor">清新水彩手绘</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>图片比例</span>
+          <select v-model="aiImageForm.size">
+            <option value="1024x1024">方形 1:1（推文配图）</option>
+            <option value="1024x1536">竖版 2:3（活动海报）</option>
+            <option value="1536x1024">横版 3:2（汇报封面）</option>
+          </select>
+        </label>
+      </div>
+      <label class="field">
+        <span>补充描述（可选，留空自动按活动主题生成）</span>
+        <textarea v-model="aiImageForm.prompt" rows="2" placeholder="例如：阳光洒在社区小花园，几位长者一起包香囊…" />
+      </label>
+      <div v-if="aiImageResult" class="stack" style="gap: 8px; padding-top: 6px; border-top: 1px solid var(--border);">
+        <div class="row" style="justify-content: space-between; font-size: 12px;">
+          <span class="badge ok">已归入「其他佐证」</span>
+          <span class="muted">{{ aiImageResult.model }} · {{ aiImageResult.size }}</span>
+        </div>
+        <img
+          v-if="aiImageResult.previewUrl"
+          :src="aiImageResult.previewUrl"
+          referrerpolicy="no-referrer"
+          style="max-width: 100%; max-height: 360px; object-fit: contain; border-radius: 10px; border: 1px solid var(--border);"
+        />
+        <div class="row" style="justify-content: flex-end; gap: 8px;">
+          <a class="btn sm" href="#" @click.prevent="downloadPreviewAsset(aiImageResult.asset)">下载原图</a>
+        </div>
+      </div>
+      <template #footer>
+        <button class="btn" type="button" @click="showAiImage = false">关闭</button>
+        <button class="btn primary" type="button" :disabled="aiImageBusy" @click="generateAiImage">
+          {{ aiImageBusy ? '正在生成（约 15-40 秒）…' : (aiImageResult ? '重新生成' : '立即生成') }}
+        </button>
+      </template>
+    </BaseModal>
 
     <BaseModal :open="showNewSession" title="新增小组节次" @close="showNewSession = false">
       <div class="muted">将自动生成下一节小组分节，并把固定组员同步到新节次。</div>

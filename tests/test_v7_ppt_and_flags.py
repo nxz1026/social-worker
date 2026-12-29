@@ -128,14 +128,17 @@ def test_feature_flags_env_switches(monkeypatch):
     monkeypatch.delenv("SW_ENABLE_AI_TONE", raising=False)
     assert feature_flags.is_ppt_enabled() is True
     assert feature_flags.is_ai_tone_enabled() is True
-    assert feature_flags.get_feature_flags() == {"ppt_enabled": True, "ai_tone_enabled": True}
+    flags = feature_flags.get_feature_flags()
+    assert flags["ppt_enabled"] is True and flags["ai_tone_enabled"] is True
+    assert "image_gen_enabled" in flags
 
     for off in ("0", "false", "FALSE", "No", "off", " Off "):
         monkeypatch.setenv("SW_ENABLE_PPT", off)
         monkeypatch.setenv("SW_ENABLE_AI_TONE", off)
         assert feature_flags.is_ppt_enabled() is False
         assert feature_flags.is_ai_tone_enabled() is False
-        assert feature_flags.get_feature_flags() == {"ppt_enabled": False, "ai_tone_enabled": False}
+        off_flags = feature_flags.get_feature_flags()
+        assert off_flags["ppt_enabled"] is False and off_flags["ai_tone_enabled"] is False
 
     for on in ("1", "true", "yes", "on", ""):
         monkeypatch.setenv("SW_ENABLE_PPT", on)

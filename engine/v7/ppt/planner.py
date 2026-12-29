@@ -1106,12 +1106,17 @@ def render_from_deck_spec(
     deck_spec: dict[str, Any],
     *,
     blobs_root: Any = None,
+    cover_image_bytes: bytes | None = None,
 ) -> tuple[bytes, dict[str, Any]]:
     """按既有 DeckSpec JSON 0-Token 渲染 .pptx，并执行纯代码质检。"""
     from . import renderer as _renderer
     from . import verifier as _verifier
 
-    data, slide_count = _renderer.render_deck_bytes(deck_spec, blobs_root=blobs_root)
+    data, slide_count = _renderer.render_deck_bytes(
+        deck_spec,
+        blobs_root=blobs_root,
+        cover_image_bytes=cover_image_bytes,
+    )
     rules = get_readability_rules()
     report = _verifier.verify_pptx_bytes(
         data,

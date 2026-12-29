@@ -253,6 +253,14 @@ class AddGroupSessionBody(_StrictModel):
     occurred_date: str = ""
 
 
+class GenerateUnitImageBody(_StrictModel):
+    scene: Literal["poster", "cover", "illustration"] = "poster"
+    style: Literal["warm_community", "modern_poster", "paper_cut", "watercolor"] = "warm_community"
+    size: Literal["1024x1024", "1024x1536", "1536x1024"] = "1024x1024"
+    prompt: str = Field(default="", max_length=1500)
+    model: str = Field(default="", max_length=120)
+
+
 INBOX_OPENAPI_EXTRA: dict[str, Any] = {
     "requestBody": {
         "required": True,

@@ -28,6 +28,7 @@ class _PptRequestBody(BaseModel):
     custom_prompt: str = ""
     title: str = ""
     use_llm: bool = False
+    ai_cover_image: bool = False
     deck_spec: dict[str, Any] | None = None
 
 

@@ -35,6 +35,7 @@ from .v7_common import (
 from .v7_schemas import (
     BatchResolveInboxBody,
     DismissAuditBody,
+    GenerateUnitImageBody,
     INBOX_OPENAPI_EXTRA,
     MatchPhotosBody,
     ResolveInboxBody,
@@ -474,3 +475,85 @@ def api_v7_batch_resolve_inbox(
     invalidate_v7_dashboard_cache()
     aud = audit_engine.run_unit_audit(conn, unit_id, blobs_root=v7_blobs_root())
     return {"resolved_count": len(resolved), "errors": errors, "audit": aud}
+
+
+@router.post("/units/{unit_id}/ai-image")
+async def api_v7_generate_unit_ai_image(
+    unit_id: str,
+    body: GenerateUnitImageBody,
+    user=Depends(current_user),
+    conn=Depends(db),
+):
+    """为服务单元生成 AI 宣传海报/封面/插画，严格归入 extra_evidence（不混入真实活动照）。"""
+    from engine.feature_flags import is_image_gen_enabled
+    from engine import image_gen as _image_gen
+
+    if not is_image_gen_enabled():
+        raise HTTPException(503, "AI 配图未启用或未配置（请配置 IMAGE_GEN_BASE_URL / IMAGE_GEN_MODEL / IMAGE_GEN_API_KEY）")
+
+    unit, proj = require_v7_unit(conn, user, unit_id, write=True)
+    if (
+        unit.get("unit_kind") == "case"
+        and unit.get("case_owner_id")
+        and user.get("role") not in ("admin",)
+        and int(unit["case_owner_id"]) != int(user.get("id") or 0)
+    ):
+        from .v7_common import can_review_project
+        if not can_review_project(conn, user, proj):
+            raise HTTPException(403, "保密个案仅责任社工、项目督导与管理员可操作")
+
+    facts = repo.get_unit_facts(conn, unit_id) or {}
+    final_prompt = (body.prompt or "").strip() or _image_gen.build_activity_image_prompt(
+        unit, facts, proj, scene=body.scene, style=body.style,
+    )
+    try:
+        res = await run_in_threadpool(
+            _image_gen.generate_image,
+            final_prompt,
+            model=body.model,
+            size=body.size,
+        )
+    except _image_gen.ImageGenError as exc:
+        raise HTTPException(502, str(exc)) from None
+
+    scene_label = {"poster": "海报", "cover": "封面", "illustration": "插画"}.get(body.scene, "配图")
+    safe_title = "".join(ch for ch in str(unit.get("title") or "活动") if ch not in '\\/:*?"<>|\r\n')[:32] or "活动"
+    fname = f"AI{scene_label}-{safe_title}{res['ext']}"
+
+    asset = blob_store.put_blob(
+        conn,
+        res["bytes"],
+        orig_filename=fname,
+        project_id=proj["id"],
+        unit_id=unit_id,
+        mime_type=res["mime_type"],
+        media_kind="photo",
+        uploaded_by=str(user.get("username") or ""),
+        extracted_meta={
+            "collection_key": "extra_evidence",
+            "ai_generated": True,
+            "scene": body.scene,
+            "style": body.style,
+            "model": res["model"],
+            "size": res["size"],
+        },
+        blobs_root=v7_blobs_root(),
+    )
+    finish_v7_write(
+        conn,
+        user,
+        "v7_ai_image",
+        project=proj["slug"],
+        target=unit_id,
+        detail={"asset_id": asset["id"], "model": res["model"], "scene": body.scene, "size": res["size"]},
+    )
+    aid = asset["id"]
+    return {
+        "asset": asset,
+        "model": res["model"],
+        "size": res["size"],
+        "prompt": final_prompt,
+        "revised_prompt": res["revised_prompt"],
+        "preview_url": f"/api/v7/assets/{aid}/preview",
+        "download_url": f"/api/v7/assets/{aid}/download",
+    }

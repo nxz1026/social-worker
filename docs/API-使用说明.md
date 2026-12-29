@@ -1,7 +1,7 @@
 # 社工工作台 v7 API 使用说明
 
 > **版本基线**：2026-12-29（纯 v7 架构 · Wave 1–4 全生态重构与加固版）  
-> **线上规模**：**116 个路径 / 142 个 OpenAPI 操作**（含阶段汇报、跨项目日历 `.ics`、财务总台账、统一机构资料中心与持久站内通知）  
+> **线上规模**：**117 个路径 / 143 个 OpenAPI 操作**（含阶段汇报、跨项目日历 `.ics`、财务总台账、统一机构资料中心、持久站内通知与活动 AI 海报/配图）  
 > **主机占位**：文中统一使用 `<host>` 表示部署域名，线上入口为 `https://<host>/sw-api`（本机回环 `http://127.0.0.1:8001`）。
 
 本文件为全站唯一 API 文档，`GET /api/public/api-doc.md` 直接返回本文件原文，**不要另建副本**。
@@ -135,6 +135,7 @@
 | `GET` | `/api/v7/assets/{asset_id}/preview` | 登录 | 鉴权预览资产（严格内联 MIME 白名单：仅位图图片与 PDF 允许 inline 并附 `X-Content-Type-Options: nosniff` 与 `sandbox` CSP；`.html`/`.svg` 等非白名单类型强制 `Content-Disposition: attachment` + `application/octet-stream`） |
 | `PATCH` / `PUT` | `/api/v7/assets/{asset_id}/tags` | `editor` / `supervisor` / `admin` | 更新照片/资产标签与集合归类（`PUT` 为移动端兼容别名） |
 | `DELETE` | `/api/v7/units/{unit_id}/assets/{asset_id}` | `editor` / `supervisor` / `admin` | 从单元解绑资产 |
+| `POST` | `/api/v7/units/{unit_id}/ai-image` | `editor` / `supervisor` / `admin` | 调用已配置的 OpenAI 兼容文生图网关生成海报底图/封面/插画（`scene`/`style`/`size`/`prompt`/`model`）；严格隔离入库至 `extra_evidence`（`ai_generated: true`），绝不混入真实活动照；未配置返回 `503` |
 
 > **跨活动照片查重说明**：同字节重复按 `sha256` 自动拦截；跨活动真实活动现场照片感知哈希 `dHash <= 4` 相似降级为**可按指纹忽略的黄灯提醒**；标准化表单与票据扫描件（签到表、满意度调查表、物资领取表、排查记录表、发票、签字件等）不做 `dHash` 误报。
 
@@ -152,7 +153,7 @@
 | --- | --- | --- | --- |
 | `POST` | `/api/v7/projects/{project_id}/ppt/preview` | 登录（项目可读） | 预演筛选结果：时间范围 + 已开展硬校验双过滤（自动剔除保密个案 `case` 与小组父容器防重复统计） |
 | `POST` | `/api/v7/projects/{project_id}/ppt/plan` | 登录（项目可读） | 生成「数字便利贴」大纲 `DeckSpec` JSON（`use_llm` 默认 `false`，开启最多调 1 次 LLM；自动清洗简报 `.docx` 并提取内嵌图引用 `brief_photo_refs`，按日期升序排期并计算分项指标进度） |
-| `POST` | `/api/v7/projects/{project_id}/ppt/jobs` | 登录（项目可读） | 异步提交 `.pptx` 渲染任务（`202`）；支持传微调后的 `deck_spec` 走 **0 Token** 确定性渲染（真母版克隆、分项进度条/双图实景/纯百分比财务版式、`MPO`/大图自动转码、`notes_slide` 双模块备注与 `verifier` 质检摘要） |
+| `POST` | `/api/v7/projects/{project_id}/ppt/jobs` | 登录（项目可读） | 异步提交 `.pptx` 渲染任务（`202`）；支持传微调后的 `deck_spec` 走 **0 Token** 确定性渲染及可选 `ai_cover_image: true` 生成 AI 封面主题配图（失败自动降级原版封面） |
 | `GET` | `/api/v7/ppt/jobs/{job_id}` | 登录（校验项目权限） | 查询任务状态（`running \| done \| error`）与质检报告 `verify` |
 | `GET` | `/api/v7/ppt/jobs/{job_id}/download` | 登录（校验项目权限） | 下载已完成的 `.pptx` 文件 |
 
@@ -325,7 +326,7 @@ curl -X POST "https://<host>/sw-api/api/v7/units/<UNIT_ID>/deliverables/brief/wp
 | `GET` | `/api/sw/skill` | 登录 | 读取本系统 Skill 文档（Markdown） |
 | `GET` | `/api/public/api-doc.md` | 公开 | 免鉴权读取本文件（Markdown） |
 | `GET` | `/api/public/skill.md` | 公开 | 免鉴权读取 `docs/SKILL.md`（Markdown） |
-| `GET` | `/api/features` | 公开 | 查询独立模块开关：`{"ppt_enabled": bool, "ai_tone_enabled": bool}` |
+| `GET` | `/api/features` | 公开 | 查询独立模块开关：`{"ppt_enabled": bool, "ai_tone_enabled": bool, "image_gen_enabled": bool}` |
 | `GET` | `/api/public/desktop/latest.json` | 公开 | Windows Tauri 更新器清单（当前 `0.7.0`） |
 | `GET` | `/api/public/desktop/download/{filename}` | 公开 | 下载已签名 Windows 安装包（仅 `GET`） |
 

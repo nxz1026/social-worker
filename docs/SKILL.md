@@ -32,7 +32,8 @@
 | 小组动态加节 / 考勤矩阵 | `POST /api/v7/units/{uid}/sessions` · `GET .../attendance-matrix?format=json\|xlsx` |
 | 三脉冲打包 / 审阅流转 / 批注 | `POST .../packs/{pre_pack\|post_pack\|finance_pack\|case_pack}` · `POST .../workflow` · `POST .../review-comments` |
 | 批量审阅 / 阶段异步导出 | `POST /api/v7/projects/{pid}/units/batch-workflow` · `POST .../export-pack/jobs` |
-| 异步汇报 PPT v2（大纲/渲染/下载） | `POST /api/v7/projects/{pid}/ppt/{preview\|plan\|jobs}` · `GET /api/v7/ppt/jobs/{jid}` · `GET .../download` |
+| 活动 AI 海报 / 配图（不混入现场照） | `POST /api/v7/units/{uid}/ai-image`（`extra_evidence` + `ai_generated: true`） |
+| 异步汇报 PPT v2（大纲/渲染/下载） | `POST /api/v7/projects/{pid}/ppt/{preview\|plan\|jobs}`（可选 `ai_cover_image`） · `GET /api/v7/ppt/jobs/{jid}` · `GET .../download` |
 | AI 副驾 / 润色（保留事实） | `POST /api/copilot/chat` · `POST /api/materials/ai-tone/{detect\|rewrite\|rewrite-docx}` |
 | 机构资料中心（上传即索引） | `GET /api/kb/public/{docs\|search}` · `POST .../upload` · `POST .../from-deliverable` · `DELETE .../doc/{token}` |
 | 站内通知中心 / 自助改密 | `GET /api/notifications` · `POST /api/notifications/read` · `POST /api/me/password` |

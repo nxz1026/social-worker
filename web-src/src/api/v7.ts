@@ -561,8 +561,28 @@ export const v7Api = {
     fd.append('file', file, filename);
     return apiFetch<{ ok: boolean; text: string }>('/sw/transcribe', { method: 'POST', body: fd });
   },
-  getFeatures(): Promise<{ ppt_enabled: boolean; ai_tone_enabled: boolean }> {
+  getFeatures(): Promise<{ ppt_enabled: boolean; ai_tone_enabled: boolean; image_gen_enabled?: boolean }> {
     return apiFetch('/features');
+  },
+  generateUnitImage(
+    unitId: string,
+    body: {
+      scene?: 'poster' | 'cover' | 'illustration';
+      style?: 'warm_community' | 'modern_poster' | 'paper_cut' | 'watercolor';
+      size?: '1024x1024' | '1024x1536' | '1536x1024';
+      prompt?: string;
+      model?: string;
+    },
+  ) {
+    return apiFetch<{
+      asset: AssetItem;
+      model: string;
+      size: string;
+      prompt: string;
+      revised_prompt: string;
+      preview_url: string;
+      download_url: string;
+    }>(`/v7/units/${encodeURIComponent(unitId)}/ai-image`, { method: 'POST', body });
   },
   previewPpt(projectId: string, body: Record<string, unknown>) {
     return apiFetch(`/v7/projects/${encodeURIComponent(projectId)}/ppt/preview`, { method: 'POST', body });

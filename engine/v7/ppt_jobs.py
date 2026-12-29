@@ -91,9 +91,37 @@ def submit_ppt_job(
         from engine.v7.ppt.skill import get_readability_rules
 
         try:
+            cover_image_bytes: bytes | None = None
+            if params.get("ai_cover_image"):
+                try:
+                    from engine.feature_flags import is_image_gen_enabled
+                    from engine import image_gen as _image_gen
+
+                    if is_image_gen_enabled():
+                        deck_title = str(
+                            (params.get("deck_spec") or {}).get("title")
+                            or params.get("title")
+                            or "社区服务项目汇报"
+                        ).strip()
+                        prompt = _image_gen.build_activity_image_prompt(
+                            {"title": deck_title},
+                            {"target_audience": "社区居民与项目评审方"},
+                            {},
+                            scene="cover",
+                            style="warm_community",
+                        )
+                        cover_image_bytes = _image_gen.generate_image(prompt, size="1536x1024")["bytes"]
+                except Exception as exc:  # noqa: BLE001 - 封面配图失败静默降级
+                    log.warning("PPT 封面 AI 配图生成失败，已降级为默认封面 (%s): %s", job_id, exc)
+                    cover_image_bytes = None
+
             deck_spec = params.get("deck_spec")
             if isinstance(deck_spec, dict) and deck_spec.get("slides"):
-                data, verify = render_from_deck_spec(deck_spec, blobs_root=blobs_root)
+                data, verify = render_from_deck_spec(
+                    deck_spec,
+                    blobs_root=blobs_root,
+                    cover_image_bytes=cover_image_bytes,
+                )
                 title = str(deck_spec.get("title") or "项目汇报").strip() or "项目汇报"
                 purpose = str(deck_spec.get("purpose") or "evaluation")
                 filename = f"{title}-{purpose}.pptx"
@@ -122,6 +150,7 @@ def submit_ppt_job(
                         title=str(params.get("title") or ""),
                         blobs_root=blobs_root,
                         use_llm=bool(params.get("use_llm")),
+                        cover_image_bytes=cover_image_bytes,
                     )
                 included_count = int(info.get("included_count") or 0)
                 skipped_count = int(info.get("skipped_count") or 0)
