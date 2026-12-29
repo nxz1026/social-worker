@@ -13,10 +13,16 @@ from fastapi.responses import FileResponse, Response
 from api import state as api_state
 from api.deps import current_user, db
 from api.errors import ApiError
-from api.shared import audit as _audit_mod
 from engine import office_convert as _office_convert
 from engine.v7 import blob_store, db as _db
-from .v7_common import content_disposition, invalidate_v7_dashboard_cache, is_admin, require_v7_project, v7_blobs_root
+from .v7_common import (
+    content_disposition,
+    finish_v7_write,
+    is_admin,
+    require_v7_project,
+    require_v7_unit,
+    v7_blobs_root,
+)
 from .v7_schemas import UpdateAssetTagsBody
 
 log = logging.getLogger("social-work.v7.assets")
@@ -28,6 +34,10 @@ def _require_asset(conn: Any, user: dict[str, Any], asset_id: str, *, write: boo
     asset = blob_store.get_asset(conn, asset_id)
     if asset is None:
         raise HTTPException(404, f"资产不存在：{asset_id}")
+    uid = asset.get("unit_id")
+    if uid:
+        require_v7_unit(conn, user, str(uid), write=write, allow_deleted=True)
+        return asset
     pid = asset.get("project_id")
     if pid:
         require_v7_project(conn, user, str(pid), write=write)
@@ -139,12 +149,11 @@ def api_v7_preview_asset(asset_id: str, user=Depends(current_user), conn=Depends
     )
 
 
-@router.api_route("/assets/{asset_id}/tags", methods=["PATCH", "PUT"])
-def api_v7_update_asset_tags(
+def _do_update_asset_tags(
     asset_id: str,
     body: UpdateAssetTagsBody,
-    user=Depends(current_user),
-    conn=Depends(db),
+    user: dict[str, Any],
+    conn: Any,
 ):
     """更新照片的报销品名胶囊标签（`matched_items`）及可选归类目录（`collection_key`）。"""
     asset = _require_asset(conn, user, asset_id, write=True)
@@ -159,12 +168,28 @@ def api_v7_update_asset_tags(
         (_db.json_dumps(meta), asset_id),
     )
     conn.commit()
-    invalidate_v7_dashboard_cache()
-    try:
-        _audit_mod.audit(conn, user.get("id"), "v7_update_asset_tags", target=asset_id, detail=meta)
-    except Exception:
-        pass
+    finish_v7_write(conn, user, "v7_update_asset_tags", target=asset_id, detail=meta)
     return blob_store.get_asset(conn, asset_id)
+
+
+@router.patch("/assets/{asset_id}/tags", operation_id="api_v7_patch_asset_tags")
+def api_v7_patch_asset_tags(
+    asset_id: str,
+    body: UpdateAssetTagsBody,
+    user=Depends(current_user),
+    conn=Depends(db),
+):
+    return _do_update_asset_tags(asset_id, body, user, conn)
+
+
+@router.put("/assets/{asset_id}/tags", operation_id="api_v7_put_asset_tags")
+def api_v7_put_asset_tags(
+    asset_id: str,
+    body: UpdateAssetTagsBody,
+    user=Depends(current_user),
+    conn=Depends(db),
+):
+    return _do_update_asset_tags(asset_id, body, user, conn)
 
 
 @sw_router.post("/api/sw/transcribe")

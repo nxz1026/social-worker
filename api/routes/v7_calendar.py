@@ -3,7 +3,8 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-from datetime import date, datetime
+import logging
+from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -16,12 +17,14 @@ from api.deps import current_user, db
 from engine.v7 import db as _db, repo
 from .v7_common import allowed_project_keys
 
+log = logging.getLogger("social-work.v7.calendar")
 router = APIRouter(prefix="/api/v7", tags=["v7-calendar"])
 
 
 def _ics_secret() -> bytes:
     key = _keysafe._load_or_create_key(api_state.ROOT)
-    return key if isinstance(key, bytes) else str(key).encode("utf-8")
+    master = key if isinstance(key, bytes) else str(key).encode("utf-8")
+    return hmac.new(master, b"sw-ics-feed-key-v1", hashlib.sha256).digest()
 
 
 def _sign_ics_token(user_id: int) -> str:
@@ -100,12 +103,54 @@ def _collect_calendar_items(
                     "route": f"#/units/{u['id']}",
                 })
 
-    # 读取居民待回访提醒（表不存在或异常时静默跳过）
+    # 读取居民待回访提醒（严格按项目权限与 active 状态隔离）
     try:
-        rows = _db.fetchall_dict(
-            conn,
-            "SELECT id, name, next_follow_at FROM people WHERE next_follow_at IS NOT NULL AND next_follow_at <> '' LIMIT 200",
-        )
+        if allowed is None:
+            rows = _db.fetchall_dict(
+                conn,
+                "SELECT id, name, next_follow_at FROM people "
+                "WHERE status = 'active' AND next_follow_at IS NOT NULL "
+                "AND CAST(next_follow_at AS TEXT) <> '' LIMIT 200",
+            )
+        else:
+            proj_keys = set(allowed)
+            for proj in projects:
+                for k in (proj.get("id"), proj.get("slug"), proj.get("name")):
+                    s = str(k or "").strip()
+                    if s:
+                        proj_keys.add(s)
+            if proj_keys:
+                sorted_keys = sorted(proj_keys)
+                placeholders = ", ".join(["%s"] * len(sorted_keys))
+                rows = _db.fetchall_dict(
+                    conn,
+                    f"""
+                    SELECT p.id, p.name, p.next_follow_at
+                    FROM people p
+                    WHERE p.status = 'active'
+                      AND p.next_follow_at IS NOT NULL
+                      AND CAST(p.next_follow_at AS TEXT) <> ''
+                      AND (
+                        NOT EXISTS (SELECT 1 FROM person_projects pp WHERE pp.person_id = p.id)
+                        OR EXISTS (SELECT 1 FROM person_projects pp WHERE pp.person_id = p.id AND pp.project IN ({placeholders}))
+                      )
+                    LIMIT 200
+                    """,
+                    tuple(sorted_keys),
+                )
+            else:
+                rows = _db.fetchall_dict(
+                    conn,
+                    """
+                    SELECT p.id, p.name, p.next_follow_at
+                    FROM people p
+                    WHERE p.status = 'active'
+                      AND p.next_follow_at IS NOT NULL
+                      AND CAST(p.next_follow_at AS TEXT) <> ''
+                      AND NOT EXISTS (SELECT 1 FROM person_projects pp WHERE pp.person_id = p.id)
+                    LIMIT 200
+                    """,
+                )
         for r in rows:
             raw_d = str(r.get("next_follow_at") or "").strip()[:10]
             if _in_range(raw_d):
@@ -119,8 +164,12 @@ def _collect_calendar_items(
                     "status": "pending",
                     "route": "#/people",
                 })
-    except Exception:
-        pass
+    except Exception as exc:
+        log.debug("日历读取居民待回访失败，已跳过: %s", exc)
+        try:
+            conn.rollback()
+        except Exception:
+            pass
 
     items.sort(key=lambda x: (x["date"], x["kind"], x["title"]))
     return items
@@ -164,7 +213,7 @@ def api_v7_calendar_ics_feed(token: str, conn=Depends(db)):
         "projects": _auth_mod.user_projects(conn, row["id"], row["role"]),
     }
     items = _collect_calendar_items(conn, user)
-    stamp = datetime.utcnow().strftime("%Y%m%dT%H%M%SZ")
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     lines = [
         "BEGIN:VCALENDAR",
         "VERSION:2.0",
@@ -189,4 +238,8 @@ def api_v7_calendar_ics_feed(token: str, conn=Depends(db)):
             "END:VEVENT",
         ])
     lines.append("END:VCALENDAR")
-    return PlainTextResponse("\r\n".join(lines) + "\r\n", media_type="text/calendar; charset=utf-8")
+    return PlainTextResponse(
+        "\r\n".join(lines) + "\r\n",
+        media_type="text/calendar; charset=utf-8",
+        headers={"Cache-Control": "private, no-store"},
+    )

@@ -4,8 +4,10 @@
 """
 from __future__ import annotations
 
+import logging
 import os
 import re
+import tempfile
 from pathlib import Path
 
 import yaml
@@ -18,6 +20,8 @@ from api.state import ROOT
 from engine.common import manifest_file as _common_manifest_file
 from engine.v7 import db as _v7_db
 from pydantic import BaseModel, Field
+
+log = logging.getLogger("social-work.kb")
 
 def _manifest_file() -> Path:
     return _common_manifest_file(ROOT)
@@ -256,8 +260,12 @@ def kb_docs(category: str = "", source_kind: str = "", q: str = "",
                     "archived_at": str(r.get("created_at") or ""),
                     "status": "indexed",
                 })
-        except Exception:
-            pass
+        except Exception as exc:
+            log.warning("知识库文档列表 DB 查询失败: %s", exc)
+            try:
+                conn.rollback()
+            except Exception:
+                pass
     if not source_kind or source_kind == "shared":
         entries = _sorted(_shared_entries())
         if category:
@@ -317,6 +325,12 @@ def kb_delete_doc(token: str, user=Depends(current_user), conn=Depends(db)):
         raise HTTPException(403, "无写权限（需 editor/supervisor/admin 且非只读 Key）")
     if not token.startswith("kbd_"):
         raise HTTPException(400, "仅支持删除通过资料中心入库的文档")
+    row = _v7_db.fetchone_dict(conn, "SELECT id, uploaded_by FROM kb_documents WHERE id = %s", (token,))
+    if not row:
+        raise HTTPException(404, "文档不存在")
+    role = str(user.get("role") or "")
+    if role not in ("admin", "supervisor") and str(row.get("uploaded_by") or "") != str(user.get("username") or ""):
+        raise HTTPException(403, "仅上传者本人、督导或管理员可删除该文档")
     rc = _v7_db.execute_write(conn, "DELETE FROM kb_documents WHERE id = %s", (token,))
     conn.commit()
     if int(rc or 0) <= 0:
@@ -362,8 +376,12 @@ def kb_search(q: str, limit: int = Query(10, ge=1, le=50),
                     "text": snippet,
                     "score": 1.0 if all(t.lower() in (str(r.get("title") or "") + " " + body).lower() for t in tokens) else 0.7,
                 })
-        except Exception:
-            pass
+        except Exception as exc:
+            log.warning("知识库检索 DB 查询失败，降级后端检索: %s", exc)
+            try:
+                conn.rollback()
+            except Exception:
+                pass
 
     if items:
         return {"items": items[:limit], "backend": "pg_index", "degraded": False}
@@ -392,7 +410,9 @@ def kb_from_deliverable(
     from api.routes.v7_common import require_v7_unit, v7_blobs_root
     from engine.v7 import blob_store, repo as v7_repo
 
-    unit, proj = require_v7_unit(conn, user, body.unit_id, write=False)
+    unit, proj = require_v7_unit(conn, user, body.unit_id, write=True)
+    if unit.get("unit_kind") == "case":
+        raise HTTPException(403, "个案档案受保密伦理保护，禁止发布到公共知识库")
     dlv = v7_repo.get_deliverable(conn, proj["id"], body.deliverable_key, unit_id=body.unit_id)
     if not dlv or not dlv.get("current_asset_id"):
         raise HTTPException(404, "交付物不存在或尚未生成")
@@ -461,9 +481,10 @@ def kb_upload(
 
     h = hashlib.sha256()
     size = 0
-    tmp_path = target_path.with_suffix(target_path.suffix + ".tmp")
+    fd, tmp_name = tempfile.mkstemp(prefix=".kb-", suffix=".tmp", dir=str(target_dir))
+    tmp_path = Path(tmp_name)
     try:
-        with tmp_path.open("wb") as out:
+        with os.fdopen(fd, "wb") as out:
             while True:
                 chunk = file.file.read(1024 * 1024)
                 if not chunk:
@@ -482,7 +503,11 @@ def kb_upload(
     token = f"local-{sha[:16]}"
     if conn is not None:
         try:
-            content_text = _extract_doc_text(target_path.read_bytes(), target_path.name)
+            text_exts = {".md", ".txt", ".csv", ".docx", ".pdf"}
+            if target_path.suffix.lower() in text_exts and size <= 20 * 1024 * 1024:
+                content_text = _extract_doc_text(target_path.read_bytes(), target_path.name)
+            else:
+                content_text = ""
             rec = _insert_kb_doc(
                 conn,
                 title=Path(target_path.name).stem,
@@ -493,8 +518,12 @@ def kb_upload(
                 uploaded_by=str(user.get("username") or ""),
             )
             token = rec["id"]
-        except Exception:
-            pass
+        except Exception as exc:
+            log.warning("知识库上传入索引失败 (%s): %s", target_path.name, exc)
+            try:
+                conn.rollback()
+            except Exception:
+                pass
         audit(conn, user.get("id"), "kb_upload", SHARED, target_path.name,
               {"sha256": sha, "size": size, "token": token, "category": cat},
               request.client.host if request.client else "")

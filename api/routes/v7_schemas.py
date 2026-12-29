@@ -184,11 +184,6 @@ class DismissAuditBody(_StrictModel):
     reason: str = "已核实无误"
 
 
-class MatchPhotosBody(_StrictModel):
-    target_items: list[str] | None = None
-    apply_tags: bool = True
-
-
 class UpdateAssetTagsBody(_StrictModel):
     matched_items: list[str] | None = None
     collection_key: str | None = None

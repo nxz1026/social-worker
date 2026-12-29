@@ -1,6 +1,7 @@
 """v7 API 路由公共辅助：Blob 路径解析、项目/单元 RBAC 鉴权与下载响应头。"""
 from __future__ import annotations
 
+import logging
 import threading
 import time
 import urllib.parse
@@ -15,10 +16,17 @@ from api.settings import SETTINGS
 from engine.v7 import db as _db
 from engine.v7 import repo as _repo
 
+log = logging.getLogger("social-work.v7.common")
+
 _DASHBOARD_CACHE_LOCK = threading.Lock()
 _DASHBOARD_CACHE: dict[tuple[Any, ...], tuple[float, dict[str, Any]]] = {}
 _DASHBOARD_CACHE_EPOCH = 0
 _DASHBOARD_CACHE_TTL_SEC = 30.0
+
+
+def get_v7_dashboard_cache_epoch() -> int:
+    with _DASHBOARD_CACHE_LOCK:
+        return _DASHBOARD_CACHE_EPOCH
 
 
 def invalidate_v7_dashboard_cache() -> None:
@@ -52,8 +60,12 @@ def finish_v7_write(
             detail=detail or {},
             ip=client_ip_of(request),
         )
-    except Exception:
-        pass
+    except Exception as exc:
+        log.warning("审计日志写入失败 (%s): %s", action, exc)
+        try:
+            conn.rollback()
+        except Exception:
+            pass
 
 
 def get_v7_dashboard_cache(user_key: tuple[Any, ...]) -> dict[str, Any] | None:
@@ -65,9 +77,16 @@ def get_v7_dashboard_cache(user_key: tuple[Any, ...]) -> dict[str, Any] | None:
     return None
 
 
-def set_v7_dashboard_cache(user_key: tuple[Any, ...], payload: dict[str, Any]) -> None:
+def set_v7_dashboard_cache(
+    user_key: tuple[Any, ...],
+    payload: dict[str, Any],
+    *,
+    expected_epoch: int | None = None,
+) -> None:
     now = time.monotonic()
     with _DASHBOARD_CACHE_LOCK:
+        if expected_epoch is not None and expected_epoch != _DASHBOARD_CACHE_EPOCH:
+            return
         if len(_DASHBOARD_CACHE) > 64:
             _DASHBOARD_CACHE.clear()
         _DASHBOARD_CACHE[(user_key, _DASHBOARD_CACHE_EPOCH)] = (now, payload)
@@ -206,24 +225,41 @@ def require_v7_project(
     return proj
 
 
+def can_access_unit(conn: Any, user: dict[str, Any], unit: dict[str, Any], proj: dict[str, Any]) -> bool:
+    """个案保密隔离：指定 case_owner_id 的个案仅 admin / 项目督导 / 责任社工本人可访问。"""
+    if unit.get("unit_kind") != "case":
+        return True
+    owner_id = unit.get("case_owner_id")
+    if owner_id is None:
+        return True
+    if is_admin(user):
+        return True
+    if is_supervisor(user) and _project_access_level(conn, user, proj) is not None:
+        return True
+    return int(user.get("id") or 0) == int(owner_id)
+
+
 def require_v7_unit(
     conn: Any,
     user: dict[str, Any],
     unit_id: str,
     *,
     write: bool = False,
+    allow_deleted: bool = False,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    """加载服务单元与所属项目，并执行项目级 RBAC 校验。"""
+    """加载服务单元与所属项目，并执行项目级 RBAC、软删与个案保密隔离校验。"""
     unit = _repo.get_unit(conn, unit_id)
-    if unit is None:
+    if unit is None or (not allow_deleted and unit.get("deleted_at")):
         raise HTTPException(404, f"服务单元不存在：{unit_id}")
     proj = require_v7_project(conn, user, unit["project_id"], write=write)
+    if not can_access_unit(conn, user, unit, proj):
+        raise HTTPException(403, "个案档案受保密伦理保护，仅责任社工与授权督导可见")
     return unit, proj
 
 
 def content_disposition(filename: str, *, inline: bool = False) -> str:
     """RFC 5987 UTF-8 编码下载/内联响应头，安全兼容中文文件名。"""
-    safe = str(filename or "file").replace("\r", "").replace("\n", "").replace('"', "_")
+    safe = str(filename or "file").replace("\r", "").replace("\n", "").replace("\\", "_").replace('"', "_")
     mode = "inline" if inline else "attachment"
     quoted = urllib.parse.quote(safe, safe="")
     return f"{mode}; filename=\"{safe.encode('ascii', 'ignore').decode('ascii') or 'file'}\"; filename*=UTF-8''{quoted}"

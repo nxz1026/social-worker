@@ -160,13 +160,14 @@ def load(path: str | Path | None = None) -> Settings:
         raise RuntimeError(
             "未配置数据库连接：设置环境变量 SOCIALWORK_DB_DSN，或在 config/api.yaml 填 db.dsn")
 
-    cors_origins = str_list(server.get("cors_origins") or ["*"], "server.cors_origins")
+    raw_cors = server.get("cors_origins")
+    cors_origins = str_list(["*"] if raw_cors is None else raw_cors, "server.cors_origins")
     # 生产环境通配来源等于把 API 暴露给任意站点。原来是只告警不阻断，
     # 意味着漏配一次就静默放行（审计 C-05）。现在改为 fail closed：
     # 生产 + 通配 → 直接拒绝启动，逼部署时显式配置。
     # 确实需要通配（例如内网全同源反代）时，显式设
     # SOCIAL_WORK_ALLOW_WILDCARD_CORS=1 放行，把风险变成一次有意识的决定。
-    if cors_origins == ["*"] and os.environ.get(
+    if any(str(o).strip() == "*" for o in cors_origins) and os.environ.get(
             "SOCIAL_WORK_ENV", "").strip().lower() == "production":
         if os.environ.get("SOCIAL_WORK_ALLOW_WILDCARD_CORS", "").strip() != "1":
             raise RuntimeError(

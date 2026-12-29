@@ -11,15 +11,14 @@ from fastapi.responses import Response
 
 from api.deps import current_user, db
 from api.routes import client_ops as _client_ops
-from api.shared import audit as _audit_mod
 from engine import suites
 from engine.v7 import audit_engine, blob_store, db as _db, exporter, inbox_pipeline, repo, series_and_case
 from .v7_common import (
+    can_access_unit,
     can_review_project,
     content_disposition,
     finish_v7_write,
     invalidate_v7_dashboard_cache,
-    is_admin,
     read_upload_bounded,
     require_v7_project,
     require_v7_unit,
@@ -37,22 +36,45 @@ from .v7_schemas import (
     WorkflowBody,
 )
 
-
-def _check_case_confidentiality(conn, user: dict[str, Any], unit: dict[str, Any], proj: dict[str, Any]) -> None:
-    """个案保密隔离：当个案指定了 case_owner_id 时，仅 admin / 项目督导 / 责任社工本人可访问。"""
-    if unit.get("unit_kind") != "case":
-        return
-    owner_id = unit.get("case_owner_id")
-    if owner_id is None:
-        return
-    if can_review_project(conn, user, proj):
-        return
-    if int(user.get("id") or 0) == int(owner_id):
-        return
-    raise HTTPException(403, "个案档案受保密伦理保护，仅责任社工与授权督导可见")
-
 log = logging.getLogger("social-work.v7.units")
 router = APIRouter(prefix="/api/v7", tags=["v7-units"])
+
+
+def _check_case_confidentiality(conn: Any, user: dict[str, Any], unit: dict[str, Any], proj: dict[str, Any]) -> None:
+    """兼容旧调用签名，委托至公共 can_access_unit。"""
+    if not can_access_unit(conn, user, unit, proj):
+        raise HTTPException(403, "个案档案受保密伦理保护，仅责任社工与授权督导可见")
+
+
+def _has_person_projects_table(conn: Any) -> bool:
+    if _db.is_sqlite(conn):
+        row = _db.fetchone_dict(conn, "SELECT name FROM sqlite_master WHERE type='table' AND name='person_projects'")
+        return bool(row)
+    row = _db.fetchone_dict(conn, "SELECT to_regclass('public.person_projects') AS tbl")
+    return bool(row and row.get("tbl"))
+
+
+def _validate_person_in_project(conn: Any, proj: dict[str, Any], person_id: int) -> None:
+    row = _db.fetchone_dict(conn, "SELECT id FROM people WHERE id = %s", (person_id,))
+    if not row:
+        raise HTTPException(404, f"人员不存在：{person_id}")
+    if not _has_person_projects_table(conn):
+        return
+    proj_rows = _db.fetchall_dict(conn, "SELECT project FROM person_projects WHERE person_id = %s", (person_id,))
+    if not proj_rows:
+        return  # 公共库人员允许加入
+    proj_keys = {
+        str(proj.get("id") or "").strip(),
+        str(proj.get("slug") or "").strip(),
+        str(proj.get("name") or "").strip(),
+    }
+    alias_rows = _db.fetchall_dict(
+        conn, "SELECT alias_name FROM v7_project_aliases WHERE project_id = %s", (proj["id"],)
+    )
+    proj_keys.update(str(r.get("alias_name") or "").strip() for r in alias_rows)
+    person_projs = {str(r.get("project") or "").strip() for r in proj_rows}
+    if not (person_projs & proj_keys):
+        raise HTTPException(403, f"人员 {person_id} 不属于当前项目或公共库")
 
 
 def _now_iso() -> str:
@@ -89,6 +111,8 @@ def api_v7_list_units(
     )
     out: list[dict[str, Any]] = []
     for u in units:
+        if not can_access_unit(conn, user, u, proj):
+            continue
         facts = repo.get_unit_facts(conn, u["id"]) or {}
         aud_sum = repo.parse_unit_audit_summary(u)
         pending_row = _db.fetchone_dict(
@@ -171,7 +195,6 @@ def api_v7_create_unit(
 def api_v7_get_unit_workspace(unit_id: str, user=Depends(current_user), conn=Depends(db)):
     """前端工作台首屏单请求聚合：一次返回事实卡、速记、支出、配图、交付物、收件箱与红黄灯体检。"""
     unit, proj = require_v7_unit(conn, user, unit_id)
-    _check_case_confidentiality(conn, user, unit, proj)
     pid = proj["id"]
     suite_name = str(proj.get("suite_id") or suites.DEFAULT_SUITE_NAME)
     profile = suites.suite_unit_profile(suite_name, unit_kind=str(unit.get("unit_kind") or "activity"))
@@ -219,18 +242,16 @@ def api_v7_update_unit(
     conn=Depends(db),
 ):
     unit, proj = require_v7_unit(conn, user, unit_id, write=True)
-    _check_case_confidentiality(conn, user, unit, proj)
     updated = repo.update_unit(conn, unit_id, body.model_dump(exclude_unset=True))
     invalidate_v7_dashboard_cache()
     return {"unit": updated}
 
 
-@router.api_route("/units/{unit_id}/facts", methods=["PATCH", "PUT"])
-def api_v7_update_unit_facts(
+def _do_update_unit_facts(
     unit_id: str,
     body: UpdateFactsBody,
-    user=Depends(current_user),
-    conn=Depends(db),
+    user: dict[str, Any],
+    conn: Any,
 ):
     """局部更新事实卡（仅实质变化递增 `facts_rev`），可选同步更新费用明细与配图槽位（单事务原子提交）。"""
     unit, proj = require_v7_unit(conn, user, unit_id, write=True)
@@ -279,7 +300,6 @@ def api_v7_update_unit_facts(
             pass
         raise
 
-    invalidate_v7_dashboard_cache()
     _safe_audit(
         conn,
         user,
@@ -295,6 +315,26 @@ def api_v7_update_unit_facts(
         "photo_slots": repo.list_photo_slots(conn, unit_id),
         "audit": aud,
     }
+
+
+@router.patch("/units/{unit_id}/facts", operation_id="api_v7_patch_unit_facts")
+def api_v7_patch_unit_facts(
+    unit_id: str,
+    body: UpdateFactsBody,
+    user=Depends(current_user),
+    conn=Depends(db),
+):
+    return _do_update_unit_facts(unit_id, body, user, conn)
+
+
+@router.put("/units/{unit_id}/facts", operation_id="api_v7_put_unit_facts")
+def api_v7_put_unit_facts(
+    unit_id: str,
+    body: UpdateFactsBody,
+    user=Depends(current_user),
+    conn=Depends(db),
+):
+    return _do_update_unit_facts(unit_id, body, user, conn)
 
 
 @router.delete("/units/{unit_id}/assets/{asset_id}")
@@ -314,7 +354,6 @@ def api_v7_unbind_unit_asset(
     _db.execute_write(conn, "UPDATE v7_deliverables SET current_asset_id = NULL WHERE unit_id = %s AND current_asset_id = %s", (unit_id, asset_id))
     _db.execute_write(conn, "UPDATE v7_deliverables SET signed_asset_id = NULL WHERE unit_id = %s AND signed_asset_id = %s", (unit_id, asset_id))
     conn.commit()
-    invalidate_v7_dashboard_cache()
     _safe_audit(conn, user, "v7_unbind_unit_asset", project=proj["slug"], target=unit_id, detail={"asset_id": asset_id})
     aud = audit_engine.run_unit_audit(conn, unit_id, blobs_root=v7_blobs_root())
     return {"ok": True, "asset_id": asset_id, "audit": aud}
@@ -339,7 +378,6 @@ def api_v7_add_unit_note(
         source=body.source or "web",
         author=str(user.get("username") or ""),
     )
-    invalidate_v7_dashboard_cache()
     _safe_audit(conn, user, "v7_add_unit_note", project=proj["slug"], target=unit_id)
     return note
 
@@ -351,12 +389,14 @@ def api_v7_put_participants(
     user=Depends(current_user),
     conn=Depends(db),
 ):
-    unit, _proj = require_v7_unit(conn, user, unit_id, write=True)
+    unit, proj = require_v7_unit(conn, user, unit_id, write=True)
     items = (
         [it.model_dump() for it in body.items]
         if body.items is not None
         else [{"person_id": body.person_id, "role": body.role, "attended": body.attended, "note": body.note}]
     )
+    for it in items:
+        _validate_person_in_project(conn, proj, int(it["person_id"]))
     for it in items:
         repo.upsert_participant(
             conn,
@@ -381,12 +421,15 @@ def api_v7_workflow_transition(
     conn=Depends(db),
 ):
     """督导审阅流转：submit（有红灯返 422 阻断，仅黄灯放行）/ approve / reject / reopen。"""
-    unit, proj = require_v7_unit(conn, user, unit_id, write=True)
+    unit, proj = require_v7_unit(conn, user, unit_id, write=False)
     action = body.action
     comment = body.comment.strip()
     username = str(user.get("username") or "")
+    is_conf_case = unit.get("unit_kind") == "case" and unit.get("case_owner_id") is not None
+    notify_title = "保密个案" if is_conf_case else str(unit["title"])
 
     if action == "submit":
+        require_v7_project(conn, user, proj["id"], write=True)
         aud = audit_engine.run_unit_audit(conn, unit_id, blobs_root=v7_blobs_root())
         if not aud["can_submit_review"]:
             raise HTTPException(
@@ -411,11 +454,10 @@ def api_v7_workflow_transition(
             conn,
             proj["slug"],
             kind="review_submitted",
-            title=f"待督导审阅：{unit['title']}",
+            title=f"待督导审阅：{notify_title}",
             body=f"项目：{proj.get('short_name') or proj['slug']}（{username} 已提交）",
             route=f"#/units/{unit_id}",
         )
-        invalidate_v7_dashboard_cache()
         _safe_audit(conn, user, "v7_workflow_submit", project=proj["slug"], target=unit_id, detail={"comment": comment})
         return {"unit": updated, "audit": aud}
 
@@ -436,26 +478,41 @@ def api_v7_workflow_transition(
             author_name=username,
             action=action,
         )
-        _safe_push_event(
-            _client_ops.push_desktop_event_to_project_writers,
-            conn,
-            proj["slug"],
-            kind="review_approved" if action == "approve" else "review_rejected",
-            title=f"督导{'已通过' if action == 'approve' else '已驳回'}：{unit['title']}",
-            body=comment or f"审阅人：{username}",
-            route=f"#/units/{unit_id}",
-        )
-        invalidate_v7_dashboard_cache()
+        if is_conf_case:
+            _safe_push_event(
+                _client_ops.push_desktop_event,
+                int(unit["case_owner_id"]),
+                kind="review_approved" if action == "approve" else "review_rejected",
+                title=f"督导{'已通过' if action == 'approve' else '已驳回'}：保密个案",
+                body=f"审阅人：{username}",
+                route=f"#/units/{unit_id}",
+                conn=conn,
+            )
+        else:
+            _safe_push_event(
+                _client_ops.push_desktop_event_to_project_writers,
+                conn,
+                proj["slug"],
+                kind="review_approved" if action == "approve" else "review_rejected",
+                title=f"督导{'已通过' if action == 'approve' else '已驳回'}：{notify_title}",
+                body=comment or f"审阅人：{username}",
+                route=f"#/units/{unit_id}",
+            )
         _safe_audit(conn, user, f"v7_workflow_{action}", project=proj["slug"], target=unit_id, detail={"comment": comment})
         return {"unit": updated}
 
     if action == "reopen":
+        if unit.get("workflow_stage") == "approved":
+            if not can_review_project(conn, user, proj):
+                raise HTTPException(403, "已通过单元仅管理员或授权督导可重开")
+        else:
+            require_v7_project(conn, user, proj["id"], write=True)
         updated = repo.update_unit(
             conn,
             unit_id,
             {"workflow_stage": "draft", "workflow_note": comment, "workflow_by": username, "workflow_at": _now_iso()},
         )
-        invalidate_v7_dashboard_cache()
+        _safe_audit(conn, user, "v7_workflow_reopen", project=proj["slug"], target=unit_id, detail={"comment": comment})
         return {"unit": updated}
 
     raise HTTPException(400, f"不支持的流转动作：{action}")
@@ -466,7 +523,6 @@ def api_v7_soft_delete_unit(unit_id: str, user=Depends(current_user), conn=Depen
     """软删除服务单元（移入回收站，可随时恢复）。"""
     unit, proj = require_v7_unit(conn, user, unit_id, write=True)
     deleted = repo.soft_delete_unit(conn, unit_id)
-    invalidate_v7_dashboard_cache()
     _safe_audit(conn, user, "v7_delete_unit", project=proj["slug"], target=unit_id, detail={"title": unit.get("title")})
     return {"ok": True, "unit": deleted}
 
@@ -474,9 +530,8 @@ def api_v7_soft_delete_unit(unit_id: str, user=Depends(current_user), conn=Depen
 @router.post("/units/{unit_id}/restore")
 def api_v7_restore_unit(unit_id: str, user=Depends(current_user), conn=Depends(db)):
     """从回收站恢复软删除的服务单元。"""
-    unit, proj = require_v7_unit(conn, user, unit_id, write=True)
+    unit, proj = require_v7_unit(conn, user, unit_id, write=True, allow_deleted=True)
     restored = repo.restore_unit(conn, unit_id)
-    invalidate_v7_dashboard_cache()
     _safe_audit(conn, user, "v7_restore_unit", project=proj["slug"], target=unit_id, detail={"title": unit.get("title")})
     return {"ok": True, "unit": restored}
 

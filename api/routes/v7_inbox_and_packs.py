@@ -11,10 +11,8 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from api import user_creds as _user_creds
 from api.deps import current_user, db
-from api.shared import audit as _audit_mod
-from engine import ai_tone as _ai_tone
+from api.shared import audit as _audit_mod  # noqa: F401 - 供测试 monkeypatch
 from engine import llm_client as _llm_client
-from engine.feature_flags import is_ai_tone_enabled
 from engine.v7 import (
     audit_engine,
     blob_store,
@@ -37,7 +35,6 @@ from .v7_schemas import (
     DismissAuditBody,
     GenerateUnitImageBody,
     INBOX_OPENAPI_EXTRA,
-    MatchPhotosBody,
     ResolveInboxBody,
     RollbackBody,
     RunPackBody,
@@ -116,8 +113,12 @@ async def api_v7_ingest_inbox(
             ):
                 try:
                     item = inbox_pipeline.resolve_inbox_item(conn, item["id"], decision="apply")
-                except Exception:
-                    pass
+                except Exception as exc:
+                    log.debug("收件箱自动入账跳过 (%s): %s", item.get("id"), exc)
+                    try:
+                        conn.rollback()
+                    except Exception:
+                        pass
             created.append(item)
         if raw_text:
             item = await run_in_threadpool(
@@ -132,7 +133,10 @@ async def api_v7_ingest_inbox(
             )
             created.append(item)
     else:
-        raw_body = await request.json()
+        try:
+            raw_body = await request.json()
+        except ValueError:
+            raise HTTPException(400, "请求体必须是合法 JSON") from None
         try:
             parsed = _InboxJsonBody.model_validate(raw_body or {})
         except ValidationError as exc:
@@ -187,6 +191,8 @@ def api_v7_resolve_inbox(
         )
     except PermissionError as exc:
         raise HTTPException(403, str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
     finish_v7_write(conn, user, "v7_resolve_inbox", project=proj["slug"], target=inbox_id, detail={"decision": decision})
     aud = audit_engine.run_unit_audit(conn, str(row["unit_id"]), blobs_root=v7_blobs_root()) if row.get("unit_id") else None
     return {"item": item, "audit": aud}
@@ -345,15 +351,6 @@ async def api_v7_wps_sync_deliverable(
                 },
             )
 
-    old_bytes: bytes | None = None
-    if existing and existing.get("current_asset_id"):
-        try:
-            old_asset = blob_store.get_asset(conn, existing["current_asset_id"])
-            if old_asset and old_asset.get("blob_rel_path"):
-                old_bytes = blob_store.read_blob(old_asset["blob_rel_path"], blobs_root=broot)
-        except Exception as exc:  # noqa: BLE001 - 旧文件读取失败不影响回传
-            log.debug("读取旧交付物 bytes 失败，跳过 diff 采集: %s", exc)
-
     raw = await read_upload_bounded(file)
     if not raw:
         raise HTTPException(400, "上传文件内容为空")
@@ -492,15 +489,6 @@ async def api_v7_generate_unit_ai_image(
         raise HTTPException(503, "AI 配图未启用或未配置（请配置 IMAGE_GEN_BASE_URL / IMAGE_GEN_MODEL / IMAGE_GEN_API_KEY）")
 
     unit, proj = require_v7_unit(conn, user, unit_id, write=True)
-    if (
-        unit.get("unit_kind") == "case"
-        and unit.get("case_owner_id")
-        and user.get("role") not in ("admin",)
-        and int(unit["case_owner_id"]) != int(user.get("id") or 0)
-    ):
-        from .v7_common import can_review_project
-        if not can_review_project(conn, user, proj):
-            raise HTTPException(403, "保密个案仅责任社工、项目督导与管理员可操作")
 
     facts = repo.get_unit_facts(conn, unit_id) or {}
     final_prompt = (body.prompt or "").strip() or _image_gen.build_activity_image_prompt(
