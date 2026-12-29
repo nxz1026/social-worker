@@ -82,6 +82,53 @@ def _run_in_process(audio_path: Path, language: str, model_name: str) -> dict[st
     return {"text": text, "language": getattr(info, "language", None) or language}
 
 
+def _run_new_api_asr(data: bytes, filename: str, lang: str) -> dict[str, Any] | None:
+    """优先调用 OpenAI 兼容 /audio/transcriptions（如本机 New API 的 whisper-small）。"""
+    base = (os.environ.get("ASR_BASE_URL") or os.environ.get("LLM_BASE_URL") or "").strip().rstrip("/")
+    key = (os.environ.get("ASR_API_KEY") or os.environ.get("LLM_API_KEY") or "").strip()
+    model = (os.environ.get("ASR_MODEL") or "whisper-small").strip()
+    if not base or not key:
+        return None
+    import uuid
+    import urllib.request
+    import urllib.error
+
+    boundary = "----swasr" + uuid.uuid4().hex
+    parts: list[bytes] = []
+    for k, v in (("model", model), ("language", lang)):
+        parts.append(
+            f"--{boundary}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n".encode("utf-8")
+        )
+    parts.append(
+        f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{filename}\"\r\n"
+        f"Content-Type: application/octet-stream\r\n\r\n".encode("utf-8")
+        + data
+        + f"\r\n--{boundary}--\r\n".encode("utf-8")
+    )
+    body = b"".join(parts)
+    req = urllib.request.Request(
+        f"{base}/audio/transcriptions",
+        data=body,
+        headers={
+            "Authorization": f"Bearer {key}",
+            "Content-Type": f"multipart/form-data; boundary={boundary}",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=ASR_TIMEOUT_SECONDS) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+        return {
+            "ok": True,
+            "text": str(payload.get("text") or "").strip(),
+            "language": str(payload.get("language") or lang),
+            "engine": f"new-api:{model}",
+        }
+    except Exception as exc:
+        log.warning("New API ASR 调用失败，回退本机 faster-whisper：%s", exc)
+        return None
+
+
 def transcribe_audio_bytes(
     data: bytes,
     *,
@@ -101,6 +148,10 @@ def transcribe_audio_bytes(
         suffix = ".m4a"
     lang = (language or "zh").strip() or "zh"
     model = (model_name or DEFAULT_MODEL).strip() or "small"
+
+    api_res = _run_new_api_asr(data, filename or f"audio{suffix}", lang)
+    if api_res is not None:
+        return api_res
 
     fd, tmp_name = tempfile.mkstemp(prefix="sw-asr-", suffix=suffix)
     os.close(fd)
