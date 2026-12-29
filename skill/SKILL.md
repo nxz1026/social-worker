@@ -27,7 +27,7 @@ description: 操作社工工作台 v7（项目建项拆分、三脉冲与报销�
 ## 角色边界与红线
 
 - 角色支持 `admin` / `supervisor`（项目督导）/ `editor` / `viewer`；新建项目对 `editor`/`supervisor`/`admin` 开放；删除项目、机构 AI 配置、模板套系、用户/Key/审计管理仅限 `admin`（API Key 一律 `403`）。
-- 保密个案（`unit_kind='case'` 且有 `case_owner_id`）仅 `admin`、项目 `supervisor` 与责任社工本人可访问。
+- 保密个案（`unit_kind='case'` 且有 `case_owner_id`）仅 `admin`、项目 `supervisor` 与责任社工本人可访问（覆盖列表/驾驶舱/财务/资产/导出包）；严禁发布个案到公共知识库（`403`）；`kb_documents` 仅上传者/`supervisor`/`admin` 可删；`deck_spec` 限 `<= 60` 页且校验资产归属；只读 Key 与 `viewer` 禁调 PPT `use_llm`/`ai_cover_image`；`.ics` 带 `private, no-store`；`approved` 仅 `supervisor`/`admin` 可 `reopen`。
 - 严禁调用已退役路由（如 `/api/materials/ai-tone/corpus*`、`/api/copilot/my-skill`、`/api/me/credentials*`、`/audit/match-photos`、同步 `/export-pack` 或 `/ppt/generate`）。
 - `PATCH /api/v7/units/{uid}` 禁传 `workflow_stage`/`workflow_note`（422）；`/preview` 严格白名单 MIME 内联；`POST /api/people` 支持 `grid_member`（网格员/微网格员）。
 - 桌面端 `v0.7.0` 已移除桌宠与开屏等待，支持文件夹右键一键投喂收件箱；移动端已收敛为 Web PWA（`/app/#/m/field`，鸿蒙端冻结维护态）。

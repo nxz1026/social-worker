@@ -22,17 +22,19 @@
 - **督导角色、保密个案与小组多态**：新增 `supervisor`（项目督导）角色与持久化审阅批注（`v7_review_comments`）；保密个案（`unit_kind='case'` 且指定 `case_owner_id`）仅 `admin`、项目 `supervisor` 与责任社工本人可访问；小组单元支持动态加节与跨节考勤矩阵（JSON/XLSX）；服务单元支持软删除与恢复。
 - **WPS 精修锁 & 历史回滚**：人工精修回传打标 `wps_edited` 默认不被重新生成覆盖；支持 `expected_sha256` 并发冲突保护与历史版本回滚。
 - **统一机构资料中心 & 站内通知**：公共资料库迁入 PG `kb_documents`（上传即索引，支持从 v7 交付物一键收录）；持久站内通知（`GET /api/notifications` + `POST /api/notifications/read`）不会因桌面轮询丢消息。
-- **独立可开关模块**：`SW_ENABLE_PPT`（异步汇报 PPT v2：自动剔除保密个案与小组父容器、`preview`/`plan`/`jobs` 三步流水线、真母版克隆、`verify` 质检门禁）与 `SW_ENABLE_AI_TONE`（去 AI 味：`detect`/`rewrite`/`rewrite-docx`）通过 `engine/feature_flags.py` 与 `GET /api/features` 独立开关。
+- **独立可开关模块**：`SW_ENABLE_PPT`（异步汇报 PPT v2：自动剔除保密个案与小组父容器、`preview`/`plan`/`jobs` 三步流水线、真母版克隆、`verify` 质检门禁）、`SW_ENABLE_AI_TONE`（去 AI 味：`detect`/`rewrite`/`rewrite-docx`）与 `SW_ENABLE_IMAGE_GEN`（文生图：活动宣传海报/插画与 PPT 封面配图，零硬编码配置，严格隔离至 `extra_evidence` + `ai_generated: true`）通过 `engine/feature_flags.py` 与 `GET /api/features` 独立开关。
+- **移动端离线隔离与安全加固**：PWA 离线队列按 `ownerUserId` 严格隔离账号，Service Worker（`sw-shegong-v2`）仅缓存无查询串哈希静态资源，鉴权预览与下载均防竞态泄露。
 - **统一权限与机构级 AI 配置**：角色支持 `admin` / `supervisor` / `editor` / `viewer`；新建项目对 `editor`/`supervisor`/`admin` 开放；原每人 5-Provider 凭据已收敛为管理员统一 `/api/admin/ai-config`（Web 会话限定）。
 
 ## 代码结构
 
 ```
-api/                FastAPI 后端（116 个路径 / 142 个 OpenAPI 操作）
+api/                FastAPI 后端（117 个路径 / 143 个 OpenAPI 操作）
   routes/           v7_projects / v7_units / v7_inbox_and_packs / v7_ppt / v7_assets /
                     v7_calendar / copilot / ai_tone / people / kb / templates / client_ops
 engine/             业务引擎
-  feature_flags.py  独立模块开关（SW_ENABLE_PPT / SW_ENABLE_AI_TONE）
+  feature_flags.py  独立模块开关（SW_ENABLE_PPT / SW_ENABLE_AI_TONE / SW_ENABLE_IMAGE_GEN）
+  image_gen.py      OpenAI 兼容文生图客户端（经 url_guard.safe_urlopen 防 SSRF）
   v7/               PG+Blob 单一真相源（repo / blob_store / async_jobs / inbox_pipeline /
                     pack_generator / stage_reports / series_and_case / local_ocr /
                     ppt_builder / ppt_jobs / ppt/ / audit_engine / ledger / exporter）
@@ -69,6 +71,6 @@ python3 scripts/verify_assets.py
 ## 文档入口
 
 - [docs/README.md](docs/README.md) — 全仓文档索引
-- [docs/API-使用说明.md](docs/API-使用说明.md) — 116 个路径 / 142 个操作完整 API 参考
+- [docs/API-使用说明.md](docs/API-使用说明.md) — 117 个路径 / 143 个操作完整 API 参考
 - [docs/服务器部署.md](docs/服务器部署.md) — 部署、定时任务、备份与排障
 - [docs/SKILL.md](docs/SKILL.md) — Agent 调用速查

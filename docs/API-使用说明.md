@@ -84,9 +84,9 @@
 | `POST` | `/api/v7/projects/{project_id}/deliverables/{deliverable_key}/upload` | `editor` / `supervisor` / `admin` | 上传项目级 19 项档案交付物（支持覆盖） |
 | `PATCH` | `/api/v7/projects/{project_id}/deliverables/{deliverable_key}/status` | `editor` / `supervisor` / `admin` | 标记项目级档案状态（`active` / `na` 不适用） |
 | `DELETE` | `/api/v7/projects/{project_id}/deliverables/{deliverable_key}` | `editor` / `supervisor` / `admin` | 删除项目级档案交付物 |
-| `POST` | `/api/v7/projects/{project_id}/reports/generate` | `editor` / `supervisor` / `admin` | 一键起草阶段汇报（`quarterly`/`midterm`/`final` `.docx` 及 `progress_table`/`media_list` `.xlsx`） |
-| `POST` | `/api/v7/projects/{project_id}/units/batch-workflow` | `editor` / `supervisor` / `admin` | 对项目下多个服务单元执行批量审阅流转 |
-| `POST` | `/api/v7/projects/{project_id}/export-pack/jobs` | 登录 | 创建项目总包异步导出任务（磁盘持久化元数据，服务重启不丢任务；支持按 `date_start` / `date_end` / `unit_ids` 筛选阶段验收包，返回 `202` + `{job_id, status, download_url}`） |
+| `POST` | `/api/v7/projects/{project_id}/reports/generate` | `editor` / `supervisor` / `admin` | 一键起草阶段汇报（`quarterly`/`midterm`/`final` `.docx` 及 `progress_table`/`media_list` `.xlsx`；归档时尊重 `source='wps_edited'` 精修锁） |
+| `POST` | `/api/v7/projects/{project_id}/units/batch-workflow` | `editor` / `supervisor` / `admin` | 对项目下多个服务单元执行批量审阅流转（`approve`/`reject` 支持只读授权项目的 `supervisor`；自动隔离无权保密个案） |
+| `POST` | `/api/v7/projects/{project_id}/export-pack/jobs` | 登录 | 创建项目总包异步导出任务（任务目录位于 `var/export_jobs`（`0700`）；自动剔除无权保密个案，显式指定返回 `403`；支持 `date_start` / `date_end` / `unit_ids` 筛选，返回 `202` + `{job_id, status, download_url}`） |
 | `GET` | `/api/v7/projects/{project_id}/export-pack/jobs/{job_id}` | 登录 | 查询异步导出任务进度（`queued`/`running`/`ready`/`failed`） |
 | `GET` | `/api/v7/projects/{project_id}/export-pack/jobs/{job_id}/download` | 登录 | 流式下载已就绪的异步导出包 `.zip`（未完成返回 `409`，保留 1h） |
 | `GET` | `/api/v7/projects/{project_id}/units` | 登录 | 列出项目下所有服务单元（附 `occurred_date`、`actual_count`、`settled_amount`） |
@@ -112,8 +112,8 @@
 | `PATCH` | `/api/v7/units/{unit_id}/deliverables/{deliverable_key}/status` | `editor` / `supervisor` / `admin` | 标记单元交付物状态（`active` / `na` 不适用） |
 | `POST` | `/api/v7/units/{unit_id}/deliverables/{key}/wps-sync` | `editor` / `supervisor` / `admin` | WPS 精修回传（支持 `expected_sha256` 并发冲突保护，不匹配返回 `409`；写 `source='wps_edited'` 锁定） |
 | `POST` | `/api/v7/units/{unit_id}/deliverables/{key}/rollback` | `editor` / `supervisor` / `admin` | 从 `history_asset_ids` 回滚交付物至上一版本（当前为 `wps_edited` 时返回 `409 WPS_LOCK_ROLLBACK`，需显式传 `{"force":true,"reason":"..."}`；写审计日志） |
-| `POST` | `/api/v7/units/{unit_id}/workflow` | `editor` / `supervisor` / `admin` | 审阅状态流转（`submit` / `approve` / `reject` / `archive` / `reopen`；存在红灯时禁止 `submit`；`approve`/`reject` 限 `supervisor`/`admin`） |
-| `POST` | `/api/v7/units/{unit_id}/review-comments` | `supervisor` / `admin` | 添加审阅或退回修改批注（持久化至 `v7_review_comments`） |
+| `POST` | `/api/v7/units/{unit_id}/workflow` | `editor` / `supervisor` / `admin` | 审阅状态流转（`submit` / `approve` / `reject` / `reopen`；有红灯禁止 `submit`；`approve`/`reject` 限 `supervisor`/`admin` 且允许仅对项目只读的授权 `supervisor`（拒绝只读 API Key）；`approved` 状态仅 `supervisor`/`admin` 可 `reopen`；保密个案审阅通知仅发给 `case_owner_id`） |
+| `POST` | `/api/v7/units/{unit_id}/review-comments` | `editor` / `supervisor` / `admin` | 添加审阅或退回修改批注（持久化至 `v7_review_comments`） |
 | `GET` | `/api/v7/units/{unit_id}/export-zip` | 登录 | 导出单个服务单元归档包 `.zip` |
 
 > **核心生成与保密说明**：
@@ -143,17 +143,17 @@
 
 | 方法 | 路径 | 权限 | 说明 |
 | --- | --- | --- | --- |
-| `GET` | `/api/v7/calendar` | 登录 | 跨已授权项目按月/周聚合活动排期与截止日程 |
-| `GET` | `/api/v7/calendar/ics-token` | 登录 | 获取/签发当前用户的只读日历订阅 Token |
-| `GET` | `/api/v7/calendar/{token}.ics` | Token 鉴权 | RFC 5545 `text/calendar` 日历订阅源（可导入系统日历 / 飞书 / 谷歌日历） |
+| `GET` | `/api/v7/calendar` | 登录 | 跨已授权项目按月/周聚合活动排期、结项截止与 `status='active'` 且符合 `person_projects`/公共库范围的居民待回访 |
+| `GET` | `/api/v7/calendar/ics-token` | 登录 | 获取/签发当前用户的只读日历订阅 Token（域分离 HMAC-SHA256 密钥） |
+| `GET` | `/api/v7/calendar/{token}.ics` | Token 鉴权 | RFC 5545 `text/calendar` 日历订阅源（附 `Cache-Control: private, no-store`） |
 
 ### 3.5 异步汇报 PPT（独立可开关：`SW_ENABLE_PPT`，纯原生可编辑 `.pptx`）
 
 | 方法 | 路径 | 权限 | 说明 |
 | --- | --- | --- | --- |
 | `POST` | `/api/v7/projects/{project_id}/ppt/preview` | 登录（项目可读） | 预演筛选结果：时间范围 + 已开展硬校验双过滤（自动剔除保密个案 `case` 与小组父容器防重复统计） |
-| `POST` | `/api/v7/projects/{project_id}/ppt/plan` | 登录（项目可读） | 生成「数字便利贴」大纲 `DeckSpec` JSON（`use_llm` 默认 `false`，开启最多调 1 次 LLM；自动清洗简报 `.docx` 并提取内嵌图引用 `brief_photo_refs`，按日期升序排期并计算分项指标进度） |
-| `POST` | `/api/v7/projects/{project_id}/ppt/jobs` | 登录（项目可读） | 异步提交 `.pptx` 渲染任务（`202`）；支持传微调后的 `deck_spec` 走 **0 Token** 确定性渲染及可选 `ai_cover_image: true` 生成 AI 封面主题配图（失败自动降级原版封面） |
+| `POST` | `/api/v7/projects/{project_id}/ppt/plan` | 登录（`use_llm` 需写权限） | 生成「数字便利贴」大纲 `DeckSpec` JSON（`use_llm` 默认 `false`，只读 Key / `viewer` 禁开；自动清洗简报 `.docx` 并提取内嵌图引用 `brief_photo_refs`，按日期升序排期并计算分项指标进度） |
+| `POST` | `/api/v7/projects/{project_id}/ppt/jobs` | 登录（AI 能力需写权限） | 异步提交 `.pptx` 渲染任务（`202`）；支持微调后的 `deck_spec`（`<= 60` 页、严格校验 `blob_rel_path` 项目/个案归属与 `docx_member` 路径安全）；`use_llm` / `ai_cover_image` 禁止只读 Key 与 `viewer` 调用 |
 | `GET` | `/api/v7/ppt/jobs/{job_id}` | 登录（校验项目权限） | 查询任务状态（`running \| done \| error`）与质检报告 `verify` |
 | `GET` | `/api/v7/ppt/jobs/{job_id}/download` | 登录（校验项目权限） | 下载已完成的 `.pptx` 文件 |
 
@@ -283,10 +283,10 @@ curl -X POST "https://<host>/sw-api/api/v7/units/<UNIT_ID>/deliverables/brief/wp
 | `GET` | `/api/kb/public/search` | 登录 | 全文检索政策法规与机构公共资料库 |
 | `GET` | `/api/kb/public/docs` | 登录 | 分页列出资料库文档 |
 | `GET` | `/api/kb/public/doc/{token}` | 登录 | 读取指定文档正文 |
-| `DELETE` | `/api/kb/public/doc/{token}` | `editor` / `supervisor` / `admin` | 删除资料库文档 |
+| `DELETE` | `/api/kb/public/doc/{token}` | 上传者 / `supervisor` / `admin` | 删除资料库文档（普通 `editor` 仅可删本人上传的文档） |
 | `GET` | `/api/kb/public/stats` | 登录 | 资料库统计 |
 | `POST` | `/api/kb/public/upload` | `editor` / `supervisor` / `admin` | 上传文档入资料中心（受允许后缀校验、拒绝 `category` 中的 `..` 穿越，上传即写入 PG `kb_documents` 索引） |
-| `POST` | `/api/kb/public/from-deliverable` | `editor` / `supervisor` / `admin` | 从 v7 服务单元/项目交付物一键收录至机构资料中心 |
+| `POST` | `/api/kb/public/from-deliverable` | `editor` / `supervisor` / `admin` | 从 v7 服务单元/项目交付物一键收录至机构资料中心（校验单元写权限，**严禁发布保密个案 `case`，返回 `403`**） |
 
 ---
 
@@ -346,3 +346,9 @@ curl -X POST "https://<host>/sw-api/api/v7/units/<UNIT_ID>/deliverables/brief/wp
 - **单元闭环与多态**：`DELETE /api/v7/units/{uid}`（软删）/`POST .../restore`、`DELETE .../notes/{nid}`、`DELETE .../participants/{pid}`、`POST .../inbox/batch-resolve`、`POST .../deliverables/{key}/upload`、`PATCH .../deliverables/{key}/status`、`POST .../review-comments`、`POST .../sessions`、`GET .../attendance-matrix?format=json|xlsx`。
 - **统一机构资料中心**：`GET /api/kb/public/docs`、`POST .../upload`、`POST .../from-deliverable`、`DELETE .../doc/{token}`、`GET .../search`（PG `kb_documents` 上传即索引）。
 - **日历订阅与站内通知**：`GET /api/v7/calendar`、`GET /api/v7/calendar/ics-token`、`GET /api/v7/calendar/{token}.ics`、`GET /api/notifications`、`POST /api/notifications/read`。
+- **活动 AI 配图（`117/143`）**：新增 `POST /api/v7/units/{unit_id}/ai-image` 与 `ai_cover_image`（`ppt/jobs`），网关配置全部经环境变量或 `config/api.yaml` 注入。
+
+### 安全与质量加固要点（2026-12-29 · Batch A–C）
+- **保密个案全链路隔离**：`case_owner_id` 校验下沉 `require_v7_unit` / `can_access_unit`，覆盖列表、驾驶舱、财务、资产下载、导出包、`kb/from-deliverable`（禁止个案公开）与审阅通知。
+- **SSRF / IDOR / 契约加固**：`image_gen` 统一走 `url_guard.safe_urlopen`（禁 302 重定向、严格端口同源、拦截链路本地/保留 DNS 解析）；`deck_spec` 限制 `<= 60` 页并校验资产归属；拆分 `facts`/`tags` 的 `PATCH`/`PUT` 路由消除 FastAPI `Duplicate Operation ID` 告警；生产环境 CORS 通配符 fail-closed。
+- **前端与 PWA**：离线队列按 `ownerUserId` 账号隔离，`sw-shegong-v2` 仅缓存无查询串哈希静态资源，预览 Blob URL 引入 epoch 防竞态泄露。

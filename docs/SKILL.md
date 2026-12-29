@@ -9,7 +9,9 @@
 3. **鉴权头与角色**：使用 `Authorization: Bearer <token>` 或 `x-token: <session_token>`；绝不把 token 拼进 URL 查询参数。角色支持 `admin` / `supervisor`（项目督导，可审阅授权项目与查看保密个案）/ `editor` / `viewer`。
 4. **时序与保护**：
    - `post_pack` 不把计划书预算拟购物资塞进简报；活动后无内容且无照片返回 `400`。
-   - **个案保密隔离**：`unit_kind='case'` 且指定 `case_owner_id` 时，仅 `admin`、该项目 `supervisor` 与责任社工本人可访问（其余返回 `403`）；PPT 与阶段汇报严禁泄露保密个案详情。
+   - **个案保密隔离与知识库红线**：`unit_kind='case'` 且指定 `case_owner_id` 时，仅 `admin`、该项目 `supervisor` 与责任社工本人可访问（覆盖列表、驾驶舱、财务、资产与导出包）；**严禁将个案交付物发布至公共知识库（`403`）**；普通 `editor` 仅可删本人上传的 `kb_documents`。
+   - **PPT 与 AI 配图保护**：`deck_spec` 限 `<= 60` 页并校验全部 `blob_rel_path` 项目/个案归属与 `docx_member` 安全；`use_llm` 与 `ai_cover_image` 禁止只读 Key / `viewer` 调用。
+   - **日历与通知安全**：`/api/v7/calendar` 仅返 `status='active'` 且有权限或公共库的居民待回访，`.ics` 带 `Cache-Control: private, no-store`；`approved` 状态仅 `supervisor`/`admin` 可 `reopen`，保密个案审阅通知仅发给 `case_owner_id`。
    - **财务闭环**：`finance_pack` 自动生成决算表、发票明细表（>20 行动态扩行）与 `21-报销单.xlsx`（>6 行动态扩行 + 人民币大写）；项目公共非活动支出（薪酬/管理费/税费/督导费/办公费）走 `/api/v7/projects/{id}/expenses`。
    - **精修锁与严格字段契约**：`source='wps_edited'` 交付物受精修锁保护（含 `case_pack`）；全部 v7 写端点开启 `extra="forbid"`；`PATCH /api/v7/units/{unit_id}` 禁传 `workflow_stage`/`workflow_note`（返回 `422`），状态流转必须走 `POST /api/v7/units/{unit_id}/workflow`。
    - **上传限额与预览安全**：收件箱单次最多 30 个文件（干净活动/物资照高置信直入，发票/签字扫描件/文档留待确认；支持 `batch-resolve`）；`/preview` 仅白名单位图/PDF 内联（附 `nosniff` + `sandbox` CSP），非白名单强制 `attachment`。
