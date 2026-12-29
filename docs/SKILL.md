@@ -13,8 +13,11 @@
    - **活动后空内容拦截**：`post_pack` 在既无活动内容（实到/满意度/亮点/速记）又无活动照片时返回 `400`，避免生成空内容简报/总结。
    - **独立模块开关**：调用 PPT 或 `ai-tone` 前可先查 `GET /api/features`（`SW_ENABLE_PPT` / `SW_ENABLE_AI_TONE`）；关闭时返回 `503`，不影响主线。
    - **角色权限边界**：**新建项目（`POST /api/v7/projects`、`/from-docx`）已对 `editor` 开放**；**删除项目、模板套系增改、说人话全局规则/范文画像/审核生效/快照回滚（`feed/rule` · `feed/exemplar` · `corpus/review` · `corpus/rollback`）、用户与 Key 管理、异地备份及客户端日志仅限 `admin`**。
-   - **严禁盲目覆盖精修锁**：`source='wps_edited'` 的交付物受精修锁保护，重新打包需显式 `force_overwrite_keys`；回滚 `wps_edited` 默认返回 `409 WPS_LOCK_ROLLBACK`，未经用户确认绝不传 `force:true`。
-   - **严格字段契约**：全部 v7 写端点开启 `extra="forbid"`，拼错字段会返回 `422`；先查 `/openapi.json` 或 `docs/API-使用说明.md`，切勿猜字段（如收件箱用 `raw_text`、速记用 `content`、参与者用非空 `items` 或顶层 `person_id`）。
+   - **严禁盲目覆盖精修锁**：`source='wps_edited'` 的交付物受精修锁保护（含 `case_pack`），重新打包需显式 `force_overwrite_keys`；回滚 `wps_edited` 默认返回 `409 WPS_LOCK_ROLLBACK`，未经用户确认绝不传 `force:true`。
+   - **严格字段与状态流转契约**：全部 v7 写端点开启 `extra="forbid"`，拼错字段会返回 `422`；`PATCH /api/v7/units/{unit_id}` 不再接受 `workflow_stage` / `workflow_note`（返回 `422`），状态流转必须走 `POST /api/v7/units/{unit_id}/workflow`。先查 `/openapi.json` 或 `docs/API-使用说明.md`，切勿猜字段（如收件箱用 `raw_text`、速记用 `content`、参与者用非空 `items` 或顶层 `person_id`）。
+   - **上传限额与预览安全**：`POST /api/v7/units/{unit_id}/inbox` 单次最多 30 个文件（音频与 OCR 文本送 LLM 前先做 PII 脱敏）；`GET /api/v7/assets/{asset_id}/preview` 仅对位图图片与 PDF 允许内联预览（附 `nosniff` + `sandbox` CSP），`.html`/`.svg` 等非白名单类型强制 `attachment` + `application/octet-stream` 下载；`POST /api/kb/public/upload` 仅限受允许文档后缀并拦截 `category` 路径穿越。
+   - **凭据、飞书与语音边界**：`PUT /api/me/credentials` 拦截私网/回环 `base_url`（`400`），且在本人无自有密钥或修改 `base_url` 时不接受 `"****"` 占位符；`POST /api/sw/feishu/login-token` 拒绝 `readonly` API Key 及通过 API Key 签发管理员 Web 会话（`X-Feishu-Open-Id` 继承只读范围）；语音转写（ASR）与 OCR 已内置主服务（原 `sw-bridge` 已退役）。
+   - **通讯录类别**：`POST /api/people` 的 `category` 支持 `resident`（居民）/ `staff`（工作人员）/ `volunteer`（志愿者）/ `partner`（合作单位）/ `grid_member`（网格员，兼容「微网格员」别名）。
    - **大包走异步导出**：整项目包优先用 `POST /api/v7/projects/{project_id}/export-pack/jobs` 轮询下载，避免同步长连接中断。
    - 存在红灯（`red_lights` 非空）时不允许 `workflow` 流转为 `submit`；黄灯只提醒不阻断。
    - 所有管理接口（含 `GET /api/sw/client-logs`）仅限 `admin` 的 Web 登录会话，API Key 调用一律 `403`。

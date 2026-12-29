@@ -1,7 +1,7 @@
 # 社工工作台 v7 API 使用说明
 
-> **版本基线**：2026-12-28（纯 v7 架构 · 独立模块开关版）  
-> **线上规模**：**116 个路由**（含独立 `v7_ppt` v2 两步大纲/渲染路由、`ai_tone` v2 工坊与 `/api/features` 开关查询）  
+> **版本基线**：2026-12-29（纯 v7 架构 · 独立模块开关与审计加固版）  
+> **线上规模**：**116 个路径 / 138 个 OpenAPI 操作**（含独立 `v7_ppt` v2 两步大纲/渲染路由、`ai_tone` v2 工坊与 `/api/features` 开关查询）  
 > **主机占位**：文中统一使用 `<host>` 表示部署域名，线上入口为 `https://<host>/sw-api`（本机回环 `http://127.0.0.1:8001`）。
 
 本文件为全站唯一 API 文档，`GET /api/public/api-doc.md` 直接返回本文件原文，**不要另建副本**。
@@ -15,7 +15,7 @@
 1. **Web / 移动端会话 Token**（`x-token: <session_token>`）：由 `POST /api/login` 或 `POST /api/feishu/login-by-token` 签发，默认 **7 天滑动续期**。
 2. **API Key**（`Authorization: Bearer sk-sw-...`）：由管理员在管理台或 `POST /api/sw/keys` 签发，可带 `scopes: ["readonly"]` 只读限制。
 
-> **安全边界**：所有管理与凭据接口（`/api/admin/*`、`/api/backup/*`、`/api/sw/client-logs`、`/api/sw/keys*`、`/api/feishu/bind`、`/api/feishu/binding` 删除）**统一仅允许 Web 登录会话**，使用 API Key 调用一律返回 `403`。
+> **安全边界**：所有管理与凭据接口（`/api/admin/*`、`/api/backup/*`、`/api/sw/client-logs`、`/api/sw/keys*`、`/api/feishu/bind`、`/api/feishu/binding` 删除）**统一仅允许 Web 登录会话**，使用 API Key 调用一律返回 `403`。通过 `X-Feishu-Open-Id` 代理调用时继承当前 API Key 的 `readonly` 权限限制；`POST /api/sw/feishu/login-token` 拒绝 `readonly` API Key，且禁止通过 API Key 为 `admin` 账号签发 Web 会话。登录与用户密码 UTF-8 长度上限为 **72 字节**（超长拒绝）。
 
 > **请求契约**：全部 `/api/v7/*` JSON 写端点均为具名 Pydantic v2 模型且开启 `extra="forbid"`，传入拼错或未声明的字段一律返回 `422`（不再静默忽略）。
 
@@ -45,7 +45,7 @@
 | `GET` | `/api/me` | 登录 | 当前用户与权限信息 |
 | `GET` | `/api/sw/me` | 登录 | 当前用户、角色与鉴权方式摘要（供 CLI / 桥接探活） |
 | `GET` | `/api/me/credentials` | 登录 | 读取本人凭据脱敏状态（`llm` / `decision_llm` / `embedding` / `ima` / `feishu`） |
-| `PUT` | `/api/me/credentials` | 登录 | 更新本人凭据（加密存储，空/脱敏占位符不覆盖原值） |
+| `PUT` | `/api/me/credentials` | 登录 | 更新本人凭据（加密存储；`base_url` 拦截内网/回环等 SSRF 地址并返 `400`；`"****"` 占位符仅在 `base_url` 未变更且本人已有自有密钥时保留原值，不回退系统/admin 默认密钥） |
 | `DELETE` | `/api/me/credentials/{provider}` | 登录 | 清空本人某类凭据（回退系统/admin 默认） |
 | `GET` | `/api/sw/keys` | 仅 Web | API Key 列表（`admin` 看全部，普通用户看自己；`secret` 恒为 `null`） |
 | `POST` | `/api/sw/keys` | `admin`（仅 Web） | 签发 API Key：`{user?, name, expires_days?, scopes?}` |
@@ -55,7 +55,7 @@
 | `POST` | `/api/feishu/bind` | 仅 Web | 消费一次性绑定票据（`{token}`）绑定飞书账号 |
 | `DELETE` | `/api/feishu/binding` | 仅 Web | 解绑飞书账号 |
 | `POST` | `/api/sw/feishu/bind-token` | `admin` / 受信桥接 | 为未绑定飞书用户签发一次性绑定票据 |
-| `POST` | `/api/sw/feishu/login-token` | `admin` / 受信桥接 | 为已绑定飞书用户签发一次性免登票据 |
+| `POST` | `/api/sw/feishu/login-token` | `admin` / 受信桥接 | 为已绑定飞书用户签发一次性免登票据（拒绝 `readonly` API Key，且禁止通过 API Key 为 `admin` 账号签发 Web 会话） |
 | `POST` | `/api/feishu/login-by-token` | 公开 | 消费免登票据签发 Web `session_token` |
 
 ---
@@ -87,11 +87,11 @@
 | 方法 | 路径 | 权限 | 说明 |
 | --- | --- | --- | --- |
 | `GET` | `/api/v7/units/{unit_id}` | 登录 | 单元工作台全量视图（单元、事实卡、交付物、资产、待确认收件箱、红黄灯） |
-| `PATCH` | `/api/v7/units/{unit_id}` | `editor` / `admin` | 更新服务单元元信息 |
+| `PATCH` | `/api/v7/units/{unit_id}` | `editor` / `admin` | 更新服务单元元信息（不接受 `workflow_stage` / `workflow_note`，传参返回 `422`；状态流转必须走 `POST /api/v7/units/{unit_id}/workflow`） |
 | `PATCH` / `PUT` | `/api/v7/units/{unit_id}/facts` | `editor` / `admin` | 更新单一真相源事实卡（`facts_rev` 自动递增；`PUT` 为鸿蒙 API 12 兼容别名） |
 | `POST` | `/api/v7/units/{unit_id}/notes` | `editor` / `admin` | 新增现场速记 |
 | `PUT` | `/api/v7/units/{unit_id}/participants` | `editor` / `admin` | 整体更新参与名单/出勤状态 |
-| `POST` | `/api/v7/units/{unit_id}/packs/{pack_kind}` | `editor` / `admin` | 触发三脉冲同源生成：`pre_pack` / `post_pack` / `finance_pack` / `case_pack`（支持 `dry_run` 预演、`keys` 局部生成、`use_llm:false` 纯模板模式、`de_ai`、`force_overwrite_keys`） |
+| `POST` | `/api/v7/units/{unit_id}/packs/{pack_kind}` | `editor` / `admin` | 触发三脉冲同源生成：`pre_pack` / `post_pack` / `finance_pack` / `case_pack`（均尊重 `source='wps_edited'` 精修锁；支持 `dry_run` 预演、`keys` 局部生成、`use_llm:false` 纯模板模式、`de_ai`、`force_overwrite_keys`） |
 | `POST` | `/api/v7/units/{unit_id}/deliverables/{key}/wps-sync` | `editor` / `admin` | WPS 精修回传（支持 `expected_sha256` 并发冲突保护，不匹配返回 `409`；写 `source='wps_edited'` 锁定） |
 | `POST` | `/api/v7/units/{unit_id}/deliverables/{key}/rollback` | `editor` / `admin` | 从 `history_asset_ids` 回滚交付物至上一版本（当前为 `wps_edited` 时返回 `409 WPS_LOCK_ROLLBACK`，需显式传 `{"force":true,"reason":"..."}`；写入审计日志） |
 | `POST` | `/api/v7/units/{unit_id}/workflow` | `editor` / `admin` | 审阅状态流转（`submit` / `approve` / `reject` / `archive` / `reopen`；存在红灯时禁止 `submit`） |
@@ -102,13 +102,13 @@
 | 方法 | 路径 | 权限 | 说明 |
 | --- | --- | --- | --- |
 | `GET` | `/api/v7/units/{unit_id}/inbox` | 登录 | 查看服务单元收件箱条目 |
-| `POST` | `/api/v7/units/{unit_id}/inbox` | `editor` / `admin` | 投喂多文件/图片/发票/音频/文字速记（自动 OCR/ASR/分类/提炼；`.md` 仅提正文作速记，不作为 Word/Excel 交付物入库） |
+| `POST` | `/api/v7/units/{unit_id}/inbox` | `editor` / `admin` | 投喂多文件/图片/发票/音频/文字速记（单次最多 **30** 个文件；自动 OCR/ASR/分类/提炼，音频与 OCR 文本送 LLM 前先做 PII 脱敏；`.md` 仅提正文作速记，不作为 Word/Excel 交付物入库） |
 | `POST` | `/api/v7/inbox/{inbox_id}/resolve` | `editor` / `admin` | 确认或忽略收件箱建议（`decision: "apply" \| "dismiss"`） |
 | `GET` | `/api/v7/units/{unit_id}/audit` | 登录 | 运行单单元红黄灯体检 |
 | `POST` | `/api/v7/units/{unit_id}/audit/dismiss` | `editor` / `admin` | 按指纹忽略单条黄灯警告（金额/文本变动自动重新亮起） |
 | `POST` | `/api/v7/units/{unit_id}/audit/match-photos` | `editor` / `admin` | 闭卷九宫格视觉匹配（异常自动降级本地关键词匹配） |
 | `GET` | `/api/v7/assets/{asset_id}/download` | 登录 | 下载原始资产文件（`blobs/` 内容寻址） |
-| `GET` | `/api/v7/assets/{asset_id}/preview` | 登录 | 鉴权预览资产 |
+| `GET` | `/api/v7/assets/{asset_id}/preview` | 登录 | 鉴权预览资产（严格内联 MIME 白名单：仅位图图片与 PDF 允许 inline 并附 `X-Content-Type-Options: nosniff` 与 `sandbox` CSP；`.html`/`.svg` 等非白名单类型强制 `Content-Disposition: attachment` + `application/octet-stream`） |
 | `PATCH` / `PUT` | `/api/v7/assets/{asset_id}/tags` | `editor` / `admin` | 更新照片/资产标签与集合归类（`PUT` 为鸿蒙 API 12 兼容别名） |
 | `DELETE` | `/api/v7/units/{unit_id}/assets/{asset_id}` | `editor` / `admin` | 从单元解绑资产 |
 
@@ -193,7 +193,7 @@ curl -X POST "https://<host>/sw-api/api/v7/units/<UNIT_ID>/deliverables/brief/wp
 | `GET` | `/api/template-suites/{suite}/schema` | 登录 | 获取套系 `suite.yaml` 声明式定义 |
 | `POST` | `/api/template-suites/{suite}/templates` | `admin` | 上传 `.docx` / `.xlsx` 模板至指定套系 |
 | `GET` | `/api/templates` | 登录 | 列出指定套系（`?suite=...`）的模板及占位符清单 |
-| `POST` | `/api/templates/inspect` | 登录 | 预检上传模板文件内的占位符 |
+| `POST` | `/api/templates/inspect` | 登录 | 预检上传模板文件内的占位符（含上传体积上限校验） |
 
 ---
 
@@ -233,10 +233,10 @@ curl -X POST "https://<host>/sw-api/api/v7/units/<UNIT_ID>/deliverables/brief/wp
 | 方法 | 路径 | 权限 | 说明 |
 | --- | --- | --- | --- |
 | `GET` | `/api/people` | 登录 | 搜索/筛选人员（`q`、`status`、`follow_due`、`overdue`） |
-| `POST` | `/api/people` | `editor` / `admin` | 新增人员 |
+| `POST` | `/api/people` | `editor` / `admin` | 新增人员（`category` 支持 `resident` 居民 / `staff` 工作人员 / `volunteer` 志愿者 / `partner` 合作单位 / `grid_member` 网格员，含「微网格员」别名） |
 | `GET` | `/api/people/stats` | 登录 | 统计人数与待跟进指标 |
 | `GET` | `/api/people/by-activity` | 登录 | 按活动查询关联人员 |
-| `GET` | `/api/people/export` | 登录 | 导出通讯录 |
+| `GET` | `/api/people/export` | 登录 | 导出通讯录（CSV 自动转义公式注入前缀） |
 | `POST` | `/api/people/import` | `editor` / `admin` | 批量导入通讯录 |
 | `POST` | `/api/people/merge` | `editor` / `admin` | 合并重复人员记录 |
 | `GET` | `/api/people/{person_id}` | 登录 | 人员详情（手机号默认脱敏） |
@@ -258,7 +258,7 @@ curl -X POST "https://<host>/sw-api/api/v7/units/<UNIT_ID>/deliverables/brief/wp
 | `GET` | `/api/kb/public/docs` | 登录 | 列出知识库文档 |
 | `GET` | `/api/kb/public/doc/{token}` | 登录 | 读取指定文档正文 |
 | `GET` | `/api/kb/public/stats` | 登录 | 知识库统计 |
-| `POST` | `/api/kb/public/upload` | `editor` / `admin` | 上传文档入公共知识库 |
+| `POST` | `/api/kb/public/upload` | `editor` / `admin` | 上传文档入公共知识库（仅限受允许的文档后缀，并拒绝 `category` 中的 `..` 路径穿越） |
 
 ---
 
@@ -305,5 +305,5 @@ curl -X POST "https://<host>/sw-api/api/v7/units/<UNIT_ID>/deliverables/brief/wp
 | `GET` | `/api/public/api-doc.md` | 公开 | 免鉴权读取本文件（Markdown） |
 | `GET` | `/api/public/skill.md` | 公开 | 免鉴权读取 `docs/SKILL.md`（Markdown） |
 | `GET` | `/api/features` | 公开 | 查询独立模块开关：`{"ppt_enabled": bool, "ai_tone_enabled": bool}` |
-| `GET` | `/api/public/desktop/latest.json` | 公开 | Windows Tauri 更新器清单（当前 `0.6.11`） |
+| `GET` | `/api/public/desktop/latest.json` | 公开 | Windows Tauri 更新器清单（当前 `0.6.12`） |
 | `GET` | `/api/public/desktop/download/{filename}` | 公开 | 下载已签名 Windows 安装包（仅 `GET`） |
