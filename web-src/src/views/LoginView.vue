@@ -23,13 +23,13 @@ async function onSubmit() {
   submitting.value = true;
   session.loginError = '';
   try {
-    const res = await authApi.login(username.value.trim(), password.value, 'web');
+    const isMobile = window.innerWidth < 768;
+    const res = await authApi.login(username.value.trim(), password.value, isMobile ? 'mobile' : 'web');
     session.token = res.token;
     await hydrateSession();
     if (!session.user) {
       throw new Error('登录状态校验失败，请重试');
     }
-    const isMobile = window.innerWidth < 768;
     router.replace(isMobile ? '/m/field' : '/dashboard');
   } catch (err) {
     session.loginError = err instanceof Error ? err.message : '登录失败，请检查账号密码';

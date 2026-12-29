@@ -308,3 +308,21 @@ def test_group_series_and_case_anonymization(tmp_path: Path):
     assert "王真实" not in out_text
     assert "13900008888" not in out_text
     assert "510101199001011234" not in out_text
+
+
+def test_compress_image_exif_transpose():
+    from io import BytesIO
+    from PIL import Image
+
+    img = Image.new("RGB", (120, 60), color=(47, 125, 109))
+    exif = img.getexif()
+    exif[274] = 6  # 90° clockwise rotation flag (portrait photo shot on phone)
+    buf = BytesIO()
+    img.save(buf, format="JPEG", exif=exif.tobytes())
+    raw = buf.getvalue()
+
+    out_bytes, w, h = inbox_pipeline._compress_image(raw)
+    assert (w, h) == (60, 120)
+    with Image.open(BytesIO(out_bytes)) as transposed:
+        assert transposed.size == (60, 120)
+        assert transposed.getexif().get(274, 1) in (1, None)

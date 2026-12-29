@@ -114,7 +114,7 @@ def api_v7_preview_asset(asset_id: str, user=Depends(current_user), conn=Depends
     )
 
 
-@router.patch("/assets/{asset_id}/tags")
+@router.api_route("/assets/{asset_id}/tags", methods=["PATCH", "PUT"])
 def api_v7_update_asset_tags(
     asset_id: str,
     body: UpdateAssetTagsBody,

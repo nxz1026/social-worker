@@ -182,7 +182,7 @@ def api_v7_update_unit(
     return {"unit": updated}
 
 
-@router.patch("/units/{unit_id}/facts")
+@router.api_route("/units/{unit_id}/facts", methods=["PATCH", "PUT"])
 def api_v7_update_unit_facts(
     unit_id: str,
     body: UpdateFactsBody,

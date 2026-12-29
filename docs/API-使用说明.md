@@ -88,7 +88,7 @@
 | --- | --- | --- | --- |
 | `GET` | `/api/v7/units/{unit_id}` | 登录 | 单元工作台全量视图（单元、事实卡、交付物、资产、待确认收件箱、红黄灯） |
 | `PATCH` | `/api/v7/units/{unit_id}` | `editor` / `admin` | 更新服务单元元信息 |
-| `PATCH` | `/api/v7/units/{unit_id}/facts` | `editor` / `admin` | 更新单一真相源事实卡（`facts_rev` 自动递增） |
+| `PATCH` / `PUT` | `/api/v7/units/{unit_id}/facts` | `editor` / `admin` | 更新单一真相源事实卡（`facts_rev` 自动递增；`PUT` 为鸿蒙 API 12 兼容别名） |
 | `POST` | `/api/v7/units/{unit_id}/notes` | `editor` / `admin` | 新增现场速记 |
 | `PUT` | `/api/v7/units/{unit_id}/participants` | `editor` / `admin` | 整体更新参与名单/出勤状态 |
 | `POST` | `/api/v7/units/{unit_id}/packs/{pack_kind}` | `editor` / `admin` | 触发三脉冲同源生成：`pre_pack` / `post_pack` / `finance_pack` / `case_pack`（支持 `dry_run` 预演、`keys` 局部生成、`use_llm:false` 纯模板模式、`de_ai`、`force_overwrite_keys`） |
@@ -109,7 +109,7 @@
 | `POST` | `/api/v7/units/{unit_id}/audit/match-photos` | `editor` / `admin` | 闭卷九宫格视觉匹配（异常自动降级本地关键词匹配） |
 | `GET` | `/api/v7/assets/{asset_id}/download` | 登录 | 下载原始资产文件（`blobs/` 内容寻址） |
 | `GET` | `/api/v7/assets/{asset_id}/preview` | 登录 | 鉴权预览资产 |
-| `PATCH` | `/api/v7/assets/{asset_id}/tags` | `editor` / `admin` | 更新照片/资产标签与集合归类 |
+| `PATCH` / `PUT` | `/api/v7/assets/{asset_id}/tags` | `editor` / `admin` | 更新照片/资产标签与集合归类（`PUT` 为鸿蒙 API 12 兼容别名） |
 | `DELETE` | `/api/v7/units/{unit_id}/assets/{asset_id}` | `editor` / `admin` | 从单元解绑资产 |
 
 > **跨活动照片查重说明**：标准化表单与票据扫描件（签到表、满意度调查表、物资领取表、排查记录表、发票、签字件等）版式天然雷同，仅比对 `sha256` 同字节重复，不做感知哈希 `dHash` 误报；真实活动现场照片保留 `dHash <= 4` 查重。

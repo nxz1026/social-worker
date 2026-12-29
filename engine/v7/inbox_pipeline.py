@@ -23,14 +23,17 @@ from engine import suites
 
 
 def _compress_image(data: bytes, max_edge: int = 1600, quality: int = 85) -> tuple[bytes, int, int]:
-    """防膨胀压缩图片（内联自 engine/photos.py）：超边缩放、不比原图大才替换。"""
+    """防膨胀压缩图片（内联自 engine/photos.py）：EXIF 方向转正、超边缩放、不比原图大才替换。"""
     from io import BytesIO
-    from PIL import Image
+    from PIL import Image, ImageOps
 
     if not data:
         raise ValueError("图片内容为空")
     with Image.open(BytesIO(data)) as img:
         img.load()
+        exif = img.getexif()
+        has_orient = exif.get(274, 1) not in (1, None)
+        img = ImageOps.exif_transpose(img)
         if img.mode in ("RGBA", "LA", "P"):
             bg = Image.new("RGB", img.size, (255, 255, 255))
             rgba = img.convert("RGBA")
@@ -44,7 +47,7 @@ def _compress_image(data: bytes, max_edge: int = 1600, quality: int = 85) -> tup
     out = BytesIO()
     rgb.save(out, format="JPEG", quality=quality, optimize=True)
     enc = out.getvalue()
-    if len(enc) >= len(data):
+    if len(enc) >= len(data) and not has_orient:
         return data, orig_size[0], orig_size[1]
     return enc, rgb.width, rgb.height
 from . import blob_store as _blobs

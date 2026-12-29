@@ -410,3 +410,25 @@ def test_p3_7_dashboard_cache_hit_and_invalidation(v7_ctx):
     d2 = client.get("/api/v7/dashboard")
     assert d2.status_code == 200
     assert d2.json()["summary"]["project_count"] == 1
+
+
+def test_put_aliases_for_harmony_facts_and_tags(v7_ctx):
+    client, conn, _user, tmp = v7_ctx
+    rp = client.post("/api/v7/projects", json={"name": "鸿蒙兼容项目"})
+    assert rp.status_code == 200
+    pid = rp.json()["id"]
+    ru = client.post(f"/api/v7/projects/{pid}/units", json={"title": "现场测试活动", "unit_kind": "activity"})
+    assert ru.status_code == 200
+    uid = ru.json()["unit"]["id"]
+
+    rf = client.put(f"/api/v7/units/{uid}/facts", json={"actual_count": 26, "location": "活动广场"})
+    assert rf.status_code == 200
+    assert rf.json()["facts"]["actual_count"] == 26
+    assert rf.json()["facts"]["location"] == "活动广场"
+
+    asset = blob_store.put_blob(
+        conn, b"\xff\xd8\xff\xe0test", orig_filename="a.jpg", project_id=pid, unit_id=uid, blobs_root=tmp / "blobs"
+    )
+    rt = client.put(f"/api/v7/assets/{asset['id']}/tags", json={"matched_items": ["纯牛奶", "抽纸"]})
+    assert rt.status_code == 200
+    assert rt.json()["extracted_meta"]["matched_items"] == ["纯牛奶", "抽纸"]

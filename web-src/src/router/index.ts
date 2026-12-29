@@ -13,7 +13,6 @@ import SettingsView from '@/views/SettingsView.vue';
 import AdminView from '@/views/AdminView.vue';
 import AiToneView from '@/views/AiToneView.vue';
 import MobileFieldView from '@/views/mobile/MobileFieldView.vue';
-import MobileCopilotView from '@/views/mobile/MobileCopilotView.vue';
 import MobilePeopleView from '@/views/mobile/MobilePeopleView.vue';
 import MobileTodoView from '@/views/mobile/MobileTodoView.vue';
 
@@ -43,11 +42,11 @@ const router = createRouter({
       component: MobileLayout,
       children: [
         { path: '', redirect: '/m/field' },
-        { path: 'field', component: MobileFieldView, meta: { title: '外勤现场采集' } },
+        { path: 'field', component: MobileFieldView, meta: { title: '现场采集' } },
         { path: 'units/:unitId', component: MobileFieldView, meta: { title: '活动现场采集' } },
-        { path: 'copilot', component: MobileCopilotView, meta: { title: 'AI 小搭档' } },
+        { path: 'copilot', redirect: '/m/field' },
+        { path: 'todos', component: MobileTodoView, meta: { title: '活动待办' } },
         { path: 'people', component: MobilePeopleView, meta: { title: '居民走访' } },
-        { path: 'todos', component: MobileTodoView, meta: { title: '待办与审阅' } },
       ],
     },
     { path: '/:pathMatch(.*)*', redirect: '/dashboard' },
