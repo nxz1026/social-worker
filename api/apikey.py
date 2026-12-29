@@ -95,11 +95,8 @@ def _read_scopes(key_id, conn) -> list[str]:
 
 
 def is_readonly_key(user) -> bool:
-    """API Key 是否被显式标成只读。
-
-    只认 api_key 身份：Web 登录会话没有 scopes 概念，永远 False。
-    """
-    if not user or user.get("auth_type") != "api_key":
+    """API Key（含经 X-Feishu-Open-Id 切换的桥接身份）是否被显式标成只读。"""
+    if not user or user.get("auth_type") not in ("api_key", "feishu_bridge"):
         return False
     return KEY_SCOPE_READONLY in (user.get("scopes") or [])
 

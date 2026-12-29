@@ -53,13 +53,23 @@ def embed_texts(texts: list[str], *, cfg: dict | None = None) -> list[list[float
         method="POST",
     )
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            data = json.loads(resp.read().decode("utf-8", "replace"))
+        from .url_guard import read_response_bounded, safe_urlopen
+        with safe_urlopen(req, timeout=timeout, allow_local=True) as resp:
+            data = json.loads(read_response_bounded(resp).decode("utf-8", "replace"))
     except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", "replace")
+        from .url_guard import read_response_bounded
+        try:
+            detail = read_response_bounded(exc, 16384).decode("utf-8", "replace")
+        except Exception:
+            detail = ""
+        if api_key:
+            detail = detail.replace(api_key, "[REDACTED]")
         raise EmbeddingError(f"Embedding HTTP {exc.code}：{detail[:300]}") from exc
     except Exception as exc:
-        raise EmbeddingError(f"Embedding 调用失败：{exc}") from exc
+        msg = str(exc)
+        if api_key:
+            msg = msg.replace(api_key, "[REDACTED]")
+        raise EmbeddingError(f"Embedding 调用失败：{msg}") from exc
 
     rows = data.get("data")
     if not isinstance(rows, list) or len(rows) != len(texts):
@@ -135,6 +145,14 @@ def _keyword_fallback_search(root: Path, query: str, project: str, top_k: int) -
         return []
 
     candidates: list[tuple[str, Path]] = []
+    root_resolved = root.resolve()
+    projects_resolved = (root_resolved / "projects").resolve()
+    safe_project = ""
+    if project:
+        pstr = str(project).strip()
+        if ".." in pstr or "/" in pstr or "\\" in pstr:
+            return []
+        safe_project = pstr
     # 1) 尝试从 manifest.yaml 收集
     try:
         from .common import load_manifest
@@ -142,22 +160,24 @@ def _keyword_fallback_search(root: Path, query: str, project: str, top_k: int) -
         for _tok, entry in files.items():
             if not isinstance(entry, dict):
                 continue
-            if project and entry.get("project") != project:
+            if safe_project and entry.get("project") != safe_project:
                 continue
             rel = str(entry.get("md") or "").strip()
             if rel:
-                p = (root / rel).resolve()
-                if p.is_file():
+                p = (root_resolved / rel).resolve()
+                if p.is_relative_to(root_resolved) and p.is_file():
                     candidates.append((str(entry.get("name") or p.stem), p))
     except Exception:
         pass
 
     # 2) 兜底扫描 projects/<project> 下的 md 文件
-    if not candidates and project:
-        proj_dir = root / "projects" / project
-        if proj_dir.is_dir():
+    if not candidates and safe_project:
+        proj_dir = (projects_resolved / safe_project).resolve()
+        if proj_dir.is_relative_to(projects_resolved) and proj_dir.is_dir():
             for p in list(proj_dir.rglob("*.md"))[:100]:
-                candidates.append((p.stem, p))
+                rp = p.resolve()
+                if rp.is_relative_to(proj_dir):
+                    candidates.append((p.stem, rp))
 
     scored: list[tuple[int, dict[str, Any]]] = []
     for title, path in candidates:

@@ -244,8 +244,9 @@ def _decide_via_openai(cfg: dict, state: dict, questions: dict, *, timeout: int 
         headers=headers,
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=timeout or cfg.get("timeout_seconds") or 60) as resp:
-        data = json.loads(resp.read().decode("utf-8", "replace"))
+    from .url_guard import read_response_bounded, safe_urlopen
+    with safe_urlopen(req, timeout=timeout or cfg.get("timeout_seconds") or 60, allow_local=True) as resp:
+        data = json.loads(read_response_bounded(resp).decode("utf-8", "replace"))
     content = (((data.get("choices") or [{}])[0].get("message") or {}).get("content")) or ""
     parsed = _extract_json_obj(content)
     if "answers" not in parsed or not isinstance(parsed["answers"], dict):
@@ -288,8 +289,9 @@ def decide(
                     headers=headers,
                     method="POST",
                 )
-                with urllib.request.urlopen(req, timeout=timeout or cfg["timeout_seconds"]) as resp:
-                    res = json.loads(resp.read().decode("utf-8", "replace"))
+                from .url_guard import read_response_bounded, safe_urlopen
+                with safe_urlopen(req, timeout=timeout or cfg["timeout_seconds"], allow_local=True) as resp:
+                    res = json.loads(read_response_bounded(resp).decode("utf-8", "replace"))
             res.setdefault("_meta", {"source": f"decision_llm:{cfg['protocol']}", "fallback": False})
             return res
         except Exception as exc:
@@ -355,21 +357,33 @@ def _chat(prompt: str, max_tokens: int | None = None) -> str:
         headers={"Authorization": f"Bearer {settings['api_key']}",
                  "Content-Type": "application/json"})
     try:
-        with urllib.request.urlopen(
-                request, timeout=settings["timeout_seconds"]) as response:
-            raw = response.read().decode("utf-8", errors="replace")
+        from .url_guard import read_response_bounded, safe_urlopen
+        with safe_urlopen(
+                request, timeout=settings["timeout_seconds"], allow_local=True) as response:
+            raw = read_response_bounded(response).decode("utf-8", errors="replace")
     except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", errors="replace")
+        from .url_guard import read_response_bounded
+        try:
+            detail = read_response_bounded(exc, 65536).decode("utf-8", errors="replace")
+        except Exception:
+            detail = ""
+        api_key = settings.get("api_key") or ""
+        if api_key:
+            detail = detail.replace(api_key, "[REDACTED]")
         from .alert import emit_alert
         emit_alert("llm_chat_error", f"主 LLM 接口异常（HTTP {exc.code}）", detail[:400], level="error")
         raise LLMError(f"上游返回 HTTP {exc.code}：{detail[:2000]}") from exc
     except Exception as exc:                      # 含 socket.timeout / URLError
         reason = getattr(exc, "reason", exc)
+        msg = str(exc)
+        api_key = settings.get("api_key") or ""
+        if api_key:
+            msg = msg.replace(api_key, "[REDACTED]")
         from .alert import emit_alert
-        emit_alert("llm_chat_error", "主 LLM 调用超时或网络异常", str(exc)[:400], level="error")
+        emit_alert("llm_chat_error", "主 LLM 调用超时或网络异常", msg[:400], level="error")
         if isinstance(reason, socket.timeout) or isinstance(exc, TimeoutError):
-            raise LLMError(f"上游超时：{exc}") from exc
-        raise LLMError(f"调用上游失败：{exc}") from exc
+            raise LLMError(f"上游超时：{msg}") from exc
+        raise LLMError(f"调用上游失败：{msg}") from exc
 
     try:
         data = json.loads(raw)

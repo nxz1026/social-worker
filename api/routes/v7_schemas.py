@@ -71,8 +71,6 @@ class UpdateUnitBody(_StrictModel):
     indicator_id: str | None = None
     case_pseudonym: str | None = None
     case_person_id: int | None = None
-    workflow_stage: str | None = None
-    workflow_note: str | None = None
     na_deliverables: list[str] | None = None
 
 

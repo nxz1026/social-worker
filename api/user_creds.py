@@ -313,22 +313,33 @@ def upsert_user_cred(conn, user_id: int, provider: str, payload: dict[str, Any])
         raise ValueError(f"不支持的 provider: {provider}")
     ensure_table(conn)
     existing = get_user_raw_creds(conn, user_id).get(provider, {})
-    sys_def = get_system_default_creds().get(provider, {})
     merged: dict[str, str] = {}
+    new_base_url = str(payload.get("base_url") or "").strip() if "base_url" in payload else str(existing.get("base_url") or "").strip()
+    old_base_url = str(existing.get("base_url") or "").strip()
+    base_url_changed = "base_url" in payload and bool(old_base_url) and new_base_url != old_base_url
+
+    if "base_url" in payload and new_base_url:
+        from engine.url_guard import validate_outbound_url
+        validate_outbound_url(new_base_url, allow_local=False)
+
     for k in PROVIDER_FIELDS[provider]:
         if k in payload:
             val = str(payload.get(k) or "").strip()
-            # 若前端回传脱敏占位符且字段是密钥，保留 DB 原值或系统 env/yaml 原值，防止把 **** 存进库
+            # 脱敏占位符 **** 仅允许回填本人已有密钥（严禁回填服务端 sys_def/admin 密钥）
             if k in SECRET_FIELDS and "****" in val:
-                fallback_secret = existing.get(k) or sys_def.get(k) or ""
-                if fallback_secret:
-                    merged[k] = fallback_secret
-                else:
-                    merged[k] = val
+                if base_url_changed:
+                    raise ValueError("修改 base_url 时必须重新填写密钥，不能复用脱敏占位符")
+                own_secret = existing.get(k) or ""
+                if not own_secret:
+                    raise ValueError(f"请填写真实的 {k}，不能提交脱敏占位符")
+                merged[k] = own_secret
             else:
                 merged[k] = val
         elif k in existing:
-            merged[k] = existing[k]
+            if k in SECRET_FIELDS and base_url_changed:
+                merged[k] = ""
+            else:
+                merged[k] = existing[k]
 
     if not any(merged.values()):
         delete_user_cred(conn, user_id, provider)

@@ -265,22 +265,33 @@ def kb_upload(
     user=Depends(current_user),
     conn=Depends(db),
 ):
-    """直接上传文档归档入公共知识库（共享参考资料），全员可写，不再依赖旧 archive.py 子进程。"""
-    if is_readonly_key(user):
-        raise HTTPException(403, "该 API Key 为只读权限，不能执行写操作")
+    """直接上传文档归档入公共知识库（共享参考资料），不再依赖旧 archive.py 子进程。"""
+    if is_readonly_key(user) or user.get("role") not in ("admin", "editor"):
+        raise HTTPException(403, "无写权限（需 editor/admin 且非只读 Key）")
 
     import hashlib
     from datetime import datetime
     from api.settings import SETTINGS
 
-    cat = re.sub(r'[\\/:*?"<>|]+', "_", str(category or "其他").strip()) or "其他"
+    raw_cat = str(category or "其他").strip()
+    if raw_cat in (".", "..") or ".." in raw_cat:
+        raise HTTPException(400, "非法的分类目录名")
+    cat = re.sub(r'[\\/:*?"<>|]+', "_", raw_cat).strip(" .") or "其他"
     filename = Path(file.filename or "upload.bin").name or "upload.bin"
+    allowed_exts = {".md", ".txt", ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".csv", ".png", ".jpg", ".jpeg", ".webp"}
+    if Path(filename).suffix.lower() not in allowed_exts:
+        raise HTTPException(400, "不支持的知识库文件类型")
     max_mb = int(SETTINGS.upload.get("max_mb", 50))
     max_bytes = max_mb * 1024 * 1024
 
-    target_dir = ROOT / "projects" / SHARED / cat
+    shared_root = (ROOT / "projects" / SHARED).resolve()
+    target_dir = (shared_root / cat).resolve()
+    if not target_dir.is_relative_to(shared_root):
+        raise HTTPException(400, "分类目录越界")
     target_dir.mkdir(parents=True, exist_ok=True)
-    target_path = target_dir / filename
+    target_path = (target_dir / filename).resolve()
+    if not target_path.is_relative_to(shared_root):
+        raise HTTPException(400, "目标文件路径越界")
     if target_path.exists():
         stem, suffix = target_path.stem, target_path.suffix
         target_path = target_dir / f"{stem}_{datetime.now().strftime('%Y%m%d%H%M%S')}{suffix}"

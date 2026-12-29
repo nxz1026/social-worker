@@ -30,7 +30,9 @@ def _friendly_llm_error(exc: Exception) -> str:
         return "AI 思考超时了，请稍后再试一次。"
     if "未配置" in msg or "base_url" in msg or "model_id" in msg:
         return "系统尚未配置可用的大模型接口，请联系管理员检查「个人中心 / 模型配置」。"
-    return f"AI 助手暂时开小差了（{msg[:120] or type(exc).__name__}），请稍后再试。"
+    if "HTTP " in msg:
+        return "AI 模型接口返回异常，请稍后再试或联系管理员检查模型配置。"
+    return "AI 助手暂时开小差了，请稍后再试。"
 
 
 def call_chat_completions(
@@ -69,16 +71,20 @@ def call_chat_completions(
     )
     timeout = min(int(settings.get("timeout_seconds") or 120), 180)
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            data = json.loads(resp.read().decode("utf-8", "replace"))
+        from engine.url_guard import read_response_bounded, safe_urlopen
+        with safe_urlopen(req, timeout=timeout, allow_local=True) as resp:
+            data = json.loads(read_response_bounded(resp).decode("utf-8", "replace"))
     except urllib.error.HTTPError as exc:
-        raw = exc.read().decode("utf-8", "replace")[:300]
-        raise _llm_client.LLMError(f"HTTP {exc.code}: {raw}") from exc
+        log.warning("Copilot LLM HTTP %s", exc.code)
+        raise _llm_client.LLMError(f"HTTP {exc.code}") from exc
     except Exception as exc:
         reason = getattr(exc, "reason", exc)
         if isinstance(reason, socket.timeout):
             raise TimeoutError(str(exc)) from exc
-        raise _llm_client.LLMError(str(exc)) from exc
+        err_msg = str(exc)
+        if api_key:
+            err_msg = err_msg.replace(api_key, "[REDACTED]")
+        raise _llm_client.LLMError(err_msg) from exc
 
     choice = (data.get("choices") or [{}])[0]
     msg = choice.get("message") or {}

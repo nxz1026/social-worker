@@ -71,6 +71,8 @@ def current_user(request: Request, conn=Depends(db)):
                 )
             bound["auth_type"] = "feishu_bridge"
             bound["feishu_open_id"] = feishu_oid
+            # 继承原 API Key 的 scopes，防止只读 admin Key 借飞书头提权绕过 readonly 限制
+            bound["scopes"] = list(u.get("scopes") or [])
             return bound
         return u
 

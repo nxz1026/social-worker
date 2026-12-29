@@ -2,7 +2,7 @@
 import { nextTick, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { API_BASE, apiFetch, getStoredToken } from '@/api/http';
-import { notifyPet, openDeliverableInWps, swHostCapabilities } from '@/api/swHost';
+import { absApiUrl, notifyPet, openDeliverableInWps, sanitizeDownloadFilename, swHostCapabilities } from '@/api/swHost';
 import { v7Api, type ServiceUnit } from '@/api/v7';
 import { bumpUnitRefresh, isAdmin, session, toast, triggerNavGuide } from '@/stores/session';
 import { executeLocatorItem, isNavigationIntent, locateFeaturesAndDocs, type LocatorItem } from '@/utils/featureLocator';
@@ -117,30 +117,39 @@ async function handleCard(card: Record<string, unknown>) {
   if (card.type === 'ui_refresh' && typeof card.unit_id === 'string') {
     bumpUnitRefresh(card.unit_id);
   }
-  if (card.type === 'local_fs' && window.SW_HOST) {
-    try {
-      if (card.action === 'save_file' && window.SW_HOST.saveFileToLocal) {
-        const res = await window.SW_HOST.saveFileToLocal({
-          downloadUrl: card.download_url,
-          destDir: card.dest_dir || 'desktop',
-          filename: card.filename || 'file',
-        });
-        card.result = res;
-      } else if (card.action === 'list_dir' && window.SW_HOST.listLocalDir) {
-        const res = await window.SW_HOST.listLocalDir({ dirPath: card.dest_dir || 'desktop' });
-        card.result = res;
-      } else if (card.action === 'upload_file' && window.SW_HOST.uploadLocalFile) {
-        const res = await window.SW_HOST.uploadLocalFile({
-          project: card.project || '',
-          activity: card.activity || '',
-          localPath: card.local_path || card.filename || '',
-          sub: card.sub,
-        });
-        card.result = res;
+}
+
+async function executeLocalFsCard(card: Record<string, unknown>) {
+  if (card.type !== 'local_fs' || !window.SW_HOST) return;
+  card.error = '';
+  try {
+    if (card.action === 'save_file' && window.SW_HOST.saveFileToLocal) {
+      const res = await window.SW_HOST.saveFileToLocal({
+        downloadUrl: absApiUrl(String(card.download_url || '')),
+        destDir: String(card.dest_dir || 'desktop'),
+        filename: sanitizeDownloadFilename(String(card.filename || 'file')),
+      });
+      card.result = res ?? { ok: true };
+    } else if (card.action === 'list_dir' && window.SW_HOST.listLocalDir) {
+      const res = await window.SW_HOST.listLocalDir({ dirPath: String(card.dest_dir || 'desktop') });
+      card.result = res ?? { ok: true };
+    } else if (card.action === 'upload_file' && window.SW_HOST.uploadLocalFile) {
+      const localPath = String(card.local_path || card.filename || '').trim();
+      if (!localPath) {
+        throw new Error('缺少本地文件路径');
       }
-    } catch (err) {
-      card.error = err instanceof Error ? err.message : String(err);
+      const res = await window.SW_HOST.uploadLocalFile({
+        project: card.project || '',
+        activity: card.activity || '',
+        localPath,
+        sub: card.sub,
+      });
+      card.result = res ?? { ok: true };
+    } else {
+      throw new Error('桌面宿主不支持此本地操作');
     }
+  } catch (err) {
+    card.error = err instanceof Error ? err.message : String(err);
   }
 }
 
@@ -162,7 +171,7 @@ async function authorizeDir(card: Record<string, unknown>) {
   try {
     await window.SW_HOST.authorizeLocalDir(dir);
     toast('已授权目录，正在重试…', 'ok');
-    await handleCard(card);
+    await executeLocalFsCard(card);
   } catch (err) {
     toast(err instanceof Error ? err.message : '授权失败', 'err');
   }
@@ -182,8 +191,8 @@ async function openCardFile(card: Record<string, unknown>) {
     }
     if (window.SW_HOST?.openFile && card.download_url) {
       await window.SW_HOST.openFile({
-        url: String(card.download_url),
-        filename: String(card.filename || '文档.docx'),
+        url: absApiUrl(String(card.download_url)),
+        filename: sanitizeDownloadFilename(String(card.filename || '文档.docx')),
         project: String(card.project || ''),
         activity: String(card.activity || ''),
         relPath: String(card.rel_path || ''),
@@ -456,7 +465,10 @@ async function send(preset?: string, forceLlm = false) {
               <button class="btn primary sm" type="button" @click="authorizeDir(c)">授权此目录并执行</button>
             </div>
             <div v-else-if="c.error" style="color: var(--err);">{{ c.error }}</div>
-            <div v-else class="muted">已下发至桌面宿主处理</div>
+            <div v-else-if="!c.result" class="row">
+              <button class="btn primary sm" type="button" @click="executeLocalFsCard(c)">确认在本地执行</button>
+            </div>
+            <div v-else class="muted">已交由桌面宿主处理</div>
           </template>
         </div>
       </div>

@@ -45,7 +45,6 @@ async function onSubmit() {
       id="loginForm"
       class="login-card"
       method="post"
-      action="javascript:void(0)"
       autocomplete="on"
       @submit.prevent="onSubmit"
     >

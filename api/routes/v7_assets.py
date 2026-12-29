@@ -64,14 +64,27 @@ def api_v7_preview_asset(asset_id: str, user=Depends(current_user), conn=Depends
         raise HTTPException(404, "资产物理文件缺失")
 
     ext = Path(str(asset.get("orig_filename") or src_path.name)).suffix.lower()
-    if ext in (".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".pdf"):
+    _safe_inline_mimes = {
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".png": "image/png",
+        ".gif": "image/gif",
+        ".bmp": "image/bmp",
+        ".webp": "image/webp",
+        ".pdf": "application/pdf",
+    }
+    if ext in _safe_inline_mimes:
+        headers = {
+            "Content-Disposition": content_disposition(str(asset.get("orig_filename") or asset["id"]), inline=True),
+            "ETag": f"\"{asset['sha256']}\"",
+            "X-Content-Type-Options": "nosniff",
+        }
+        if ext == ".pdf":
+            headers["Content-Security-Policy"] = "sandbox"
         return FileResponse(
             str(src_path),
-            media_type=asset.get("mime_type") or ("application/pdf" if ext == ".pdf" else "image/jpeg"),
-            headers={
-                "Content-Disposition": content_disposition(str(asset.get("orig_filename") or asset["id"]), inline=True),
-                "ETag": f"\"{asset['sha256']}\"",
-            },
+            media_type=_safe_inline_mimes[ext],
+            headers=headers,
         )
 
     if ext in (".docx", ".doc", ".xlsx", ".xls", ".pptx", ".ppt"):
@@ -82,7 +95,11 @@ def api_v7_preview_asset(asset_id: str, user=Depends(current_user), conn=Depends
             return FileResponse(
                 str(cached_file),
                 media_type="application/pdf",
-                headers={"Content-Disposition": content_disposition(f"{Path(asset['orig_filename']).stem}.pdf", inline=True)},
+                headers={
+                    "Content-Disposition": content_disposition(f"{Path(asset['orig_filename']).stem}.pdf", inline=True),
+                    "X-Content-Type-Options": "nosniff",
+                    "Content-Security-Policy": "sandbox",
+                },
             )
         if not _office_convert.available():
             raise HTTPException(503, "服务器未安装 LibreOffice，暂不支持 Office 在线预览")
@@ -97,20 +114,28 @@ def api_v7_preview_asset(asset_id: str, user=Depends(current_user), conn=Depends
             return FileResponse(
                 str(cached_file),
                 media_type="application/pdf",
-                headers={"Content-Disposition": content_disposition(f"{Path(asset['orig_filename']).stem}.pdf", inline=True)},
+                headers={
+                    "Content-Disposition": content_disposition(f"{Path(asset['orig_filename']).stem}.pdf", inline=True),
+                    "X-Content-Type-Options": "nosniff",
+                    "Content-Security-Policy": "sandbox",
+                },
             )
         except Exception as exc:
             log.warning("Office 预览转换失败 (%s): %s", asset_id, exc)
-            raise HTTPException(500, f"文档预览转换失败：{exc}") from None
+            raise HTTPException(500, "文档预览转换失败，请下载后查看") from None
         finally:
             tmp_src.unlink(missing_ok=True)
             if "pdf_path" in locals() and pdf_path is not None and pdf_path != cached_file:
                 Path(pdf_path).unlink(missing_ok=True)
 
-    return Response(
-        content=src_path.read_bytes(),
-        media_type=asset.get("mime_type") or "application/octet-stream",
-        headers={"Content-Disposition": content_disposition(str(asset.get("orig_filename") or asset["id"]), inline=True)},
+    # 非白名单类型（含 .html/.svg 等）强制流式下载，杜绝存储型 XSS 与整文件读入内存 OOM
+    return FileResponse(
+        str(src_path),
+        media_type="application/octet-stream",
+        headers={
+            "Content-Disposition": content_disposition(str(asset.get("orig_filename") or asset["id"]), inline=False),
+            "X-Content-Type-Options": "nosniff",
+        },
     )
 
 

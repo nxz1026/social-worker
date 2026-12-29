@@ -146,7 +146,8 @@ def _extract_docx_image_entries(raw: bytes) -> list[tuple[str, bytes]]:
             )
             for name in names:
                 try:
-                    blob = zf.read(name)
+                    from engine.limits import read_zip_member_bounded
+                    blob = read_zip_member_bounded(zf, name)
                 except Exception:  # noqa: BLE001
                     continue
                 if blob and len(blob) >= _MIN_DOCX_IMAGE_BYTES:

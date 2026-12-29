@@ -274,8 +274,9 @@ def _load_photo_bytes(photo: dict[str, Any] | None, blobs_root: Path | str | Non
     member = str(photo.get("docx_member") or "").strip()
     if member:
         try:
+            from engine.limits import read_zip_member_bounded
             with zipfile.ZipFile(io.BytesIO(raw)) as zf:
-                return zf.read(member)
+                return read_zip_member_bounded(zf, member)
         except Exception as exc:  # noqa: BLE001
             log.debug("读取 docx 内嵌图片失败 (%s#%s): %s", rel, member, exc)
             return None

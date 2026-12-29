@@ -127,7 +127,7 @@ def test_login_form_never_uses_get():
     assert m, "找不到登录表单"
     tag = m.group(0)
     assert 'method="post"' in tag, "登录表单必须显式 POST"
-    assert 'action="javascript:void(0)"' in tag, "原生提交必须空转，避免带参数跳转"
+    assert '@submit.prevent=' in tag, "登录表单必须阻止原生 GET/POST 跳转"
 
 
 def test_url_credentials_are_scrubbed():

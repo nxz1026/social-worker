@@ -348,7 +348,7 @@ def _merge_suite(base: dict[str, Any], override: dict[str, Any]) -> dict[str, An
 
 def load_suite(suite_name: str, library_dir: Path | None = None) -> dict[str, Any]:
     """加载单个模板套配置（`<library>/<suite>/suite.yaml` 覆盖 `config/suites/<suite>.yaml`）。"""
-    name = str(suite_name or "").strip() or DEFAULT_SUITE_NAME
+    name = validate_suite_name(str(suite_name or "").strip() or DEFAULT_SUITE_NAME)
     data: dict[str, Any] = {}
     builtin = BUILTIN_SUITES_DIR / f"{name}.yaml"
     if builtin.is_file():

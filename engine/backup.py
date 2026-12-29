@@ -286,12 +286,41 @@ def backup_v7_state(dest_root: str, *, dry_run: bool = False, transfers: int = 8
         else:
             pg_dir.mkdir(parents=True, exist_ok=True)
             os.chmod(pg_dir, 0o700)
-            tmp_dump = dump_file.with_suffix(".dump.tmp")
-            proc = subprocess.run(
-                [pg_dump_bin, "--format=custom", "--compress=6", "-f", str(tmp_dump), dsn],
-                capture_output=True, text=True, timeout=600,
-            )
-            if proc.returncode != 0:
+            tmp_dump = dump_file.with_suffix(f".{os.getpid()}.dump.tmp")
+            pg_env = os.environ.copy()
+            pg_cmd = [pg_dump_bin, "--format=custom", "--compress=6", "-f", str(tmp_dump)]
+            try:
+                import psycopg.conninfo as _conninfo
+                ci = _conninfo.conninfo_to_dict(dsn)
+                if ci.get("password"):
+                    pg_env["PGPASSWORD"] = str(ci["password"])
+                if ci.get("host"):
+                    pg_cmd.extend(["-h", str(ci["host"])])
+                if ci.get("port"):
+                    pg_cmd.extend(["-p", str(ci["port"])])
+                if ci.get("user"):
+                    pg_cmd.extend(["-U", str(ci["user"])])
+                if ci.get("dbname"):
+                    pg_cmd.extend(["-d", str(ci["dbname"])])
+            except Exception as exc:
+                _log(log, f"[v7备份] 解析 DSN 失败：{exc}")
+                rc |= 1
+                pg_cmd = []
+            try:
+                if pg_cmd:
+                    proc = subprocess.run(
+                        pg_cmd, env=pg_env, capture_output=True, text=True, timeout=600,
+                    )
+                else:
+                    proc = None
+            except subprocess.TimeoutExpired:
+                _log(log, "[v7备份] pg_dump 超时（600s）")
+                tmp_dump.unlink(missing_ok=True)
+                rc |= 1
+                proc = None
+            if proc is None:
+                tmp_dump.unlink(missing_ok=True)
+            elif proc.returncode != 0:
                 _log(log, f"[v7备份] pg_dump 失败 rc={proc.returncode}: {(proc.stderr or '').strip()[:300]}")
                 tmp_dump.unlink(missing_ok=True)
                 rc |= 1

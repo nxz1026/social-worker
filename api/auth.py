@@ -248,9 +248,10 @@ def api_get_feishu_binding(user=Depends(current_user), conn=Depends(db)):
 @router.post("/api/sw/feishu/bind-token")
 def api_create_feishu_bind_token(body: dict | None = None, user=Depends(current_user)):
     """由受信桥接（admin API Key）为未绑定飞书用户签发一次性绑定 token。"""
+    from .apikey import is_readonly_key
     from .shared import feishu_field as _ff
-    if user.get("role") != "admin":
-        raise HTTPException(403, "仅管理员或受信桥接可签发绑定 token")
+    if user.get("role") != "admin" or is_readonly_key(user):
+        raise HTTPException(403, "仅管理员或非只读受信桥接可签发绑定 token")
     open_id = str((body or {}).get("open_id") or "").strip()
     tenant_key = str((body or {}).get("tenant_key") or "").strip()
     if not open_id:
@@ -261,14 +262,18 @@ def api_create_feishu_bind_token(body: dict | None = None, user=Depends(current_
 @router.post("/api/sw/feishu/login-token")
 def api_create_feishu_login_token(body: dict | None = None, user=Depends(current_user), conn=Depends(db)):
     """由受信桥接（admin API Key）为已绑定且启用的飞书用户签发 60s 一次性免登票据。"""
+    from .apikey import is_readonly_key
     from .shared import feishu_field as _ff
-    if user.get("role") != "admin":
-        raise HTTPException(403, "仅管理员或受信桥接可签发免登票据")
+    if user.get("role") != "admin" or is_readonly_key(user):
+        raise HTTPException(403, "仅管理员或非只读受信桥接可签发免登票据")
     open_id = str((body or {}).get("open_id") or "").strip()
     if not open_id:
         raise HTTPException(400, "open_id 必填")
-    if not _ff.resolve_bound_user(conn, open_id):
+    bound = _ff.resolve_bound_user(conn, open_id)
+    if not bound:
         raise HTTPException(403, "该飞书账号尚未绑定或对应用户已禁用")
+    if user.get("auth_type") == "api_key" and bound.get("role") == "admin":
+        raise HTTPException(403, "禁止通过 API Key 为管理员签发 Web 免登票据")
     return {"ok": True, "token": _ff.create_login_token(open_id), "expires_in": _ff.LOGIN_TOKEN_TTL_SECONDS}
 
 
@@ -528,9 +533,12 @@ def me_put_credentials(body: dict, request: Request,
     _require_web_session(user)
     from . import user_creds as _uc
     updated = {}
-    for prov in _uc.PROVIDERS:
-        if prov in body and isinstance(body[prov], dict):
-            updated[prov] = _uc.upsert_user_cred(conn, user["id"], prov, body[prov])
+    try:
+        for prov in _uc.PROVIDERS:
+            if prov in body and isinstance(body[prov], dict):
+                updated[prov] = _uc.upsert_user_cred(conn, user["id"], prov, body[prov])
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
     audit(conn, user["id"], "update_my_credentials", target=str(user["id"]),
           detail={"providers": list(updated.keys())}, ip=_client_ip(request))
     return {

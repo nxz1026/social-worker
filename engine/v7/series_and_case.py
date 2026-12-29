@@ -185,15 +185,9 @@ def anonymize_case_text(
             out = out.replace(pclean, "***")
     if address and len(str(address).strip()) >= 4:
         out = out.replace(str(address).strip(), "本辖区")
-    # 屏蔽带连字符或空格的 11 位手机号（如 138-0000-1234 / 138 0000 1234）
-    out = re.sub(r"(?<!\d)1[3-9]\d[-\s]?\d{4}[-\s]?\d{4}(?!\d)", "***", out)
-    out, _ = _guardrails.mask_phones(out)
-    # 屏蔽 18 位身份证号
-    out = re.sub(
-        r"(?<![A-Za-z0-9])[1-9]\d{5}(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{3}[\dXx](?![A-Za-z0-9])",
-        "（证件号已脱敏）",
-        out,
-    )
+    # 统一复用 inbox_pipeline.mask_high_risk_pii 覆盖手机号（含分隔符）、15/18 位身份证与银行卡
+    from .inbox_pipeline import mask_high_risk_pii
+    out = mask_high_risk_pii(out)
     if rname:
         out = out.replace(token, pseudo)
     return out

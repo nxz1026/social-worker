@@ -24,9 +24,35 @@ export function notifyPet(state: PetState, message = ''): void {
 }
 
 export function absApiUrl(path: string): string {
-  const full = path.startsWith('http') ? path : `${API_BASE}${path}`;
-  if (full.startsWith('http')) return full;
-  return `${location.origin}${full}`;
+  const trimmed = String(path || '').trim();
+  if (!trimmed) {
+    throw new Error('已拒绝非受信任来源的下载地址');
+  }
+  if (/^(javascript|data|file):/i.test(trimmed)) {
+    throw new Error('已拒绝非受信任来源的下载地址');
+  }
+  const isHttp = /^https?:\/\//i.test(trimmed);
+  if (isHttp) {
+    const parsed = new URL(trimmed);
+    const origin = typeof window !== 'undefined' && window.location ? window.location.origin : location.origin;
+    const pathname = parsed.pathname || '';
+    if (parsed.origin !== origin || !(pathname.startsWith('/sw-api/') || pathname.startsWith('/api/'))) {
+      throw new Error('已拒绝非受信任来源的下载地址');
+    }
+    return parsed.href;
+  }
+  const normalized = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+  const full = normalized.startsWith('/sw-api') ? normalized : `${API_BASE}${normalized}`;
+  const origin = typeof window !== 'undefined' && window.location ? window.location.origin : location.origin;
+  return `${origin}${full}`;
+}
+
+export function sanitizeDownloadFilename(raw: string): string {
+  const cleaned = String(raw || '')
+    .replace(/[/\\]/g, '')
+    .replace(/\.\./g, '')
+    .trim();
+  return cleaned || 'file';
 }
 
 export async function openDeliverableInWps(opts: {

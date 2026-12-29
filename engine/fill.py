@@ -600,10 +600,13 @@ def _reorder_sequence_children(parent, order_map: dict[str, int]) -> bool:
     return True
 
 
+_SAFE_XML_PARSER = etree.XMLParser(resolve_entities=False, no_network=True, huge_tree=False)
+
+
 def _sanitize_xml_bytes(raw: bytes) -> bytes | None:
     """检查并修复单个 OOXML 部件；无需修复时返回 None（保持原字节不变）。"""
     try:
-        root = etree.fromstring(raw)
+        root = etree.fromstring(raw, parser=_SAFE_XML_PARSER)
     except etree.XMLSyntaxError:
         return None
 
@@ -695,11 +698,16 @@ def sanitize_docx_ooxml(path: Path) -> list[str]:
     """
     path = Path(path)
     patched: dict[str, bytes] = {}
+    from .limits import MAX_EXTRACT_BYTES, read_zip_member_bounded
+    total_read = 0
     with zipfile.ZipFile(path, "r") as zin:
         for info in zin.infolist():
             if not info.filename.endswith(".xml"):
                 continue
-            fixed = _sanitize_xml_bytes(zin.read(info.filename))
+            total_read += info.file_size
+            if total_read > MAX_EXTRACT_BYTES:
+                raise ValueError("OOXML 解压总大小超过上限，已中止修复")
+            fixed = _sanitize_xml_bytes(read_zip_member_bounded(zin, info.filename))
             if fixed is not None:
                 patched[info.filename] = fixed
 

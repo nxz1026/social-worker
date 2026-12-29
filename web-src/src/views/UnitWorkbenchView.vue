@@ -21,6 +21,7 @@ const editingTitle = ref(false);
 const titleDraft = ref('');
 const previewAsset = ref<AssetItem | null>(null);
 const previewUrls = ref<Record<string, string>>({});
+const previewErrors = ref<Record<string, string>>({});
 const factsCardRef = ref<InstanceType<typeof UnitFactsCard> | null>(null);
 const step = ref<WorkbenchStep>('pre');
 const stepInitializedFor = ref('');
@@ -88,10 +89,28 @@ const unitSpecs = computed(() =>
 
 async function ensurePreviewUrl(aid: string) {
   if (!aid || previewUrls.value[aid]) return;
+  if (previewErrors.value[aid]) {
+    const next = { ...previewErrors.value };
+    delete next[aid];
+    previewErrors.value = next;
+  }
   try {
     const url = await fetchAuthenticatedPreviewUrl(aid);
     if (url) previewUrls.value = { ...previewUrls.value, [aid]: url };
-  } catch { /* ignore */ }
+  } catch (err) {
+    previewErrors.value = {
+      ...previewErrors.value,
+      [aid]: err instanceof Error ? err.message : '预览加载失败',
+    };
+  }
+}
+
+async function downloadPreviewAsset(asset: AssetItem) {
+  try {
+    await apiDownloadUrl(`/v7/assets/${encodeURIComponent(asset.id)}/download`, asset.orig_filename || 'file');
+  } catch (err) {
+    toast(err instanceof Error ? err.message : '下载失败', 'err');
+  }
 }
 
 function syncFormsFromWs(data: UnitWorkspace) {
@@ -584,9 +603,13 @@ onUnmounted(() => {
           <h3 class="card-title">{{ previewAsset.orig_filename }}</h3>
           <button class="btn ghost sm" type="button" @click="previewAsset = null">×</button>
         </div>
-        <img v-if="previewAsset.media_kind === 'photo' && previewUrls[previewAsset.id]" :src="previewUrls[previewAsset.id]" style="max-width: 100%; border-radius: 8px;" />
-        <iframe v-else-if="previewUrls[previewAsset.id]" :src="previewUrls[previewAsset.id]" style="width: 100%; height: 65vh; border: 1px solid var(--border); border-radius: 8px;" />
+        <img v-if="previewAsset.media_kind === 'photo' && previewUrls[previewAsset.id]" :src="previewUrls[previewAsset.id]" referrerpolicy="no-referrer" loading="lazy" style="max-width: 100%; border-radius: 8px;" />
+        <iframe v-else-if="previewUrls[previewAsset.id]" :src="previewUrls[previewAsset.id]" referrerpolicy="no-referrer" loading="lazy" title="文件预览" style="width: 100%; height: 65vh; border: 1px solid var(--border); border-radius: 8px;" />
+        <div v-else-if="previewErrors[previewAsset.id]" class="muted" style="padding: 24px; text-align: center;">{{ previewErrors[previewAsset.id] }}</div>
         <div v-else class="muted" style="padding: 24px; text-align: center;">正在加载受鉴权预览…</div>
+        <div class="row" style="justify-content: flex-end; margin-top: 8px;">
+          <a class="btn sm" href="#" @click.prevent="downloadPreviewAsset(previewAsset)">下载文件</a>
+        </div>
       </div>
     </div>
   </div>

@@ -3,6 +3,15 @@ import { API_BASE, getStoredToken } from './http';
 const blobUrlCache = new Map<string, string>();
 const inflightMap = new Map<string, Promise<string>>();
 
+const ALLOWED_PREVIEW_MIMES = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/gif',
+  'image/webp',
+  'image/bmp',
+  'application/pdf',
+]);
+
 /** 通过带 x-token 请求头的 fetch 拉取受鉴权资产预览并生成本地 Blob URL（杜绝 ?token= 泄露进 URL/日志）。 */
 export async function fetchAuthenticatedPreviewUrl(assetId: string): Promise<string> {
   const id = String(assetId || '').trim();
@@ -19,6 +28,13 @@ export async function fetchAuthenticatedPreviewUrl(assetId: string): Promise<str
     });
     if (!res.ok) {
       throw new Error(`预览加载失败 (${res.status})`);
+    }
+    const contentType = String(res.headers.get('Content-Type') || '')
+      .split(';')[0]
+      .trim()
+      .toLowerCase();
+    if (!ALLOWED_PREVIEW_MIMES.has(contentType)) {
+      throw new Error('不支持内联预览此文件类型，请下载后查看');
     }
     const blob = await res.blob();
     const url = URL.createObjectURL(blob);

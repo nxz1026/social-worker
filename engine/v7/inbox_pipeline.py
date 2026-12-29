@@ -280,15 +280,19 @@ def _match_office_deliverable_key(
 _ID_CARD_RE = re.compile(
     r"(?<![A-Za-z0-9])([1-9]\d{5})((?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{3})([\dXx])(?![A-Za-z0-9])"
 )
+_ID_CARD_15_RE = re.compile(
+    r"(?<![A-Za-z0-9])([1-9]\d{5})(\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{2})(\d)(?![A-Za-z0-9])"
+)
 _BANK_CARD_RE = re.compile(r"(?<!\d)(\d{4})\d{8,11}(\d{4})(?!\d)")
 
 
 def mask_high_risk_pii(text: str) -> str:
-    """脱敏手机号（含连字符/空格）、18 位身份证号与银行卡号，防止明文高敏信息落库。"""
+    """脱敏手机号（含连字符/空格）、15/18 位身份证号与银行卡号，防止明文高敏信息落库。"""
     s = str(text or "")
     s = re.sub(r"(?<!\d)(1[3-9]\d)[-\s]?(\d{4})[-\s]?(\d{4})(?!\d)", r"\1****\3", s)
     s, _ = _guardrails.mask_phones(s)
     s = _ID_CARD_RE.sub(lambda m: f"{m.group(1)}********{m.group(3)}", s)
+    s = _ID_CARD_15_RE.sub(lambda m: f"{m.group(1)}******{m.group(3)}", s)
     s = _BANK_CARD_RE.sub(lambda m: f"{m.group(1)}********{m.group(2)}", s)
     return s
 
@@ -426,10 +430,7 @@ def _ingest_audio_file(
         confidence = 0.40
     if not stored_text:
         return aid, "voice_note", confidence, {"warnings": warnings}, stored_text
-    pii = _guardrails.detect_pii(stored_text)
-    if pii.get("has_high_risk"):
-        warnings.append("检测到高敏证件号/银行卡号，请脱敏后再入账")
-    stored_text, _ = _guardrails.mask_phones(stored_text)
+    stored_text = _mask_and_check_pii(stored_text, warnings)
     fpatch, _ = _parse_text_fact_patch(stored_text)
     proposed = {
         "note": {"content": stored_text, "source": "feishu_voice", "audio_asset_id": aid},
@@ -459,18 +460,20 @@ def _ingest_photo_file(
     except Exception as exc:
         log.debug("OCR 失败 (%s): %s", filename, exc)
     inv_info = _parse_invoice_bytes(data, filename, ocr_text)
+    signed_key = _match_signed_key(filename, ocr_text) if inv_info is None else None
+    matched_items_raw = f"{filename}\n{ocr_text}"
+    ocr_stored = mask_high_risk_pii(ocr_text) if ocr_text else ""
     if inv_info is not None:
         return _store_invoice_asset(
             conn, data=data, filename=filename, pid=pid, uid=uid, mime_type=mime_type,
-            media_kind="photo", uploaded_by=uploaded_by, ocr_text=ocr_text,
+            media_kind="photo", uploaded_by=uploaded_by, ocr_text=ocr_stored,
             inv_info=inv_info, wl=wl, blobs_root=blobs_root,
         )
-    signed_key = _match_signed_key(filename, ocr_text)
     if signed_key:
         asset = _blobs.put_blob(
             conn, data, orig_filename=filename, project_id=pid, unit_id=uid,
             mime_type=mime_type, media_kind="photo", uploaded_by=uploaded_by,
-            ocr_text=ocr_text, extracted_meta={"signed_for": signed_key}, blobs_root=blobs_root,
+            ocr_text=ocr_stored, extracted_meta={"signed_for": signed_key}, blobs_root=blobs_root,
         )
         return asset["id"], "signed_scan", 0.88, {"bind_signed": {"deliverable_key": signed_key, "asset_id": asset["id"]}}
 
@@ -478,14 +481,14 @@ def _ingest_photo_file(
         compressed, _w, _h = _compress_image(data)
     except Exception:
         compressed = data
-    hay = f"{filename}\n{ocr_text}"
+    hay = matched_items_raw
     matched_items = _match_expense_items(hay, known_items)
     is_material = bool(matched_items) or any(kw in hay for kw in _MATERIAL_KEYWORDS)
     ckey = "photos_material" if is_material else "photos_activity"
     asset = _blobs.put_blob(
         conn, compressed, orig_filename=filename, project_id=pid, unit_id=uid,
         mime_type=mime_type, media_kind="photo", uploaded_by=uploaded_by,
-        ocr_text=ocr_text, extracted_meta={"collection_key": ckey, "matched_items": matched_items},
+        ocr_text=ocr_stored, extracted_meta={"collection_key": ckey, "matched_items": matched_items},
         blobs_root=blobs_root,
     )
     return asset["id"], ("photo_material" if is_material else "photo_activity"), (0.86 if is_material else 0.82), {
