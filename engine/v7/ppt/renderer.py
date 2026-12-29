@@ -6,8 +6,10 @@ KPI 防换行字号、Pillow 等比缩放防溢出、圆角卡片、页眉小标
 """
 from __future__ import annotations
 
+import copy
 import io
 import logging
+import os
 from pathlib import Path
 from typing import Any, Callable
 
@@ -15,6 +17,7 @@ from pptx import Presentation
 from pptx.dml.color import RGBColor
 from pptx.enum.shapes import MSO_SHAPE
 from pptx.enum.text import PP_ALIGN
+from pptx.oxml.ns import qn
 from pptx.util import Inches, Pt
 
 from engine.v7 import blob_store as _blobs
@@ -84,6 +87,59 @@ _FONT_NAME = "Microsoft YaHei"
 _BENTO_GAP = 0.22
 _BODY_PT = 13
 _FOOTER_PT = 10.5
+
+
+def _resolve_template_pptx(template_id: str) -> Path | None:
+    """定位脱敏真母版 .pptx（封面/内容/封底 3 页壳），找不到返回 None 回退代码绘图。"""
+    safe = "".join(ch for ch in str(template_id or "") if ch.isalnum() or ch in ("_", "-"))
+    if not safe:
+        return None
+    env_dir = os.environ.get("SW_PPT_TEMPLATES_DIR", "").strip()
+    candidates = [Path(env_dir) / f"{safe}.pptx"] if env_dir else []
+    candidates.append(Path("/srv/social-work/templates/ppt") / f"{safe}.pptx")
+    for p in candidates:
+        if p.is_file():
+            return p
+    return None
+
+
+def _clone_master_shell(prs: Any, base_idx: int, blank: Any) -> Any:
+    """创建新 slide 并深度复制底板页的背景 XML 与非图片装饰形状。"""
+    src = prs.slides[base_idx]
+    dst = prs.slides.add_slide(blank)
+    # 复制背景 XML（<p:bg>）
+    src_bg = src._element.find(qn("p:cSld")).find(qn("p:bg"))
+    if src_bg is not None:
+        dst_csld = dst._element.find(qn("p:cSld"))
+        old_bg = dst_csld.find(qn("p:bg"))
+        if old_bg is not None:
+            dst_csld.remove(old_bg)
+        dst_csld.insert(0, copy.deepcopy(src_bg))
+    # 复制所有非图片装饰图形（如大圆弧、点阵、分割线、阴影）
+    src_sp_tree = src.shapes._spTree
+    dst_sp_tree = dst.shapes._spTree
+    for child in list(src_sp_tree):
+        tag = child.tag
+        if tag.endswith(("}nvGrpSpPr", "}grpSpPr", "}pic")):
+            continue
+        dst_sp_tree.append(copy.deepcopy(child))
+    return dst
+
+
+def _delete_slide(prs: Any, slide_idx: int) -> None:
+    sldIdLst = prs.slides._sldIdLst
+    sldId = list(sldIdLst)[slide_idx]
+    rId = sldId.get(qn("r:id"))
+    sldIdLst.remove(sldId)
+    if rId and rId in prs.part.rels:
+        prs.part.drop_rel(rId)
+
+
+def _add_slide(prs: Any, blank: Any, ctx: dict[str, Any], role: str = "content") -> Any:
+    if ctx.get("use_master_template"):
+        base_idx = {"cover": 0, "content": 1, "closing": 2}.get(role, 1)
+        return _clone_master_shell(prs, base_idx, blank)
+    return prs.slides.add_slide(blank)
 
 
 def _set_bg(slide: Any, color: RGBColor) -> None:
@@ -182,7 +238,7 @@ def _add_page_chrome(
     page_no: int,
     total_pages: int,
 ) -> None:
-    _set_bg(slide, theme["bg"])
+    _set_bg(slide, theme["bg"]) if not slide._element.find(qn("p:cSld")).find(qn("p:bg")) is not None else None
     # 页眉小标签 + 短色线
     _add_tb(slide, 0.7, 0.34, 8.0, 0.3, kicker, size=_BODY_PT, bold=True, color=theme["accent"])
     _add_rect(slide, 0.7, 0.64, 0.42, 0.05, theme["accent"])
@@ -220,16 +276,17 @@ def _render_cover(prs: Any, blank: Any, spec: dict[str, Any], ctx: dict[str, Any
     payload = spec.get("payload") or {}
     proj_short = str(payload.get("project_short") or "")
     range_text = str(payload.get("range_text") or "")
-    s1 = prs.slides.add_slide(blank)
-    _set_bg(s1, theme["primary"])
-    deco = s1.shapes.add_shape(MSO_SHAPE.OVAL, Inches(9.8), Inches(4.4), Inches(5.2), Inches(5.2))
-    deco.fill.solid()
-    deco.fill.fore_color.rgb = RGBColor(
-        min(255, theme["primary"][0] + 14),
-        min(255, theme["primary"][1] + 20),
-        min(255, theme["primary"][2] + 18),
-    )
-    deco.line.fill.background()
+    s1 = _add_slide(prs, blank, ctx, role="cover")
+    if not ctx.get("use_master_template"):
+        _set_bg(s1, theme["primary"])
+        deco = s1.shapes.add_shape(MSO_SHAPE.OVAL, Inches(9.8), Inches(4.4), Inches(5.2), Inches(5.2))
+        deco.fill.solid()
+        deco.fill.fore_color.rgb = RGBColor(
+            min(255, theme["primary"][0] + 14),
+            min(255, theme["primary"][1] + 20),
+            min(255, theme["primary"][2] + 18),
+        )
+        deco.line.fill.background()
 
     _add_tb(s1, 0.9, 1.35, 10.0, 0.4, str(spec.get("kicker") or ""), size=14, bold=True, color=theme["gold"])
     _add_tb(s1, 0.9, 2.05, 11.2, 1.4, str(spec.get("title") or ""), size=42, bold=True, color=_WHITE)
@@ -249,7 +306,7 @@ def _render_cover(prs: Any, blank: Any, spec: dict[str, Any], ctx: dict[str, Any
     meta_cols = [
         ("承接 / 汇报项目", proj_short),
         ("统计区间", range_text),
-        ("生成模式", f"{theme['label'].split(' ')[0]} · 原生可编辑"),
+        ("生成模式", "母版模板 · 原生可编辑" if ctx.get("use_master_template") else "原生可编辑 .pptx"),
     ]
     for ci, (lbl, val) in enumerate(meta_cols):
         x = 0.9 + ci * 3.9
@@ -894,8 +951,9 @@ def _render_closing(prs: Any, blank: Any, spec: dict[str, Any], ctx: dict[str, A
     proj_short = str(payload.get("project_short") or "")
     proj_name = str(payload.get("project_name") or "")
     range_text = str(payload.get("range_text") or "")
-    se = prs.slides.add_slide(blank)
-    _set_bg(se, theme["primary"])
+    se = _add_slide(prs, blank, ctx, role="closing")
+    if not ctx.get("use_master_template"):
+        _set_bg(se, theme["primary"])
     _add_tb(se, 0.9, 2.3, 11.5, 0.4, proj_short, size=15, bold=True, color=theme["gold"], align=PP_ALIGN.CENTER)
     _add_tb(se, 0.9, 2.95, 11.5, 0.9, str(spec.get("title") or "感谢聆听"), size=44, bold=True, color=_WHITE, align=PP_ALIGN.CENTER)
     _add_tb(se, 0.9, 3.95, 11.5, 0.5, str(spec.get("subtitle") or ""), size=18, color=RGBColor(0xE5, 0xE7, 0xEB), align=PP_ALIGN.CENTER)
@@ -917,13 +975,23 @@ LAYOUT_RENDERERS: dict[str, Callable[..., None]] = {
 }
 
 
-def _write_speaker_notes(slide: Any, slide_spec: dict[str, Any]) -> None:
+def _write_speaker_notes(slide: Any, slide_spec: dict[str, Any], *, notes_template_slide: Any = None) -> None:
     notes = str(slide_spec.get("speaker_notes") or "").strip()
     sources = [str(x).strip() for x in (slide_spec.get("data_sources") or []) if str(x).strip()]
     source_text = "\n".join(sources) if sources else "项目台账与原始留痕"
     text = f"【串台词】\n{notes}\n\n【数据来源与依据】\n{source_text}"
     try:
-        slide.notes_slide.notes_text_frame.text = text
+        ns = slide.notes_slide
+        if ns.notes_text_frame is None and notes_template_slide is not None and notes_template_slide.has_notes_slide:
+            dst_tree = ns._element.find(qn("p:cSld")).find(qn("p:spTree"))
+            src_tree = notes_template_slide.notes_slide._element.find(qn("p:cSld")).find(qn("p:spTree"))
+            for child in list(src_tree):
+                if child.tag.endswith(("}nvGrpSpPr", "}grpSpPr")):
+                    continue
+                dst_tree.append(copy.deepcopy(child))
+        tf = ns.notes_text_frame
+        if tf is not None:
+            tf.text = text
     except Exception as exc:  # noqa: BLE001 - 备注写入失败不阻塞渲染
         log.debug("写入 PPT 演讲者备注失败：%s", exc)
 
@@ -940,10 +1008,32 @@ def render_deck_bytes(
     theme = TEMPLATE_PRESETS.get(template_id) or TEMPLATE_PRESETS["huadu_classic"]
     footer_left = str(deck_spec.get("footer_left") or "")
 
-    prs = Presentation()
-    prs.slide_width = Inches(13.333)
-    prs.slide_height = Inches(7.5)
-    blank = prs.slide_layouts[6]
+    tpl_path = _resolve_template_pptx(template_id)
+    use_master_template = False
+    base_shell_count = 0
+    if tpl_path is not None:
+        try:
+            prs = Presentation(str(tpl_path))
+            if len(prs.slides) >= 3:
+                use_master_template = True
+                base_shell_count = len(prs.slides)
+                blank = prs.slide_layouts[6] if len(prs.slide_layouts) > 6 else prs.slide_layouts[0]
+            else:
+                prs = Presentation()
+                prs.slide_width = Inches(13.333)
+                prs.slide_height = Inches(7.5)
+                blank = prs.slide_layouts[6]
+        except Exception as exc:  # noqa: BLE001 - 模板损坏时安全回退空白绘制
+            log.warning("加载 PPT 真母版失败，回退代码绘制 (%s): %s", tpl_path, exc)
+            prs = Presentation()
+            prs.slide_width = Inches(13.333)
+            prs.slide_height = Inches(7.5)
+            blank = prs.slide_layouts[6]
+    else:
+        prs = Presentation()
+        prs.slide_width = Inches(13.333)
+        prs.slide_height = Inches(7.5)
+        blank = prs.slide_layouts[6]
 
     total_pages = len(slides)
     for idx, slide_spec in enumerate(slides, start=1):
@@ -958,10 +1048,28 @@ def render_deck_bytes(
             "page_no": idx,
             "total_pages": total_pages,
             "blobs_root": blobs_root,
+            "use_master_template": use_master_template,
         }
+        before_cnt = len(prs.slides)
         renderer(prs, blank, slide_spec, ctx)
-        if len(prs.slides) > 0:
-            _write_speaker_notes(prs.slides[-1], slide_spec)
+        # 内容页若使用了真母版，把底板背景和装饰层补在最底层
+        if use_master_template and layout not in ("cover", "closing") and len(prs.slides) > before_cnt:
+            new_slide = prs.slides[-1]
+            src = prs.slides[1]
+            src_bg = src._element.find(qn("p:cSld")).find(qn("p:bg"))
+            if src_bg is not None:
+                dst_csld = new_slide._element.find(qn("p:cSld"))
+                old_bg = dst_csld.find(qn("p:bg"))
+                if old_bg is not None:
+                    dst_csld.remove(old_bg)
+                dst_csld.insert(0, copy.deepcopy(src_bg))
+        if len(prs.slides) > before_cnt:
+            tpl_notes_src = prs.slides[0] if use_master_template else None
+            _write_speaker_notes(prs.slides[-1], slide_spec, notes_template_slide=tpl_notes_src)
+
+    if use_master_template and base_shell_count > 0:
+        for _ in range(base_shell_count):
+            _delete_slide(prs, 0)
 
     buf = io.BytesIO()
     prs.save(buf)

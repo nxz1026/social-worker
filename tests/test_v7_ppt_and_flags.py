@@ -565,3 +565,97 @@ def test_ppt_plan_route_disabled_returns_503(v7_ctx, monkeypatch):
     r = client.post(f"/api/v7/projects/{p['id']}/ppt/plan", json={})
     assert r.status_code == 503
     assert "PPT 模块已关闭" in r.text
+
+
+def test_ppt_master_template_cloning_preserves_deco_and_notes(tmp_path, monkeypatch):
+    import io as _io
+    from pptx import Presentation
+    from pptx.enum.shapes import MSO_SHAPE
+    from pptx.util import Inches
+    from engine.v7.ppt import render_from_deck_spec
+
+    tpl_dir = tmp_path / "tpls"
+    tpl_dir.mkdir()
+    tpl_path = tpl_dir / "custom_master.pptx"
+
+    tpl_prs = Presentation()
+    tpl_prs.slide_width = Inches(13.333)
+    tpl_prs.slide_height = Inches(7.5)
+    blank = tpl_prs.slide_layouts[6]
+
+    s0 = tpl_prs.slides.add_slide(blank)
+    marker = s0.shapes.add_shape(MSO_SHAPE.OVAL, Inches(0.2), Inches(0.2), Inches(1.0), Inches(1.0))
+    marker.name = "master_arc_marker"
+    # 触发备注页占位符初始化
+    _ = s0.notes_slide.notes_text_frame
+
+    s1 = tpl_prs.slides.add_slide(blank)
+    line = s1.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(0.5), Inches(7.1), Inches(12.3), Inches(0.05))
+    line.name = "master_footer_line"
+
+    s2 = tpl_prs.slides.add_slide(blank)
+    closing_deco = s2.shapes.add_shape(MSO_SHAPE.OVAL, Inches(10.0), Inches(4.0), Inches(2.0), Inches(2.0))
+    closing_deco.name = "master_closing_marker"
+
+    tpl_prs.save(str(tpl_path))
+    monkeypatch.setenv("SW_PPT_TEMPLATES_DIR", str(tpl_dir))
+
+    spec = {
+        "title": "真母版克隆测试",
+        "template_id": "custom_master",
+        "purpose": "evaluation",
+        "footer_left": "测试项目",
+        "slides": [
+            {
+                "id": "p01",
+                "layout": "cover",
+                "bento_grid": "hero",
+                "kicker": "评估汇报",
+                "title": "封面标题",
+                "subtitle": "写作风格：务实",
+                "payload": {"project_short": "测试项目", "range_text": "2026-07 至 2026-12"},
+                "speaker_notes": "这是封面页的串台词，介绍项目背景、汇报目的与整体结构，便于评委快速把握核心内容。",
+                "data_sources": ["项目基本信息表"],
+            },
+            {
+                "id": "p02",
+                "layout": "kpi_overview",
+                "bento_grid": "three_col",
+                "kicker": "核心数据",
+                "title": "关键指标总览",
+                "subtitle": "截至中期",
+                "payload": {
+                    "cards": [
+                        {"label": "已开展场次", "value": "8", "note": "已完成"},
+                        {"label": "覆盖人次", "value": "240", "note": "累计"},
+                        {"label": "预算执行", "value": "50%", "note": "中期"},
+                    ],
+                },
+                "speaker_notes": "这一页汇报关键指标总览，展示已开展场次、累计覆盖人次与预算执行率，数据来源于台账。",
+                "data_sources": ["已开展活动台账"],
+            },
+            {
+                "id": "p03",
+                "layout": "closing",
+                "bento_grid": "hero",
+                "kicker": "",
+                "title": "感谢聆听",
+                "subtitle": "敬请指正",
+                "payload": {"project_short": "测试项目", "project_name": "测试项目全称", "range_text": "2026-07 至 2026-12"},
+                "speaker_notes": "汇报至此结束，感谢各位领导与专家指导，下面进入交流答疑环节，请大家批评指正。",
+                "data_sources": ["项目结语"],
+            },
+        ],
+    }
+
+    data, report = render_from_deck_spec(spec)
+    assert report["zip_ok"] is True
+    assert report["ok"] is True
+    assert report["slide_count"] == 3
+    assert report["notes_complete_count"] == 3
+
+    out_prs = Presentation(_io.BytesIO(data))
+    assert len(out_prs.slides) == 3
+    assert any(sh.name == "master_arc_marker" for sh in out_prs.slides[0].shapes)
+    assert any(sh.name == "master_closing_marker" for sh in out_prs.slides[2].shapes)
+

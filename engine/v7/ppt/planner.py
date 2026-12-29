@@ -903,7 +903,11 @@ def build_deck_spec(
             continue
         fn()
     if include_pending_slide and pending and "pending_schedule" not in sequence:
+        closing_idx = next((i for i, s in enumerate(slides) if s.get("layout") == "closing"), None)
         _add_pending_schedule()
+        if closing_idx is not None and slides and slides[-1].get("layout") == "pending_schedule":
+            p_slide = slides.pop()
+            slides.insert(closing_idx, p_slide)
 
     # 统一补齐每页字段：id / bento_grid / data_sources / speaker_notes
     for idx, slide in enumerate(slides, start=1):
