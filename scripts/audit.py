@@ -293,8 +293,9 @@ def main() -> int:
         try:
             s = summarize_v7(a.root, date)
             is_v7 = True
-        except Exception:
-            s = None
+        except Exception as exc:
+            print(f"audit: v7 汇总失败：{exc}", file=sys.stderr)
+            return 1
 
     if s is None:
         records = load_records(a.root, date)

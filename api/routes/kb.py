@@ -4,25 +4,17 @@
 """
 from __future__ import annotations
 
-import logging
 import os
 import re
-import shutil
-import subprocess
-import sys
-import tempfile
 from pathlib import Path
 
 import yaml
-from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Query, Request, UploadFile
-from fastapi.responses import JSONResponse
-from fastapi.routing import APIRoute
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 
 from api.apikey import is_readonly_key
-from api.deps import check_project, current_user, db, scopes_of
-from api.errors import ApiError
+from api.deps import current_user, db
 from api.shared.audit import audit
-from api.state import REPO_ROOT, ROOT, SCRIPTS
+from api.state import ROOT
 from engine.common import manifest_file as _common_manifest_file
 
 def _manifest_file() -> Path:
@@ -31,25 +23,8 @@ def _manifest_file() -> Path:
 router = APIRouter()
 
 
-class _IngestRoute(APIRoute):
-    """本端点契约要求 {"ok":false,"error":{...}}；全局 handler 只对 /api/sw 这样回。"""
-
-    def get_route_handler(self):
-        original = super().get_route_handler()
-
-        async def handler(request):
-            try:
-                return await original(request)
-            except ApiError as exc:
-                return JSONResponse(status_code=exc.status_code, content={
-                    "ok": False,
-                    "error": {"code": exc.code, "message": exc.message}})
-        return handler
-
-
 SHARED = "共享参考资料"
 _HTTP_LINK = re.compile(r"https?://[^\s)\]>\"']+")
-_HEADING = re.compile(r"^###\s+(.*?)(?:\s+\(score\s+([\d.]+)\))?\s*$")
 
 
 # ---------- 台账 / md ----------
@@ -207,37 +182,6 @@ def kb_doc(token: str, user=Depends(current_user)):
         "summary": _summary(body),
         "body": body,
     }
-
-
-def _parse_search(stdout: str, limit: int) -> list[dict]:
-    """把 cognee.py search 的 `### 名称 (score x)` 输出拆成条目。"""
-    items: list[dict] = []
-    cur: dict | None = None
-    buf: list[str] = []
-
-    def flush():
-        if cur is not None:
-            text = "\n".join(buf).strip()
-            if text:
-                cur["text"] = text
-                items.append(cur)
-
-    for line in stdout.splitlines():
-        m = _HEADING.match(line)
-        if m:
-            flush()
-            cur = {"dataset": SHARED, "source": m.group(1).strip()}
-            if m.group(2):
-                cur["score"] = float(m.group(2))
-            buf = []
-        elif cur is not None:
-            buf.append(line)
-    flush()
-    if not items:
-        text = stdout.strip()
-        if text and text != "(无结果)":
-            items = [{"dataset": SHARED, "text": text}]
-    return items[:limit]
 
 
 @router.get("/api/kb/public/search")

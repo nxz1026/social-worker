@@ -214,26 +214,6 @@ def build_unit_export_plan(
     return plan
 
 
-def materialize_unit_dir(
-    conn: Any,
-    unit_id: str,
-    dest_dir: Path | str,
-    *,
-    blobs_root: Path | str | None = None,
-) -> list[Path]:
-    """将单个服务单元实时物化落盘到 `dest_dir`，返回生成的文件路径列表。"""
-    dst = Path(dest_dir)
-    dst.mkdir(parents=True, exist_ok=True)
-    plan = build_unit_export_plan(conn, unit_id)
-    written: list[Path] = []
-    for entry in plan:
-        data = _blobs.read_blob(entry["blob_rel_path"], blobs_root=blobs_root)
-        target = dst / entry["rel_path"]
-        atomic_write_bytes(target, data)
-        written.append(target)
-    return written
-
-
 def _write_blob_to_zip(zf: zipfile.ZipFile, arcname: str, rel_path: str, blobs_root: Path | str | None) -> None:
     abs_path = _blobs.blob_abs_path(rel_path, blobs_root=blobs_root)
     if abs_path.is_file():

@@ -16,8 +16,8 @@ TMP="$(mktemp -d /tmp/sw-desktop-rel-XXXXXX)"
 trap 'rm -rf "$TMP"' EXIT
 
 gh run download "$RUN_ID" --repo "$REPO" -n social-worker-desktop-windows-nsis -D "$TMP"
-EXE_PATH="$(find "$TMP" -maxdepth 2 -name '*.exe' ! -name '*.sig' | head -n 1)"
-SIG_PATH="$(find "$TMP" -maxdepth 2 -name '*.exe.sig' | head -n 1)"
+EXE_PATH="$(find "$TMP" -maxdepth 2 -name '*.exe' ! -name '*.sig' -print -quit)"
+SIG_PATH="$(find "$TMP" -maxdepth 2 -name '*.exe.sig' -print -quit)"
 
 if [ -z "$EXE_PATH" ]; then
     echo "错误：未在 run $RUN_ID 的产物中找到 .exe" >&2
@@ -30,12 +30,16 @@ fi
 
 mkdir -p "$REL_DIR"
 EXE_NAME="$(basename "$EXE_PATH")"
-cp -f "$EXE_PATH" "$REL_DIR/$EXE_NAME"
-cp -f "$SIG_PATH" "$REL_DIR/${EXE_NAME}.sig"
-chmod 644 "$REL_DIR/$EXE_NAME" "$REL_DIR/${EXE_NAME}.sig"
+# 先原子替换二进制与签名，最后原子替换 latest.json，防止并发客户端读到残包/截断清单
+cp -f "$EXE_PATH" "$REL_DIR/.${EXE_NAME}.tmp.$$"
+chmod 644 "$REL_DIR/.${EXE_NAME}.tmp.$$"
+mv -f "$REL_DIR/.${EXE_NAME}.tmp.$$" "$REL_DIR/$EXE_NAME"
+cp -f "$SIG_PATH" "$REL_DIR/.${EXE_NAME}.sig.tmp.$$"
+chmod 644 "$REL_DIR/.${EXE_NAME}.sig.tmp.$$"
+mv -f "$REL_DIR/.${EXE_NAME}.sig.tmp.$$" "$REL_DIR/${EXE_NAME}.sig"
 
 python3 - "$VERSION" "$EXE_NAME" "$REL_DIR/${EXE_NAME}.sig" "$PUBLIC_BASE" "$NOTES" "$REL_DIR/latest.json" <<'PY'
-import json, sys, urllib.parse
+import json, os, sys, tempfile, urllib.parse
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -53,7 +57,19 @@ manifest = {
         }
     },
 }
-Path(out_file).write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+out_path = Path(out_file)
+fd, tmp_name = tempfile.mkstemp(prefix=".latest.", suffix=".json.tmp", dir=str(out_path.parent))
+try:
+    os.chmod(tmp_name, 0o644)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        json.dump(manifest, fh, ensure_ascii=False, indent=2)
+    os.replace(tmp_name, out_path)
+except Exception:
+    try:
+        os.unlink(tmp_name)
+    except OSError:
+        pass
+    raise
 print("已写入更新清单:", out_file)
 print(json.dumps(manifest, ensure_ascii=False, indent=2))
 PY

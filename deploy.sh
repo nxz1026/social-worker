@@ -15,6 +15,8 @@ PROD="/srv/social-work"
 # landing 以前靠手工 rsync，官网文案改了部署不带过去 → 线上与仓库不一致。
 DIRS=(api engine scripts config web landing docs migrations)
 MIN_ROUTES=60
+RSYNC_OPTS=(-a --itemize-changes)
+[ "${1:-}" = "--dry-run" ] && RSYNC_OPTS+=(--dry-run)
 DRY=""
 [ "${1:-}" = "--dry-run" ] && DRY="--dry-run"
 
@@ -71,19 +73,14 @@ if [ -z "$DRY" ] && [ -f "$REPO/web-src/package.json" ]; then
     pnpm --dir "$REPO/web-src" build
 fi
 
-if [ -z "$DRY" ] && [ -d "$PROD/web/assets" ]; then
-    rm -f "$PROD/web/assets/"*.js "$PROD/web/assets/"*.css
-fi
 echo "== 同步 $REPO → $PROD =="
 for d in "${DIRS[@]}"; do
     src="$REPO/$d"
     [ -d "$src" ] || { echo "  跳过 $d（不存在）"; continue; }
     echo "-- $d"
     # config/ 里有部署机专属数据（飞书凭据、通知 webhook、server_endpoint），
-    # 全量覆盖会把生产配置冲掉。2026-11-24 实测：生产 config/api.yaml 的
-    # upload.max_mb 曾被开发仓的旧值覆盖回 50。含凭据/主机信息的文件一律不同步，
-    # 只同步纯代码用的配置。
-    rsync -a --itemize-changes $DRY \
+    # 全量覆盖会把生产配置冲掉。含凭据/主机信息的文件一律不同步，只同步纯代码用的配置。
+    rsync "${RSYNC_OPTS[@]}" \
         --exclude '__pycache__' --exclude '*.pyc' --exclude '*.bak-*' \
         --exclude 'feishu-flow.yaml' --exclude 'notify.yaml' \
         --exclude 'server_endpoint.txt' --exclude 'api.yaml' \
@@ -91,15 +88,23 @@ for d in "${DIRS[@]}"; do
         "$src/" "$PROD/$d/"
 done
 
+# 新 index.html 与新 hashed 资源就位后，再清理已不再存在于开发仓的旧 js/css（消除部署窗口白屏）
+if [ -z "$DRY" ] && [ -d "$PROD/web/assets" ] && [ -d "$REPO/web/assets" ]; then
+    for f in "$PROD/web/assets/"*.js "$PROD/web/assets/"*.css; do
+        [ -f "$f" ] || continue
+        base="$(basename "$f")"
+        [ -f "$REPO/web/assets/$base" ] || rm -f "$f"
+    done
+fi
+
 # 静态文件权限：rsync 会连权限一起覆盖。开发仓里被脚本重写过的文件可能是 600，
-# 同步过去 nginx 直接 403（2026-12-08 实测 core.js 变 600 导致前端白屏）。
-# 递归修复 web/ 与 landing/（含 web/modules/*.js 子目录），避免漏修。
+# 同步过去 nginx 直接 403。递归修复 web/ 与 landing/。
 if [ -z "$DRY" ]; then
     for sdir in "$PROD/web" "$PROD/landing"; do
         if [ -d "$sdir" ]; then
             find "$sdir" -type d -exec chmod 755 {} +
             find "$sdir" -type f \
-                \( -name '*.js' -o -name '*.css' -o -name '*.html' -o -name '*.svg' -o -name '*.png' \) \
+                \( -name '*.js' -o -name '*.css' -o -name '*.html' -o -name '*.svg' -o -name '*.png' -o -name '*.webp' -o -name '*.ico' -o -name '*.woff2' -o -name '*.json' -o -name '*.mp4' -o -name '*.webm' \) \
                 -exec chmod 644 {} +
         fi
     done
@@ -223,8 +228,9 @@ fi
 git -C "$REPO" rev-parse --short HEAD > "$PROD/.git-sha" 2>/dev/null || true
 
 echo "== 重启服务 =="
-export DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1001/bus
-export XDG_RUNTIME_DIR=/run/user/1001
+_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+export XDG_RUNTIME_DIR="$_RUNTIME_DIR"
+export DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=${_RUNTIME_DIR}/bus}"
 if ! systemctl --user restart social-work-api.service; then
     rollback_prod
     exit 1

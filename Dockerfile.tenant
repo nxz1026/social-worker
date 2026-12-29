@@ -39,9 +39,15 @@ COPY config/image_policy.yaml ./config/image_policy.yaml
 COPY config/category_keywords.yaml ./config/category_keywords.yaml
 COPY config/rule_weights.yaml ./config/rule_weights.yaml
 COPY config/entities.yaml ./config/entities.yaml
+COPY config/copilot_skills.yaml ./config/copilot_skills.yaml
+COPY config/ppt_skills.yaml ./config/ppt_skills.yaml
 COPY config/suites ./config/suites
 
-RUN mkdir -p /app/data/state /app/data/projects /app/data/inbox /app/data/templates
+RUN mkdir -p /app/data/state /app/data/blobs /app/data/projects /app/data/inbox /app/data/templates \
+ && useradd -r -u 10001 -m appuser \
+ && chown -R appuser:appuser /app/data
+
+USER appuser
 
 ENV SOCIAL_WORK_ROOT=/app/data \
     SOCIALWORK_TEMPLATES=/app/data/templates \

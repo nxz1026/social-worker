@@ -10,8 +10,13 @@ services:
     volumes:
       - cognee_system:/cognee-storage/system
       - cognee_data:/cognee-storage/data
-      # 只读挂载宿主机工作目录，供 Cognee 读取源文件与 vault
-      - /srv/social-work:/host/social-work:ro
+      # 仅只读挂载实际资料子目录，杜绝将 .env / .apikey-secret / config 凭据暴露进容器
+      - /srv/social-work/projects:/host/social-work/projects:ro
+      - /srv/social-work/blobs:/host/social-work/blobs:ro
+      - /srv/social-work/sources:/host/social-work/sources:ro
+      - /srv/social-work/vault-huadu:/host/social-work/vault-huadu:ro
+      - /srv/social-work/vault-huimin:/host/social-work/vault-huimin:ro
+      - /srv/social-work/vault-shared:/host/social-work/vault-shared:ro
     extra_hosts:
       - "host.docker.internal:host-gateway"
     stop_grace_period: 15s

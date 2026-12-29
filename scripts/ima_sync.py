@@ -588,8 +588,7 @@ def main(argv=None):
         use_v7 = True
     elif args.source == "auto" and (root / "blobs").is_dir():
         try:
-            _load_dsn_impl(root)
-            use_v7 = True
+            use_v7 = bool(_load_dsn_impl(root))
         except Exception:
             use_v7 = False
 
@@ -636,6 +635,8 @@ def main(argv=None):
             log(f"  ✗ {it['key']}: {e}")
             continue
         new += 1
+        if not args.dry_run:
+            save_ledger(ledger_path, ledger)
 
     if not args.dry_run:
         save_ledger(ledger_path, ledger)

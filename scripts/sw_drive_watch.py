@@ -75,19 +75,37 @@ def load_state() -> dict:
 
 
 def save_state(st: dict) -> None:
+    import os
+    import tempfile
+
     STATE.parent.mkdir(parents=True, exist_ok=True)
-    STATE.write_text(json.dumps(st, ensure_ascii=False, indent=2), encoding="utf-8")
+    fd, tmp_name = tempfile.mkstemp(prefix=".drive-watch-", suffix=".json.tmp", dir=str(STATE.parent))
+    try:
+        os.chmod(tmp_name, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(st, fh, ensure_ascii=False, indent=2)
+        os.replace(tmp_name, STATE)
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
 
 
 def read_conf() -> tuple[str, str, str]:
     """返回 (client_id, client_secret, refresh_token)。"""
     text = CONF.read_text(encoding="utf-8")
     sec = re.search(r"^\[shegong-drive\](.*?)(?=^\[|\Z)", text, re.S | re.M)
-    body = sec.group(1) if sec else text
-    cid = re.search(r"^client_id\s*=\s*(\S+)", body, re.M).group(1)
-    csec = re.search(r"^client_secret\s*=\s*(\S+)", body, re.M).group(1)
-    tok = re.search(r"^token\s*=\s*(\{.*\})", body, re.M).group(1)
-    return cid, csec, json.loads(tok)["refresh_token"]
+    if not sec:
+        raise RuntimeError("rclone.conf 中缺少 [shegong-drive] 配置段")
+    body = sec.group(1)
+    m_cid = re.search(r"^client_id\s*=\s*(\S+)", body, re.M)
+    m_csec = re.search(r"^client_secret\s*=\s*(\S+)", body, re.M)
+    m_tok = re.search(r"^token\s*=\s*(\{.*\})", body, re.M)
+    if not (m_cid and m_csec and m_tok):
+        raise RuntimeError("[shegong-drive] 段缺少 client_id / client_secret / token")
+    return m_cid.group(1), m_csec.group(1), json.loads(m_tok.group(1))["refresh_token"]
 
 
 def probe(cid: str, csec: str, rt: str) -> tuple[str, str]:
@@ -112,24 +130,28 @@ def probe(cid: str, csec: str, rt: str) -> tuple[str, str]:
         return "network", str(e)[:160]
 
 
-def send(text: str, dry: bool) -> None:
+def send(text: str, dry: bool) -> bool:
     if dry:
         print("=== 将发送 ===\n" + text)
-        return
+        return True
     sys.path.insert(0, str(ROOT / "scripts"))
     import notify
     if not notify.send(text, ROOT, as_identity="bot"):
         print("watch: 飞书发送失败（见 stderr）", file=sys.stderr)
+        return False
+    return True
 
 
 def main() -> int:
+    import hashlib
+
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args()
 
     st = load_state()
     cid, csec, rt = read_conf()
-    key = rt[:24]
+    key = hashlib.sha256(rt.encode("utf-8")).hexdigest()[:24]
 
     t = now()
     if st.get("refresh_key") != key:
@@ -147,39 +169,49 @@ def main() -> int:
     status, detail = probe(cid, csec, rt)
     exp = parse(st["expected_expiry"]) or (t + TOKEN_TTL)
     left = exp - t
+    notify_failed = False
 
     if status == "ok":
         if st.get("last_status") in ("invalid_grant", "network"):
-            send(f"✅ Google Drive 备份授权已恢复（{cn(t)}）\n"
-                 f"refresh token 重新可用，今晚 22:00 备份可正常跑。", a.dry_run)
+            if not send(f"✅ Google Drive 备份授权已恢复（{cn(t)}）\n"
+                        f"refresh token 重新可用，今晚 22:00 备份可正常跑。", a.dry_run):
+                notify_failed = True
         if left <= WARN24 and not st.get("alerted_warn24"):
-            send(f"⚠️ Google Drive 备份授权预计 {cn(exp)} 前后失效"
-                 f"（剩余 {int(left.total_seconds() // 3600)} 小时）。\n" + FIX, a.dry_run)
-            st["alerted_warn24"] = iso(t)
+            if send(f"⚠️ Google Drive 备份授权预计 {cn(exp)} 前后失效"
+                    f"（剩余 {int(left.total_seconds() // 3600)} 小时）。\n" + FIX, a.dry_run):
+                st["alerted_warn24"] = iso(t)
+            else:
+                notify_failed = True
         elif left <= WARN48 and not st.get("alerted_warn48"):
-            send(f"⚠️ Google Drive 备份授权预计 {cn(exp)} 前后失效"
-                 f"（剩余 {int(left.total_seconds() // 3600)} 小时），请提前安排重新授权。\n" + FIX, a.dry_run)
-            st["alerted_warn48"] = iso(t)
+            if send(f"⚠️ Google Drive 备份授权预计 {cn(exp)} 前后失效"
+                    f"（剩余 {int(left.total_seconds() // 3600)} 小时），请提前安排重新授权。\n" + FIX, a.dry_run):
+                st["alerted_warn48"] = iso(t)
+            else:
+                notify_failed = True
     elif status == "invalid_grant":
         last = parse(st.get("alerted_expired"))
         if not last or t - last >= REPEAT:
-            send(f"❌ Google Drive 备份授权已失效（{cn(t)}）\n"
-                 f"refresh token 被 Google 拒绝：{detail}\n"
-                 f"今晚 22:00 的 social-work-nightly 备份会失败。\n" + FIX, a.dry_run)
-            st["alerted_expired"] = iso(t)
+            if send(f"❌ Google Drive 备份授权已失效（{cn(t)}）\n"
+                    f"refresh token 被 Google 拒绝：{detail}\n"
+                    f"今晚 22:00 的 social-work-nightly 备份会失败。\n" + FIX, a.dry_run):
+                st["alerted_expired"] = iso(t)
+            else:
+                notify_failed = True
     else:  # network
         last = parse(st.get("alerted_network"))
         if not last or t - last >= REPEAT * 2:
-            send(f"⚠️ Google Drive 连通性异常（非授权问题，{cn(t)}）\n{detail}\n"
-                 f"若持续，检查服务器出网。", a.dry_run)
-            st["alerted_network"] = iso(t)
+            if send(f"⚠️ Google Drive 连通性异常（非授权问题，{cn(t)}）\n{detail}\n"
+                    f"若持续，检查服务器出网。", a.dry_run):
+                st["alerted_network"] = iso(t)
+            else:
+                notify_failed = True
 
     st["last_status"] = status
     st["last_checked"] = iso(t)
     save_state(st)
     print(f"{iso(t)} status={status} left={int(left.total_seconds() // 3600)}h "
           f"exp={cn(exp)}")
-    return 0
+    return 1 if notify_failed else 0
 
 
 if __name__ == "__main__":

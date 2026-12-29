@@ -147,6 +147,8 @@ def run_tests() -> tuple[int, int, int, list[str]]:
         elif kind == "skipped":
             skipped = v
     names = re.findall(r"SKIPPED \[(\d+)\] ([^:]+):\d+: (.+)", out)
+    if r.returncode != 0 and failed == 0:
+        failed = 1
     return passed, failed, skipped, [f"{f}（{n} 项）：{why}" for n, f, why in names]
 
 

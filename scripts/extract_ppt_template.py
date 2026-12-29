@@ -69,9 +69,11 @@ def _clean_slide_shapes(slide, *, is_content_shell: bool) -> int:
 
 
 def _strip_unused_media_from_zip(pptx_path: Path) -> int:
-    """确保压缩包内无任何残留 ppt/media/* 文件，且 ZIP 完整。"""
+    """确保压缩包内无任何残留 ppt/media/* 文件，且 ZIP 完整（同目录原子替换）。"""
+    import os
+
     removed_media = 0
-    with tempfile.NamedTemporaryFile(suffix=".pptx", delete=False) as tf:
+    with tempfile.NamedTemporaryFile(suffix=".pptx", dir=str(pptx_path.parent), delete=False) as tf:
         tmp_path = Path(tf.name)
     try:
         with zipfile.ZipFile(pptx_path, "r") as zin, zipfile.ZipFile(
@@ -92,7 +94,7 @@ def _strip_unused_media_from_zip(pptx_path: Path) -> int:
                     )
                     data = txt.encode("utf-8")
                 zout.writestr(item, data)
-        shutil.move(str(tmp_path), str(pptx_path))
+        os.replace(tmp_path, pptx_path)
     finally:
         if tmp_path.exists():
             tmp_path.unlink(missing_ok=True)
@@ -110,8 +112,11 @@ def extract_template(
 ) -> dict:
     prs = Presentation(str(src))
     total = len(prs.slides)
-    if max(cover_idx, content_idx, closing_idx) >= total:
+    idxs = (cover_idx, content_idx, closing_idx)
+    if any(i < 0 or i >= total for i in idxs):
         raise ValueError(f"页码越界：模板仅 {total} 页")
+    if len(set(idxs)) != 3:
+        raise ValueError("cover_idx / content_idx / closing_idx 不能重复")
 
     keep = {cover_idx, content_idx, closing_idx}
     # 清理要保留的 3 张底板

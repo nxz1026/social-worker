@@ -21,7 +21,7 @@ services:
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-socialwork}
       POSTGRES_USER: ${POSTGRES_USER:-socialwork}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?请先在 .env.tenant 中设置 POSTGRES_PASSWORD}
       TZ: ${TZ:-Asia/Shanghai}
     volumes:
       # 独立数据目录：一个租户一套 PG 数据，不能与其它租户共用
@@ -49,8 +49,8 @@ services:
       API_ROOT_PATH: ${API_ROOT_PATH:-/sw-api}
       # 业务库连接：SOCIALWORK_DB_DSN 是 api.settings 读取的正式变量，
       # PG_DSN 供 kb_backend 直接使用，两者指向同一个 db。
-      SOCIALWORK_DB_DSN: postgresql://${POSTGRES_USER:-socialwork}:${POSTGRES_PASSWORD:-change-me}@db:5432/${POSTGRES_DB:-socialwork}
-      PG_DSN: postgresql://${POSTGRES_USER:-socialwork}:${POSTGRES_PASSWORD:-change-me}@db:5432/${POSTGRES_DB:-socialwork}
+      SOCIALWORK_DB_DSN: postgresql://${POSTGRES_USER:-socialwork}:${POSTGRES_PASSWORD:?请先设置 POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-socialwork}
+      PG_DSN: postgresql://${POSTGRES_USER:-socialwork}:${POSTGRES_PASSWORD:?请先设置 POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-socialwork}
       # 数据根目录（state/projects/inbox/templates 都在其下）
       SOCIAL_WORK_ROOT: /app/data
       SOCIALWORK_TEMPLATES: /app/data/templates
@@ -65,15 +65,16 @@ services:
       EMBEDDING_DIMENSIONS: ${TENANT_EMBEDDING_DIMENSIONS:-1024}
       TZ: ${TZ:-Asia/Shanghai}
     ports:
-      - "${APP_PORT:-8011}:${APP_PORT:-8011}"
+      - "127.0.0.1:${APP_PORT:-8011}:${APP_PORT:-8011}"
     volumes:
       # 租户数据目录：每个租户一套，宿主机路径由 TENANT_DATA_DIR 控制
       - ${TENANT_DATA_DIR:-./tenant-data}/state:/app/data/state
+      - ${TENANT_DATA_DIR:-./tenant-data}/blobs:/app/data/blobs
       - ${TENANT_DATA_DIR:-./tenant-data}/projects:/app/data/projects
       - ${TENANT_DATA_DIR:-./tenant-data}/inbox:/app/data/inbox
       - ${TENANT_TEMPLATES_DIR:-./tenant-data/templates}:/app/data/templates
     healthcheck:
-      test: ["CMD-SHELL", "python -c \"import os,urllib.request; urllib.request.urlopen('http://127.0.0.1:%s/docs' % os.environ.get('PORT','8011'), timeout=5)\""]
+      test: ["CMD-SHELL", "python -c \"import os,urllib.request; urllib.request.urlopen('http://127.0.0.1:%s/openapi.json' % os.environ.get('PORT','8011'), timeout=5)\""]
       interval: 30s
       timeout: 10s
       retries: 5
