@@ -38,7 +38,7 @@ def validate_outbound_url(raw_url: str, *, allow_local: bool = False) -> str:
     """Validate an outbound HTTP(S) URL against SSRF & dangerous schemes.
 
     - Always rejects non-http(s) schemes (file://, ftp://, etc.), embedded credentials,
-      link-local (169.254.0.0/16, fe80::/10), multicast, unspecified, and reserved IPs.
+      link-local, multicast, unspecified, and reserved IPs.
     - When ``allow_local=False``, also rejects loopback & RFC1918/ULA private IPs.
     """
     url = str(raw_url or "").strip()

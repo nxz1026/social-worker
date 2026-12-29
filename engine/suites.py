@@ -634,15 +634,7 @@ def validate_suite_config(data: Any) -> list[str]:
 # ------------------------------------------------------------------
 # 模板套定位 helper（自 api/shared/domain.py 迁入）
 # ------------------------------------------------------------------
-import os as _os  # noqa: E402
-import re as _re  # noqa: E402
-
-DEFAULT_TEMPLATE_SUITE = _os.environ.get("SOCIALWORK_DEFAULT_SUITE", "益嘉仁").strip() or "益嘉仁"
-
-
-def _default_library_dir() -> Path:
-    root = Path(_os.environ.get("SOCIAL_WORK_ROOT", "/srv/social-work"))
-    return root / "templates" / "library"
+DEFAULT_TEMPLATE_SUITE = DEFAULT_SUITE_NAME
 
 
 def validate_suite_name(suite: str | None = None) -> str:

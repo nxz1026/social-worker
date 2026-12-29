@@ -218,20 +218,6 @@ def create_project(
     return get_project(conn, pid)
 
 
-def delete_project(conn: Any, project_id: str, *, commit: bool = True) -> bool:
-    """删除项目及其级联单元/事实/交付物/指标/预算行，并清理本项目归属的 `v7_assets` 元数据行。"""
-    proj = get_project(conn, project_id)
-    if proj is None:
-        return False
-    pid = proj["id"]
-    _db.execute_write(conn, "DELETE FROM v7_inbox_items WHERE project_id = %s", (pid,))
-    _db.execute_write(conn, "DELETE FROM v7_assets WHERE project_id = %s", (pid,))
-    _db.execute_write(conn, "DELETE FROM v7_projects WHERE id = %s", (pid,))
-    if commit:
-        conn.commit()
-    return True or {}
-
-
 def get_project(conn: Any, identifier: str) -> dict[str, Any] | None:
     """支持按 id、slug、name 或历史别名（v7_project_aliases）解析项目。"""
     key = str(identifier or "").strip()
@@ -417,31 +403,59 @@ def replace_indicators(
     *,
     commit: bool = True,
 ) -> list[dict[str, Any]]:
-    _db.execute(conn, "DELETE FROM v7_project_indicators WHERE project_id = %s", (project_id,))
+    """按 id 增量更新/插入，仅删除真正被移除的指标，避免全删触发 ON DELETE SET NULL 清空单元关联。"""
+    existing = _db.fetchall_dict(
+        conn,
+        "SELECT id FROM v7_project_indicators WHERE project_id = %s",
+        (project_id,),
+    )
+    existing_ids = {str(r["id"]) for r in existing}
+    kept_ids: set[str] = set()
     for idx, ind in enumerate(indicators):
         iid = str(ind.get("id") or "").strip() or _db.new_id("ind")
         kind = str(ind.get("unit_kind") or "activity").strip()
         if kind not in ("activity", "group", "case"):
             kind = "activity"
-        _db.execute(
+        params = (
+            iid,
+            project_id,
+            str(ind.get("name") or "").strip(),
+            kind,
+            _to_int(ind.get("target_units"), 1) or 1,
+            _to_int(ind.get("target_sessions"), 1) or 1,
+            _to_int(ind.get("target_people"), 0) or 0,
+            float(_to_float(ind.get("planned_budget"), 0.0) or 0.0),
+            _to_int(ind.get("sort_order"), idx) if ind.get("sort_order") is not None else idx,
+        )
+        if iid in existing_ids:
+            _db.execute_write(
+                conn,
+                """
+                UPDATE v7_project_indicators SET
+                    name = %s, unit_kind = %s, target_units = %s, target_sessions = %s,
+                    target_people = %s, planned_budget = %s, sort_order = %s
+                WHERE id = %s AND project_id = %s
+                """,
+                (params[2], params[3], params[4], params[5], params[6], params[7], params[8], iid, project_id),
+            )
+            kept_ids.add(iid)
+        else:
+            _db.execute_write(
+                conn,
+                """
+                INSERT INTO v7_project_indicators (
+                    id, project_id, name, unit_kind, target_units, target_sessions,
+                    target_people, planned_budget, sort_order
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                """,
+                params,
+            )
+            kept_ids.add(iid)
+    for drop_id in existing_ids - kept_ids:
+        _db.execute_write(
             conn,
-            """
-            INSERT INTO v7_project_indicators (
-                id, project_id, name, unit_kind, target_units, target_sessions,
-                target_people, planned_budget, sort_order
-            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
-            """,
-            (
-                iid,
-                project_id,
-                str(ind.get("name") or "").strip(),
-                kind,
-                _to_int(ind.get("target_units"), 1) or 1,
-                _to_int(ind.get("target_sessions"), 1) or 1,
-                _to_int(ind.get("target_people"), 0) or 0,
-                float(_to_float(ind.get("planned_budget"), 0.0) or 0.0),
-                _to_int(ind.get("sort_order"), idx) if ind.get("sort_order") is not None else idx,
-            ),
+            "DELETE FROM v7_project_indicators WHERE id = %s AND project_id = %s",
+            (drop_id, project_id),
         )
     if commit:
         conn.commit()
@@ -558,7 +572,7 @@ def list_units(
     if parent_unit_id is not None:
         clauses.append("parent_unit_id = %s")
         params.append(parent_unit_id)
-    sql = f"SELECT * FROM v7_service_units WHERE {' AND '.join(clauses)} ORDER BY seq_no, session_no, id"
+    sql = f"SELECT * FROM v7_service_units WHERE {' AND '.join(clauses)} ORDER BY seq_no, COALESCE(session_no, 0), id"
     rows = _db.fetchall_dict(conn, sql, tuple(params))
     return [_hydrate_unit(r) for r in rows if r is not None]
 
@@ -597,7 +611,12 @@ def update_unit(
         if k == "na_deliverables":
             sets.append(f"{k} = %s")
             params.append(_db.json_dumps(list(v or [])))
-        elif k in ("seq_no", "session_no", "case_person_id"):
+        elif k == "seq_no":
+            parsed_seq = _to_int(v, None)
+            if parsed_seq is not None:
+                sets.append(f"{k} = %s")
+                params.append(parsed_seq)
+        elif k in ("session_no", "case_person_id"):
             sets.append(f"{k} = %s")
             params.append(_to_int(v, None))
         elif k in ("indicator_id", "parent_unit_id", "workflow_at"):
@@ -850,9 +869,9 @@ def replace_unit_expenses(
             expense_id=str(it.get("id") or "").strip() or None,
             budget_category=str(it.get("budget_category") or "活动物资费"),
             spec=str(it.get("spec") or ""),
-            quantity=_to_float(it.get("quantity"), 1.0) or 1.0,
-            unit_price=_to_float(it.get("unit_price"), 0.0) or 0.0,
-            amount=_to_float(it.get("amount"), 0.0) or 0.0,
+            quantity=1.0 if it.get("quantity") is None else _to_float(it.get("quantity"), 1.0),
+            unit_price=0.0 if it.get("unit_price") is None else _to_float(it.get("unit_price"), 0.0),
+            amount=0.0 if it.get("amount") is None else _to_float(it.get("amount"), 0.0),
             merchant=str(it.get("merchant") or ""),
             invoice_no=str(it.get("invoice_no") or ""),
             invoice_date=str(it.get("invoice_date") or ""),

@@ -81,15 +81,43 @@ export function startGenTask(title: string, key?: string, serverJobId?: string):
   return id;
 }
 
-const activePolls = new Set<string>();
+const activePolls = new Map<string, ReturnType<typeof setTimeout>>();
+
+export function stopAllServerPolls() {
+  for (const timer of activePolls.values()) {
+    clearTimeout(timer);
+  }
+  activePolls.clear();
+}
+
+export function resumeServerTasks() {
+  for (const t of genTasks.value) {
+    if (t.status === 'running' && t.serverJobId) {
+      pollServerPptJob(t.id, t.serverJobId);
+    }
+  }
+}
 
 export function pollServerPptJob(taskId: string, jobId: string, onDone?: (ok: boolean, msg: string) => void) {
   if (activePolls.has(jobId)) return;
-  activePolls.add(jobId);
+  let failures = 0;
+
+  const schedule = (delay: number) => {
+    if (!activePolls.has(jobId)) return;
+    activePolls.set(jobId, setTimeout(tick, delay));
+  };
+
+  const stop = () => {
+    const timer = activePolls.get(jobId);
+    if (timer) clearTimeout(timer);
+    activePolls.delete(jobId);
+  };
 
   const tick = async () => {
+    if (!activePolls.has(jobId)) return;
     try {
       const meta = await v7Api.getPptJob(jobId);
+      if (!activePolls.has(jobId)) return;
       if (meta.status === 'done') {
         const msg = String(meta.message || 'PPT 已生成完成');
         finishGenTask(taskId, {
@@ -98,39 +126,45 @@ export function pollServerPptJob(taskId: string, jobId: string, onDone?: (ok: bo
           filename: String(meta.filename || 'report.pptx'),
           downloadUrl: `/sw-api/api/v7/ppt/jobs/${encodeURIComponent(jobId)}/download`,
         });
-        activePolls.delete(jobId);
+        stop();
         onDone?.(true, msg);
         return;
       }
       if (meta.status === 'error') {
         const msg = String(meta.message || 'PPT 生成失败');
         finishGenTask(taskId, { status: 'error', message: msg });
-        activePolls.delete(jobId);
+        stop();
         onDone?.(false, msg);
         return;
       }
-      setTimeout(tick, 2500);
+      failures = 0;
+      schedule(2500);
     } catch (err) {
-      if (err instanceof ApiError && err.status === 404) {
-        finishGenTask(taskId, { status: 'error', message: '服务端未找到该任务（可能已清理）' });
-        activePolls.delete(jobId);
-        onDone?.(false, '任务不存在');
+      if (!activePolls.has(jobId)) return;
+      if (err instanceof ApiError && (err.status === 401 || err.status === 403 || err.status === 404)) {
+        const msg = err.status === 404
+          ? '服务端未找到该任务（可能已清理）'
+          : '登录状态失效或无权访问，已停止轮询';
+        finishGenTask(taskId, { status: 'error', message: msg });
+        stop();
+        onDone?.(false, msg);
         return;
       }
-      setTimeout(tick, 3500);
+      failures += 1;
+      if (failures >= 5) {
+        const msg = '轮询任务连续失败，请稍后重试';
+        finishGenTask(taskId, { status: 'error', message: msg });
+        stop();
+        onDone?.(false, msg);
+        return;
+      }
+      const delay = failures === 1 ? 3500 : failures === 2 ? 7000 : 14000;
+      schedule(delay);
     }
   };
-  void tick();
-}
 
-// 启动时自动恢复所有未完成的服务端异步 PPT 任务轮询
-setTimeout(() => {
-  for (const t of genTasks.value) {
-    if (t.status === 'running' && t.serverJobId) {
-      pollServerPptJob(t.id, t.serverJobId);
-    }
-  }
-}, 500);
+  activePolls.set(jobId, setTimeout(tick, 0));
+}
 
 export function finishGenTask(
   id: string,

@@ -7,7 +7,7 @@ export interface AiToneExample {
   doc_type: AiToneDocType;
   before: string;
   after: string;
-  status?: 'pending' | 'approved' | 'archived';
+  status?: 'pending' | 'active' | 'archived';
   source?: string;
   created_at?: string;
 }
@@ -65,21 +65,39 @@ export interface AiToneEvalResult {
   }>;
 }
 
+export interface AiToneFinding {
+  rule: string;
+  level?: string;
+  weight?: number;
+  line?: number;
+  excerpt?: string;
+  advice?: string;
+}
+
 export interface AiToneDetectResult {
+  doc_type?: string;
+  hanzi_count?: number;
+  issue_count?: number;
+  weighted_score?: number;
   score?: number;
-  hits?: Array<{ rule?: string; name?: string; pattern?: string; matched?: string }>;
-  avg_sent_len?: number;
-  long_sent_count?: number;
-  fact_guard_fallback?: boolean;
+  findings?: AiToneFinding[];
+  metrics?: {
+    sent_cv?: number;
+    sect_cv?: number;
+    head_per_1k?: number;
+    avg_sent_len?: number;
+    long_sent_count?: number;
+  };
 }
 
 export interface AiToneRewriteResult {
-  text?: string;
-  score?: number;
-  before_score?: number;
-  avg_sent_len?: number;
-  long_sent_count?: number;
-  fact_guard_fallback?: boolean;
+  doc_type?: string;
+  original?: string;
+  rewritten?: string;
+  guardrail_reverted?: boolean;
+  reverted_reasons?: string[];
+  before_report?: AiToneDetectResult;
+  after_report?: AiToneDetectResult;
 }
 
 export const aiToneApi = {

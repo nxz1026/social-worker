@@ -27,35 +27,50 @@ def _jobs_dir() -> Path:
     return p
 
 
+def _safe_job_id(job_id: str) -> str:
+    safe = "".join(ch for ch in str(job_id or "") if ch.isalnum() or ch in ("_", "-"))
+    if not safe:
+        raise ValueError("非法的 PPT 任务 ID")
+    return safe
+
+
 def _meta_path(job_id: str) -> Path:
-    safe = "".join(ch for ch in job_id if ch.isalnum() or ch in ("_", "-"))
-    return _jobs_dir() / f"{safe}.json"
+    return _jobs_dir() / f"{_safe_job_id(job_id)}.json"
 
 
 def _file_path(job_id: str) -> Path:
-    safe = "".join(ch for ch in job_id if ch.isalnum() or ch in ("_", "-"))
-    return _jobs_dir() / f"{safe}.pptx"
+    return _jobs_dir() / f"{_safe_job_id(job_id)}.pptx"
 
 
 def _write_meta(job_id: str, meta: dict[str, Any]) -> None:
-    p = _meta_path(job_id)
-    tmp = p.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
-    tmp.replace(p)
+    from engine.common import atomic_write_bytes
+    atomic_write_bytes(_meta_path(job_id), json.dumps(meta, ensure_ascii=False).encode("utf-8"))
 
 
 def get_ppt_job(job_id: str) -> dict[str, Any] | None:
-    p = _meta_path(job_id)
+    try:
+        p = _meta_path(job_id)
+    except ValueError:
+        return None
     if not p.is_file():
         return None
     try:
-        return json.loads(p.read_text(encoding="utf-8"))
+        meta = json.loads(p.read_text(encoding="utf-8"))
+        # 若进程重启前遗留 running 超过 15 分钟，标记为超时失败
+        if meta.get("status") == "running" and (time.time() - p.stat().st_mtime) > 900:
+            meta["status"] = "error"
+            meta["message"] = "任务执行超时或服务已重启，请重新生成"
+            _write_meta(job_id, meta)
+        return meta
     except Exception:
         return None
 
 
 def get_ppt_job_file(job_id: str) -> Path | None:
-    p = _file_path(job_id)
+    try:
+        p = _file_path(job_id)
+    except ValueError:
+        return None
     return p if p.is_file() else None
 
 
@@ -156,8 +171,10 @@ def submit_ppt_job(
                     expected_pages=int(info.get("slide_count") or 0) or None,
                     max_chars_per_slide=max_chars,
                 )
-            _file_path(job_id).write_bytes(data)
-            meta.update({
+            from engine.common import atomic_write_bytes
+            atomic_write_bytes(_file_path(job_id), data)
+            done_meta = dict(meta)
+            done_meta.update({
                 "status": "done",
                 "message": _verify_summary_message(verify),
                 "filename": filename,
@@ -167,15 +184,17 @@ def submit_ppt_job(
                 "verify": verify,
                 "finished_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             })
-            _write_meta(job_id, meta)
+            _write_meta(job_id, done_meta)
         except Exception as exc:
             log.warning("异步 PPT 任务失败 (%s): %s", job_id, exc)
-            meta.update({
+            err_meta = dict(meta)
+            err_meta.update({
                 "status": "error",
                 "message": str(exc) or "PPT 生成失败",
                 "finished_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             })
-            _write_meta(job_id, meta)
+            _write_meta(job_id, err_meta)
 
+    initial_snapshot = dict(meta)
     _PPT_EXECUTOR.submit(_worker)
-    return meta
+    return initial_snapshot

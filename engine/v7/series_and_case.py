@@ -231,6 +231,7 @@ def generate_case_deliverables(
     case_unit_id: str,
     *,
     keys: list[str] | None = None,
+    force_overwrite_keys: set[str] | None = None,
     template_resolver: Callable[[str, str], Path] | None = None,
     blobs_root: Path | str | None = None,
 ) -> dict[str, Any]:
@@ -277,12 +278,24 @@ def generate_case_deliverables(
     profile = suites.suite_unit_profile(suite_name, unit_kind="case")
     specs = list(profile.get("deliverables") or [])
     wanted = set(keys) if keys else None
+    forced = set(force_overwrite_keys or ())
+    existing_dlvs = {
+        str(d["deliverable_key"]): d
+        for d in _repo.list_deliverables(conn, unit["project_id"], unit_id=case_unit_id)
+    }
     rendered: list[dict[str, Any]] = []
     skipped: list[str] = []
+    skipped_locked: list[str] = []
 
     for spec in specs:
         dkey = str(spec.get("key") or "")
         if not dkey or (wanted is not None and dkey not in wanted):
+            continue
+        if spec.get("kind") == "asset_collection":
+            continue
+        cur_dlv = existing_dlvs.get(dkey)
+        if cur_dlv and str(cur_dlv.get("source") or "") == "wps_edited" and dkey not in forced:
+            skipped_locked.append(dkey)
             continue
         tpl_name = str(spec.get("template") or "")
         tpl_path: Path | None = None
@@ -327,4 +340,10 @@ def generate_case_deliverables(
         finally:
             out_path.unlink(missing_ok=True)
 
-    return {"unit_id": case_unit_id, "rendered": rendered, "skipped_missing_template": skipped, "fill_data": fill_data}
+    return {
+        "unit_id": case_unit_id,
+        "rendered": rendered,
+        "skipped_missing_template": skipped,
+        "skipped_wps_edited": skipped_locked,
+        "fill_data": fill_data,
+    }

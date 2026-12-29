@@ -266,13 +266,14 @@ def is_form_or_document_image(orig_filename: str, extracted_meta: Any = None) ->
 
 
 def load_photo_index(conn: Any) -> list[dict[str, Any]]:
-    """一次性轻量读取全库照片查重索引（仅拉必要列，避免 SELECT * 全量拉取）。"""
+    """一次性轻量读取全库仍归属于有效服务单元的照片查重索引（排除已忽略解绑废片）。"""
     return _db.fetchall_dict(
         conn,
         """
         SELECT id, project_id, unit_id, orig_filename, sha256, phash, extracted_meta
         FROM v7_assets
         WHERE media_kind = 'photo'
+          AND unit_id IS NOT NULL
           AND (phash <> '' OR sha256 <> '')
         """,
     )
@@ -300,7 +301,7 @@ def find_duplicate_photos(
     if preloaded_photos is not None:
         rows = [
             r for r in preloaded_photos
-            if (exclude_unit_id is None or r.get("unit_id") != exclude_unit_id)
+            if r.get("unit_id") is not None and (exclude_unit_id is None or r.get("unit_id") != exclude_unit_id)
         ]
     elif exclude_unit_id is not None:
         rows = _db.fetchall_dict(
@@ -309,7 +310,8 @@ def find_duplicate_photos(
             SELECT id, project_id, unit_id, orig_filename, sha256, phash, extracted_meta
             FROM v7_assets
             WHERE media_kind = 'photo'
-              AND (unit_id IS NULL OR unit_id <> %s)
+              AND unit_id IS NOT NULL
+              AND unit_id <> %s
               AND (phash <> '' OR sha256 = %s)
             """,
             (exclude_unit_id, norm_sha),
@@ -321,6 +323,7 @@ def find_duplicate_photos(
             SELECT id, project_id, unit_id, orig_filename, sha256, phash, extracted_meta
             FROM v7_assets
             WHERE media_kind = 'photo'
+              AND unit_id IS NOT NULL
               AND (phash <> '' OR sha256 = %s)
             """,
             (norm_sha,),

@@ -247,7 +247,9 @@ def api_v7_run_pack(
                     conn, unit_id, keys=b.keys, force_overwrite_keys=forced, blobs_root=broot, uploaded_by=username
                 )
             elif pk == "case_pack":
-                res = series_and_case.generate_case_deliverables(conn, unit_id, keys=b.keys, blobs_root=broot)
+                res = series_and_case.generate_case_deliverables(
+                    conn, unit_id, keys=b.keys, force_overwrite_keys=forced, blobs_root=broot
+                )
             else:
                 raise HTTPException(400, f"不支持的打包类型：{pack_kind}")
         except ValueError as exc:

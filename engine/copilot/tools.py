@@ -89,11 +89,6 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
                         "type": "string",
                         "enum": ["pre_pack", "post_pack", "finance_pack", "case_pack"],
                     },
-                    "force_overwrite_keys": {
-                        "type": "array",
-                        "items": {"type": "string"},
-                        "description": "可选，需强制覆盖 wps_edited 的交付物 key 列表",
-                    },
                 },
                 "required": ["pack_kind"],
             },
@@ -266,13 +261,13 @@ class CopilotToolbox:
         }
 
     def _tool_search_kb(self, args: dict[str, Any]) -> dict[str, Any]:
-        from api.routes.kb import api_kb_public_search
+        from api.routes.kb import kb_search
 
         query = str(args.get("query") or "").strip()
         if not query:
             return {"ok": False, "error": "检索关键词不能为空"}
         limit = max(1, min(int(args.get("limit") or 6), 15))
-        res = api_kb_public_search(q=query, top_k=limit, _user=self.user)
+        res = kb_search(q=query, limit=limit, user=self.user)
         return {"ok": True, **(res if isinstance(res, dict) else {"items": res})}
 
     def _tool_query_people(self, args: dict[str, Any]) -> dict[str, Any]:
@@ -399,7 +394,11 @@ class CopilotToolbox:
 
         uid = self._v7_ctx_unit_id(args)
         require_v7_unit(self.conn, self.user, uid, write=True)
-        patch = args.get("facts_patch") if isinstance(args.get("facts_patch"), dict) else {}
+        raw_patch = args.get("facts_patch") if isinstance(args.get("facts_patch"), dict) else {}
+        patch = {
+            k: (_v7_inb.mask_high_risk_pii(v) if isinstance(v, str) else v)
+            for k, v in raw_patch.items()
+        }
         note_text = str(args.get("note") or "").strip()
         username = str(self.user.get("username") or "")
         res = _v7_repo.update_unit_facts(self.conn, uid, patch, updated_by=username)
@@ -407,7 +406,9 @@ class CopilotToolbox:
         if note_text:
             note_obj = _v7_repo.add_unit_note(self.conn, uid, _v7_inb.mask_high_risk_pii(note_text), source="copilot", author=username)
         aud = _v7_audit.run_unit_audit(self.conn, uid, blobs_root=v7_blobs_root())
-        self.active_unit_id = uid
+        if uid != self.active_unit_id:
+            self.active_unit_id = uid
+            self.context_dirty = True
         self._add_card({
             "type": "ui_refresh",
             "unit_id": uid,
@@ -432,7 +433,7 @@ class CopilotToolbox:
         uid = self._v7_ctx_unit_id(args)
         require_v7_unit(self.conn, self.user, uid, write=True)
         pack_kind = str(args.get("pack_kind") or "").strip().lower()
-        forced = set(args.get("force_overwrite_keys") or [])
+        forced: set[str] = set()
         broot = v7_blobs_root()
         username = str(self.user.get("username") or "")
         habit = self._user_habit_suffix()
@@ -476,20 +477,26 @@ def execute_confirmed_action(
     payload = action.get("payload") if isinstance(action.get("payload"), dict) else {}
 
     if atype == "submit_review":
-        from api.routes.v7_units import api_v7_workflow
+        from api.routes.v7_schemas import WorkflowBody
+        from api.routes.v7_units import api_v7_workflow_transition
 
         uid = str(payload.get("unit_id") or "").strip()
         if not uid:
             raise ApiError(400, "VALIDATION", "缺少 unit_id")
-        return api_v7_workflow(uid, {"action": "submit", "comment": str(payload.get("comment") or "")}, user=user, conn=conn)
+        return api_v7_workflow_transition(
+            uid,
+            WorkflowBody(action="submit", comment=str(payload.get("comment") or "")),
+            user=user,
+            conn=conn,
+        )
 
     if atype == "delete_asset":
-        from api.routes.v7_units import api_v7_delete_unit_asset
+        from api.routes.v7_units import api_v7_unbind_unit_asset
 
         uid = str(payload.get("unit_id") or "").strip()
         aid = str(payload.get("asset_id") or "").strip()
         if not uid or not aid:
             raise ApiError(400, "VALIDATION", "缺少 unit_id 或 asset_id")
-        return api_v7_delete_unit_asset(uid, aid, user=user, conn=conn)
+        return api_v7_unbind_unit_asset(uid, aid, user=user, conn=conn)
 
     raise ApiError(400, "VALIDATION", f"未知确认动作类型：{atype}")

@@ -104,8 +104,28 @@ def _resolve_template_pptx(template_id: str) -> Path | None:
     return None
 
 
+def _remap_cloned_rels(el: Any, src_part: Any, dst_part: Any) -> None:
+    """将克隆 XML 节点引用的 r:embed / r:link / r:id 关系迁移至目标 slide，避免悬空 rId 损坏 PPTX。"""
+    rel_attrs = (qn("r:embed"), qn("r:link"), qn("r:id"))
+    for node in el.iter():
+        for attr in rel_attrs:
+            old_rid = node.get(attr)
+            if not old_rid or old_rid not in src_part.rels:
+                continue
+            rel = src_part.rels[old_rid]
+            try:
+                if rel.is_external:
+                    new_rid = dst_part.rels.get_or_add_ext_rel(rel.reltype, rel.target_ref)
+                else:
+                    new_rid = dst_part.relate_to(rel.target_part, rel.reltype)
+                node.set(attr, new_rid)
+            except Exception as exc:  # noqa: BLE001
+                log.debug("迁移母版关系失败 (%s): %s", old_rid, exc)
+                del node.attrib[attr]
+
+
 def _clone_master_shell(prs: Any, base_idx: int, blank: Any) -> Any:
-    """创建新 slide 并深度复制底板页的背景 XML 与非图片装饰形状。"""
+    """创建新 slide 并深度复制底板页的背景 XML 与非图片装饰形状（迁移 rId 并重编形状 ID）。"""
     src = prs.slides[base_idx]
     dst = prs.slides.add_slide(blank)
     # 复制背景 XML（<p:bg>）
@@ -115,15 +135,23 @@ def _clone_master_shell(prs: Any, base_idx: int, blank: Any) -> Any:
         old_bg = dst_csld.find(qn("p:bg"))
         if old_bg is not None:
             dst_csld.remove(old_bg)
-        dst_csld.insert(0, copy.deepcopy(src_bg))
-    # 复制所有非图片装饰图形（如大圆弧、点阵、分割线、阴影）
+        bg_copy = copy.deepcopy(src_bg)
+        _remap_cloned_rels(bg_copy, src.part, dst.part)
+        dst_csld.insert(0, bg_copy)
+    # 复制所有非图片装饰图形（如大圆弧、点阵、分割线、阴影）并重编 cNvPr/@id
     src_sp_tree = src.shapes._spTree
     dst_sp_tree = dst.shapes._spTree
+    next_id = 100
     for child in list(src_sp_tree):
         tag = child.tag
         if tag.endswith(("}nvGrpSpPr", "}grpSpPr", "}pic")):
             continue
-        dst_sp_tree.append(copy.deepcopy(child))
+        cloned = copy.deepcopy(child)
+        _remap_cloned_rels(cloned, src.part, dst.part)
+        for c_nv_pr in cloned.iter(qn("p:cNvPr")):
+            c_nv_pr.set("id", str(next_id))
+            next_id += 1
+        dst_sp_tree.append(cloned)
     return dst
 
 
@@ -1510,13 +1538,16 @@ def render_deck_bytes(
         prs.slide_height = Inches(7.5)
         blank = prs.slide_layouts[6]
 
-    total_pages = len(slides)
-    for idx, slide_spec in enumerate(slides, start=1):
+    valid_slides = []
+    for slide_spec in slides:
         layout = str(slide_spec.get("layout") or "")
         renderer = LAYOUT_RENDERERS.get(layout)
         if renderer is None:
             log.warning("未知 PPT 版式，已跳过：%s", layout)
             continue
+        valid_slides.append((slide_spec, renderer))
+    total_pages = len(valid_slides)
+    for idx, (slide_spec, renderer) in enumerate(valid_slides, start=1):
         ctx = {
             "theme": theme,
             "footer_left": footer_left,

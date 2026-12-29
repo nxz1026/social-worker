@@ -5,7 +5,9 @@ import {
   aiToneApi,
   type AiToneDocType,
   type AiToneDetectResult,
+  type AiToneEvalResult,
   type AiToneRewriteResult,
+  type AiToneRule,
 } from '@/api/aiTone';
 import { isAdmin, toast } from '@/stores/session';
 
@@ -147,7 +149,7 @@ async function loadCorpus() {
   }
 }
 
-async function reviewExample(id: string, status: 'approved' | 'archived') {
+async function reviewExample(id: string, status: 'active' | 'archived') {
   try {
     await aiToneApi.reviewCorpus({ target: 'example', id, status });
     toast(status === 'active' ? '样例已采纳生效' : '样例已归档忽略', 'ok');
@@ -157,7 +159,7 @@ async function reviewExample(id: string, status: 'approved' | 'archived') {
   }
 }
 
-async function toggleRule(rule: any) {
+async function toggleRule(rule: AiToneRule) {
   try {
     await aiToneApi.reviewCorpus({
       target: 'rule',
@@ -215,7 +217,7 @@ async function runRewrite() {
 
 /* 评测 */
 const evalRunning = ref(false);
-const evalResult = ref<any>(null);
+const evalResult = ref<AiToneEvalResult | null>(null);
 
 async function runEval(runLlm: boolean) {
   if (evalRunning.value) return;
@@ -444,11 +446,11 @@ onMounted(async () => {
                   <td><span class="badge brand">样例</span></td>
                   <td>
                     <div style="font-size: 11.5px; line-height: 1.4;">
-                      <div class="muted">改前：{{ ex.before.slice(0, 60) }}{{ ex.before.length > 60 ? '…' : '' }}</div>
-                      <div>改后：{{ ex.after.slice(0, 60) }}{{ ex.after.length > 60 ? '…' : '' }}</div>
+                      <div class="muted">改前：{{ (ex.before || '').slice(0, 60) }}{{ (ex.before || '').length > 60 ? '…' : '' }}</div>
+                      <div>改后：{{ (ex.after || '').slice(0, 60) }}{{ (ex.after || '').length > 60 ? '…' : '' }}</div>
                     </div>
                   </td>
-                  <td><span :class="['badge', ex.status === 'approved' ? 'ok' : 'warn']">{{ ex.status }}</span></td>
+                  <td><span :class="['badge', ex.status === 'active' ? 'ok' : 'warn']">{{ ex.status }}</span></td>
                   <td>—</td>
                 </tr>
                 <tr v-for="rule in corpus.custom_rules" :key="rule.id">
@@ -466,9 +468,10 @@ onMounted(async () => {
                     <span :class="['badge', rule.enabled ? 'ok' : 'warn']">{{ rule.enabled ? '已启用' : '已停用' }}</span>
                   </td>
                   <td>
-                    <button class="btn sm ghost" type="button" @click="toggleRule(rule)">
+                    <button v-if="isAdmin" class="btn sm ghost" type="button" @click="toggleRule(rule)">
                       {{ rule.enabled ? '停用' : '启用' }}
                     </button>
+                    <span v-else class="muted">仅管理员</span>
                   </td>
                 </tr>
               </tbody>
@@ -583,8 +586,8 @@ onMounted(async () => {
       </div>
 
       <!-- 版本快照与回滚 -->
-      <div v-if="!isAdmin" class="muted" style="font-size: 12px; margin-bottom: 8px;">全局规则审核与回滚仅限管理员</div>
       <div v-show="activeTab === 'snapshots'" class="stack">
+        <div v-if="!isAdmin" class="muted" style="font-size: 12px; margin-bottom: 8px;">全局规则审核与回滚仅限管理员</div>
         <div class="card stack" style="gap: 10px;">
           <div class="card-head" style="margin: 0;">
             <h2 class="card-title">版本快照</h2>

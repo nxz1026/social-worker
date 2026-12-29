@@ -358,16 +358,16 @@ const canDeleteSlide = computed(() => {
           >
             <!-- 页码徽标 + 版式标签 + 操作按钮 -->
             <div class="row" style="gap: 8px; align-items: center; margin-bottom: 8px;">
-              <span class="badge" style="background: var(--primary); color: #fff; padding: 2px 8px; border-radius: 4px; font-size: 12px; font-weight: 600;">
+              <span class="badge" style="background: var(--brand); color: #fff; padding: 2px 8px; border-radius: 4px; font-size: 12px; font-weight: 600;">
                 P{{ String(idx + 1).padStart(2, '0') }}
               </span>
-              <span class="tag" style="background: var(--accent); color: var(--accent-text, #fff); padding: 2px 8px; border-radius: 4px; font-size: 12px;">
+              <span class="badge" style="background: var(--brand-soft); color: var(--brand); padding: 2px 8px; border-radius: 4px; font-size: 12px;">
                 {{ layoutLabel(slide.layout) }}
               </span>
               <div style="flex: 1;"></div>
-              <button class="btn small" type="button" :disabled="idx === 0" @click="moveSlide(idx, -1)" title="上移">↑</button>
-              <button class="btn small" type="button" :disabled="idx === deckSpec.slides.length - 1" @click="moveSlide(idx, 1)" title="下移">↓</button>
-              <button class="btn small" type="button" :disabled="!canDeleteSlide" @click="deleteSlide(idx)" title="撕掉此页" style="color: var(--danger, #e53e3e);">撕掉</button>
+              <button class="btn sm" type="button" :disabled="idx === 0" @click="moveSlide(idx, -1)" title="上移">↑</button>
+              <button class="btn sm" type="button" :disabled="idx === deckSpec.slides.length - 1" @click="moveSlide(idx, 1)" title="下移">↓</button>
+              <button class="btn sm" type="button" :disabled="!canDeleteSlide" @click="deleteSlide(idx)" title="撕掉此页" style="color: var(--err);">撕掉</button>
             </div>
 
             <!-- 标题 -->
@@ -398,7 +398,7 @@ const canDeleteSlide = computed(() => {
             <!-- 演讲者串台词（可折叠） -->
             <div>
               <button
-                class="btn small"
+                class="btn sm"
                 type="button"
                 style="font-size: 12px; padding: 2px 8px; margin-bottom: 4px;"
                 @click="toggleNotes(idx)"

@@ -1,6 +1,8 @@
 import { computed, reactive } from 'vue';
 import { getStoredToken, setStoredToken } from '@/api/http';
 import { authApi, v7Api, type ProjectSummary, type UserInfo } from '@/api/v7';
+import { revokeAllPreviewUrls } from '@/api/blobPreview';
+import { resumeServerTasks, stopAllServerPolls } from '@/stores/tasks';
 
 export interface ToastItem {
   id: number;
@@ -164,6 +166,7 @@ export async function hydrateSession(): Promise<boolean> {
   try {
     session.user = await authApi.me();
     await refreshProjects();
+    resumeServerTasks();
     session.ready = true;
     return true;
   } catch {
@@ -176,6 +179,8 @@ export async function hydrateSession(): Promise<boolean> {
 }
 
 export function clearSession(errMsg = ''): void {
+  stopAllServerPolls();
+  revokeAllPreviewUrls();
   session.token = '';
   session.user = null;
   session.projects = [];

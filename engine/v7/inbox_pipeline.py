@@ -670,9 +670,12 @@ def resolve_inbox_item(
     resolved_by: str = "",
 ) -> dict[str, Any]:
     """确认采纳或忽略收件箱提议，落库 `notes / facts / expenses / deliverables`。"""
-    row = _hydrate_inbox_row(
-        _db.fetchone_dict(conn, "SELECT * FROM v7_inbox_items WHERE id = %s", (inbox_id,))
+    lock_sql = (
+        "SELECT * FROM v7_inbox_items WHERE id = %s"
+        if _db.is_sqlite(conn)
+        else "SELECT * FROM v7_inbox_items WHERE id = %s FOR UPDATE"
     )
+    row = _hydrate_inbox_row(_db.fetchone_dict(conn, lock_sql, (inbox_id,)))
     if row is None:
         raise FileNotFoundError(f"收件箱条目不存在：{inbox_id}")
     if row["status"] != "pending":
@@ -680,11 +683,20 @@ def resolve_inbox_item(
 
     dec = str(decision or "apply").strip().lower()
     if dec in ("dismiss", "ignore", "cancel"):
-        _db.execute_write(
+        cur_upd = _db.execute(
             conn,
-            "UPDATE v7_inbox_items SET status = 'dismissed', resolved_at = %s WHERE id = %s",
+            "UPDATE v7_inbox_items SET status = 'dismissed', resolved_at = %s WHERE id = %s AND status = 'pending'",
             (_now_iso(), inbox_id),
         )
+        claimed = getattr(cur_upd, "rowcount", 0)
+        try:
+            cur_upd.close()
+        except Exception:
+            pass
+        if not claimed:
+            return _hydrate_inbox_row(
+                _db.fetchone_dict(conn, "SELECT * FROM v7_inbox_items WHERE id = %s", (inbox_id,))
+            ) or row
         # 若该废片未被任何正式交付物引用，解绑 unit_id 以防持续触发跨活动重图/重票红灯死锁
         aid = row.get("asset_id")
         if aid:
@@ -712,6 +724,14 @@ def resolve_inbox_item(
         a = _blobs.get_asset(conn, asset_id)
         if a is None or str(a.get("project_id") or "") != str(pid):
             raise PermissionError(f"资产 {asset_id} 不属于当前项目，拒绝跨项目绑定")
+
+    def _safe_float(val: Any, default: float = 0.0) -> float:
+        if val is None or val == "":
+            return default
+        try:
+            return float(val)
+        except (TypeError, ValueError):
+            raise ValueError(f"非法数值：{val}") from None
 
     # 1. 绑定主交付物
     bind_dlv = action.get("bind_deliverable")
@@ -743,20 +763,26 @@ def resolve_inbox_item(
     # 3. 写入发票支出行
     exp = action.get("expense_row")
     if isinstance(exp, dict) and uid and str(exp.get("item_name") or "").strip():
+        inv_aid = exp.get("invoice_asset_id") or row.get("asset_id")
+        if inv_aid:
+            _assert_asset_in_project(str(inv_aid))
         cur_cnt = len(_repo.list_unit_expenses(conn, uid))
+        amt = _safe_float(exp.get("amount"), 0.0)
+        qty = _safe_float(exp.get("quantity"), 1.0)
+        uprice = _safe_float(exp.get("unit_price"), amt) if exp.get("unit_price") is not None else amt
         _repo.add_unit_expense(
             conn,
             uid,
             str(exp["item_name"]).strip(),
             budget_category=str(exp.get("budget_category") or "活动物资费"),
             spec=str(exp.get("spec") or ""),
-            quantity=float(exp.get("quantity") or 1.0),
-            unit_price=float(exp.get("unit_price") or exp.get("amount") or 0.0),
-            amount=float(exp.get("amount") or 0.0),
+            quantity=qty,
+            unit_price=uprice,
+            amount=amt,
             merchant=str(exp.get("merchant") or ""),
             invoice_no=str(exp.get("invoice_no") or ""),
             invoice_date=str(exp.get("invoice_date") or ""),
-            invoice_asset_id=exp.get("invoice_asset_id") or row.get("asset_id"),
+            invoice_asset_id=inv_aid,
             is_consumable=bool(exp.get("is_consumable")),
             sort_order=cur_cnt,
             commit=False,
@@ -765,13 +791,16 @@ def resolve_inbox_item(
     # 4. 写入现场速记
     note_cfg = action.get("note")
     if isinstance(note_cfg, dict) and uid and str(note_cfg.get("content") or "").strip():
+        aud_aid = note_cfg.get("audio_asset_id")
+        if aud_aid:
+            _assert_asset_in_project(str(aud_aid))
         _repo.add_unit_note(
             conn,
             uid,
             str(note_cfg["content"]).strip(),
             source=str(note_cfg.get("source") or "web"),
             author=str(resolved_by or row.get("created_by") or ""),
-            audio_asset_id=note_cfg.get("audio_asset_id"),
+            audio_asset_id=aud_aid,
             extracted_patch=action.get("facts_patch") if isinstance(action.get("facts_patch"), dict) else {},
             commit=False,
         )
@@ -790,11 +819,21 @@ def resolve_inbox_item(
             merged_patch["highlights"] = existing_hl
         _repo.update_unit_facts(conn, uid, merged_patch, updated_by=resolved_by, commit=False)
 
-    _db.execute(
+    cur_done = _db.execute(
         conn,
-        "UPDATE v7_inbox_items SET status = 'applied', proposed_action = %s, resolved_at = %s WHERE id = %s",
+        "UPDATE v7_inbox_items SET status = 'applied', proposed_action = %s, resolved_at = %s WHERE id = %s AND status = 'pending'",
         (_db.json_dumps(action), _now_iso(), inbox_id),
     )
+    applied_ok = getattr(cur_done, "rowcount", 0)
+    try:
+        cur_done.close()
+    except Exception:
+        pass
+    if not applied_ok:
+        conn.rollback()
+        return _hydrate_inbox_row(
+            _db.fetchone_dict(conn, "SELECT * FROM v7_inbox_items WHERE id = %s", (inbox_id,))
+        ) or row
     conn.commit()
     return _hydrate_inbox_row(
         _db.fetchone_dict(conn, "SELECT * FROM v7_inbox_items WHERE id = %s", (inbox_id,))

@@ -299,7 +299,9 @@ def _check_duplicate_photos(
         )
         if not dups:
             continue
-        other = dups[0]
+        other = next((d for d in dups if d.get("unit_id")), None)
+        if not other:
+            continue
         pair_key = f"{a['id']}:{other.get('unit_id') or ''}"
         if pair_key in seen_pairs:
             continue

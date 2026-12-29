@@ -186,7 +186,9 @@ def run_migrations(
         return []
 
     applied_now: list[str] = []
-    with get_conn(dsn) as conn:
+    # 使用独立非池化连接承载会话级 pg_advisory_lock，确保异常回滚后强制 close，绝不将持锁连接归还连接池
+    conn = psycopg.connect(dsn, connect_timeout=10)
+    try:
         with conn.cursor() as cur:
             cur.execute("SELECT pg_advisory_lock(%s)", (_MIGRATION_LOCK_KEY,))
         conn.commit()
@@ -222,9 +224,18 @@ def run_migrations(
                 log.info("已应用数据库迁移：%s", ver)
         finally:
             try:
+                conn.rollback()
+            except Exception:
+                pass
+            try:
                 with conn.cursor() as cur:
                     cur.execute("SELECT pg_advisory_unlock(%s)", (_MIGRATION_LOCK_KEY,))
                 conn.commit()
-            except Exception:
-                pass
+            except Exception as exc:
+                log.warning("释放迁移咨询锁失败：%s", exc)
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
     return applied_now
