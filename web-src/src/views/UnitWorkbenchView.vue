@@ -10,6 +10,7 @@ import { v7Api, miscApi, type AssetItem, type AuditFinding, type CaseStage, type
 import { canReview, canWrite, session, toast, type WorkbenchStep } from '@/stores/session';
 import { finishGenTask, isTaskRunning, startGenTask } from '@/stores/tasks';
 import AuditLightsBar from '@/components/workbench/AuditLightsBar.vue';
+import BaseModal from '@/components/BaseModal.vue';
 import UnitInboxPanel from '@/components/workbench/UnitInboxPanel.vue';
 import UnitFactsCard, { type FactsFormState } from '@/components/workbench/UnitFactsCard.vue';
 import UnitDeliverablesPanel from '@/components/workbench/UnitDeliverablesPanel.vue';
@@ -1084,56 +1085,48 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <div v-if="showNewSession" class="modal-mask" @click.self="showNewSession = false">
-      <div class="modal-box">
-        <div class="card-head" style="margin: 0;">
-          <h3 class="card-title">新增小组节次</h3>
-          <button class="btn ghost sm" type="button" @click="showNewSession = false">×</button>
-        </div>
-        <div class="muted">将自动生成下一节小组分节，并把固定组员同步到新节次。</div>
-        <label class="field">
-          <span>节次标题（可选）</span>
-          <input v-model="newSessionTitle" placeholder="留空自动命名为「小组·第N节」" />
-        </label>
-        <label class="field">
-          <span>开展日期（可选）</span>
-          <input v-model="newSessionDate" type="date" />
-        </label>
-        <div class="row" style="justify-content: flex-end;">
-          <button class="btn" type="button" @click="showNewSession = false">取消</button>
-          <button class="btn primary" type="button" :disabled="addingSession" @click="addGroupSession">
-            {{ addingSession ? '提交中…' : '新增节次' }}
-          </button>
-        </div>
-      </div>
-    </div>
+    <BaseModal :open="showNewSession" title="新增小组节次" @close="showNewSession = false">
+      <div class="muted">将自动生成下一节小组分节，并把固定组员同步到新节次。</div>
+      <label class="field">
+        <span>节次标题（可选）</span>
+        <input v-model="newSessionTitle" placeholder="留空自动命名为「小组·第N节」" />
+      </label>
+      <label class="field">
+        <span>开展日期（可选）</span>
+        <input v-model="newSessionDate" type="date" />
+      </label>
+      <template #footer>
+        <button class="btn" type="button" @click="showNewSession = false">取消</button>
+        <button class="btn primary" type="button" :disabled="addingSession" @click="addGroupSession">
+          {{ addingSession ? '提交中…' : '新增节次' }}
+        </button>
+      </template>
+    </BaseModal>
 
-    <div v-if="showReject" class="modal-mask" @click.self="showReject = false">
-      <div class="modal-box">
-        <h3 class="card-title" style="margin: 0;">督导驳回批注</h3>
-        <textarea v-model="rejectComment" rows="4" placeholder="说明需补充或修改的具体问题…" />
-        <div class="row" style="justify-content: flex-end;">
-          <button class="btn" type="button" @click="showReject = false">取消</button>
-          <button class="btn danger" type="button" @click="doWorkflow('reject', rejectComment)">确认驳回</button>
-        </div>
-      </div>
-    </div>
+    <BaseModal :open="showReject" title="督导驳回批注" @close="showReject = false">
+      <textarea v-model="rejectComment" rows="4" placeholder="说明需补充或修改的具体问题…" />
+      <template #footer>
+        <button class="btn" type="button" @click="showReject = false">取消</button>
+        <button class="btn danger" type="button" @click="doWorkflow('reject', rejectComment)">确认驳回</button>
+      </template>
+    </BaseModal>
 
-    <div v-if="previewAsset" class="modal-mask" @click.self="previewAsset = null">
-      <div class="modal-box" style="max-width: 780px;">
-        <div class="card-head" style="margin: 0;">
-          <h3 class="card-title">{{ previewAsset.orig_filename }}</h3>
-          <button class="btn ghost sm" type="button" @click="previewAsset = null">×</button>
-        </div>
+    <BaseModal
+      :open="Boolean(previewAsset)"
+      :title="previewAsset?.orig_filename || ''"
+      max-width="780px"
+      @close="previewAsset = null"
+    >
+      <template v-if="previewAsset">
         <img v-if="previewAsset.media_kind === 'photo' && previewUrls[previewAsset.id]" :src="previewUrls[previewAsset.id]" referrerpolicy="no-referrer" loading="lazy" style="max-width: 100%; border-radius: 8px;" />
         <iframe v-else-if="previewUrls[previewAsset.id]" :src="previewUrls[previewAsset.id]" referrerpolicy="no-referrer" loading="lazy" title="文件预览" style="width: 100%; height: 65vh; border: 1px solid var(--border); border-radius: 8px;" />
         <div v-else-if="previewErrors[previewAsset.id]" class="muted" style="padding: 24px; text-align: center;">{{ previewErrors[previewAsset.id] }}</div>
         <div v-else class="muted" style="padding: 24px; text-align: center;">正在加载预览…</div>
-        <div class="row" style="justify-content: flex-end; margin-top: 8px;">
-          <a class="btn sm" href="#" @click.prevent="downloadPreviewAsset(previewAsset)">下载文件</a>
-        </div>
-      </div>
-    </div>
+      </template>
+      <template v-if="previewAsset" #footer>
+        <a class="btn sm" href="#" @click.prevent="downloadPreviewAsset(previewAsset)">下载文件</a>
+      </template>
+    </BaseModal>
   </div>
 </template>
 

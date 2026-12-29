@@ -3,6 +3,7 @@ import { computed, onMounted, reactive, ref } from 'vue';
 import { apiDownloadUrl } from '@/api/http';
 import { miscApi, type PeopleImportReport } from '@/api/v7';
 import { canWrite, isAdmin, toast } from '@/stores/session';
+import BaseModal from '@/components/BaseModal.vue';
 
 const CATEGORY_OPTIONS = [
   { value: 'resident', label: '居民' },
@@ -376,47 +377,46 @@ onMounted(load);
     </div>
 
     <!-- 新增 / 编辑居民弹窗 -->
-    <div v-if="showForm" class="modal-mask" @click.self="showForm = false">
-      <div class="modal-box" style="max-width: 640px;">
-        <div class="card-head" style="margin: 0;">
-          <h3 class="card-title">{{ editingId !== null ? '编辑居民' : '新增居民' }}</h3>
-          <button class="btn ghost sm" type="button" @click="showForm = false">×</button>
-        </div>
-        <div class="form-grid">
-          <label class="field"><span>姓名 *</span><input v-model="form.name" maxlength="50" /></label>
-          <label class="field">
-            <span>类别</span>
-            <select v-model="form.category">
-              <option v-for="c in CATEGORY_OPTIONS" :key="c.value" :value="c.value">{{ c.label }}</option>
-            </select>
-          </label>
-          <label class="field">
-            <span>联系电话</span>
-            <input v-model="form.phone" :placeholder="editingId !== null && phoneMaskedHint ? `留空保持 ${phoneMaskedHint}` : '手机号'" />
-          </label>
-          <label class="field">
-            <span>备用电话</span>
-            <input v-model="form.phone2" :placeholder="editingId !== null && phone2MaskedHint ? `留空保持 ${phone2MaskedHint}` : '可选'" />
-          </label>
-          <label class="field"><span>楼栋</span><input v-model="form.address_building" /></label>
-          <label class="field"><span>下次跟进</span><input v-model="form.next_follow_at" type="date" /></label>
-          <label class="field"><span>单位</span><input v-model="form.org" /></label>
-          <label class="field"><span>岗位</span><input v-model="form.position" /></label>
-        </div>
-        <label class="field"><span>详细住址</span><input v-model="form.address_detail" /></label>
-        <div class="form-grid">
-          <label class="field"><span>标签（逗号分隔）</span><input v-model="form.tags" placeholder="如：独居、骨干" /></label>
-          <label class="field"><span>所属项目（逗号分隔）</span><input v-model="form.projects" placeholder="留空表示公共库" /></label>
-        </div>
-        <label class="field"><span>特征备注</span><textarea v-model="form.traits" rows="2" /></label>
-        <div class="row" style="justify-content: flex-end;">
-          <button class="btn" type="button" @click="showForm = false">取消</button>
-          <button class="btn primary" type="button" :disabled="saving" @click="savePerson">
-            {{ saving ? '保存中…' : '保存' }}
-          </button>
-        </div>
+    <BaseModal
+      :open="showForm"
+      :title="editingId !== null ? '编辑居民' : '新增居民'"
+      max-width="640px"
+      @close="showForm = false"
+    >
+      <div class="form-grid">
+        <label class="field"><span>姓名 *</span><input v-model="form.name" maxlength="50" /></label>
+        <label class="field">
+          <span>类别</span>
+          <select v-model="form.category">
+            <option v-for="c in CATEGORY_OPTIONS" :key="c.value" :value="c.value">{{ c.label }}</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>联系电话</span>
+          <input v-model="form.phone" :placeholder="editingId !== null && phoneMaskedHint ? `留空保持 ${phoneMaskedHint}` : '手机号'" />
+        </label>
+        <label class="field">
+          <span>备用电话</span>
+          <input v-model="form.phone2" :placeholder="editingId !== null && phone2MaskedHint ? `留空保持 ${phone2MaskedHint}` : '可选'" />
+        </label>
+        <label class="field"><span>楼栋</span><input v-model="form.address_building" /></label>
+        <label class="field"><span>下次跟进</span><input v-model="form.next_follow_at" type="date" /></label>
+        <label class="field"><span>单位</span><input v-model="form.org" /></label>
+        <label class="field"><span>岗位</span><input v-model="form.position" /></label>
       </div>
-    </div>
+      <label class="field"><span>详细住址</span><input v-model="form.address_detail" /></label>
+      <div class="form-grid">
+        <label class="field"><span>标签（逗号分隔）</span><input v-model="form.tags" placeholder="如：独居、骨干" /></label>
+        <label class="field"><span>所属项目（逗号分隔）</span><input v-model="form.projects" placeholder="留空表示公共库" /></label>
+      </div>
+      <label class="field"><span>特征备注</span><textarea v-model="form.traits" rows="2" /></label>
+      <template #footer>
+        <button class="btn" type="button" @click="showForm = false">取消</button>
+        <button class="btn primary" type="button" :disabled="saving" @click="savePerson">
+          {{ saving ? '保存中…' : '保存' }}
+        </button>
+      </template>
+    </BaseModal>
 
     <!-- 右侧详情抽屉 -->
     <div v-if="drawerOpen" class="people-drawer-mask" @click.self="drawerOpen = false">
@@ -497,67 +497,61 @@ onMounted(load);
     </div>
 
     <!-- CSV / Excel 导入弹窗 -->
-    <div v-if="showImport" class="modal-mask" @click.self="showImport = false">
-      <div class="modal-box" style="max-width: 680px;">
-        <div class="card-head" style="margin: 0;">
-          <h3 class="card-title">导入 CSV / Excel</h3>
-          <button class="btn ghost sm" type="button" @click="showImport = false">×</button>
+    <BaseModal :open="showImport" title="导入 CSV / Excel" max-width="680px" @close="showImport = false">
+      <div class="form-grid">
+        <label class="field">
+          <span>选择文件（.csv / .xlsx）</span>
+          <input type="file" accept=".csv,.xlsx,.xlsm" @change="onImportPick" />
+        </label>
+        <label class="field">
+          <span>默认归属项目（逗号分隔，可选）</span>
+          <input v-model="importProjects" placeholder="留空表示公共库" />
+        </label>
+        <label class="field">
+          <span>重复记录处理</span>
+          <select v-model="importOnDup">
+            <option value="skip">跳过重复</option>
+            <option value="create">仍然新增</option>
+          </select>
+        </label>
+      </div>
+      <div class="muted" style="font-size: 12px;">第一行应为表头，至少包含「姓名」列；先预览再确认写入。</div>
+      <div class="row" style="justify-content: flex-end;">
+        <button class="btn sm" type="button" :disabled="importBusy || !importFile" @click="previewImport">
+          {{ importBusy ? '处理中…' : '预览导入' }}
+        </button>
+        <button class="btn primary sm" type="button" :disabled="importBusy || !importFile" @click="submitImport">
+          {{ importBusy ? '处理中…' : '确认导入' }}
+        </button>
+      </div>
+      <div v-if="importPreview" class="stack" style="gap: 8px; border-top: 1px solid var(--border); padding-top: 10px;">
+        <div class="row" style="gap: 6px; flex-wrap: wrap;">
+          <span class="badge brand">总计 {{ importPreview.total ?? 0 }}</span>
+          <span class="badge ok">{{ importPreview.dry_run ? '可新增' : '已新增' }} {{ importPreview.created ?? 0 }}</span>
+          <span class="badge">跳过 {{ importPreview.skipped ?? 0 }}</span>
+          <span class="badge" :class="(importPreview.errors || []).length ? 'err' : 'muted'">
+            错误 {{ (importPreview.errors || []).length }}
+          </span>
         </div>
-        <div class="form-grid">
-          <label class="field">
-            <span>选择文件（.csv / .xlsx）</span>
-            <input type="file" accept=".csv,.xlsx,.xlsm" @change="onImportPick" />
-          </label>
-          <label class="field">
-            <span>默认归属项目（逗号分隔，可选）</span>
-            <input v-model="importProjects" placeholder="留空表示公共库" />
-          </label>
-          <label class="field">
-            <span>重复记录处理</span>
-            <select v-model="importOnDup">
-              <option value="skip">跳过重复</option>
-              <option value="create">仍然新增</option>
-            </select>
-          </label>
-        </div>
-        <div class="muted" style="font-size: 12px;">第一行应为表头，至少包含「姓名」列；先预览再确认写入。</div>
-        <div class="row" style="justify-content: flex-end;">
-          <button class="btn sm" type="button" :disabled="importBusy || !importFile" @click="previewImport">
-            {{ importBusy ? '处理中…' : '预览导入' }}
-          </button>
-          <button class="btn primary sm" type="button" :disabled="importBusy || !importFile" @click="submitImport">
-            {{ importBusy ? '处理中…' : '确认导入' }}
-          </button>
-        </div>
-        <div v-if="importPreview" class="stack" style="gap: 8px; border-top: 1px solid var(--border); padding-top: 10px;">
-          <div class="row" style="gap: 6px; flex-wrap: wrap;">
-            <span class="badge brand">总计 {{ importPreview.total ?? 0 }}</span>
-            <span class="badge ok">{{ importPreview.dry_run ? '可新增' : '已新增' }} {{ importPreview.created ?? 0 }}</span>
-            <span class="badge">跳过 {{ importPreview.skipped ?? 0 }}</span>
-            <span class="badge" :class="(importPreview.errors || []).length ? 'err' : 'muted'">
-              错误 {{ (importPreview.errors || []).length }}
-            </span>
+        <div v-if="(importPreview.errors || []).length" class="light-box red" style="font-size: 12px;">
+          <div v-for="(e, i) in (importPreview.errors || []).slice(0, 10)" :key="i">
+            第 {{ e.row }} 行{{ e.name ? `（${e.name}）` : '' }}：{{ e.message }}
           </div>
-          <div v-if="(importPreview.errors || []).length" class="light-box red" style="font-size: 12px;">
-            <div v-for="(e, i) in (importPreview.errors || []).slice(0, 10)" :key="i">
-              第 {{ e.row }} 行{{ e.name ? `（${e.name}）` : '' }}：{{ e.message }}
-            </div>
-          </div>
-          <div v-if="(importPreview.preview || []).length" class="stack" style="gap: 4px; max-height: 200px; overflow-y: auto;">
-            <div class="muted" style="font-size: 12px; font-weight: 600;">预览明细（最多 50 条）</div>
-            <div
-              v-for="row in importPreview.preview"
-              :key="String(row.row)"
-              class="row"
-              style="justify-content: space-between; gap: 8px; padding: 5px 8px; border-radius: 6px; background: var(--surface-2); font-size: 12px;"
-            >
-              <span>{{ row.name }} · {{ row.category }}</span>
-              <span class="muted">{{ row.phone_masked || '—' }} · {{ row.building || '—' }}</span>
-            </div>
+        </div>
+        <div v-if="(importPreview.preview || []).length" class="stack" style="gap: 4px; max-height: 200px; overflow-y: auto;">
+          <div class="muted" style="font-size: 12px; font-weight: 600;">预览明细（最多 50 条）</div>
+          <div
+            v-for="row in importPreview.preview"
+            :key="String(row.row)"
+            class="row"
+            style="justify-content: space-between; gap: 8px; padding: 5px 8px; border-radius: 6px; background: var(--surface-2); font-size: 12px;"
+          >
+            <span>{{ row.name }} · {{ row.category }}</span>
+            <span class="muted">{{ row.phone_masked || '—' }} · {{ row.building || '—' }}</span>
           </div>
         </div>
       </div>
-    </div>
+    </BaseModal>
   </div>
 </template>
 

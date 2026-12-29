@@ -3,6 +3,7 @@ import { onMounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { miscApi, type KbDocDetail, type KbDocItem } from '@/api/v7';
 import { canWrite, toast } from '@/stores/session';
+import BaseModal from '@/components/BaseModal.vue';
 
 const CATEGORY_CHIPS = [
   { key: '', label: '全部' },
@@ -239,52 +240,40 @@ onMounted(() => {
     </template>
 
     <!-- 文档正文弹窗 -->
-    <div v-if="detailOpen" class="modal-mask" @click.self="detailOpen = false">
-      <div class="modal-box" style="max-width: 760px;">
-        <div class="card-head" style="margin: 0;">
-          <h3 class="card-title">{{ detail?.name || '文档正文' }}</h3>
-          <button class="btn ghost sm" type="button" @click="detailOpen = false">×</button>
+    <BaseModal :open="detailOpen" :title="detail?.name || '文档正文'" max-width="760px" @close="detailOpen = false">
+      <div v-if="detailLoading" class="muted" style="padding: 20px; text-align: center;">正在加载正文…</div>
+      <template v-else-if="detail">
+        <div class="row" style="gap: 6px; flex-wrap: wrap;">
+          <span class="badge brand">{{ detail.category || '未分类' }}</span>
+          <span v-if="detail.source_kind" class="badge muted">{{ detail.source_kind }}</span>
+          <span v-if="detail.uploaded_by" class="muted" style="font-size: 12px;">上传：{{ detail.uploaded_by }}</span>
+          <span v-if="detail.created_at" class="muted" style="font-size: 12px;">{{ String(detail.created_at).slice(0, 16).replace('T', ' ') }}</span>
         </div>
-        <div v-if="detailLoading" class="muted" style="padding: 20px; text-align: center;">正在加载正文…</div>
-        <template v-else-if="detail">
-          <div class="row" style="gap: 6px; flex-wrap: wrap;">
-            <span class="badge brand">{{ detail.category || '未分类' }}</span>
-            <span v-if="detail.source_kind" class="badge muted">{{ detail.source_kind }}</span>
-            <span v-if="detail.uploaded_by" class="muted" style="font-size: 12px;">上传：{{ detail.uploaded_by }}</span>
-            <span v-if="detail.created_at" class="muted" style="font-size: 12px;">{{ String(detail.created_at).slice(0, 16).replace('T', ' ') }}</span>
-          </div>
-          <div
-            style="white-space: pre-wrap; line-height: 1.7; font-size: 13px; max-height: 62vh; overflow-y: auto; padding: 10px; border-radius: 8px; background: var(--surface-2);"
-          >{{ detail.body || '（正文为空）' }}</div>
-        </template>
-      </div>
-    </div>
+        <div
+          style="white-space: pre-wrap; line-height: 1.7; font-size: 13px; max-height: 62vh; overflow-y: auto; padding: 10px; border-radius: 8px; background: var(--surface-2);"
+        >{{ detail.body || '（正文为空）' }}</div>
+      </template>
+    </BaseModal>
 
     <!-- 上传文档弹窗 -->
-    <div v-if="uploadOpen" class="modal-mask" @click.self="uploadOpen = false">
-      <div class="modal-box">
-        <div class="card-head" style="margin: 0;">
-          <h3 class="card-title">上传文档到资料中心</h3>
-          <button class="btn ghost sm" type="button" @click="uploadOpen = false">×</button>
-        </div>
-        <label class="field">
-          <span>分类</span>
-          <select v-model="uploadCategory">
-            <option v-for="c in UPLOAD_CATEGORIES" :key="c" :value="c">{{ c }}</option>
-          </select>
-        </label>
-        <label class="field">
-          <span>选择文件 *</span>
-          <input type="file" accept=".md,.txt,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.csv,.png,.jpg,.jpeg,.webp" @change="onUploadPick" />
-        </label>
-        <div class="muted" style="font-size: 12px;">上传后将归入统一机构资料中心，供全机构检索与复用。</div>
-        <div class="row" style="justify-content: flex-end;">
-          <button class="btn" type="button" @click="uploadOpen = false">取消</button>
-          <button class="btn primary" type="button" :disabled="uploading || !uploadFile" @click="submitUpload">
-            {{ uploading ? '上传中…' : '上传' }}
-          </button>
-        </div>
-      </div>
-    </div>
+    <BaseModal :open="uploadOpen" title="上传文档到资料中心" @close="uploadOpen = false">
+      <label class="field">
+        <span>分类</span>
+        <select v-model="uploadCategory">
+          <option v-for="c in UPLOAD_CATEGORIES" :key="c" :value="c">{{ c }}</option>
+        </select>
+      </label>
+      <label class="field">
+        <span>选择文件 *</span>
+        <input type="file" accept=".md,.txt,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.csv,.png,.jpg,.jpeg,.webp" @change="onUploadPick" />
+      </label>
+      <div class="muted" style="font-size: 12px;">上传后将归入统一机构资料中心，供全机构检索与复用。</div>
+      <template #footer>
+        <button class="btn" type="button" @click="uploadOpen = false">取消</button>
+        <button class="btn primary" type="button" :disabled="uploading || !uploadFile" @click="submitUpload">
+          {{ uploading ? '上传中…' : '上传' }}
+        </button>
+      </template>
+    </BaseModal>
   </div>
 </template>

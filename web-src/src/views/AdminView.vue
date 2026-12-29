@@ -3,6 +3,7 @@ import { onMounted, reactive, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { miscApi, type AgencyAiConfig, type ProjectCatalogItem } from '@/api/v7';
 import { isAdmin, session, toast } from '@/stores/session';
+import BaseModal from '@/components/BaseModal.vue';
 
 type Role = 'admin' | 'supervisor' | 'editor' | 'viewer';
 type ProjectAccess = 'readonly' | 'write';
@@ -631,107 +632,99 @@ onMounted(async () => {
     </div>
 
     <!-- 新建/编辑用户弹窗 -->
-    <div v-if="showUserModal" class="modal-mask" @click.self="showUserModal = false">
-      <div class="modal-box">
-        <div class="card-head" style="margin: 0;">
-          <h3 class="card-title">{{ editingUser ? `编辑用户：${editingUser.username}` : '新建用户' }}</h3>
-          <button class="btn ghost sm" type="button" @click="showUserModal = false">×</button>
-        </div>
-        <label class="field"><span>用户名 *</span><input v-model="userForm.username" placeholder="例如：zhangsan" /></label>
-        <label class="field"><span>真实姓名</span><input v-model="userForm.real_name" placeholder="可选" /></label>
-        <div class="form-grid">
-          <label class="field">
-            <span>角色 *</span>
-            <select v-model="userForm.role" :disabled="Boolean(editingUser && editingUser.id === session.user?.id)">
-              <option value="viewer">viewer（只读）</option>
-              <option value="editor">editor（社工）</option>
-              <option value="supervisor">supervisor（项目督导）</option>
-              <option value="admin">admin（管理员）</option>
-            </select>
-          </label>
-          <label v-if="editingUser" class="field">
-            <span>账号状态</span>
-            <select v-model="userForm.enabled" :disabled="editingUser.id === session.user?.id">
-              <option :value="true">启用</option>
-              <option :value="false">禁用</option>
-            </select>
-          </label>
-        </div>
+    <BaseModal
+      :open="showUserModal"
+      :title="editingUser ? `编辑用户：${editingUser.username}` : '新建用户'"
+      @close="showUserModal = false"
+    >
+      <label class="field"><span>用户名 *</span><input v-model="userForm.username" placeholder="例如：zhangsan" /></label>
+      <label class="field"><span>真实姓名</span><input v-model="userForm.real_name" placeholder="可选" /></label>
+      <div class="form-grid">
         <label class="field">
-          <span>{{ editingUser ? '新密码（留空不修改）' : '初始密码 *' }}</span>
-          <input v-model="userForm.password" type="password" autocomplete="new-password" :placeholder="editingUser ? '不修改请留空' : '请输入初始密码'" />
-        </label>
-        <div class="field">
-          <span>项目授权（admin 角色恒有全部项目权限；其他角色仅可访问勾选项目）</span>
-          <div class="project-auth-list">
-            <div v-for="p in projectsCatalog" :key="p.id" class="project-auth-row">
-              <label class="row" style="gap: 6px; flex: 1; min-width: 0; cursor: pointer;">
-                <input
-                  type="checkbox"
-                  style="width: auto;"
-                  :checked="Boolean(userProjects[p.slug])"
-                  @change="onToggleProject(p.slug, $event)"
-                />
-                <span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">{{ p.short_name || p.name }}</span>
-                <span class="muted mono">{{ p.slug }}</span>
-              </label>
-              <select
-                v-if="userProjects[p.slug]"
-                v-model="userProjects[p.slug]"
-                style="width: 108px; flex-shrink: 0;"
-              >
-                <option value="readonly">只读</option>
-                <option value="write">可编辑</option>
-              </select>
-            </div>
-            <div v-if="!projectsCatalog.length" class="muted">暂无可授权项目</div>
-          </div>
-        </div>
-        <div class="row" style="justify-content: flex-end;">
-          <button class="btn" type="button" @click="showUserModal = false">取消</button>
-          <button class="btn primary" type="button" :disabled="savingUser" @click="saveUser">
-            {{ savingUser ? '保存中…' : '保存' }}
-          </button>
-        </div>
-      </div>
-    </div>
-
-    <!-- 签发 Token 弹窗 -->
-    <div v-if="showKeyModal" class="modal-mask" @click.self="showKeyModal = false">
-      <div class="modal-box">
-        <div class="card-head" style="margin: 0;">
-          <h3 class="card-title">签发 API Token</h3>
-          <button class="btn ghost sm" type="button" @click="showKeyModal = false">×</button>
-        </div>
-        <label class="field">
-          <span>所属用户 *</span>
-          <select v-model="keyForm.user">
-            <option v-for="u in users" :key="u.id" :value="u.username" :disabled="u.enabled === false">
-              {{ u.username }}{{ u.real_name ? ` (${u.real_name})` : '' }} - {{ u.role }}
-            </option>
+          <span>角色 *</span>
+          <select v-model="userForm.role" :disabled="Boolean(editingUser && editingUser.id === session.user?.id)">
+            <option value="viewer">viewer（只读）</option>
+            <option value="editor">editor（社工）</option>
+            <option value="supervisor">supervisor（项目督导）</option>
+            <option value="admin">admin（管理员）</option>
           </select>
         </label>
-        <label class="field"><span>Token 名称 *</span><input v-model="keyForm.name" placeholder="例如：CLI脚本 / 飞书桥接" /></label>
-        <div class="form-grid">
-          <label class="field">
-            <span>权限范围</span>
-            <select v-model="keyForm.scopeMode">
-              <option value="inherit">继承用户角色</option>
-              <option value="readonly">仅只读（readonly）</option>
+        <label v-if="editingUser" class="field">
+          <span>账号状态</span>
+          <select v-model="userForm.enabled" :disabled="editingUser.id === session.user?.id">
+            <option :value="true">启用</option>
+            <option :value="false">禁用</option>
+          </select>
+        </label>
+      </div>
+      <label class="field">
+        <span>{{ editingUser ? '新密码（留空不修改）' : '初始密码 *' }}</span>
+        <input v-model="userForm.password" type="password" autocomplete="new-password" :placeholder="editingUser ? '不修改请留空' : '请输入初始密码'" />
+      </label>
+      <div class="field">
+        <span>项目授权（admin 角色恒有全部项目权限；其他角色仅可访问勾选项目）</span>
+        <div class="project-auth-list">
+          <div v-for="p in projectsCatalog" :key="p.id" class="project-auth-row">
+            <label class="row" style="gap: 6px; flex: 1; min-width: 0; cursor: pointer;">
+              <input
+                type="checkbox"
+                style="width: auto;"
+                :checked="Boolean(userProjects[p.slug])"
+                @change="onToggleProject(p.slug, $event)"
+              />
+              <span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">{{ p.short_name || p.name }}</span>
+              <span class="muted mono">{{ p.slug }}</span>
+            </label>
+            <select
+              v-if="userProjects[p.slug]"
+              v-model="userProjects[p.slug]"
+              style="width: 108px; flex-shrink: 0;"
+            >
+              <option value="readonly">只读</option>
+              <option value="write">可编辑</option>
             </select>
-          </label>
-          <label class="field">
-            <span>有效天数（留空永不过期）</span>
-            <input v-model="keyForm.expiresDays" type="number" min="1" placeholder="例如：90" />
-          </label>
-        </div>
-        <div class="row" style="justify-content: flex-end;">
-          <button class="btn" type="button" @click="showKeyModal = false">取消</button>
-          <button class="btn primary" type="button" :disabled="creatingKey" @click="createKey">
-            {{ creatingKey ? '签发中…' : '签发' }}
-          </button>
+          </div>
+          <div v-if="!projectsCatalog.length" class="muted">暂无可授权项目</div>
         </div>
       </div>
-    </div>
+      <template #footer>
+        <button class="btn" type="button" @click="showUserModal = false">取消</button>
+        <button class="btn primary" type="button" :disabled="savingUser" @click="saveUser">
+          {{ savingUser ? '保存中…' : '保存' }}
+        </button>
+      </template>
+    </BaseModal>
+
+    <!-- 签发 Token 弹窗 -->
+    <BaseModal :open="showKeyModal" title="签发 API Token" @close="showKeyModal = false">
+      <label class="field">
+        <span>所属用户 *</span>
+        <select v-model="keyForm.user">
+          <option v-for="u in users" :key="u.id" :value="u.username" :disabled="u.enabled === false">
+            {{ u.username }}{{ u.real_name ? ` (${u.real_name})` : '' }} - {{ u.role }}
+          </option>
+        </select>
+      </label>
+      <label class="field"><span>Token 名称 *</span><input v-model="keyForm.name" placeholder="例如：CLI脚本 / 飞书桥接" /></label>
+      <div class="form-grid">
+        <label class="field">
+          <span>权限范围</span>
+          <select v-model="keyForm.scopeMode">
+            <option value="inherit">继承用户角色</option>
+            <option value="readonly">仅只读（readonly）</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>有效天数（留空永不过期）</span>
+          <input v-model="keyForm.expiresDays" type="number" min="1" placeholder="例如：90" />
+        </label>
+      </div>
+      <template #footer>
+        <button class="btn" type="button" @click="showKeyModal = false">取消</button>
+        <button class="btn primary" type="button" :disabled="creatingKey" @click="createKey">
+          {{ creatingKey ? '签发中…' : '签发' }}
+        </button>
+      </template>
+    </BaseModal>
   </div>
 </template>

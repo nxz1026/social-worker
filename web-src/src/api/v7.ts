@@ -1,5 +1,14 @@
 import { apiFetch, apiFetchBlob, setStoredToken } from './http';
 
+function qs(params: Record<string, string | number | boolean | undefined | null>): string {
+  const p = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== undefined && v !== null && v !== '') p.set(k, String(v));
+  }
+  const s = p.toString();
+  return s ? `?${s}` : '';
+}
+
 export type UserRole = 'admin' | 'supervisor' | 'editor' | 'viewer';
 
 export interface UserInfo {
@@ -701,11 +710,7 @@ export const v7Api = {
     return apiFetch(`/v7/units/${encodeURIComponent(unitId)}/deliverables/${encodeURIComponent(docKey)}/wps-sync`, { method: 'POST', body: fd });
   },
   calendar(dateStart = '', dateEnd = '') {
-    const p = new URLSearchParams();
-    if (dateStart) p.set('date_start', dateStart);
-    if (dateEnd) p.set('date_end', dateEnd);
-    const qs = p.toString();
-    return apiFetch<CalendarResponse>(`/v7/calendar${qs ? `?${qs}` : ''}`);
+    return apiFetch<CalendarResponse>(`/v7/calendar${qs({ date_start: dateStart, date_end: dateEnd })}`);
   },
   calendarIcsToken() {
     return apiFetch<IcsTokenResponse>('/v7/calendar/ics-token');
@@ -779,13 +784,15 @@ export interface KbDocDetail extends KbDocItem {
 
 export const miscApi = {
   peopleList(q = '', filter = '') {
-    const p = new URLSearchParams();
-    if (q) p.set('q', q);
-    if (filter === 'due') p.set('follow_due', 'true');
-    else if (filter === 'overdue') p.set('overdue', '30');
-    else if (filter) p.set('status', filter);
-    p.set('limit', '50');
-    return apiFetch<{ items: Array<Record<string, unknown>>; total?: number }>(`/people?${p.toString()}`);
+    return apiFetch<{ items: Array<Record<string, unknown>>; total?: number }>(
+      `/people${qs({
+        q,
+        follow_due: filter === 'due' ? 'true' : undefined,
+        overdue: filter === 'overdue' ? 30 : undefined,
+        status: filter && filter !== 'due' && filter !== 'overdue' ? filter : undefined,
+        limit: 50,
+      })}`,
+    );
   },
   peopleDetail(personId: number) {
     return apiFetch<Record<string, unknown>>(`/people/${personId}`);
@@ -819,12 +826,9 @@ export const miscApi = {
     );
   },
   kbPublicDocs(params: { category?: string; source_kind?: string; q?: string; limit?: number } = {}) {
-    const p = new URLSearchParams();
-    if (params.category) p.set('category', params.category);
-    if (params.source_kind) p.set('source_kind', params.source_kind);
-    if (params.q) p.set('q', params.q);
-    p.set('limit', String(params.limit || 50));
-    return apiFetch<{ total: number; items: KbDocItem[] }>(`/kb/public/docs?${p.toString()}`);
+    return apiFetch<{ total: number; items: KbDocItem[] }>(
+      `/kb/public/docs${qs({ category: params.category, source_kind: params.source_kind, q: params.q, limit: params.limit || 50 })}`,
+    );
   },
   kbPublicDoc(token: string) {
     return apiFetch<KbDocDetail>(`/kb/public/doc/${encodeURIComponent(token)}`);

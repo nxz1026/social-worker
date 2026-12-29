@@ -368,73 +368,15 @@ function pad2(n: number): string {
   return String(n).padStart(2, '0');
 }
 
-function formatWatermarkTime(d: Date): string {
-  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
-}
-
-function loadImageFromFile(file: File): Promise<HTMLImageElement> {
-  return new Promise((resolve, reject) => {
-    const url = URL.createObjectURL(file);
-    const img = new Image();
-    img.onload = () => {
-      URL.revokeObjectURL(url);
-      resolve(img);
-    };
-    img.onerror = () => {
-      URL.revokeObjectURL(url);
-      reject(new Error('图片解码失败'));
-    };
-    img.src = url;
-  });
-}
+import { compressAndWatermarkImage, formatWatermarkTime } from '@/composables/useInboxUpload';
 
 async function processImageFile(file: File): Promise<File> {
-  if (!file.type.startsWith('image/')) return file;
-  try {
-    const img = await loadImageFromFile(file);
-    const srcW = img.naturalWidth || img.width;
-    const srcH = img.naturalHeight || img.height;
-    const maxSide = 1600;
-    const ratio = Math.min(1, maxSide / Math.max(srcW, srcH));
-    const w = Math.max(1, Math.round(srcW * ratio));
-    const h = Math.max(1, Math.round(srcH * ratio));
-    const canvas = document.createElement('canvas');
-    canvas.width = w;
-    canvas.height = h;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return file;
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, w, h);
-    ctx.drawImage(img, 0, 0, w, h);
-
-    if (watermarkEnabled.value) {
-      const unitTitle = currentUnitTitle.value || '活动现场';
-      const loc = String(workspace.value?.facts?.location || factsForm.location || '').trim();
-      const text = `${unitTitle} · ${formatWatermarkTime(new Date())}${loc ? ` · ${loc}` : ''}`;
-      const fontSize = Math.max(14, Math.round(w * 0.032));
-      ctx.font = `600 ${fontSize}px -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif`;
-      const padding = Math.round(fontSize * 0.5);
-      const metrics = ctx.measureText(text);
-      const barW = Math.min(w - padding * 2, Math.ceil(metrics.width) + padding * 2);
-      const barH = fontSize + padding * 2;
-      const x = padding;
-      const y = Math.max(padding, h - barH - padding);
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
-      ctx.fillRect(x, y, barW, barH);
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.94)';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(text, x + padding, y + barH / 2, Math.max(10, barW - padding * 2));
-    }
-
-    const blob = await new Promise<Blob | null>((resolve) => {
-      canvas.toBlob((b) => resolve(b), 'image/jpeg', 0.82);
-    });
-    if (!blob) return file;
-    const base = file.name.replace(/\.[^.]+$/, '') || 'photo';
-    return new File([blob], `${base}.jpg`, { type: 'image/jpeg', lastModified: Date.now() });
-  } catch {
-    return file;
-  }
+  const unitTitle = currentUnitTitle.value || '活动现场';
+  const loc = String(workspace.value?.facts?.location || factsForm.location || '').trim();
+  const watermarkText = watermarkEnabled.value
+    ? `${unitTitle} · ${formatWatermarkTime(new Date())}${loc ? ` · ${loc}` : ''}`
+    : '';
+  return compressAndWatermarkImage(file, { maxSide: 1600, quality: 0.82, watermarkText });
 }
 
 function openPhotoPreview(asset: AssetItem) {

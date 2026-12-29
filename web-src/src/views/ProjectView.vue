@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { apiDownloadUrl, downloadBlob } from '@/api/http';
 import { UNIT_KIND_LABELS, WF_LABELS } from '@/api/constants';
 import { hasSwHost } from '@/api/swHost';
+import BaseModal from '@/components/BaseModal.vue';
 import {
   miscApi,
   v7Api,
@@ -1070,221 +1071,191 @@ onMounted(async () => {
     </section>
 
     <!-- 新建服务单元 -->
-    <div v-if="showNewUnit" class="modal-mask" @click.self="closeNewUnitModal">
-      <div class="modal-box">
-        <div class="card-head" style="margin: 0;">
-          <h3 class="card-title">新建服务单元</h3>
-          <button class="btn ghost sm" type="button" @click="closeNewUnitModal">×</button>
-        </div>
-        <div class="form-grid">
-          <label class="field">
-            <span>单元类型</span>
-            <select v-model="nuKind">
-              <option value="activity">单场社区活动</option>
-              <option value="group">连续小组（自动建分节）</option>
-              <option value="case">专业个案（自动脱敏套表）</option>
-            </select>
-          </label>
-          <label class="field">
-            <span>关联指标</span>
-            <select v-model="nuIndicator">
-              <option value="">暂不关联</option>
-              <option v-for="i in indicators" :key="i.id" :value="i.id">{{ i.name }}</option>
-            </select>
-          </label>
-        </div>
-        <label class="field"><span>标题 *</span><input v-model="nuTitle" placeholder="例如：端午香囊手工 / 银龄互助小组" /></label>
-        <div class="form-grid">
-          <label class="field"><span>举办日期</span><input v-model="nuDate" type="date" /></label>
-          <label v-if="nuKind === 'group'" class="field"><span>小组节数</span><input v-model.number="nuSessions" type="number" min="1" max="20" /></label>
-          <label v-if="nuKind === 'case'" class="field"><span>案主化名</span><input v-model="nuPseudo" placeholder="例如：王阿姨（化名）" /></label>
-        </div>
-
-        <div v-if="nuKind === 'group' || nuKind === 'case'" class="stack" style="gap: 6px;">
-          <div class="muted" style="font-size: 12px;">
-            {{ nuKind === 'group' ? '从通讯录选择小组成员（可多选）' : '从通讯录关联案主（单选）' }}
-          </div>
-          <div class="row" style="gap: 6px;">
-            <input
-              v-model="nuPeopleQuery"
-              style="flex: 1;"
-              placeholder="搜姓名 / 楼栋 / 电话尾号…"
-              @keyup.enter="searchNuPeople"
-            />
-            <button class="btn sm" type="button" :disabled="nuPeopleLoading" @click="searchNuPeople">
-              {{ nuPeopleLoading ? '搜索中…' : '搜索' }}
-            </button>
-          </div>
-          <div v-if="nuKind === 'group' && nuSelectedMembers.length" class="row" style="gap: 4px; flex-wrap: wrap;">
-            <span v-for="m in nuSelectedMembers" :key="m.id" class="badge brand" style="gap: 4px;">
-              {{ m.name }}
-              <button
-                type="button"
-                style="border: none; background: transparent; color: inherit; cursor: pointer; padding: 0 2px;"
-                @click="nuSelectedMembers = nuSelectedMembers.filter((x) => x.id !== m.id)"
-              >×</button>
-            </span>
-          </div>
-          <div v-if="nuKind === 'case' && nuCasePerson" class="row" style="gap: 6px;">
-            <span class="badge brand">案主：{{ nuCasePerson.name }}</span>
-            <button class="btn ghost sm" type="button" style="padding: 0 4px;" @click="nuCasePerson = null">清除</button>
-          </div>
-          <div
-            v-if="nuPeopleOptions.length"
-            class="stack"
-            style="gap: 4px; max-height: 150px; overflow-y: auto; border: 1px solid var(--border); border-radius: 8px; padding: 6px;"
-          >
-            <button
-              v-for="p in nuPeopleOptions.slice(0, 20)"
-              :key="String(p.id)"
-              class="btn ghost sm"
-              type="button"
-              style="justify-content: space-between; width: 100%;"
-              @click="pickNuPerson(p)"
-            >
-              <span class="nav-ellipsis">{{ p.name }} · {{ p.category_label || p.category || '居民' }} · {{ p.address_building || '—' }}</span>
-              <span class="badge brand">
-                {{
-                  nuKind === 'group'
-                    ? (isNuMemberSelected(Number(p.id)) ? '已选' : '选择')
-                    : (nuCasePerson?.id === Number(p.id) ? '已选' : '选择')
-                }}
-              </span>
-            </button>
-          </div>
-          <div v-else-if="!nuPeopleLoading" class="muted" style="font-size: 12px;">没有匹配的人员</div>
-        </div>
-
-        <div class="row" style="justify-content: flex-end;">
-          <button class="btn" type="button" @click="closeNewUnitModal">取消</button>
-          <button class="btn primary" type="button" @click="createUnit">创建并进入</button>
-        </div>
-      </div>
-    </div>
-
-    <!-- 起草阶段汇报弹窗 -->
-    <div v-if="showReportModal" class="modal-mask" @click.self="showReportModal = false">
-      <div class="modal-box">
-        <div class="card-head" style="margin: 0;">
-          <h3 class="card-title">📝 起草阶段汇报</h3>
-          <button class="btn ghost sm" type="button" @click="showReportModal = false">×</button>
-        </div>
-        <div class="muted">按当前项目数据一键起草 Word / Excel 汇报文件，生成后自动开始下载。</div>
+    <BaseModal :open="showNewUnit" title="新建服务单元" @close="closeNewUnitModal">
+      <div class="form-grid">
         <label class="field">
-          <span>汇报类型 *</span>
-          <select v-model="reportForm.report_kind">
-            <option v-for="o in REPORT_KIND_OPTIONS" :key="o.value" :value="o.value">
-              {{ o.label }}（.{{ o.ext }}）
-            </option>
+          <span>单元类型</span>
+          <select v-model="nuKind">
+            <option value="activity">单场社区活动</option>
+            <option value="group">连续小组（自动建分节）</option>
+            <option value="case">专业个案（自动脱敏套表）</option>
           </select>
         </label>
         <label class="field">
-          <span>标题（可选）</span>
-          <input v-model="reportForm.title" placeholder="留空则使用默认标题" />
+          <span>关联指标</span>
+          <select v-model="nuIndicator">
+            <option value="">暂不关联</option>
+            <option v-for="i in indicators" :key="i.id" :value="i.id">{{ i.name }}</option>
+          </select>
         </label>
-        <div class="form-grid">
-          <label class="field"><span>开始日期（可选）</span><input v-model="reportForm.date_start" type="date" /></label>
-          <label class="field"><span>结束日期（可选）</span><input v-model="reportForm.date_end" type="date" /></label>
+      </div>
+      <label class="field"><span>标题 *</span><input v-model="nuTitle" placeholder="例如：端午香囊手工 / 银龄互助小组" /></label>
+      <div class="form-grid">
+        <label class="field"><span>举办日期</span><input v-model="nuDate" type="date" /></label>
+        <label v-if="nuKind === 'group'" class="field"><span>小组节数</span><input v-model.number="nuSessions" type="number" min="1" max="20" /></label>
+        <label v-if="nuKind === 'case'" class="field"><span>案主化名</span><input v-model="nuPseudo" placeholder="例如：王阿姨（化名）" /></label>
+      </div>
+
+      <div v-if="nuKind === 'group' || nuKind === 'case'" class="stack" style="gap: 6px;">
+        <div class="muted" style="font-size: 12px;">
+          {{ nuKind === 'group' ? '从通讯录选择小组成员（可多选）' : '从通讯录关联案主（单选）' }}
         </div>
-        <label class="row" style="gap: 6px; font-size: 12.5px;">
-          <input v-model="reportForm.save_as_deliverable" type="checkbox" style="width: auto;" />
-          <span>同步归档到项目级档案</span>
-        </label>
-        <div class="row" style="justify-content: flex-end;">
-          <button class="btn" type="button" @click="showReportModal = false">取消</button>
-          <button class="btn primary" type="button" :disabled="reportBusy" @click="generateReport">
-            {{ reportBusy ? '⏳ 正在起草…' : '生成并下载' }}
+        <div class="row" style="gap: 6px;">
+          <input
+            v-model="nuPeopleQuery"
+            style="flex: 1;"
+            placeholder="搜姓名 / 楼栋 / 电话尾号…"
+            @keyup.enter="searchNuPeople"
+          />
+          <button class="btn sm" type="button" :disabled="nuPeopleLoading" @click="searchNuPeople">
+            {{ nuPeopleLoading ? '搜索中…' : '搜索' }}
           </button>
         </div>
+        <div v-if="nuKind === 'group' && nuSelectedMembers.length" class="row" style="gap: 4px; flex-wrap: wrap;">
+          <span v-for="m in nuSelectedMembers" :key="m.id" class="badge brand" style="gap: 4px;">
+            {{ m.name }}
+            <button
+              type="button"
+              style="border: none; background: transparent; color: inherit; cursor: pointer; padding: 0 2px;"
+              @click="nuSelectedMembers = nuSelectedMembers.filter((x) => x.id !== m.id)"
+            >×</button>
+          </span>
+        </div>
+        <div v-if="nuKind === 'case' && nuCasePerson" class="row" style="gap: 6px;">
+          <span class="badge brand">案主：{{ nuCasePerson.name }}</span>
+          <button class="btn ghost sm" type="button" style="padding: 0 4px;" @click="nuCasePerson = null">清除</button>
+        </div>
+        <div
+          v-if="nuPeopleOptions.length"
+          class="stack"
+          style="gap: 4px; max-height: 150px; overflow-y: auto; border: 1px solid var(--border); border-radius: 8px; padding: 6px;"
+        >
+          <button
+            v-for="p in nuPeopleOptions.slice(0, 20)"
+            :key="String(p.id)"
+            class="btn ghost sm"
+            type="button"
+            style="justify-content: space-between; width: 100%;"
+            @click="pickNuPerson(p)"
+          >
+            <span class="nav-ellipsis">{{ p.name }} · {{ p.category_label || p.category || '居民' }} · {{ p.address_building || '—' }}</span>
+            <span class="badge brand">
+              {{
+                nuKind === 'group'
+                  ? (isNuMemberSelected(Number(p.id)) ? '已选' : '选择')
+                  : (nuCasePerson?.id === Number(p.id) ? '已选' : '选择')
+              }}
+            </span>
+          </button>
+        </div>
+        <div v-else-if="!nuPeopleLoading" class="muted" style="font-size: 12px;">没有匹配的人员</div>
       </div>
-    </div>
+
+      <template #footer>
+        <button class="btn" type="button" @click="closeNewUnitModal">取消</button>
+        <button class="btn primary" type="button" @click="createUnit">创建并进入</button>
+      </template>
+    </BaseModal>
+
+    <!-- 起草阶段汇报弹窗 -->
+    <BaseModal :open="showReportModal" title="📝 起草阶段汇报" @close="showReportModal = false">
+      <div class="muted">按当前项目数据一键起草 Word / Excel 汇报文件，生成后自动开始下载。</div>
+      <label class="field">
+        <span>汇报类型 *</span>
+        <select v-model="reportForm.report_kind">
+          <option v-for="o in REPORT_KIND_OPTIONS" :key="o.value" :value="o.value">
+            {{ o.label }}（.{{ o.ext }}）
+          </option>
+        </select>
+      </label>
+      <label class="field">
+        <span>标题（可选）</span>
+        <input v-model="reportForm.title" placeholder="留空则使用默认标题" />
+      </label>
+      <div class="form-grid">
+        <label class="field"><span>开始日期（可选）</span><input v-model="reportForm.date_start" type="date" /></label>
+        <label class="field"><span>结束日期（可选）</span><input v-model="reportForm.date_end" type="date" /></label>
+      </div>
+      <label class="row" style="gap: 6px; font-size: 12.5px;">
+        <input v-model="reportForm.save_as_deliverable" type="checkbox" style="width: auto;" />
+        <span>同步归档到项目级档案</span>
+      </label>
+      <template #footer>
+        <button class="btn" type="button" @click="showReportModal = false">取消</button>
+        <button class="btn primary" type="button" :disabled="reportBusy" @click="generateReport">
+          {{ reportBusy ? '⏳ 正在起草…' : '生成并下载' }}
+        </button>
+      </template>
+    </BaseModal>
 
     <!-- 导出阶段验收包弹窗 -->
-    <div v-if="showExportModal" class="modal-mask" @click.self="showExportModal = false">
-      <div class="modal-box">
-        <div class="card-head" style="margin: 0;">
-          <h3 class="card-title">导出阶段验收包 (.zip)</h3>
-          <button class="btn ghost sm" type="button" @click="showExportModal = false">×</button>
-        </div>
-        <div class="muted">起止日期可选；留空则导出全部活动与项目级档案。</div>
-        <div class="form-grid">
-          <label class="field"><span>开始日期（date_start）</span><input v-model="exportForm.date_start" type="date" /></label>
-          <label class="field"><span>结束日期（date_end）</span><input v-model="exportForm.date_end" type="date" /></label>
-        </div>
-        <div class="row" style="justify-content: flex-end;">
-          <button class="btn" type="button" @click="showExportModal = false">取消</button>
-          <button class="btn primary" type="button" :disabled="exportBusy" @click="exportPack">
-            {{ exportBusy ? '⏳ 正在打包…' : '开始导出' }}
-          </button>
-        </div>
+    <BaseModal :open="showExportModal" title="导出阶段验收包 (.zip)" @close="showExportModal = false">
+      <div class="muted">起止日期可选；留空则导出全部活动与项目级档案。</div>
+      <div class="form-grid">
+        <label class="field"><span>开始日期（date_start）</span><input v-model="exportForm.date_start" type="date" /></label>
+        <label class="field"><span>结束日期（date_end）</span><input v-model="exportForm.date_end" type="date" /></label>
       </div>
-    </div>
+      <template #footer>
+        <button class="btn" type="button" @click="showExportModal = false">取消</button>
+        <button class="btn primary" type="button" :disabled="exportBusy" @click="exportPack">
+          {{ exportBusy ? '⏳ 正在打包…' : '开始导出' }}
+        </button>
+      </template>
+    </BaseModal>
 
     <!-- 编辑项目弹窗 -->
-    <div v-if="showEditProject" class="modal-mask" @click.self="showEditProject = false">
-      <div class="modal-box">
-        <div class="card-head" style="margin: 0;">
-          <h3 class="card-title">编辑项目</h3>
-          <button class="btn ghost sm" type="button" @click="showEditProject = false">×</button>
-        </div>
-        <label class="field"><span>项目全称 *</span><input v-model="editForm.name" /></label>
-        <div class="form-grid">
-          <label class="field"><span>项目简称</span><input v-model="editForm.short_name" /></label>
-          <label class="field"><span>项目状态</span>
-            <select v-model="editForm.status">
-              <option v-for="o in statusOptions" :key="o.value" :value="o.value">{{ o.label }}</option>
-            </select>
-          </label>
-          <label class="field"><span>合同开始日期</span><input v-model="editForm.period_start" type="date" /></label>
-          <label class="field"><span>合同结束日期</span><input v-model="editForm.period_end" type="date" /></label>
-          <label class="field"><span>总预算（元）</span><input v-model="editForm.total_budget" type="number" min="0" step="0.01" /></label>
-        </div>
-        <div class="row" style="justify-content: flex-end;">
-          <button class="btn" type="button" @click="showEditProject = false">取消</button>
-          <button class="btn primary" type="button" :disabled="savingProject" @click="saveProjectEdit">
-            {{ savingProject ? '保存中…' : '保存' }}
-          </button>
-        </div>
+    <BaseModal :open="showEditProject" title="编辑项目" @close="showEditProject = false">
+      <label class="field"><span>项目全称 *</span><input v-model="editForm.name" /></label>
+      <div class="form-grid">
+        <label class="field"><span>项目简称</span><input v-model="editForm.short_name" /></label>
+        <label class="field"><span>项目状态</span>
+          <select v-model="editForm.status">
+            <option v-for="o in statusOptions" :key="o.value" :value="o.value">{{ o.label }}</option>
+          </select>
+        </label>
+        <label class="field"><span>合同开始日期</span><input v-model="editForm.period_start" type="date" /></label>
+        <label class="field"><span>合同结束日期</span><input v-model="editForm.period_end" type="date" /></label>
+        <label class="field"><span>总预算（元）</span><input v-model="editForm.total_budget" type="number" min="0" step="0.01" /></label>
       </div>
-    </div>
+      <template #footer>
+        <button class="btn" type="button" @click="showEditProject = false">取消</button>
+        <button class="btn primary" type="button" :disabled="savingProject" @click="saveProjectEdit">
+          {{ savingProject ? '保存中…' : '保存' }}
+        </button>
+      </template>
+    </BaseModal>
 
     <!-- 记一笔非活动支出 -->
-    <div v-if="showExpenseModal" class="modal-mask" @click.self="showExpenseModal = false">
-      <div class="modal-box">
-        <div class="card-head" style="margin: 0;">
-          <h3 class="card-title">记一笔非活动支出</h3>
-          <button class="btn ghost sm" type="button" @click="showExpenseModal = false">×</button>
-        </div>
-        <div class="form-grid">
-          <label class="field">
-            <span>预算科目 *</span>
-            <select v-model="expenseForm.budget_category">
-              <option v-for="c in PROJECT_EXPENSE_CATEGORIES" :key="c" :value="c">{{ c }}</option>
-            </select>
-          </label>
-          <label class="field"><span>发生日期</span><input v-model="expenseForm.incurred_date" type="date" /></label>
-        </div>
-        <label class="field"><span>支出项目 *</span><input v-model="expenseForm.item_name" placeholder="例如：项目督导费 / 6 月社保" /></label>
-        <div class="form-grid">
-          <label class="field"><span>金额（元）*</span><input v-model="expenseForm.amount" type="number" min="0" step="0.01" /></label>
-          <label class="field">
-            <span>报销状态</span>
-            <select v-model="expenseForm.reimbursement_status">
-              <option value="unclaimed">未报销</option>
-              <option value="submitted">已提单</option>
-              <option value="paid">已打款</option>
-            </select>
-          </label>
-        </div>
-        <label class="field"><span>备注</span><input v-model="expenseForm.note" placeholder="可选，例如凭证号或说明" /></label>
-        <div class="row" style="justify-content: flex-end;">
-          <button class="btn" type="button" @click="showExpenseModal = false">取消</button>
-          <button class="btn primary" type="button" :disabled="expenseSaving" @click="createExpense">
-            {{ expenseSaving ? '保存中…' : '保存' }}
-          </button>
-        </div>
+    <BaseModal :open="showExpenseModal" title="记一笔非活动支出" @close="showExpenseModal = false">
+      <div class="form-grid">
+        <label class="field">
+          <span>预算科目 *</span>
+          <select v-model="expenseForm.budget_category">
+            <option v-for="c in PROJECT_EXPENSE_CATEGORIES" :key="c" :value="c">{{ c }}</option>
+          </select>
+        </label>
+        <label class="field"><span>发生日期</span><input v-model="expenseForm.incurred_date" type="date" /></label>
       </div>
-    </div>
+      <label class="field"><span>支出项目 *</span><input v-model="expenseForm.item_name" placeholder="例如：项目督导费 / 6 月社保" /></label>
+      <div class="form-grid">
+        <label class="field"><span>金额（元）*</span><input v-model="expenseForm.amount" type="number" min="0" step="0.01" /></label>
+        <label class="field">
+          <span>报销状态</span>
+          <select v-model="expenseForm.reimbursement_status">
+            <option value="unclaimed">未报销</option>
+            <option value="submitted">已提单</option>
+            <option value="paid">已打款</option>
+          </select>
+        </label>
+      </div>
+      <label class="field"><span>备注</span><input v-model="expenseForm.note" placeholder="可选，例如凭证号或说明" /></label>
+      <template #footer>
+        <button class="btn" type="button" @click="showExpenseModal = false">取消</button>
+        <button class="btn primary" type="button" :disabled="expenseSaving" @click="createExpense">
+          {{ expenseSaving ? '保存中…' : '保存' }}
+        </button>
+      </template>
+    </BaseModal>
   </div>
 
   <ProjectPptModal

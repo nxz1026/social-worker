@@ -9,6 +9,7 @@ import { executeLocatorItem, locateFeaturesAndDocs, searchFeaturesSync, type Loc
 import CopilotDock from './CopilotDock.vue';
 import TaskCenterPopover from './TaskCenterPopover.vue';
 import OnboardingGuide from './OnboardingGuide.vue';
+import BaseModal from './BaseModal.vue';
 
 const brandHeart = `${import.meta.env.BASE_URL || '/app/'}mascot/brand-heart.png`;
 
@@ -717,127 +718,115 @@ onUnmounted(() => {
     <CopilotDock v-if="session.copilotOpen" />
     <OnboardingGuide v-if="session.showOnboarding" />
 
-    <div v-if="showNewProj" class="modal-mask" @click.self="showNewProj = false">
-      <div class="modal-box">
-        <div class="card-head" style="margin: 0;">
-          <h3 class="card-title">新建项目</h3>
-          <button class="btn ghost sm" type="button" @click="showNewProj = false">×</button>
-        </div>
-        <div class="tabs" style="margin-bottom: 4px;">
-          <button class="tab-btn" :class="{ active: newProjMode === 'docx' }" type="button" @click="newProjMode = 'docx'">
-            上传项目书（推荐 · 自动拆活动）
-          </button>
-          <button class="tab-btn" :class="{ active: newProjMode === 'blank' }" type="button" @click="newProjMode = 'blank'">
-            暂缺项目书（空白新建）
-          </button>
-        </div>
+    <BaseModal :open="showNewProj" title="新建项目" @close="showNewProj = false">
+      <div class="tabs" style="margin-bottom: 4px;">
+        <button class="tab-btn" :class="{ active: newProjMode === 'docx' }" type="button" @click="newProjMode = 'docx'">
+          上传项目书（推荐 · 自动拆活动）
+        </button>
+        <button class="tab-btn" :class="{ active: newProjMode === 'blank' }" type="button" @click="newProjMode = 'blank'">
+          暂缺项目书（空白新建）
+        </button>
+      </div>
 
-        <template v-if="newProjMode === 'docx'">
-          <div class="muted" style="font-size: 12px;">上传项目申报书（.docx / .doc / .pdf / .md），自动识别项目周期、预算、量化指标并拆分活动清单。</div>
+      <template v-if="newProjMode === 'docx'">
+        <div class="muted" style="font-size: 12px;">上传项目申报书（.docx / .doc / .pdf / .md），自动识别项目周期、预算、量化指标并拆分活动清单。</div>
+        <label class="field">
+          <span>模板套系</span>
+          <select v-model="newProjSuite">
+            <option v-for="s in suiteOptions" :key="s" :value="s">{{ s }}</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>选择项目书 *</span>
+          <input type="file" accept=".docx,.doc,.pdf,.md" @change="onProposalPick" />
+        </label>
+      </template>
+      <template v-else>
+        <div style="padding: 8px 10px; background: var(--warn-bg); border-radius: 6px; font-size: 12px;">
+          ⚠️ 新建项目应配套项目书；未上传前首页与项目空间将持续提醒补传，补传后可自动拆分活动。
+        </div>
+        <label class="field"><span>项目全称 *</span><input v-model="newProjName" placeholder="例如：A社区保障资金项目" /></label>
+        <div class="form-grid">
+          <label class="field"><span>侧栏简称</span><input v-model="newProjShort" placeholder="例如：A社区" /></label>
           <label class="field">
             <span>模板套系</span>
             <select v-model="newProjSuite">
               <option v-for="s in suiteOptions" :key="s" :value="s">{{ s }}</option>
             </select>
           </label>
-          <label class="field">
-            <span>选择项目书 *</span>
-            <input type="file" accept=".docx,.doc,.pdf,.md" @change="onProposalPick" />
-          </label>
-        </template>
-        <template v-else>
-          <div style="padding: 8px 10px; background: var(--warn-bg); border-radius: 6px; font-size: 12px;">
-            ⚠️ 新建项目应配套项目书；未上传前首页与项目空间将持续提醒补传，补传后可自动拆分活动。
-          </div>
-          <label class="field"><span>项目全称 *</span><input v-model="newProjName" placeholder="例如：A社区保障资金项目" /></label>
-          <div class="form-grid">
-            <label class="field"><span>侧栏简称</span><input v-model="newProjShort" placeholder="例如：A社区" /></label>
-            <label class="field">
-              <span>模板套系</span>
-              <select v-model="newProjSuite">
-                <option v-for="s in suiteOptions" :key="s" :value="s">{{ s }}</option>
-              </select>
-            </label>
-            <label class="field"><span>总预算（元）</span><input v-model.number="newProjBudget" type="number" min="0" /></label>
-          </div>
-        </template>
-
-        <div class="row" style="justify-content: flex-end;">
-          <button class="btn" type="button" @click="showNewProj = false">取消</button>
-          <button class="btn primary" type="button" :disabled="creatingProj" @click="createProject">
-            {{ creatingProj ? '处理中…' : (newProjMode === 'docx' ? '上传并拆分活动' : '创建空白项目') }}
-          </button>
+          <label class="field"><span>总预算（元）</span><input v-model.number="newProjBudget" type="number" min="0" /></label>
         </div>
+      </template>
+
+      <template #footer>
+        <button class="btn" type="button" @click="showNewProj = false">取消</button>
+        <button class="btn primary" type="button" :disabled="creatingProj" @click="createProject">
+          {{ creatingProj ? '处理中…' : (newProjMode === 'docx' ? '上传并拆分活动' : '创建空白项目') }}
+        </button>
+      </template>
+    </BaseModal>
+
+    <BaseModal :open="showAccountModal" title="账号与飞书绑定" @close="showAccountModal = false">
+      <div class="tabs" style="margin-bottom: 0;">
+        <button class="tab-btn" :class="{ active: accountTab === 'password' }" type="button" @click="accountTab = 'password'">
+          修改密码
+        </button>
+        <button
+          class="tab-btn"
+          :class="{ active: accountTab === 'feishu' }"
+          type="button"
+          @click="accountTab = 'feishu'; loadFeishuBindings()"
+        >
+          飞书绑定
+        </button>
       </div>
-    </div>
-
-    <div v-if="showAccountModal" class="modal-mask" @click.self="showAccountModal = false">
-      <div class="modal-box">
-        <div class="card-head" style="margin: 0;">
-          <h3 class="card-title">账号与飞书绑定</h3>
-          <button class="btn ghost sm" type="button" @click="showAccountModal = false">×</button>
-        </div>
-        <div class="tabs" style="margin-bottom: 0;">
-          <button class="tab-btn" :class="{ active: accountTab === 'password' }" type="button" @click="accountTab = 'password'">
-            修改密码
+      <template v-if="accountTab === 'password'">
+        <label class="field">
+          <span>原密码</span>
+          <input v-model="pwdForm.old_password" type="password" autocomplete="current-password" />
+        </label>
+        <label class="field">
+          <span>新密码</span>
+          <input v-model="pwdForm.new_password" type="password" autocomplete="new-password" />
+        </label>
+        <label class="field">
+          <span>确认新密码</span>
+          <input v-model="pwdForm.confirm" type="password" autocomplete="new-password" @keyup.enter="submitPasswordChange" />
+        </label>
+        <div class="row" style="justify-content: flex-end;">
+          <button class="btn" type="button" @click="showAccountModal = false">取消</button>
+          <button class="btn primary" type="button" :disabled="changingPwd" @click="submitPasswordChange">
+            {{ changingPwd ? '提交中…' : '确认修改' }}
           </button>
-          <button
-            class="tab-btn"
-            :class="{ active: accountTab === 'feishu' }"
-            type="button"
-            @click="accountTab = 'feishu'; loadFeishuBindings()"
+        </div>
+      </template>
+      <template v-else>
+        <div class="muted" style="font-size: 12px;">在飞书中向机器人发送消息获取绑定链接后打开，即可绑定当前工作台账号。</div>
+        <div v-if="feishuLoading" class="muted">正在加载飞书绑定…</div>
+        <div v-else-if="!feishuBindings.length" class="muted">当前账号尚未绑定飞书</div>
+        <div v-else class="stack" style="gap: 6px;">
+          <div
+            v-for="(b, i) in feishuBindings"
+            :key="i"
+            class="row"
+            style="justify-content: space-between; gap: 8px; padding: 6px 8px; border-radius: 8px; background: var(--surface-2);"
           >
-            飞书绑定
-          </button>
-        </div>
-        <template v-if="accountTab === 'password'">
-          <label class="field">
-            <span>原密码</span>
-            <input v-model="pwdForm.old_password" type="password" autocomplete="current-password" />
-          </label>
-          <label class="field">
-            <span>新密码</span>
-            <input v-model="pwdForm.new_password" type="password" autocomplete="new-password" />
-          </label>
-          <label class="field">
-            <span>确认新密码</span>
-            <input v-model="pwdForm.confirm" type="password" autocomplete="new-password" @keyup.enter="submitPasswordChange" />
-          </label>
-          <div class="row" style="justify-content: flex-end;">
-            <button class="btn" type="button" @click="showAccountModal = false">取消</button>
-            <button class="btn primary" type="button" :disabled="changingPwd" @click="submitPasswordChange">
-              {{ changingPwd ? '提交中…' : '确认修改' }}
+            <div style="min-width: 0; flex: 1;">
+              <div class="mono nav-ellipsis" style="font-size: 12px;">{{ bindingOpenId(b) || '未知 open_id' }}</div>
+              <div class="muted" style="font-size: 11px;">{{ bindingMeta(b) }}</div>
+            </div>
+            <button
+              class="btn sm"
+              type="button"
+              :disabled="unbindingOpenId !== ''"
+              @click="unbindFeishu(b)"
+            >
+              {{ unbindingOpenId !== '' ? '处理中…' : '解除绑定' }}
             </button>
           </div>
-        </template>
-        <template v-else>
-          <div class="muted" style="font-size: 12px;">在飞书中向机器人发送消息获取绑定链接后打开，即可绑定当前工作台账号。</div>
-          <div v-if="feishuLoading" class="muted">正在加载飞书绑定…</div>
-          <div v-else-if="!feishuBindings.length" class="muted">当前账号尚未绑定飞书</div>
-          <div v-else class="stack" style="gap: 6px;">
-            <div
-              v-for="(b, i) in feishuBindings"
-              :key="i"
-              class="row"
-              style="justify-content: space-between; gap: 8px; padding: 6px 8px; border-radius: 8px; background: var(--surface-2);"
-            >
-              <div style="min-width: 0; flex: 1;">
-                <div class="mono nav-ellipsis" style="font-size: 12px;">{{ bindingOpenId(b) || '未知 open_id' }}</div>
-                <div class="muted" style="font-size: 11px;">{{ bindingMeta(b) }}</div>
-              </div>
-              <button
-                class="btn sm"
-                type="button"
-                :disabled="unbindingOpenId !== ''"
-                @click="unbindFeishu(b)"
-              >
-                {{ unbindingOpenId !== '' ? '处理中…' : '解除绑定' }}
-              </button>
-            </div>
-          </div>
-        </template>
-      </div>
-    </div>
+        </div>
+      </template>
+    </BaseModal>
 
     <div v-if="desktopNotices.length" class="desktop-notice-stack">
       <div
