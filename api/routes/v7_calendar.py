@@ -197,7 +197,16 @@ def api_v7_calendar_ics_token(user=Depends(current_user)):
     return {"token": tok, "ics_path": f"/api/v7/calendar/{tok}.ics"}
 
 
-@router.get("/calendar/{token}.ics")
+@router.get(
+    "/calendar/{token}.ics",
+    response_class=PlainTextResponse,
+    responses={
+        200: {
+            "description": "RFC 5545 日历订阅源",
+            "content": {"text/calendar": {"schema": {"type": "string"}}},
+        }
+    },
+)
 def api_v7_calendar_ics_feed(token: str, conn=Depends(db)):
     """免登录只读 iCalendar (.ics) 订阅源，供手机/飞书/Google 日历订阅。"""
     uid = _verify_ics_token(token)

@@ -82,7 +82,11 @@ def api_features():
     return get_feature_flags()
 
 
-@app.get("/api/public/api-doc.md")
+@app.get(
+    "/api/public/api-doc.md",
+    response_class=PlainTextResponse,
+    responses={200: {"content": {"text/markdown": {"schema": {"type": "string"}}}}},
+)
 def api_docs_markdown():
     doc = ROOT / "docs" / "API-使用说明.md"
     if not doc.is_file():
@@ -90,8 +94,16 @@ def api_docs_markdown():
     return PlainTextResponse(doc.read_text(encoding="utf-8"), media_type="text/markdown; charset=utf-8")
 
 
-@app.get("/api/public/skill.md")
-@app.get("/api/sw/skill")
+@app.get(
+    "/api/public/skill.md",
+    response_class=PlainTextResponse,
+    responses={200: {"content": {"text/markdown": {"schema": {"type": "string"}}}}},
+)
+@app.get(
+    "/api/sw/skill",
+    response_class=PlainTextResponse,
+    responses={200: {"content": {"text/markdown": {"schema": {"type": "string"}}}}},
+)
 def api_skill_markdown():
     doc = ROOT / "docs" / "SKILL.md"
     if not doc.is_file():

@@ -201,21 +201,58 @@ def _sorted(entries: list[tuple[str, dict]]) -> list[tuple[str, dict]]:
 
 # ---------- 端点 ----------
 @router.get("/api/kb/public/stats")
-def kb_stats(user=Depends(current_user)):
-    entries = _sorted(_shared_entries())
+def kb_stats(user=Depends(current_user), conn=Depends(db)):
     counts: dict[str, int] = {}
-    for _, e in entries:
+    recent: list[dict] = []
+    seen_names: set[str] = set()
+    last: str | None = None
+    if conn is not None:
+        try:
+            rows = _v7_db.fetchall_dict(
+                conn,
+                "SELECT id, title, category, created_at FROM kb_documents ORDER BY created_at DESC",
+            )
+            for r in rows:
+                title = str(r.get("title") or "")
+                cat = str(r.get("category") or "")
+                ts = str(r.get("created_at") or "")
+                seen_names.add(title)
+                counts[cat] = counts.get(cat, 0) + 1
+                if last is None and ts:
+                    last = ts
+                if len(recent) < 5:
+                    recent.append({
+                        "token": r["id"],
+                        "name": title,
+                        "category": cat,
+                        "archived_at": ts or None,
+                    })
+        except Exception as exc:
+            log.warning("知识库统计 DB 查询失败: %s", exc)
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+    entries = _sorted(_shared_entries())
+    for tok, e in entries:
+        nm = str(e.get("name") or "")
+        if nm in seen_names:
+            continue
         cat = str(e.get("category") or "")
         counts[cat] = counts.get(cat, 0) + 1
+        if last is None and e.get("archived_at"):
+            last = e.get("archived_at")
+        if len(recent) < 5:
+            recent.append({
+                "token": tok,
+                "name": nm,
+                "category": cat,
+                "archived_at": e.get("archived_at"),
+            })
+    total = sum(counts.values())
     categories = [{"category": k, "count": v}
                   for k, v in sorted(counts.items(), key=lambda x: (-x[1], x[0]))]
-    recent = [{"token": tok, "name": e.get("name") or "",
-               "category": e.get("category") or "",
-               "archived_at": e.get("archived_at")}
-              for tok, e in entries[:5]]
-    last = next((e.get("archived_at") for _, e in entries
-                 if e.get("archived_at")), None)
-    return {"total": len(entries), "categories": categories,
+    return {"total": total, "categories": categories,
             "recent": recent, "last_archived_at": last}
 
 
@@ -343,38 +380,56 @@ def kb_delete_doc(token: str, user=Depends(current_user), conn=Depends(db)):
 def kb_search(q: str, limit: int = Query(10, ge=1, le=50),
               user=Depends(current_user), conn=Depends(db)):
     items: list[dict] = []
+    seen_titles: set[str] = set()
     q_clean = str(q or "").strip()
-    if conn is not None and q_clean:
-        tokens = [t for t in re.split(r"\s+", q_clean) if t][:6]
-        try:
-            like = f"%{tokens[0]}%"
-            rows = _v7_db.fetchall_dict(
+    tokens = [t for t in re.split(r"[\s,，。；;、/|]+", q_clean) if t][:6] if q_clean else []
+    pg_ok = False
+    if conn is not None and tokens:
+        def _query_pg(op: str) -> list[dict]:
+            conds = []
+            params: list = []
+            for tok in tokens:
+                conds.append("(LOWER(title) LIKE LOWER(%s) OR LOWER(content_text) LIKE LOWER(%s) OR LOWER(category) LIKE LOWER(%s))")
+                like = f"%{tok}%"
+                params.extend([like, like, like])
+            where_sql = f" {op} ".join(conds)
+            return _v7_db.fetchall_dict(
                 conn,
-                """
+                f"""
                 SELECT id, title, category, source_kind, content_text, summary
                 FROM kb_documents
-                WHERE title LIKE %s OR content_text LIKE %s OR category LIKE %s
+                WHERE {where_sql}
                 ORDER BY updated_at DESC
                 LIMIT %s
                 """,
-                (like, like, like, limit),
+                tuple(params + [limit * 2]),
             )
+
+        try:
+            rows = _query_pg("AND")
+            if not rows and len(tokens) > 1:
+                rows = _query_pg("OR")
+            pg_ok = True
             for r in rows:
+                title = str(r.get("title") or "")
                 body = str(r.get("content_text") or "")
+                hay = f"{title} {body}".lower()
+                hit_cnt = sum(1 for t in tokens if t.lower() in hay)
                 low = body.lower()
-                pos = low.find(tokens[0].lower())
+                pos = min((low.find(t.lower()) for t in tokens if low.find(t.lower()) >= 0), default=-1)
                 if pos >= 0:
                     start = max(0, pos - 40)
                     snippet = body[start:start + 180].replace("\n", " ")
                 else:
                     snippet = str(r.get("summary") or body[:180])
+                seen_titles.add(title)
                 items.append({
                     "token": r["id"],
                     "dataset": r.get("category") or SHARED,
                     "source_kind": r.get("source_kind") or "shared",
-                    "title": str(r.get("title") or ""),
+                    "title": title,
                     "text": snippet,
-                    "score": 1.0 if all(t.lower() in (str(r.get("title") or "") + " " + body).lower() for t in tokens) else 0.7,
+                    "score": round(hit_cnt / max(len(tokens), 1), 3),
                 })
         except Exception as exc:
             log.warning("知识库检索 DB 查询失败，降级后端检索: %s", exc)
@@ -383,8 +438,46 @@ def kb_search(q: str, limit: int = Query(10, ge=1, le=50),
             except Exception:
                 pass
 
+    # 融合 manifest.yaml 中尚未迁入 kb_documents 的历史共享资料（按标题去重）
+    manifest_hits = 0
+    if q_clean:
+        try:
+            for tok, e in _shared_entries():
+                nm = str(e.get("name") or "").strip()
+                if nm in seen_titles:
+                    continue
+                md = _read_md(e) or ""
+                hay = f"{nm} {e.get('category') or ''} {md}".lower()
+                hit_cnt = sum(1 for t in tokens if t.lower() in hay)
+                if hit_cnt <= 0:
+                    continue
+                pos = min((md.lower().find(t.lower()) for t in tokens if md.lower().find(t.lower()) >= 0), default=-1)
+                if pos >= 0:
+                    start = max(0, pos - 40)
+                    snippet = re.sub(r"\s+", " ", md[start:start + 180]).strip()
+                else:
+                    snippet = _summary(md)
+                seen_titles.add(nm)
+                manifest_hits += 1
+                items.append({
+                    "token": tok,
+                    "dataset": str(e.get("category") or SHARED),
+                    "source_kind": "shared",
+                    "title": nm,
+                    "text": snippet,
+                    "score": round(hit_cnt / max(len(tokens), 1), 3),
+                })
+        except Exception as exc:
+            log.warning("知识库检索 manifest 融合失败: %s", exc)
+
     if items:
-        return {"items": items[:limit], "backend": "pg_index", "degraded": False}
+        items.sort(key=lambda x: float(x.get("score") or 0.0), reverse=True)
+        return {
+            "items": items[:limit],
+            "backend": "pg_index" if pg_ok else "keyword_fallback",
+            "degraded": not pg_ok,
+            "reason": "" if pg_ok else "数据库索引不可用，已回退本地关键词检索",
+        }
 
     from engine import kb_backend as _kb
     res = _kb.search_kb(q_clean, project=SHARED, root=ROOT, top_k=limit)
@@ -395,7 +488,12 @@ def kb_search(q: str, limit: int = Query(10, ge=1, le=50),
             "text": str(hit.get("snippet") or hit.get("content") or ""),
             "score": hit.get("score"),
         })
-    return {"items": items, "backend": res.get("backend"), "degraded": res.get("degraded", False)}
+    return {
+        "items": items,
+        "backend": res.get("backend"),
+        "degraded": res.get("degraded", False),
+        "reason": str(res.get("reason") or ""),
+    }
 
 
 @router.post("/api/kb/public/from-deliverable")

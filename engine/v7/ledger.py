@@ -175,6 +175,17 @@ def project_ledger(
         warnings.append(f"项目已超结项日期 {abs(days_left)} 天")
     if total_planned > 0 and total_spent > total_planned:
         warnings.append(f"总支出 {total_spent:.2f} 元已超项目总预算 {total_planned:.2f} 元")
+    for b in budget_summary:
+        if not b.get("over_budget"):
+            continue
+        if float(b.get("planned_amount") or 0.0) > 0:
+            warnings.append(
+                f"科目「{b['category']}」已支出 {b['spent_amount']:.2f} 元，超出科目预算 {b['planned_amount']:.2f} 元"
+            )
+        else:
+            warnings.append(
+                f"科目「{b['category']}」已发生支出 {b['spent_amount']:.2f} 元，但尚未登记科目预算"
+            )
 
     return {
         "project_id": pid,

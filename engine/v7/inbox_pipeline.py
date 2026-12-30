@@ -594,7 +594,7 @@ def ingest_inbox_item(
     media_kind = _blobs.infer_media_kind(filename, mime_type) if (data is not None and filename) else ""
 
     asset_id: str | None = None
-    detected_kind = "voice_note"
+    detected_kind = "text_note"
     confidence = 0.88
     proposed: dict[str, Any] = {}
     stored_text = str(raw_text or "").strip()

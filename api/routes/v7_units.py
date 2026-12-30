@@ -791,7 +791,20 @@ def api_v7_generate_unit_catalog(
     }
 
 
-@router.get("/units/{unit_id}/catalog")
+@router.get(
+    "/units/{unit_id}/catalog",
+    response_class=Response,
+    responses={
+        200: {
+            "description": "单元 15 项归档清单《活动目录.docx》文件流",
+            "content": {
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document": {
+                    "schema": {"type": "string", "format": "binary"}
+                }
+            },
+        }
+    },
+)
 def api_v7_download_unit_catalog(
     unit_id: str,
     refresh: bool = False,
@@ -847,7 +860,16 @@ def api_v7_download_unit_catalog(
     )
 
 
-@router.get("/units/{unit_id}/export-zip")
+@router.get(
+    "/units/{unit_id}/export-zip",
+    response_class=Response,
+    responses={
+        200: {
+            "description": "单个服务单元归档包 ZIP 文件流",
+            "content": {"application/zip": {"schema": {"type": "string", "format": "binary"}}},
+        }
+    },
+)
 def api_v7_export_unit_zip(unit_id: str, user=Depends(current_user), conn=Depends(db)):
     unit, _proj = require_v7_unit(conn, user, unit_id)
     buf = BytesIO()
@@ -881,7 +903,20 @@ def api_v7_add_group_session(
     return res
 
 
-@router.get("/units/{unit_id}/attendance-matrix")
+@router.get(
+    "/units/{unit_id}/attendance-matrix",
+    responses={
+        200: {
+            "description": "format=json 返回考勤矩阵 JSON；format=xlsx 返回 Excel 文件流",
+            "content": {
+                "application/json": {},
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+                    "schema": {"type": "string", "format": "binary"}
+                },
+            },
+        }
+    },
+)
 def api_v7_group_attendance_matrix(
     unit_id: str,
     format: str = "json",

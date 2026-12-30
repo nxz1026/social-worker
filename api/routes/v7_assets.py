@@ -46,7 +46,16 @@ def _require_asset(conn: Any, user: dict[str, Any], asset_id: str, *, write: boo
     return asset
 
 
-@router.get("/assets/{asset_id}/download")
+@router.get(
+    "/assets/{asset_id}/download",
+    response_class=FileResponse,
+    responses={
+        200: {
+            "description": "资产原始二进制文件流",
+            "content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}},
+        }
+    },
+)
 def api_v7_download_asset(asset_id: str, user=Depends(current_user), conn=Depends(db)):
     asset = _require_asset(conn, user, asset_id, write=False)
     try:
@@ -62,7 +71,21 @@ def api_v7_download_asset(asset_id: str, user=Depends(current_user), conn=Depend
     return FileResponse(str(path), media_type=asset.get("mime_type") or "application/octet-stream", headers=headers)
 
 
-@router.get("/assets/{asset_id}/preview")
+@router.get(
+    "/assets/{asset_id}/preview",
+    response_class=FileResponse,
+    responses={
+        200: {
+            "description": "资产预览流（图片/PDF 内联，其余强制下载）",
+            "content": {
+                "application/pdf": {"schema": {"type": "string", "format": "binary"}},
+                "image/jpeg": {"schema": {"type": "string", "format": "binary"}},
+                "image/png": {"schema": {"type": "string", "format": "binary"}},
+                "application/octet-stream": {"schema": {"type": "string", "format": "binary"}},
+            },
+        }
+    },
+)
 def api_v7_preview_asset(asset_id: str, user=Depends(current_user), conn=Depends(db)):
     """图片与 PDF 直接内联返回；Office 文件通过 LibreOffice 转 PDF 按 sha256 缓存。"""
     asset = _require_asset(conn, user, asset_id, write=False)

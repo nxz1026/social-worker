@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict
 
 from api import state as api_state
@@ -220,7 +221,20 @@ def api_v7_ppt_job_status(
     return meta
 
 
-@router.get("/ppt/jobs/{job_id}/download")
+@router.get(
+    "/ppt/jobs/{job_id}/download",
+    response_class=FileResponse,
+    responses={
+        200: {
+            "description": "已完成的汇报 PPTX 文件流",
+            "content": {
+                "application/vnd.openxmlformats-officedocument.presentationml.presentation": {
+                    "schema": {"type": "string", "format": "binary"}
+                }
+            },
+        }
+    },
+)
 def api_v7_ppt_job_download(
     job_id: str,
     user=Depends(current_user),

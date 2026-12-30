@@ -1,7 +1,7 @@
 # 社工工作台 v7 API 使用说明
 
 > **版本基线**：2026-12-29（纯 v7 架构 · Wave 1–4 全生态重构与加固版）  
-> **线上规模**：**122 个路径 / 150 个 OpenAPI 操作**（含阶段汇报、跨项目日历 `.ics`、财务总台账、统一机构资料中心、持久站内通知、活动 AI 海报/配图、活动目录及满意度/签到扫描识别统计）  
+> **线上规模**：**122 个路径 / 151 个 OpenAPI 操作**（含阶段汇报、跨项目日历 `.ics`、财务总台账、统一机构资料中心、持久站内通知、活动 AI 海报/配图、活动目录、满意度/签到扫描识别统计与人员跟进删除）  
 > **主机占位**：文中统一使用 `<host>` 表示部署域名，线上入口为 `https://<host>/sw-api`（本机回环 `http://127.0.0.1:8001`）。
 
 本文件为全站唯一 API 文档，`GET /api/public/api-doc.md` 直接返回本文件原文，**不要另建副本**。
@@ -84,7 +84,7 @@
 | `POST` | `/api/v7/projects/{project_id}/deliverables/{deliverable_key}/upload` | `editor` / `supervisor` / `admin` | 上传项目级 19 项档案交付物（支持覆盖） |
 | `PATCH` | `/api/v7/projects/{project_id}/deliverables/{deliverable_key}/status` | `editor` / `supervisor` / `admin` | 标记项目级档案状态（`active` / `na` 不适用） |
 | `DELETE` | `/api/v7/projects/{project_id}/deliverables/{deliverable_key}` | `editor` / `supervisor` / `admin` | 删除项目级档案交付物 |
-| `POST` | `/api/v7/projects/{project_id}/reports/generate` | `editor` / `supervisor` / `admin` | 一键起草阶段汇报（`quarterly`/`midterm`/`final` `.docx` 及 `progress_table`/`media_list` `.xlsx`；归档时尊重 `source='wps_edited'` 精修锁） |
+| `POST` | `/api/v7/projects/{project_id}/reports/generate` | `editor` / `supervisor` / `admin` | 按 `report_kind` **单次起草并返回 1 份二进制文件流**（`quarterly`/`midterm`/`final` → `.docx`，`progress_table`/`media_list` → `.xlsx`；响应头附 `X-Report-Asset-Id` 与 `X-Report-Deliverable-Key`；归档时尊重 `source='wps_edited'` 精修锁） |
 | `POST` | `/api/v7/projects/{project_id}/units/batch-workflow` | `editor` / `supervisor` / `admin` | 对项目下多个服务单元执行批量审阅流转（`approve`/`reject` 支持只读授权项目的 `supervisor`；自动隔离无权保密个案） |
 | `POST` | `/api/v7/projects/{project_id}/export-pack/jobs` | 登录 | 创建项目总包异步导出任务（任务目录位于 `var/export_jobs`（`0700`）；自动剔除无权保密个案，显式指定返回 `403`；支持 `date_start` / `date_end` / `unit_ids` 筛选，返回 `202` + `{job_id, status, download_url}`） |
 | `GET` | `/api/v7/projects/{project_id}/export-pack/jobs/{job_id}` | 登录 | 查询异步导出任务进度（`queued`/`running`/`ready`/`failed`） |
@@ -251,7 +251,7 @@ curl -X POST "https://<host>/sw-api/api/v7/units/<UNIT_ID>/deliverables/brief/wp
 | `POST` | `/api/copilot/undo` | 登录 | 撤销最近一步副驾修改 |
 | `POST` | `/api/materials/ai-tone/detect` | 登录 | 检测文本 AI 痕迹与句式问题 |
 | `POST` | `/api/materials/ai-tone/rewrite` | 登录 | 按机构务实文风改写去 AI 味（严守原文事实与数字） |
-| `POST` | `/api/materials/ai-tone/rewrite-docx` | 登录 | 对 `.docx` 文档执行去 AI 味改写 |
+| `POST` | `/api/materials/ai-tone/rewrite-docx` | `editor` / `supervisor` / `admin` | 对 v7 `.docx` 交付物去 AI 味改写并写入新版本（尊重 `wps_edited` 精修锁，默认 `409 WPS_LOCK_CONFLICT`，支持 `force:true` 覆盖） |
 
 > 模块开关：`SW_ENABLE_AI_TONE=0` 时上述 `ai-tone` 接口返回 `503`，不影响主线业务。
 
@@ -280,6 +280,7 @@ curl -X POST "https://<host>/sw-api/api/v7/units/<UNIT_ID>/deliverables/brief/wp
 | `GET` | `/api/people/{person_id}/notes` | 登录 | 查看跟进记录 |
 | `POST` | `/api/people/{person_id}/notes` | `editor` / `admin` | 新增跟进记录 |
 | `PATCH` | `/api/people/{person_id}/notes/{note_id}` | `editor` / `admin` | 编辑跟进记录 |
+| `DELETE` | `/api/people/{person_id}/notes/{note_id}` | `editor`（本人）/ `admin` | 删除跟进记录（非作者返回 `403`，已合并人员返回 `409`） |
 
 > Web 端 `PeopleView.vue` 已支持全量 CRUD 与 v7 服务单元联动；移动端 PWA 提供「居民走访」快速检索、拨号与记回访。
 
@@ -356,6 +357,7 @@ curl -X POST "https://<host>/sw-api/api/v7/units/<UNIT_ID>/deliverables/brief/wp
 - **活动 AI 配图（`117/143`）**：新增 `POST /api/v7/units/{unit_id}/ai-image` 与 `ai_cover_image`（`ppt/jobs`），网关配置全部经环境变量或 `config/api.yaml` 注入。
 - **活动目录（`118/145`）**：单元 `activity` 交付物由 14 项扩展为 **15 项**（新增 `catalog` / `活动目录.docx`），新增 `POST /api/v7/units/{unit_id}/catalog` 与 `GET /api/v7/units/{unit_id}/catalog`（支持单独生成、单独下载、WPS 精修锁保护及随单元/项目导出包自动拉取）。
 - **满意度统计与扫描识别链路（`122/150`）**：迁移 v6 满意度统计与 `05-满意度测评汇总表.docx` 渲染至 v7，新增 `GET/PUT /api/v7/units/{unit_id}/satisfaction`、`POST .../satisfaction/scan`、`POST .../satisfaction/fill`、`POST .../signin/scan`；上传 `signin` / `satisfaction_raw` 与收件箱投喂纯图像扫描 PDF 均接入首页 OCR 与自动识别统计，修正 `post_pack` 预演与生成对齐。
+- **E2E 实测问题全量修复（`122/151`）**：修复 `ai-tone/rewrite-docx` 传参 500 并补 `wps_edited` 锁保护；申报书解析新增 7/8 列合并偏移兼容的 `budget_lines` 归并提取，活账本补齐科目超预算 `warnings`；全部二进制/文本端点补齐 OpenAPI 200 MIME 声明；知识库检索改为大小写不敏感多词 + 融合 `manifest.yaml` 并透传降级 `reason`；优化 `content_disposition` ASCII 回退名；纯文本速记改标 `text_note`；新增 `DELETE /api/people/{person_id}/notes/{note_id}`；软删/恢复 `group` 单元级联派生 `group_session` 子单元。
 
 ### 安全与质量加固要点（2026-12-29 · Batch A–C）
 - **保密个案全链路隔离**：`case_owner_id` 校验下沉 `require_v7_unit` / `can_access_unit`，覆盖列表、驾驶舱、财务、资产下载、导出包、`kb/from-deliverable`（禁止个案公开）与审阅通知。

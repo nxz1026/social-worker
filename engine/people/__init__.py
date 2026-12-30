@@ -57,6 +57,7 @@ from .queries import (
 )
 from .relations import (
     add_note,
+    delete_note,
     link_activity,
     list_notes,
     list_person_activities,
@@ -89,6 +90,7 @@ __all__ = [
     "can_read_projects",
     "can_write_projects",
     "create_person",
+    "delete_note",
     "delete_person",
     "digits",
     "distinct_projects",

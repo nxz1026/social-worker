@@ -630,12 +630,19 @@ def soft_delete_unit(conn: Any, unit_id: str, *, commit: bool = True) -> dict[st
     cur = get_unit(conn, unit_id)
     if cur is None:
         return None
-    now = _now_iso()
+    # 使用微秒精度，确保同秒内先后删除的父小组与独立子节次拥有不同的批次时间戳
+    now = datetime.now(timezone.utc).isoformat(timespec="microseconds")
     _db.execute_write(
         conn,
         "UPDATE v7_service_units SET deleted_at = %s, updated_at = %s WHERE id = %s",
         (now, now, unit_id),
     )
+    if cur.get("unit_kind") == "group":
+        _db.execute_write(
+            conn,
+            "UPDATE v7_service_units SET deleted_at = %s, updated_at = %s WHERE parent_unit_id = %s AND deleted_at IS NULL",
+            (now, now, unit_id),
+        )
     if commit:
         conn.commit()
     return get_unit(conn, unit_id)
@@ -645,11 +652,19 @@ def restore_unit(conn: Any, unit_id: str, *, commit: bool = True) -> dict[str, A
     cur = get_unit(conn, unit_id)
     if cur is None:
         return None
+    prev_deleted = cur.get("deleted_at")
+    now = _now_iso()
     _db.execute_write(
         conn,
         "UPDATE v7_service_units SET deleted_at = NULL, updated_at = %s WHERE id = %s",
-        (_now_iso(), unit_id),
+        (now, unit_id),
     )
+    if cur.get("unit_kind") == "group" and prev_deleted:
+        _db.execute_write(
+            conn,
+            "UPDATE v7_service_units SET deleted_at = NULL, updated_at = %s WHERE parent_unit_id = %s AND deleted_at = %s",
+            (now, unit_id, prev_deleted),
+        )
     if commit:
         conn.commit()
     return get_unit(conn, unit_id)

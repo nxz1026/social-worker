@@ -104,6 +104,26 @@ def update_note(conn, actor: Actor, person_id: int, note_id: int, content: str) 
     return {"id": note_id}
 
 
+def delete_note(conn, actor: Actor, person_id: int, note_id: int) -> dict:
+    row, projects = get_person_row(conn, actor, person_id)
+    if row["status"] == "merged":
+        raise PeopleError(409, "MERGED", "已合并记录不可修改")
+    _require_write(actor, projects)
+    with _cur(conn) as cur:
+        cur.execute("SELECT author_id FROM person_notes WHERE id=%s AND person_id=%s",
+                    (note_id, person_id))
+        n = cur.fetchone()
+    if not n:
+        raise PeopleError(404, "NOT_FOUND", "没有这条记录")
+    if not actor.is_admin and n["author_id"] != actor.user_id:
+        raise PeopleError(403, "FORBIDDEN", "只能删除自己写的记录")
+    with _tx(conn):
+        with _cur(conn) as cur:
+            cur.execute("DELETE FROM person_notes WHERE id=%s AND person_id=%s",
+                        (note_id, person_id))
+    return {"ok": True, "deleted": note_id, "person_id": person_id}
+
+
 # ---------------------------------------------------------------- 活动关联
 def link_activity(conn, actor: Actor, person_id: int, project: str, activity_dir: str,
                   role: str = "participant") -> dict:

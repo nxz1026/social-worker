@@ -258,8 +258,19 @@ def require_v7_unit(
 
 
 def content_disposition(filename: str, *, inline: bool = False) -> str:
-    """RFC 5987 UTF-8 编码下载/内联响应头，安全兼容中文文件名。"""
+    """RFC 5987 UTF-8 编码下载/内联响应头，安全兼容中文文件名与可读 ASCII 回退。"""
+    import re as _re
+
     safe = str(filename or "file").replace("\r", "").replace("\n", "").replace("\\", "_").replace('"', "_")
     mode = "inline" if inline else "attachment"
+    p = Path(safe)
+    ext = p.suffix.encode("ascii", "ignore").decode("ascii")
+    raw_stem = p.stem.encode("ascii", "ignore").decode("ascii")
+    ascii_stem = _re.sub(r"[^A-Za-z0-9._-]+", "-", raw_stem).strip("-_.")
+    if not ascii_stem:
+        ascii_stem = "download"
+    elif ascii_stem.isdigit():
+        ascii_stem = f"download-{ascii_stem}"
+    fallback = f"{ascii_stem}{ext}"
     quoted = urllib.parse.quote(safe, safe="")
-    return f"{mode}; filename=\"{safe.encode('ascii', 'ignore').decode('ascii') or 'file'}\"; filename*=UTF-8''{quoted}"
+    return f"{mode}; filename=\"{fallback}\"; filename*=UTF-8''{quoted}"

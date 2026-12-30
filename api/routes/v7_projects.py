@@ -1216,14 +1216,30 @@ def api_v7_delete_project_expense(
     return {"ok": True}
 
 
-@router.post("/projects/{project_id}/reports/generate")
+@router.post(
+    "/projects/{project_id}/reports/generate",
+    response_class=Response,
+    responses={
+        200: {
+            "description": "按 report_kind 单次返回对应的 Word (.docx) 或 Excel (.xlsx) 二进制文件流；响应头附 X-Report-Asset-Id 与 X-Report-Deliverable-Key。",
+            "content": {
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document": {
+                    "schema": {"type": "string", "format": "binary"}
+                },
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+                    "schema": {"type": "string", "format": "binary"}
+                },
+            },
+        }
+    },
+)
 def api_v7_generate_stage_report(
     project_id: str,
     body: StageReportBody,
     user=Depends(current_user),
     conn=Depends(db),
 ):
-    """按时间区间一键起草季度/中期/结项 Word 汇报或进度表/媒体清单 Excel（可选同步归档至项目档案）。"""
+    """按 report_kind 单次起草并直接返回 1 份阶段汇报文件流（quarterly/midterm/final → .docx；progress_table/media_list → .xlsx），可选同步归档至项目档案。"""
     from engine.v7 import stage_reports
     proj = require_v7_project(conn, user, project_id, write=bool(body.save_as_deliverable))
     try:
@@ -1263,7 +1279,16 @@ def api_v7_get_export_pack_job(project_id: str, job_id: str, user=Depends(curren
     return _public_export_job(info)
 
 
-@router.get("/projects/{project_id}/export-pack/jobs/{job_id}/download")
+@router.get(
+    "/projects/{project_id}/export-pack/jobs/{job_id}/download",
+    response_class=FileResponse,
+    responses={
+        200: {
+            "description": "已就绪的项目验收包 ZIP 文件流",
+            "content": {"application/zip": {"schema": {"type": "string", "format": "binary"}}},
+        }
+    },
+)
 def api_v7_download_export_pack_job(project_id: str, job_id: str, user=Depends(current_user), conn=Depends(db)):
     proj = require_v7_project(conn, user, project_id)
     _cleanup_expired_export_jobs()

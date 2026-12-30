@@ -245,6 +245,153 @@ def _extract_budget(md: str) -> tuple[dict, int, int, list[str]]:
     return budget, management_fee, tax, warns
 
 
+def _normalize_budget_category(raw_cat: str, activity_col: str, section: str) -> str:
+    """将申报书预算行里的费用类别归并为标准活账本科目。"""
+    cat = re.sub(r"\s+", "", str(raw_cat or "")).strip()
+    act = re.sub(r"\s+", "", str(activity_col or "")).strip()
+    sec = re.sub(r"\s+", "", str(section or "")).strip()
+
+    # 空占位符（如「/」「--」「—」）时取活动列（例如 管理费及税费 / 管理费 / 税费）
+    if not cat or cat in ("/", "--", "—", "-", "无"):
+        cat = act
+
+    if not cat or cat in ("/", "--", "—", "-", "无"):
+        return ""
+
+    if "人员劳务" in sec or any(k in cat for k in ("项目负责人", "项目社工", "人员劳务", "人员薪酬", "人员工资", "社工工资", "社工薪酬")):
+        return "人员薪酬"
+    if any(k in cat for k in ("广告", "宣传")):
+        return "广告宣传费"
+    if any(k in cat for k in ("活动物资", "物料费", "培训物资", "物资费")):
+        return "活动物资费"
+    if any(k in cat for k in ("劳务费", "教练劳务", "讲师费", "专业教练指导", "专家费")):
+        return "劳务费"
+    return cat
+
+
+def _parse_money_cell(cell: str) -> float | None:
+    s = str(cell or "").replace(",", "").replace("元", "").strip()
+    if not s or s in ("/", "--", "—", "-"):
+        return None
+    m = re.fullmatch(r"(\d+(?:\.\d+)?)", s)
+    if not m:
+        return None
+    try:
+        return float(m.group(1))
+    except ValueError:
+        return None
+
+
+def _extract_budget_lines(md: str) -> list[dict]:
+    """从申报书 Markdown 的预算表提取并归并预算科目明细（兼容 7 列与 8 列）。"""
+    lines = md.splitlines()
+    totals: dict[str, float] = {}
+    i = 0
+    while i < len(lines):
+        cells = _row_cells(lines[i])
+        headers = _header_index(cells) if cells else None
+        if not headers:
+            i += 1
+            continue
+        col_cat = -1
+        for k, h in enumerate(headers):
+            if "费用类别" in h:
+                col_cat = k
+                break
+        col_amt = -1
+        for k, h in enumerate(headers):
+            if h.startswith("金额") and "合计" not in h:
+                col_amt = k
+                break
+        if col_amt < 0:
+            for k, h in enumerate(headers):
+                if "金额" in h and "合计" not in h:
+                    col_amt = k
+                    break
+        if col_cat < 0 or col_amt < 0:
+            i += 1
+            continue
+
+        col_act = -1
+        for k, h in enumerate(headers):
+            if h == "活动" or ("活动" in h and k < col_cat):
+                col_act = k
+                break
+
+        section = ""
+        j = i + 1
+        while j < len(lines):
+            raw_cells = _row_cells(lines[j])
+            if not raw_cells:
+                break
+            row = [_clean_value(c) for c in raw_cells]
+            if _is_separator(row):
+                j += 1
+                continue
+            joined = "".join(row).strip()
+            if not joined:
+                j += 1
+                continue
+            first = row[0] if row else ""
+            # 停止于下一张非预算大表头
+            if any(h in row for h in ("指标明细", "预期量化指标")):
+                break
+            # 汇总行：结束当前预算表
+            if re.match(r"^(预算合计|总计|经费合计|项目总计|合计)$", first):
+                j += 1
+                break
+            # 小计行：跳过
+            if "小计" in first:
+                j += 1
+                continue
+            # 分区标题行：（1）业务活动支出 / （2）人员劳务支出 / （3）管理费及税费
+            if re.match(r"^[（(]\s*[1-9一二三四五]\s*[）)]", first):
+                section = first
+                # 若标题行本身在金额列带有金额（极少见），仅当无有效金额才跳过
+                if col_amt >= len(row) or _parse_money_cell(row[col_amt]) is None:
+                    j += 1
+                    continue
+
+            eff_act = col_act
+            eff_cat = col_cat
+            eff_amt = col_amt
+            # 兼容 Word 合并单元格导致的右移 1 列行（如「策略 | 子活动 | 费用类别 | 标准 | 数量 | 金额 | 合计 | 说明」）
+            if (
+                col_amt + 1 < len(row)
+                and _parse_money_cell(row[col_amt]) is None
+                and _parse_money_cell(row[col_amt + 1]) is not None
+                and col_cat + 2 < len(row)
+                and "元" in row[col_cat + 2]
+            ):
+                eff_act = col_act + 1 if col_act >= 0 else col_act
+                eff_cat = col_cat + 1
+                eff_amt = col_amt + 1
+
+            raw_cat = row[eff_cat] if 0 <= eff_cat < len(row) else ""
+            act_val = row[eff_act] if 0 <= eff_act < len(row) else ""
+            amt = _parse_money_cell(row[eff_amt]) if 0 <= eff_amt < len(row) else None
+            if amt is None and any(k in (act_val + raw_cat) for k in ("管理费", "税费", "税金")):
+                for c in reversed(row[eff_cat + 1 :]):
+                    cand = _parse_money_cell(c)
+                    if cand is not None:
+                        amt = cand
+                        break
+            if amt is None or amt <= 0:
+                j += 1
+                continue
+            cat = _normalize_budget_category(raw_cat, act_val, section)
+            if not cat:
+                j += 1
+                continue
+            totals[cat] = round(totals.get(cat, 0.0) + amt, 2)
+            j += 1
+        i = j
+    return [
+        {"category": cat, "planned_amount": amt, "sort_order": idx}
+        for idx, (cat, amt) in enumerate(totals.items())
+    ]
+
+
 def _budget_row_amount(md: str, names: tuple[str, ...]) -> int:
     """预算表里以 names 打头的行，取行内最后一个整数金额（合计列通常在最右）。"""
     for line in md.splitlines():
@@ -414,6 +561,11 @@ def markdown_to_project(md: str) -> tuple[dict, list[str]]:
 
     # ---- 预算 ----
     budget, management_fee, tax, budget_warns = _extract_budget(text)
+    budget_lines = _extract_budget_lines(text)
+    if budget_lines:
+        budget["items"] = budget_lines
+        if "total" not in budget:
+            budget["total"] = round(sum(b["planned_amount"] for b in budget_lines), 2)
     warnings.extend(budget_warns)
 
     # ---- 机构信息（申报单位表） ----
@@ -462,6 +614,7 @@ def markdown_to_project(md: str) -> tuple[dict, list[str]]:
         "parties": parties,
         "staff": {"leader": leader},
         "budget": budget,
+        "budget_lines": budget_lines,
         "indicators": indicators,
         "personnel": [],
         "tax": tax,

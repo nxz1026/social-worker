@@ -284,7 +284,16 @@ def api_public_desktop_latest():
     return JSONResponse(content=data, headers={"Cache-Control": "no-cache"})
 
 
-@router.get("/api/public/desktop/download/{filename}")
+@router.get(
+    "/api/public/desktop/download/{filename}",
+    response_class=FileResponse,
+    responses={
+        200: {
+            "description": "签名后的桌面安装包二进制流",
+            "content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}},
+        }
+    },
+)
 def api_public_desktop_download(filename: str):
     """下载签名后的桌面安装包（严格校验文件名防穿越）。"""
     raw = str(filename or "").strip()

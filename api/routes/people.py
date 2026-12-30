@@ -176,7 +176,16 @@ def api_people_by_activity(project: str, activity: str,
     return _respond(run)
 
 
-@router.get("/api/people/export")
+@router.get(
+    "/api/people/export",
+    response_class=Response,
+    responses={
+        200: {
+            "description": "人员通讯录 CSV 导出文件流",
+            "content": {"text/csv": {"schema": {"type": "string"}}},
+        }
+    },
+)
 def api_people_export(request: Request, status: str = "active",
                       user=Depends(require_admin), conn=Depends(db)):
     def run():
@@ -325,6 +334,18 @@ def api_people_note_edit(person_id: int, note_id: int, body: NoteEditBody, reque
         _write_gate(user)
         out = _people.update_note(conn, _actor(conn, user), person_id, note_id, body.content)
         _audit(conn, user, "people_note_edit", request, target=person_id,
+               detail={"note_id": note_id})
+        return out
+    return _respond(run)
+
+
+@router.delete("/api/people/{person_id}/notes/{note_id}")
+def api_people_note_delete(person_id: int, note_id: int, request: Request,
+                           user=Depends(current_user), conn=Depends(db)):
+    def run():
+        _write_gate(user)
+        out = _people.delete_note(conn, _actor(conn, user), person_id, note_id)
+        _audit(conn, user, "people_note_delete", request, target=person_id,
                detail={"note_id": note_id})
         return out
     return _respond(run)
