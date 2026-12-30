@@ -58,6 +58,7 @@ unit_profiles:
       post_pack: [brief, supervision, summary]
       finance_pack: [settlement, invoice_detail]
     deliverables:
+      - {key: catalog, seq: 0, prefix: "00-", name: 活动目录, kind: generated_doc, template: 目录.docx, export_pattern: "活动目录.docx", keywords: [活动目录, 归档目录, 目录]}
       - {key: plan, seq: 1, prefix: "01-", name: 活动计划, kind: generated_doc, template: 01计划书.docx, llm_task: plan, export_pattern: "01-活动计划书.docx"}
       - {key: notice, seq: 2, prefix: "02-", name: 活动通知, kind: generated_doc, template: 02活动通知.docx, llm_task: notice, export_pattern: "02-活动通知.docx"}
       - {key: signin, seq: 3, prefix: "03-", name: 签到表, kind: signed_scan, blank_template: 03签到表.docx, export_pattern: "03-签到表{ext}"}

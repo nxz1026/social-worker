@@ -241,6 +241,52 @@ export interface ProposalPreview {
   warnings: string[];
 }
 
+export interface GenerateCatalogPayload {
+  title?: string;
+  project_code?: string;
+  worker_names?: string;
+  leader_name?: string;
+  archiver?: string;
+  archive_date?: string;
+  force?: boolean;
+  save_as_deliverable?: boolean;
+}
+
+export interface GenerateCatalogResult {
+  ok: boolean;
+  unit_id: string;
+  filename: string;
+  asset: AssetItem | null;
+  deliverable: DeliverableItem | null;
+  meta: {
+    unit_id: string;
+    project_id: string;
+    suite_id: string;
+    title: string;
+    project_name: string;
+    project_code: string;
+    worker_names: string;
+    leader_name: string;
+    archiver: string;
+    archive_date: string;
+    archive_date_raw: string;
+    item_count: number;
+    archived_count: number;
+    items: Array<{
+      seq: number;
+      name: string;
+      key: string | null;
+      archiver: string;
+      remark: string;
+      archived: boolean;
+      na: boolean;
+    }>;
+  };
+  download_url: string;
+  asset_download_url?: string | null;
+  preview_url?: string | null;
+}
+
 export interface ExportPackJob {
   job_id: string;
   project_id?: string;
@@ -542,6 +588,12 @@ export const v7Api = {
     return apiFetch(`/v7/units/${encodeURIComponent(unitId)}/deliverables/${encodeURIComponent(key)}/rollback`, {
       method: 'POST',
       body: opts,
+    });
+  },
+  generateUnitCatalog(unitId: string, body: GenerateCatalogPayload = {}) {
+    return apiFetch<GenerateCatalogResult>(`/v7/units/${encodeURIComponent(unitId)}/catalog`, {
+      method: 'POST',
+      body,
     });
   },
   dismissAudit(unitId: string, ruleCode: string, fingerprint: string, reason = '已核实无误') {

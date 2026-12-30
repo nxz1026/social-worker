@@ -1,7 +1,7 @@
 # 社工工作台 v7 API 使用说明
 
 > **版本基线**：2026-12-29（纯 v7 架构 · Wave 1–4 全生态重构与加固版）  
-> **线上规模**：**117 个路径 / 143 个 OpenAPI 操作**（含阶段汇报、跨项目日历 `.ics`、财务总台账、统一机构资料中心、持久站内通知与活动 AI 海报/配图）  
+> **线上规模**：**118 个路径 / 145 个 OpenAPI 操作**（含阶段汇报、跨项目日历 `.ics`、财务总台账、统一机构资料中心、持久站内通知、活动 AI 海报/配图与活动目录生成/下载）  
 > **主机占位**：文中统一使用 `<host>` 表示部署域名，线上入口为 `https://<host>/sw-api`（本机回环 `http://127.0.0.1:8001`）。
 
 本文件为全站唯一 API 文档，`GET /api/public/api-doc.md` 直接返回本文件原文，**不要另建副本**。
@@ -114,7 +114,9 @@
 | `POST` | `/api/v7/units/{unit_id}/deliverables/{key}/rollback` | `editor` / `supervisor` / `admin` | 从 `history_asset_ids` 回滚交付物至上一版本（当前为 `wps_edited` 时返回 `409 WPS_LOCK_ROLLBACK`，需显式传 `{"force":true,"reason":"..."}`；写审计日志） |
 | `POST` | `/api/v7/units/{unit_id}/workflow` | `editor` / `supervisor` / `admin` | 审阅状态流转（`submit` / `approve` / `reject` / `reopen`；有红灯禁止 `submit`；`approve`/`reject` 限 `supervisor`/`admin` 且允许仅对项目只读的授权 `supervisor`（拒绝只读 API Key）；`approved` 状态仅 `supervisor`/`admin` 可 `reopen`；保密个案审阅通知仅发给 `case_owner_id`） |
 | `POST` | `/api/v7/units/{unit_id}/review-comments` | `editor` / `supervisor` / `admin` | 添加审阅或退回修改批注（持久化至 `v7_review_comments`） |
-| `GET` | `/api/v7/units/{unit_id}/export-zip` | 登录 | 导出单个服务单元归档包 `.zip` |
+| `POST` | `/api/v7/units/{unit_id}/catalog` | `editor` / `supervisor` / `admin` | 按单元标题、项目编号、社工/负责人与归档日期生成 15 项归档清单《活动目录.docx》（尊重 `wps_edited` 精修锁，默认 `409 WPS_LOCK_CONFLICT`，`force:true` 覆盖；支持 `save_as_deliverable:false` 仅生成） |
+| `GET` | `/api/v7/units/{unit_id}/catalog` | 登录 | 单独下载单元《活动目录.docx》（只读；优先返回未过期或人工精修定稿，否则实时生成；支持 `?refresh=true`、`?archive_date=...`、`?archiver=...`） |
+| `GET` | `/api/v7/units/{unit_id}/export-zip` | 登录 | 导出单个服务单元归档包 `.zip`（`activity` 单元默认自动附带 15 项《活动目录.docx》，若已有定稿则直接复用） |
 
 > **核心生成与保密说明**：
 > - `finance_pack`：自动生成决算表、发票明细表（>20 行动态扩行）与 `21-报销单.xlsx`（合并单元格安全 >6 行动态扩行 + 人民币大写金额）。
@@ -347,6 +349,7 @@ curl -X POST "https://<host>/sw-api/api/v7/units/<UNIT_ID>/deliverables/brief/wp
 - **统一机构资料中心**：`GET /api/kb/public/docs`、`POST .../upload`、`POST .../from-deliverable`、`DELETE .../doc/{token}`、`GET .../search`（PG `kb_documents` 上传即索引）。
 - **日历订阅与站内通知**：`GET /api/v7/calendar`、`GET /api/v7/calendar/ics-token`、`GET /api/v7/calendar/{token}.ics`、`GET /api/notifications`、`POST /api/notifications/read`。
 - **活动 AI 配图（`117/143`）**：新增 `POST /api/v7/units/{unit_id}/ai-image` 与 `ai_cover_image`（`ppt/jobs`），网关配置全部经环境变量或 `config/api.yaml` 注入。
+- **活动目录（`118/145`）**：单元 `activity` 交付物由 14 项扩展为 **15 项**（新增 `catalog` / `活动目录.docx`），新增 `POST /api/v7/units/{unit_id}/catalog` 与 `GET /api/v7/units/{unit_id}/catalog`（支持单独生成、单独下载、WPS 精修锁保护及随单元/项目导出包自动拉取）。
 
 ### 安全与质量加固要点（2026-12-29 · Batch A–C）
 - **保密个案全链路隔离**：`case_owner_id` 校验下沉 `require_v7_unit` / `can_access_unit`，覆盖列表、驾驶舱、财务、资产下载、导出包、`kb/from-deliverable`（禁止个案公开）与审阅通知。

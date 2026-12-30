@@ -25,6 +25,7 @@ from engine import invoice_report as _inv_report
 from engine import llm as _llm
 from engine import suites
 from . import blob_store as _blobs
+from . import catalog as _catalog
 from . import db as _db
 from . import repo as _repo
 from . import series_and_case as _series
@@ -183,6 +184,7 @@ def build_fill_data_from_facts(
         "项目负责人": str(facts.get("leader_name") or proj.get("leader_name") or ""),
         "执行社工": str(facts.get("worker_names") or proj.get("worker_names") or ""),
         "项目社工": str(facts.get("worker_names") or proj.get("worker_names") or ""),
+        "归档人": str(facts.get("worker_names") or proj.get("worker_names") or facts.get("leader_name") or proj.get("leader_name") or ""),
         "预计人数": str(facts["expected_count"]) if facts.get("expected_count") is not None else "",
         "实际人数": str(actual_count) if actual_count is not None else "",
         "志愿者人数": str(facts["volunteer_count"]) if facts.get("volunteer_count") is not None else "",
@@ -589,6 +591,12 @@ def plan_pack(
                 templates["invoice_detail"] = det_tpl.name
             else:
                 missing_templates.append("invoice_detail")
+        if wanted is not None and "catalog" in wanted:
+            planned_keys.append("catalog")
+            if _is_wps_protected(conn, pid, unit_id, "catalog", forced):
+                lock_conflicts.append("catalog")
+            cat_tpl = _catalog._resolve_catalog_template(suite_name, template_resolver=template_resolver)
+            templates["catalog"] = cat_tpl.name if cat_tpl is not None else "builtin:活动目录.docx"
     elif pk == "case_pack":
         for sp in profile.get("deliverables") or []:
             dkey = str(sp.get("key") or "")
@@ -1027,6 +1035,29 @@ def generate_finance_pack(
                     )
                 finally:
                     r_out_path.unlink(missing_ok=True)
+
+    # 4. 活动目录（仅当调用方显式指定 keys=['catalog'] 时生成，避免影响默认 finance_pack 集合）
+    if wanted is not None and "catalog" in wanted:
+        if _is_wps_protected(conn, pid, unit_id, "catalog", forced):
+            skipped_wps.append("catalog")
+        else:
+            cat_res = _catalog.generate_unit_catalog(
+                conn,
+                unit_id,
+                force="catalog" in forced,
+                save_as_deliverable=True,
+                template_resolver=template_resolver,
+                blobs_root=blobs_root,
+                uploaded_by=uploaded_by,
+            )
+            generated_list.append(
+                {
+                    "deliverable_key": "catalog",
+                    "asset_id": cat_res["asset"]["id"] if cat_res.get("asset") else None,
+                    "filename": cat_res["filename"],
+                    "deliverable": cat_res["deliverable"],
+                }
+            )
 
     return {
         "pack": "finance_pack",

@@ -153,6 +153,17 @@ project_deliverables:
   - 结项申请
   required: true
 activity_deliverables:
+- key: catalog
+  seq: 0
+  prefix: 00-
+  name: 活动目录
+  kind: generated_doc
+  template: 活动目录.docx
+  export_pattern: 活动目录.docx
+  keywords:
+  - 活动目录
+  - 归档目录
+  - 目录
 - key: plan
   seq: 1
   prefix: 01-
@@ -356,6 +367,7 @@ unit_profiles:
       - settlement
       - invoice_detail
     deliverables:
+    - catalog
     - plan
     - notice
     - signin

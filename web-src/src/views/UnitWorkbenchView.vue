@@ -702,7 +702,49 @@ async function runPack(packKind: string, style = '务实', keys?: string[]) {
   }
 }
 
+async function generateCatalog(force = false) {
+  if (!ws.value) return;
+  if (hasUnsavedChanges.value && canWrite.value) {
+    toast('检测到未保存改动，正在先自动保存…', 'info');
+    const savedOk = await saveFacts({ silent: true });
+    if (!savedOk || !ws.value) return;
+  }
+  busy.value = 'catalog';
+  try {
+    await v7Api.generateUnitCatalog(ws.value.unit.id, { force, save_as_deliverable: true });
+    toast('活动目录.docx 已生成（15 项归档清单）', 'ok');
+    await load();
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 409 && err.code === 'WPS_LOCK_CONFLICT') {
+      const ok = window.confirm('当前活动目录为 WPS 人工精修稿，确认覆盖并重新生成 15 项归档清单吗？（原稿会保留在历史版本中）');
+      if (ok) {
+        busy.value = '';
+        await generateCatalog(true);
+        return;
+      }
+    } else {
+      toast(err instanceof Error ? err.message : '生成活动目录失败', 'err');
+    }
+  } finally {
+    busy.value = '';
+  }
+}
+
+async function downloadCatalog() {
+  if (!ws.value) return;
+  try {
+    await apiDownloadUrl(`/v7/units/${encodeURIComponent(ws.value.unit.id)}/catalog`, '活动目录.docx');
+    toast('活动目录.docx 已开始下载', 'ok');
+  } catch (err) {
+    toast(err instanceof Error ? err.message : '下载活动目录失败', 'err');
+  }
+}
+
 async function runSingle(packKind: string, docKey: string, style = '务实') {
+  if (docKey === 'catalog' || packKind === 'catalog') {
+    await generateCatalog(false);
+    return;
+  }
   await runPack(packKind, style, [docKey]);
 }
 
@@ -937,17 +979,27 @@ onUnmounted(() => {
             <div v-if="showExportMenu" class="more-menu-pop">
               <button class="more-menu-item" type="button" @click="showExportMenu = false; exportLocal()">导出到桌面文件夹</button>
               <button class="more-menu-item" type="button" @click="showExportMenu = false; exportZip()">导出压缩包 (.zip)</button>
+              <button v-if="ws.unit.unit_kind !== 'case'" class="more-menu-item" type="button" @click="showExportMenu = false; downloadCatalog()">下载活动目录 (.docx)</button>
             </div>
           </div>
-          <button
-            v-else
-            class="btn sm"
-            :class="{ 'guide-spotlight': activeHighlight === 'export' }"
-            type="button"
-            @click="exportZip"
-          >
-            导出活动包 (.zip)
-          </button>
+          <template v-else>
+            <button
+              v-if="ws.unit.unit_kind !== 'case'"
+              class="btn sm"
+              type="button"
+              @click="downloadCatalog"
+            >
+              活动目录 (.docx)
+            </button>
+            <button
+              class="btn sm"
+              :class="{ 'guide-spotlight': activeHighlight === 'export' }"
+              type="button"
+              @click="exportZip"
+            >
+              导出活动包 (.zip)
+            </button>
+          </template>
         </div>
       </div>
 

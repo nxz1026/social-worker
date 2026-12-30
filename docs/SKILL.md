@@ -31,6 +31,7 @@
 | 服务单元工作台 / 软删恢复 | `GET /api/v7/units/{uid}` · `DELETE .../units/{uid}` · `POST .../restore` |
 | 收件箱投喂 / 批量确认 | `POST /api/v7/units/{uid}/inbox` · `POST .../inbox/batch-resolve` |
 | 显式交付物上传 / 标不适用 | `POST /api/v7/units/{uid}/deliverables/{key}/upload` · `PATCH .../status` |
+| 活动目录生成 / 单独下载（15 项） | `POST /api/v7/units/{uid}/catalog` · `GET /api/v7/units/{uid}/catalog` |
 | 小组动态加节 / 考勤矩阵 | `POST /api/v7/units/{uid}/sessions` · `GET .../attendance-matrix?format=json\|xlsx` |
 | 三脉冲打包 / 审阅流转 / 批注 | `POST .../packs/{pre_pack\|post_pack\|finance_pack\|case_pack}` · `POST .../workflow` · `POST .../review-comments` |
 | 批量审阅 / 阶段异步导出 | `POST /api/v7/projects/{pid}/units/batch-workflow` · `POST .../export-pack/jobs` |

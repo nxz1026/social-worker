@@ -115,6 +115,7 @@ const STYLE_OPTIONS = [
 const selectedStyle = ref('务实');
 
 function packKindForDocKey(key: string): string {
+  if (key === 'catalog') return 'catalog';
   if (PRE_KEYS.has(key)) return 'pre_pack';
   if (POST_KEYS.has(key)) return 'post_pack';
   return 'finance_pack';
@@ -210,6 +211,16 @@ async function downloadAsset(assetId?: string | null, filename?: string) {
     await apiDownloadUrl(`/v7/assets/${encodeURIComponent(assetId)}/download`, filename);
   } catch (err) {
     toast(err instanceof Error ? err.message : '下载失败', 'err');
+  }
+}
+
+async function downloadCatalogDocx() {
+  if (!props.unitId) return;
+  try {
+    await apiDownloadUrl(`/v7/units/${encodeURIComponent(props.unitId)}/catalog`, '活动目录.docx');
+    toast('活动目录.docx 已开始下载', 'ok');
+  } catch (err) {
+    toast(err instanceof Error ? err.message : '下载活动目录失败', 'err');
   }
 }
 
@@ -441,7 +452,27 @@ onUnmounted(() => window.removeEventListener('click', onDocClick));
               >
                 {{ busy === String(sp.key) ? '生成中…' : '单独生成' }}
               </button>
+              <button
+                v-else-if="String(sp.key) === 'catalog' && unitId"
+                class="btn sm"
+                type="button"
+                @click="downloadCatalogDocx"
+              >
+                下载目录
+              </button>
               <span v-else class="muted">—</span>
+
+              <div v-if="String(sp.key) === 'catalog' && unitId && !dlvByKey['catalog']?.current_asset_id" class="row" style="gap: 4px; flex-wrap: wrap;">
+                <button
+                  v-if="canWrite"
+                  class="btn ghost sm"
+                  type="button"
+                  title="即时生成并下载活动目录.docx"
+                  @click="downloadCatalogDocx"
+                >
+                  直接下载
+                </button>
+              </div>
 
               <div v-if="canWrite" class="row" style="gap: 4px; flex-wrap: wrap;">
                 <button

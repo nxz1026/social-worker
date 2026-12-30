@@ -256,6 +256,17 @@ class GenerateUnitImageBody(_StrictModel):
     model: str = Field(default="", max_length=120)
 
 
+class GenerateCatalogBody(_StrictModel):
+    title: str | None = Field(default=None, max_length=200, description="可选覆盖单元标题")
+    project_code: str | None = Field(default=None, max_length=100, description="可选覆盖项目/活动编号")
+    worker_names: str | None = Field(default=None, max_length=200, description="可选覆盖项目社工/执行社工")
+    leader_name: str | None = Field(default=None, max_length=200, description="可选覆盖项目负责人")
+    archiver: str | None = Field(default=None, max_length=200, description="可选覆盖归档人")
+    archive_date: str | None = Field(default=None, max_length=40, description="可选覆盖归档日期（YYYY-MM-DD 或中文日期）")
+    force: bool = Field(default=False, description="为 true 时允许覆盖 WPS 精修锁")
+    save_as_deliverable: bool = Field(default=True, description="是否保存为单元 catalog 交付物")
+
+
 INBOX_OPENAPI_EXTRA: dict[str, Any] = {
     "requestBody": {
         "required": True,

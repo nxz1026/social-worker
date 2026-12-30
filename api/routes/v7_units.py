@@ -12,7 +12,7 @@ from fastapi.responses import Response
 from api.deps import current_user, db
 from api.routes import client_ops as _client_ops
 from engine import suites
-from engine.v7 import audit_engine, blob_store, db as _db, exporter, inbox_pipeline, repo, series_and_case
+from engine.v7 import audit_engine, blob_store, catalog, db as _db, exporter, inbox_pipeline, repo, series_and_case
 from .v7_common import (
     can_access_unit,
     can_review_project,
@@ -29,6 +29,7 @@ from .v7_schemas import (
     AddNoteBody,
     CreateUnitBody,
     DeliverableStatusBody,
+    GenerateCatalogBody,
     PutParticipantsBody,
     ReviewCommentBody,
     UpdateFactsBody,
@@ -667,6 +668,130 @@ def api_v7_set_unit_deliverable_status(
     updated_unit = repo.update_unit(conn, unit_id, {"na_deliverables": sorted(na_set)})
     invalidate_v7_dashboard_cache()
     return {"ok": True, "unit": updated_unit, "deliverable": dlv}
+
+
+@router.post("/units/{unit_id}/catalog")
+def api_v7_generate_unit_catalog(
+    unit_id: str,
+    body: GenerateCatalogBody | None = None,
+    user=Depends(current_user),
+    conn=Depends(db),
+):
+    """按单元标题、项目编号、社工/负责人、归档日期生成 15 项归档清单《活动目录.docx》。"""
+    _unit, proj = require_v7_unit(conn, user, unit_id, write=True)
+    b = body or GenerateCatalogBody()
+    fallback_archiver = str(user.get("real_name") or user.get("username") or "")
+    try:
+        res = catalog.generate_unit_catalog(
+            conn,
+            unit_id,
+            title=b.title,
+            project_code=b.project_code,
+            worker_names=b.worker_names,
+            leader_name=b.leader_name,
+            archiver=b.archiver,
+            archive_date=b.archive_date,
+            force=b.force,
+            save_as_deliverable=b.save_as_deliverable,
+            blobs_root=v7_blobs_root(),
+            uploaded_by=str(user.get("username") or ""),
+            fallback_archiver=fallback_archiver,
+        )
+    except catalog.CatalogWpsLockError as exc:
+        raise HTTPException(
+            409,
+            {
+                "code": "WPS_LOCK_CONFLICT",
+                "message": str(exc),
+                "current_asset_id": exc.current_asset_id,
+                "current_sha256": exc.current_sha256,
+            },
+        ) from None
+    except FileNotFoundError as exc:
+        raise HTTPException(404, str(exc)) from None
+
+    _safe_audit(
+        conn,
+        user,
+        "v7_generate_catalog",
+        project=proj["slug"],
+        target=unit_id,
+        detail={
+            "save_as_deliverable": bool(b.save_as_deliverable),
+            "force": bool(b.force),
+            "item_count": res["meta"]["item_count"],
+            "archived_count": res["meta"]["archived_count"],
+        },
+    )
+    asset = res.get("asset")
+    aid = asset["id"] if isinstance(asset, dict) else None
+    return {
+        "ok": True,
+        "unit_id": unit_id,
+        "filename": res["filename"],
+        "asset": asset,
+        "deliverable": res.get("deliverable"),
+        "meta": res["meta"],
+        "download_url": f"/api/v7/units/{unit_id}/catalog",
+        "asset_download_url": f"/api/v7/assets/{aid}/download" if aid else None,
+        "preview_url": f"/api/v7/assets/{aid}/preview" if aid else None,
+    }
+
+
+@router.get("/units/{unit_id}/catalog")
+def api_v7_download_unit_catalog(
+    unit_id: str,
+    refresh: bool = False,
+    archive_date: str | None = None,
+    archiver: str | None = None,
+    user=Depends(current_user),
+    conn=Depends(db),
+):
+    """单独下载单元《活动目录.docx》（只读；优先返回最新未过期或人工精修定稿，否则实时生成）。"""
+    _unit, proj = require_v7_unit(conn, user, unit_id, write=False)
+    broot = v7_blobs_root()
+    docx_mime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+
+    if not refresh and not (archive_date and archive_date.strip()) and not (archiver and archiver.strip()):
+        existing = repo.get_deliverable(conn, proj["id"], catalog.CATALOG_DELIVERABLE_KEY, unit_id=unit_id)
+        if existing and existing.get("current_asset_id"):
+            asset = blob_store.get_asset(conn, existing["current_asset_id"])
+            if asset:
+                facts = repo.get_unit_facts(conn, unit_id) or {}
+                src = str(existing.get("source") or "")
+                is_manual = src in ("wps_edited", "manual_upload")
+                is_fresh = existing.get("based_on_facts_rev") == int(facts.get("facts_rev") or 1)
+                if is_manual or is_fresh:
+                    try:
+                        path = blob_store.blob_abs_path(asset["blob_rel_path"], blobs_root=broot)
+                    except ValueError:
+                        path = None
+                    if path is not None and path.is_file():
+                        return Response(
+                            content=path.read_bytes(),
+                            media_type=docx_mime,
+                            headers={
+                                "Content-Disposition": content_disposition(catalog.CATALOG_FILENAME),
+                                "ETag": f"\"{asset['sha256']}\"",
+                                "X-Content-Type-Options": "nosniff",
+                            },
+                        )
+
+    raw_bytes, _ctx = catalog.render_unit_catalog_docx(
+        conn,
+        unit_id,
+        archiver=archiver,
+        archive_date=archive_date,
+        fallback_archiver=str(user.get("real_name") or user.get("username") or ""),
+    )
+    return Response(
+        content=raw_bytes,
+        media_type=docx_mime,
+        headers={
+            "Content-Disposition": content_disposition(catalog.CATALOG_FILENAME),
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 @router.get("/units/{unit_id}/export-zip")

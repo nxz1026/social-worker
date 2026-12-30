@@ -16,6 +16,7 @@ from typing import Any
 from engine import suites
 from engine.common import atomic_write_bytes
 from . import blob_store as _blobs
+from . import catalog as _catalog
 from . import db as _db
 from . import repo as _repo
 
@@ -222,12 +223,30 @@ def _write_blob_to_zip(zf: zipfile.ZipFile, arcname: str, rel_path: str, blobs_r
         zf.writestr(arcname, _blobs.read_blob(rel_path, blobs_root=blobs_root))
 
 
+def _unit_needs_auto_catalog(
+    conn: Any,
+    unit: dict[str, Any],
+    plan: list[dict[str, Any]],
+) -> bool:
+    """检查单元导出包是否需要即时生成并附带 `活动目录.docx`（不覆盖已保存/精修的定稿，跳过 na 与 case）。"""
+    if any(e.get("deliverable_key") == _catalog.CATALOG_DELIVERABLE_KEY and e.get("role") == "primary" for e in plan):
+        return False
+    na_set = {str(x).strip() for x in (unit.get("na_deliverables") or []) if str(x).strip()}
+    if _catalog.CATALOG_DELIVERABLE_KEY in na_set:
+        return False
+    proj = _repo.get_project(conn, unit["project_id"]) or {}
+    suite_name = str(proj.get("suite_id") or suites.DEFAULT_SUITE_NAME)
+    profile = suites.suite_unit_profile(suite_name, unit_kind=str(unit.get("unit_kind") or "activity"))
+    return any(str(s.get("key") or "") == _catalog.CATALOG_DELIVERABLE_KEY for s in (profile.get("deliverables") or []))
+
+
 def export_unit_zip(
     conn: Any,
     unit_id: str,
     target: Path | str | BytesIO,
     *,
     blobs_root: Path | str | None = None,
+    include_catalog: bool = True,
 ) -> dict[str, Any]:
     """将单个服务单元打包为标准中文编号目录 ZIP（流式写入磁盘目标，原子落盘）。"""
     import os
@@ -238,6 +257,11 @@ def export_unit_zip(
         raise FileNotFoundError(f"服务单元不存在：{unit_id}")
     root_name = _unit_export_folder_name(unit)
     plan = build_unit_export_plan(conn, unit_id)
+    auto_catalog_bytes: bytes | None = None
+    if include_catalog and _unit_needs_auto_catalog(conn, unit, plan):
+        auto_catalog_bytes, _ctx = _catalog.render_unit_catalog_docx(conn, unit_id)
+
+    files_list = ([_catalog.CATALOG_FILENAME] if auto_catalog_bytes is not None else []) + [e["rel_path"] for e in plan]
 
     if isinstance(target, (Path, str)):
         dst = Path(target)
@@ -247,6 +271,8 @@ def export_unit_zip(
         tmp_path = Path(tmp_name)
         try:
             with zipfile.ZipFile(tmp_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                if auto_catalog_bytes is not None:
+                    zf.writestr(f"{root_name}/{_catalog.CATALOG_FILENAME}", auto_catalog_bytes)
                 for entry in plan:
                     _write_blob_to_zip(zf, f"{root_name}/{entry['rel_path']}", entry["blob_rel_path"], blobs_root)
             os.replace(tmp_path, dst)
@@ -255,13 +281,15 @@ def export_unit_zip(
             raise
     else:
         with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            if auto_catalog_bytes is not None:
+                zf.writestr(f"{root_name}/{_catalog.CATALOG_FILENAME}", auto_catalog_bytes)
             for entry in plan:
                 _write_blob_to_zip(zf, f"{root_name}/{entry['rel_path']}", entry["blob_rel_path"], blobs_root)
     return {
         "unit_id": unit_id,
         "root_name": root_name,
-        "file_count": len(plan),
-        "files": [e["rel_path"] for e in plan],
+        "file_count": len(files_list),
+        "files": files_list,
     }
 
 
@@ -315,6 +343,7 @@ def export_project_zip(
     date_start: str | None = None,
     date_end: str | None = None,
     unit_ids: list[str] | None = None,
+    include_catalog: bool = True,
 ) -> dict[str, Any]:
     """将整项目按 `方案/协议/报告/其他` + `活动/<seq>-<title>/` 实时物化为验收 ZIP，含自评报告。"""
     proj = _repo.get_project(conn, project_id)
@@ -383,6 +412,13 @@ def export_project_zip(
                 seq += 1
             used_folders.add(folder)
             plan = build_unit_export_plan(conn, u["id"])
+            unit_file_count = len(plan)
+            if include_catalog and _unit_needs_auto_catalog(conn, u, plan):
+                cat_bytes, _ctx = _catalog.render_unit_catalog_docx(conn, u["id"])
+                rel = _unique_rel_path(f"活动/{folder}/{_catalog.CATALOG_FILENAME}", taken)
+                zf.writestr(rel, cat_bytes)
+                written_files.append(rel)
+                unit_file_count += 1
             for entry in plan:
                 rel = _unique_rel_path(f"活动/{folder}/{entry['rel_path']}", taken)
                 _write_blob_to_zip(zf, rel, entry["blob_rel_path"], blobs_root)
@@ -395,7 +431,7 @@ def export_project_zip(
                     "title": str(u.get("title") or ""),
                     "code": str(u.get("code") or ""),
                     "workflow_stage": str(u.get("workflow_stage") or "draft"),
-                    "file_count": len(plan),
+                    "file_count": unit_file_count,
                 }
             )
 

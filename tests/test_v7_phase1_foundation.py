@@ -155,7 +155,9 @@ def test_suite_v2_validation_and_polymorphic_profiles():
         assert len(proj_dlvs) == 19
 
         act_prof = suites.suite_unit_profile(name, "activity")
-        assert len(act_prof["deliverables"]) == 14
+        assert len(act_prof["deliverables"]) == 15
+        cat_spec = next((d for d in act_prof["deliverables"] if d["key"] == "catalog"), None)
+        assert cat_spec is not None and cat_spec.get("export_pattern") == "活动目录.docx"
         assert set(act_prof["packs"].keys()) == {"pre_pack", "post_pack", "finance_pack"}
 
         grp_prof = suites.suite_unit_profile(name, "group")
