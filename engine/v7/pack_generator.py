@@ -28,6 +28,7 @@ from . import blob_store as _blobs
 from . import catalog as _catalog
 from . import db as _db
 from . import repo as _repo
+from . import satisfaction as _satisfaction
 from . import series_and_case as _series
 
 log = logging.getLogger("socialwork.v7.packs")
@@ -570,6 +571,14 @@ def plan_pack(
                 templates[dkey] = tpl_path.name
             if use_llm and llm_task and dkey not in lock_conflicts and dkey not in missing_templates:
                 llm_calls.append(dkey)
+        if pk == "post_pack" and (wanted is None or "satisfaction_summary" in wanted):
+            sat_spec = spec_map.get("satisfaction_summary")
+            if sat_spec:
+                planned_keys.append("satisfaction_summary")
+                if _is_wps_protected(conn, pid, unit_id, "satisfaction_summary", forced):
+                    lock_conflicts.append("satisfaction_summary")
+                sat_tpl = _resolve_template(suite_name, str(sat_spec.get("template") or "满意度测评汇总表.docx"), template_resolver)
+                templates["satisfaction_summary"] = sat_tpl.name if sat_tpl is not None else "builtin:满意度测评汇总表.docx"
     elif pk == "finance_pack":
         if wanted is None or "settlement" in wanted:
             s_spec = spec_map.get("settlement")
@@ -852,26 +861,35 @@ def generate_post_pack(
         for tp in tmp_imgs:
             tp.unlink(missing_ok=True)
 
-    # 2. 满意度测评汇总表（若套系含模板则确定性填充生成）
-    sat_spec = spec_map.get("satisfaction_summary") if (wanted is None or "satisfaction_summary" in wanted) else None
-    if sat_spec and not _is_wps_protected(conn, pid, unit_id, "satisfaction_summary", forced):
-        sat_tpl = _resolve_template(suite_name, str(sat_spec.get("template") or "满意度测评汇总表.docx"), template_resolver)
-        if sat_tpl is not None and sat_tpl.is_file():
-            sat_name = str(sat_spec.get("export_pattern") or "05-满意度测评汇总表.docx").replace("{ext}", sat_tpl.suffix.lower())
-            generated_list.append(
-                _render_and_store(
+    # 2. 满意度测评汇总表（调用 v7 satisfaction 引擎：显式指定时无数据报错；全量 post_pack 仅在已有分值或明细时生成）
+    explicit_sat = wanted is not None and "satisfaction_summary" in wanted
+    sat_spec = spec_map.get("satisfaction_summary") if (wanted is None or explicit_sat) else None
+    if sat_spec:
+        if _is_wps_protected(conn, pid, unit_id, "satisfaction_summary", forced):
+            skipped_wps.append("satisfaction_summary")
+        else:
+            sat_entries = _satisfaction.get_unit_satisfaction_entries(conn, unit_id)
+            has_sat_data = bool(
+                any(_satisfaction._score_of(e) is not None for e in sat_entries)
+                or (facts.get("questionnaire_count") and facts.get("satisfaction_score") is not None)
+            )
+            if explicit_sat or has_sat_data:
+                sat_res = _satisfaction.fill_unit_satisfaction_summary(
                     conn,
-                    project_id=pid,
-                    unit_id=unit_id,
-                    deliverable_key="satisfaction_summary",
-                    tpl_path=sat_tpl,
-                    export_name=sat_name,
-                    fill_data=base_data,
-                    facts=facts,
+                    unit_id,
+                    force="satisfaction_summary" in forced,
+                    template_resolver=template_resolver,
                     blobs_root=blobs_root,
                     uploaded_by=uploaded_by,
                 )
-            )
+                generated_list.append(
+                    {
+                        "deliverable_key": "satisfaction_summary",
+                        "asset_id": sat_res["asset"]["id"],
+                        "filename": sat_res["filename"],
+                        "deliverable": sat_res["deliverable"],
+                    }
+                )
 
     return {
         "pack": "post_pack",

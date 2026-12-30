@@ -363,6 +363,7 @@ unit_profiles:
       - brief
       - supervision
       - summary
+      - satisfaction_summary
       finance_pack:
       - settlement
       - invoice_detail

@@ -112,7 +112,7 @@ async def api_v7_ingest_inbox(
                 and float(item.get("confidence") or 0.0) >= 0.8
             ):
                 try:
-                    item = inbox_pipeline.resolve_inbox_item(conn, item["id"], decision="apply")
+                    item = inbox_pipeline.resolve_inbox_item(conn, item["id"], decision="apply", blobs_root=broot)
                 except Exception as exc:
                     log.debug("收件箱自动入账跳过 (%s): %s", item.get("id"), exc)
                     try:
@@ -188,6 +188,7 @@ def api_v7_resolve_inbox(
             decision=decision,
             override_action=override,
             resolved_by=str(user.get("username") or ""),
+            blobs_root=v7_blobs_root(),
         )
     except PermissionError as exc:
         raise HTTPException(403, str(exc)) from None

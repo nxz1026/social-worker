@@ -514,29 +514,48 @@ def _ingest_pdf_file(
     uploaded_by: str,
     wl: tuple[str, ...] | set[str],
     blobs_root: Path | str | None,
-) -> tuple[str, str, float, dict[str, Any]]:
+    ocr_fn: Callable[[bytes], str] | None = None,
+) -> tuple[str, str, float, dict[str, Any], str]:
     eff_mime = mime_type or "application/pdf"
+    page1_ocr = ""
     inv_info = _parse_invoice_bytes(data, filename, "")
+    signed_key = _match_signed_key(filename, "")
+
+    # 仅凭文件名未命中时，提取 PDF 首页文本/OCR（兼容无文本层 1-bit 扫描 PDF）
+    if inv_info is None and not signed_key:
+        try:
+            from . import satisfaction as _sat
+
+            raw_ocr = _sat.extract_pdf_page1_ocr(data, filename, ocr_fn=ocr_fn)
+            page1_ocr = mask_high_risk_pii(raw_ocr) if raw_ocr else ""
+        except Exception as exc:
+            log.debug("PDF 首页 OCR 提取跳过 (%s): %s", filename, exc)
+            page1_ocr = ""
+        if page1_ocr:
+            inv_info = _parse_invoice_bytes(data, filename, page1_ocr)
+            signed_key = _match_signed_key(filename, page1_ocr)
+
+    ocr_stored = page1_ocr[:2000]
     if inv_info is not None:
-        return _store_invoice_asset(
+        aid, kind, conf, prop = _store_invoice_asset(
             conn, data=data, filename=filename, pid=pid, uid=uid, mime_type=eff_mime,
-            media_kind="pdf", uploaded_by=uploaded_by, ocr_text="",
+            media_kind="pdf", uploaded_by=uploaded_by, ocr_text=ocr_stored,
             inv_info=inv_info, wl=wl, blobs_root=blobs_root,
         )
-    signed_key = _match_signed_key(filename, "")
+        return aid, kind, conf, prop, ocr_stored
     if signed_key:
         asset = _blobs.put_blob(
             conn, data, orig_filename=filename, project_id=pid, unit_id=uid,
             mime_type=eff_mime, media_kind="pdf", uploaded_by=uploaded_by,
-            extracted_meta={"signed_for": signed_key}, blobs_root=blobs_root,
+            ocr_text=ocr_stored, extracted_meta={"signed_for": signed_key}, blobs_root=blobs_root,
         )
-        return asset["id"], "signed_scan", 0.90, {"bind_signed": {"deliverable_key": signed_key, "asset_id": asset["id"]}}
+        return asset["id"], "signed_scan", 0.90, {"bind_signed": {"deliverable_key": signed_key, "asset_id": asset["id"]}}, ocr_stored
     asset = _blobs.put_blob(
         conn, data, orig_filename=filename, project_id=pid, unit_id=uid,
         mime_type=eff_mime, media_kind="pdf", uploaded_by=uploaded_by,
-        extracted_meta={"collection_key": "extra_evidence"}, blobs_root=blobs_root,
+        ocr_text=ocr_stored, extracted_meta={"collection_key": "extra_evidence"}, blobs_root=blobs_root,
     )
-    return asset["id"], "doc", 0.75, {"collection_key": "extra_evidence"}
+    return asset["id"], "doc", 0.75, {"collection_key": "extra_evidence"}, ocr_stored
 
 
 def ingest_inbox_item(
@@ -595,10 +614,12 @@ def ingest_inbox_item(
                 blobs_root=blobs_root,
             )
         elif media_kind == "pdf":
-            asset_id, detected_kind, confidence, proposed = _ingest_pdf_file(
+            asset_id, detected_kind, confidence, proposed, pdf_ocr = _ingest_pdf_file(
                 conn, data=data, filename=filename, pid=pid, uid=uid, mime_type=mime_type,
-                uploaded_by=uploaded_by, wl=wl, blobs_root=blobs_root,
+                uploaded_by=uploaded_by, wl=wl, blobs_root=blobs_root, ocr_fn=ocr_fn,
             )
+            if pdf_ocr and not stored_text:
+                stored_text = pdf_ocr
         elif ext in _OFFICE_EXTS:
             detected_kind = "doc"
             dkey = _match_office_deliverable_key(filename, suite_name, unit_kind)
@@ -642,7 +663,7 @@ def ingest_inbox_item(
         proposed_action=proposed, created_by=uploaded_by,
     )
     if auto_apply and unit is not None and not warnings:
-        item = resolve_inbox_item(conn, item["id"], decision="apply", resolved_by=uploaded_by)
+        item = resolve_inbox_item(conn, item["id"], decision="apply", resolved_by=uploaded_by, blobs_root=blobs_root)
     return item
 
 
@@ -674,6 +695,7 @@ def resolve_inbox_item(
     decision: str = "apply",
     override_action: dict[str, Any] | None = None,
     resolved_by: str = "",
+    blobs_root: Path | str | None = None,
 ) -> dict[str, Any]:
     """确认采纳或忽略收件箱提议，落库 `notes / facts / expenses / deliverables`。"""
     lock_sql = (
@@ -841,6 +863,20 @@ def resolve_inbox_item(
             _db.fetchone_dict(conn, "SELECT * FROM v7_inbox_items WHERE id = %s", (inbox_id,))
         ) or row
     conn.commit()
+    # 若绑定了签到表 / 满意度问卷扫描件，commit 后防御性自动触发人数/分数识别（不影响主绑定）
+    if uid and isinstance(bind_sig, dict) and bind_sig.get("deliverable_key") and bind_sig.get("asset_id"):
+        sig_key = str(bind_sig["deliverable_key"])
+        sig_aid = str(bind_sig["asset_id"])
+        if sig_key in ("signin", "satisfaction_raw"):
+            try:
+                from . import satisfaction as _sat
+
+                if sig_key == "signin":
+                    _sat.scan_unit_signin(conn, uid, asset_id=sig_aid, apply_to_facts=True, blobs_root=blobs_root, uploaded_by=resolved_by)
+                else:
+                    _sat.scan_unit_satisfaction(conn, uid, asset_id=sig_aid, auto_fill=True, blobs_root=blobs_root, uploaded_by=resolved_by)
+            except Exception as exc:
+                log.warning("收件箱绑定后自动扫描跳过 (%s/%s): %s", uid, sig_key, exc)
     return _hydrate_inbox_row(
         _db.fetchone_dict(conn, "SELECT * FROM v7_inbox_items WHERE id = %s", (inbox_id,))
     ) or row

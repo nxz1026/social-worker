@@ -287,6 +287,33 @@ export interface GenerateCatalogResult {
   preview_url?: string | null;
 }
 
+export interface SatisfactionEntry {
+  file: string;
+  page?: number | null;
+  score: number | null;
+  satisfied?: boolean | null;
+  dims?: number[] | null;
+  gains?: string[];
+  opinion?: string;
+  blank?: boolean;
+  method?: string;
+}
+
+export interface SatisfactionResponse {
+  unit_id: string;
+  entries: SatisfactionEntry[];
+  stats: Record<string, unknown>;
+  detail_rows: Array<Record<string, string>>;
+  facts: {
+    actual_count: number | null;
+    questionnaire_count: number | null;
+    satisfaction_score: number | null;
+    facts_rev?: number;
+  };
+  summary_deliverable: (DeliverableItem & { download_url?: string | null; preview_url?: string | null }) | null;
+  warnings?: string[];
+}
+
 export interface ExportPackJob {
   job_id: string;
   project_id?: string;
@@ -595,6 +622,36 @@ export const v7Api = {
       method: 'POST',
       body,
     });
+  },
+  getUnitSatisfaction(unitId: string) {
+    return apiFetch<SatisfactionResponse>(`/v7/units/${encodeURIComponent(unitId)}/satisfaction`);
+  },
+  putUnitSatisfaction(unitId: string, entries: SatisfactionEntry[], opts: { auto_fill?: boolean; force_fill?: boolean } = {}) {
+    return apiFetch<SatisfactionResponse & { ok: boolean; audit: AuditReport }>(
+      `/v7/units/${encodeURIComponent(unitId)}/satisfaction`,
+      { method: 'PUT', body: { entries, ...opts } },
+    );
+  },
+  scanUnitSatisfaction(
+    unitId: string,
+    body: { asset_id?: string; use_vlm?: boolean; overwrite_manual?: boolean; auto_fill?: boolean; force_fill?: boolean } = {},
+  ) {
+    return apiFetch<SatisfactionResponse & { ok: boolean; page_count: number; valid_count: number; blank_count: number; audit: AuditReport }>(
+      `/v7/units/${encodeURIComponent(unitId)}/satisfaction/scan`,
+      { method: 'POST', body },
+    );
+  },
+  fillUnitSatisfaction(unitId: string, force = false) {
+    return apiFetch<{ ok: boolean; unit_id: string; filename: string; download_url: string | null; preview_url: string | null; stats: Record<string, unknown> }>(
+      `/v7/units/${encodeURIComponent(unitId)}/satisfaction/fill`,
+      { method: 'POST', body: { force } },
+    );
+  },
+  scanUnitSignin(unitId: string, body: { asset_id?: string; apply_to_facts?: boolean } = {}) {
+    return apiFetch<{ ok: boolean; unit_id: string; page_count: number; per_page_counts: number[]; detected_count: number; method: string; facts_updated: boolean; audit: AuditReport }>(
+      `/v7/units/${encodeURIComponent(unitId)}/signin/scan`,
+      { method: 'POST', body },
+    );
   },
   dismissAudit(unitId: string, ruleCode: string, fingerprint: string, reason = '已核实无误') {
     return apiFetch<{ audit: AuditReport }>(

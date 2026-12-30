@@ -1,7 +1,7 @@
 # 社工工作台 v7 API 使用说明
 
 > **版本基线**：2026-12-29（纯 v7 架构 · Wave 1–4 全生态重构与加固版）  
-> **线上规模**：**118 个路径 / 145 个 OpenAPI 操作**（含阶段汇报、跨项目日历 `.ics`、财务总台账、统一机构资料中心、持久站内通知、活动 AI 海报/配图与活动目录生成/下载）  
+> **线上规模**：**122 个路径 / 150 个 OpenAPI 操作**（含阶段汇报、跨项目日历 `.ics`、财务总台账、统一机构资料中心、持久站内通知、活动 AI 海报/配图、活动目录及满意度/签到扫描识别统计）  
 > **主机占位**：文中统一使用 `<host>` 表示部署域名，线上入口为 `https://<host>/sw-api`（本机回环 `http://127.0.0.1:8001`）。
 
 本文件为全站唯一 API 文档，`GET /api/public/api-doc.md` 直接返回本文件原文，**不要另建副本**。
@@ -108,7 +108,7 @@
 | `POST` | `/api/v7/units/{unit_id}/sessions` | `editor` / `supervisor` / `admin` | 小组单元动态新增节次（`group_session`） |
 | `GET` | `/api/v7/units/{unit_id}/attendance-matrix` | 登录 | 小组跨节次出勤矩阵（`?format=json\|xlsx`） |
 | `POST` | `/api/v7/units/{unit_id}/packs/{pack_kind}` | `editor` / `supervisor` / `admin` | 触发三脉冲同源生成：`pre_pack` / `post_pack` / `finance_pack` / `case_pack`（均尊重 `source='wps_edited'` 精修锁；支持 `dry_run`、`keys`、`use_llm:false`、`de_ai`、`force_overwrite_keys`、`style`） |
-| `POST` | `/api/v7/units/{unit_id}/deliverables/{deliverable_key}/upload` | `editor` / `supervisor` / `admin` | 显式上传交付物文件（支持 `slot=primary\|signed` 区分原件与签字件） |
+| `POST` | `/api/v7/units/{unit_id}/deliverables/{deliverable_key}/upload` | `editor` / `supervisor` / `admin` | 显式上传交付物文件（支持 `slot=primary\|signed` 区分原件与签字件；上传 `signin` / `satisfaction_raw` PDF 或图片时自动触发扫描识别，写回 `actual_count` / `questionnaire_count` / `satisfaction_score` 并生成 `05-满意度测评汇总表.docx`） |
 | `PATCH` | `/api/v7/units/{unit_id}/deliverables/{deliverable_key}/status` | `editor` / `supervisor` / `admin` | 标记单元交付物状态（`active` / `na` 不适用） |
 | `POST` | `/api/v7/units/{unit_id}/deliverables/{key}/wps-sync` | `editor` / `supervisor` / `admin` | WPS 精修回传（支持 `expected_sha256` 并发冲突保护，不匹配返回 `409`；写 `source='wps_edited'` 锁定） |
 | `POST` | `/api/v7/units/{unit_id}/deliverables/{key}/rollback` | `editor` / `supervisor` / `admin` | 从 `history_asset_ids` 回滚交付物至上一版本（当前为 `wps_edited` 时返回 `409 WPS_LOCK_ROLLBACK`，需显式传 `{"force":true,"reason":"..."}`；写审计日志） |
@@ -116,11 +116,16 @@
 | `POST` | `/api/v7/units/{unit_id}/review-comments` | `editor` / `supervisor` / `admin` | 添加审阅或退回修改批注（持久化至 `v7_review_comments`） |
 | `POST` | `/api/v7/units/{unit_id}/catalog` | `editor` / `supervisor` / `admin` | 按单元标题、项目编号、社工/负责人与归档日期生成 15 项归档清单《活动目录.docx》（尊重 `wps_edited` 精修锁，默认 `409 WPS_LOCK_CONFLICT`，`force:true` 覆盖；支持 `save_as_deliverable:false` 仅生成） |
 | `GET` | `/api/v7/units/{unit_id}/catalog` | 登录 | 单独下载单元《活动目录.docx》（只读；优先返回未过期或人工精修定稿，否则实时生成；支持 `?refresh=true`、`?archive_date=...`、`?archiver=...`） |
+| `GET` | `/api/v7/units/{unit_id}/satisfaction` | 登录 | 只读查询单元满意度明细、统计摘要、事实卡分值及 `05-满意度测评汇总表.docx` 交付物信息 |
+| `PUT` | `/api/v7/units/{unit_id}/satisfaction` | `editor` / `supervisor` / `admin` | 人工录分 / 校对问卷分数明细，同步事实卡 `questionnaire_count` / `satisfaction_score`（支持 `auto_fill:true` 自动重生成汇总表） |
+| `POST` | `/api/v7/units/{unit_id}/satisfaction/scan` | `editor` / `supervisor` / `admin` | 触发满意度问卷扫描件识别（5 题打勾 OMR 优先，手写总分仅裁切底部「总计」条带交多模态拼图识别，降级本地 OCR），同步事实卡并默认生成 `05-满意度测评汇总表.docx` |
+| `POST` | `/api/v7/units/{unit_id}/satisfaction/fill` | `editor` / `supervisor` / `admin` | 按已保存分数明细（或事实卡均分/份数）渲染并落库 `05-满意度测评汇总表.docx`（尊重 `wps_edited` 精修锁，默认 `409 WPS_LOCK_CONFLICT`，`force:true` 覆盖） |
+| `POST` | `/api/v7/units/{unit_id}/signin/scan` | `editor` / `supervisor` / `admin` | 触发签到表扫描件识别（表格网格去线 + 姓名列墨迹判定，无网格回退 OCR）并将识别人数回写 `facts.actual_count` |
 | `GET` | `/api/v7/units/{unit_id}/export-zip` | 登录 | 导出单个服务单元归档包 `.zip`（`activity` 单元默认自动附带 15 项《活动目录.docx》，若已有定稿则直接复用） |
 
 > **核心生成与保密说明**：
 > - `finance_pack`：自动生成决算表、发票明细表（>20 行动态扩行）与 `21-报销单.xlsx`（合并单元格安全 >6 行动态扩行 + 人民币大写金额）。
-> - `post_pack`：生成简报、监督记录、总结及 `05-满意度测评汇总表.docx`；既无活动内容（实到/满意度/亮点/速记）又无活动照片则返回 `400`。
+> - `post_pack`：生成简报、监督记录、总结，以及**在已有问卷分数明细或事实卡满意度值时**生成 `05-满意度测评汇总表.docx`（显式传 `keys:["satisfaction_summary"]` 时无分数数据返回 `400`）；既无活动内容（实到/满意度/亮点/速记）又无活动照片则返回 `400`。
 > - `case` 保密个案：支持 `case_stage` 6 阶段推进；当指定 `case_owner_id` 时，仅 `admin`、该项目 `supervisor` 与责任社工本人可访问（其余角色返回 `403`）。
 
 ### 3.3 收件箱、资产池与红黄灯体检
@@ -350,6 +355,7 @@ curl -X POST "https://<host>/sw-api/api/v7/units/<UNIT_ID>/deliverables/brief/wp
 - **日历订阅与站内通知**：`GET /api/v7/calendar`、`GET /api/v7/calendar/ics-token`、`GET /api/v7/calendar/{token}.ics`、`GET /api/notifications`、`POST /api/notifications/read`。
 - **活动 AI 配图（`117/143`）**：新增 `POST /api/v7/units/{unit_id}/ai-image` 与 `ai_cover_image`（`ppt/jobs`），网关配置全部经环境变量或 `config/api.yaml` 注入。
 - **活动目录（`118/145`）**：单元 `activity` 交付物由 14 项扩展为 **15 项**（新增 `catalog` / `活动目录.docx`），新增 `POST /api/v7/units/{unit_id}/catalog` 与 `GET /api/v7/units/{unit_id}/catalog`（支持单独生成、单独下载、WPS 精修锁保护及随单元/项目导出包自动拉取）。
+- **满意度统计与扫描识别链路（`122/150`）**：迁移 v6 满意度统计与 `05-满意度测评汇总表.docx` 渲染至 v7，新增 `GET/PUT /api/v7/units/{unit_id}/satisfaction`、`POST .../satisfaction/scan`、`POST .../satisfaction/fill`、`POST .../signin/scan`；上传 `signin` / `satisfaction_raw` 与收件箱投喂纯图像扫描 PDF 均接入首页 OCR 与自动识别统计，修正 `post_pack` 预演与生成对齐。
 
 ### 安全与质量加固要点（2026-12-29 · Batch A–C）
 - **保密个案全链路隔离**：`case_owner_id` 校验下沉 `require_v7_unit` / `can_access_unit`，覆盖列表、驾驶舱、财务、资产下载、导出包、`kb/from-deliverable`（禁止个案公开）与审阅通知。

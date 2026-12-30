@@ -126,7 +126,7 @@ function isPostBlocked(packKind: string): boolean {
 }
 
 const PRE_KEYS = new Set(['plan', 'notice', 'signin', 'satisfaction_raw']);
-const POST_KEYS = new Set(['brief', 'supervision', 'summary']);
+const POST_KEYS = new Set(['brief', 'supervision', 'summary', 'satisfaction_summary']);
 const STAGE_TO_PACK: Record<string, string> = {
   pre: 'pre_pack',
   post: 'post_pack',

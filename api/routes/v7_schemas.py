@@ -267,6 +267,41 @@ class GenerateCatalogBody(_StrictModel):
     save_as_deliverable: bool = Field(default=True, description="是否保存为单元 catalog 交付物")
 
 
+class SatisfactionEntryBody(_StrictModel):
+    file: str = Field(..., min_length=1, max_length=200)
+    page: int | None = None
+    score: float | None = Field(default=None, ge=0, le=100)
+    satisfied: bool | None = None
+    dims: list[float] | None = None
+    gains: list[str] | None = None
+    opinion: str = ""
+    blank: bool = False
+    method: str = "manual"
+
+
+class PutSatisfactionBody(_StrictModel):
+    entries: list[SatisfactionEntryBody]
+    auto_fill: bool = False
+    force_fill: bool = False
+
+
+class ScanSatisfactionBody(_StrictModel):
+    asset_id: str | None = None
+    use_vlm: bool = True
+    overwrite_manual: bool = False
+    auto_fill: bool = True
+    force_fill: bool = False
+
+
+class FillSatisfactionBody(_StrictModel):
+    force: bool = False
+
+
+class ScanSigninBody(_StrictModel):
+    asset_id: str | None = None
+    apply_to_facts: bool = True
+
+
 INBOX_OPENAPI_EXTRA: dict[str, Any] = {
     "requestBody": {
         "required": True,

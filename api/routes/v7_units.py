@@ -7,12 +7,14 @@ from io import BytesIO
 from typing import Any
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
 
+from api import user_creds as _user_creds
 from api.deps import current_user, db
 from api.routes import client_ops as _client_ops
 from engine import suites
-from engine.v7 import audit_engine, blob_store, catalog, db as _db, exporter, inbox_pipeline, repo, series_and_case
+from engine.v7 import audit_engine, blob_store, catalog, db as _db, exporter, inbox_pipeline, repo, satisfaction, series_and_case
 from .v7_common import (
     can_access_unit,
     can_review_project,
@@ -630,10 +632,61 @@ async def api_v7_upload_unit_deliverable(
             current_asset_id=asset["id"],
             source="manual_upload",
         )
+    # 签到表 / 满意度问卷扫描件上传后自动触发识别与统计（异常防御捕获，绝不阻塞主上传）
+    scan_result: dict[str, Any] | None = None
+    scan_error: str | None = None
+    ext = _Path(fname).suffix.lower()
+    if deliverable_key in (satisfaction.SIGNIN_KEY, satisfaction.SATISFACTION_RAW_KEY) and ext in (
+        ".pdf", ".jpg", ".jpeg", ".png", ".bmp", ".webp",
+    ):
+        username = str(user.get("username") or "")
+        broot = v7_blobs_root()
+        try:
+            if deliverable_key == satisfaction.SIGNIN_KEY:
+                scan_result = await run_in_threadpool(
+                    satisfaction.scan_unit_signin,
+                    conn,
+                    unit_id,
+                    asset_id=asset["id"],
+                    apply_to_facts=True,
+                    blobs_root=broot,
+                    uploaded_by=username,
+                )
+            else:
+                try:
+                    llm_ov = _user_creds.resolve_agency_llm(conn=conn)
+                except Exception:
+                    llm_ov = None
+                scan_result = await run_in_threadpool(
+                    satisfaction.scan_unit_satisfaction,
+                    conn,
+                    unit_id,
+                    asset_id=asset["id"],
+                    auto_fill=True,
+                    blobs_root=broot,
+                    uploaded_by=username,
+                    llm_cfg=llm_ov,
+                )
+            asset = blob_store.get_asset(conn, asset["id"]) or asset
+        except Exception as exc:
+            scan_error = str(exc)
+            log.warning("上传后自动扫描失败 (%s/%s): %s", unit_id, deliverable_key, exc)
+
     invalidate_v7_dashboard_cache()
     aud = audit_engine.run_unit_audit(conn, unit_id, blobs_root=v7_blobs_root())
     _safe_audit(conn, user, "v7_upload_deliverable", project=proj["slug"], target=f"{unit_id}:{deliverable_key}", detail={"slot": slot_clean, "filename": fname})
-    return {"ok": True, "asset": asset, "deliverable": dlv, "audit": aud}
+    resp: dict[str, Any] = {
+        "ok": True,
+        "asset": asset,
+        "deliverable": dlv,
+        "facts": repo.get_unit_facts(conn, unit_id),
+        "audit": aud,
+    }
+    if scan_result is not None:
+        resp["scan_result"] = scan_result
+    if scan_error:
+        resp["scan_error"] = scan_error
+    return resp
 
 
 @router.patch("/units/{unit_id}/deliverables/{deliverable_key}/status")

@@ -29,7 +29,7 @@
 ## 代码结构
 
 ```
-api/                FastAPI 后端（118 个路径 / 145 个 OpenAPI 操作）
+api/                FastAPI 后端（122 个路径 / 150 个 OpenAPI 操作）
   routes/           v7_projects / v7_units / v7_inbox_and_packs / v7_ppt / v7_assets /
                     v7_calendar / copilot / ai_tone / people / kb / templates / client_ops
 engine/             业务引擎
@@ -71,6 +71,6 @@ python3 scripts/verify_assets.py
 ## 文档入口
 
 - [docs/README.md](docs/README.md) — 全仓文档索引
-- [docs/API-使用说明.md](docs/API-使用说明.md) — 118 个路径 / 145 个操作完整 API 参考
+- [docs/API-使用说明.md](docs/API-使用说明.md) — 122 个路径 / 150 个操作完整 API 参考
 - [docs/服务器部署.md](docs/服务器部署.md) — 部署、定时任务、备份与排障
 - [docs/SKILL.md](docs/SKILL.md) — Agent 调用速查

@@ -43,6 +43,7 @@ from api.routes import v7_calendar as _r_v7_calendar  # noqa: E402
 from api.routes import v7_inbox_and_packs as _r_v7_inbox  # noqa: E402
 from api.routes import v7_ppt as _r_v7_ppt  # noqa: E402
 from api.routes import v7_projects as _r_v7_projects  # noqa: E402
+from api.routes import v7_satisfaction as _r_v7_satisfaction  # noqa: E402
 from api.routes import v7_units as _r_v7_units  # noqa: E402
 
 app = FastAPI(title="社工文档服务", version="7.0")
@@ -103,6 +104,7 @@ for _router in (
     _admin_module.router,
     _r_v7_projects.router,
     _r_v7_units.router,
+    _r_v7_satisfaction.router,
     _r_v7_inbox.router,
     _r_v7_ppt.router,
     _r_v7_calendar.router,
