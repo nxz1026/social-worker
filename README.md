@@ -1,6 +1,67 @@
 # social-worker · 社工工作台 v7
 
-面向一线社工与机构的 **v7 三脉冲文档与项目工作台**：以 **PostgreSQL + 内容寻址 `blobs/`** 为唯一真相源，内置项目书预览拆分、收件箱智能分拣、红黄灯合规体检、财务总台账与报销单、阶段汇报一键起草、跨项目日历订阅、统一机构资料中心与多端协同。
+> 项目书进，整套材料出，核对完自动归档。  
+> 面向一线社工、项目督导和机构管理员的活动材料生产线。
+
+## 这是什么
+
+你写项目书，它自动生成计划、通知、签到表、满意度汇总、简报、决算表、报销单；  
+自动检查重复发票、合同越界、三表不平；  
+材料核对完自动归档，不用手动整理。
+
+## 给谁用
+
+- 一线社工
+- 项目督导
+- 机构管理员
+- 需要批量产出项目材料的非营利组织
+
+## 为什么不用 Excel/Word
+
+| 现在常见做法 | 使用 social-worker |
+| --- | --- |
+| 手动复制粘贴生成材料 | 项目书进，整套材料自动生成 |
+| 肉眼查重、查越界 | 自动体检，不合规亮红灯 |
+| 材料散落文件夹 | 核对完自动归档 |
+| 三表不平靠人工核对 | 自动校验三表平衡 |
+
+## 截图
+
+![Web 工作台](docs/screenshots/web-workbench.png)
+
+![移动端 PWA](docs/screenshots/pwa-mobile.png)
+
+## 快速开始
+
+```bash
+# 1. 前端类型检查与构建
+pnpm --dir web-src run typecheck && pnpm --dir web-src run build
+
+# 2. 运行测试与资产验收
+./scripts/run_tests.sh
+pytest tests/test_docs_privacy.py tests/test_repo.py -q
+python3 scripts/verify_assets.py
+
+# 3. 部署上线（同步至 /srv/social-work、重启服务并做路由基线校验）
+./deploy.sh
+```
+
+## English
+
+social-worker is an open-source material production line for frontline social workers: drop in a project proposal and get the full set of activity materials (plans, notices, sign-in sheets, satisfaction summaries, briefs, financial statements, reimbursement forms), with automatic compliance checks and archiving. Stack: FastAPI + Vue 3 + PostgreSQL, with Tauri desktop and PWA mobile clients.
+
+## 文档
+
+- [docs/README.md](docs/README.md) — 全仓文档索引
+- [docs/API-使用说明.md](docs/API-使用说明.md) — 122 个路径 / 151 个操作完整 API 参考
+- [docs/服务器部署.md](docs/服务器部署.md) — 部署、定时任务、备份与排障
+- [docs/SKILL.md](docs/SKILL.md) — Agent 调用速查
+
+## 技术栈
+
+FastAPI / Vue 3 / PostgreSQL / Tauri / PWA
+
+---
 
 ## 多端协同架构
 
@@ -53,24 +114,6 @@ docs/               API 文档、部署说明、设计方案与协议文档
 tests/              单元测试、资产验证与隐私/契约守卫
 ```
 
-## 快速开始
+## License
 
-```bash
-# 1. 前端类型检查与构建
-pnpm --dir web-src run typecheck && pnpm --dir web-src run build
-
-# 2. 运行测试与资产验收
-./scripts/run_tests.sh
-pytest tests/test_docs_privacy.py tests/test_repo.py -q
-python3 scripts/verify_assets.py
-
-# 3. 部署上线（同步至 /srv/social-work、重启服务并做路由基线校验）
-./deploy.sh
-```
-
-## 文档入口
-
-- [docs/README.md](docs/README.md) — 全仓文档索引
-- [docs/API-使用说明.md](docs/API-使用说明.md) — 122 个路径 / 151 个操作完整 API 参考
-- [docs/服务器部署.md](docs/服务器部署.md) — 部署、定时任务、备份与排障
-- [docs/SKILL.md](docs/SKILL.md) — Agent 调用速查
+MIT — see [LICENSE](LICENSE).
