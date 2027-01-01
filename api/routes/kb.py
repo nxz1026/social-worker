@@ -362,7 +362,11 @@ def kb_delete_doc(token: str, user=Depends(current_user), conn=Depends(db)):
         raise HTTPException(403, "无写权限（需 editor/supervisor/admin 且非只读 Key）")
     if not token.startswith("kbd_"):
         raise HTTPException(400, "仅支持删除通过资料中心入库的文档")
-    row = _v7_db.fetchone_dict(conn, "SELECT id, uploaded_by FROM kb_documents WHERE id = %s", (token,))
+    row = _v7_db.fetchone_dict(
+        conn,
+        "SELECT id, uploaded_by, source_kind, category, filename FROM kb_documents WHERE id = %s",
+        (token,),
+    )
     if not row:
         raise HTTPException(404, "文档不存在")
     role = str(user.get("role") or "")
@@ -372,6 +376,24 @@ def kb_delete_doc(token: str, user=Depends(current_user), conn=Depends(db)):
     conn.commit()
     if int(rc or 0) <= 0:
         raise HTTPException(404, "文档不存在")
+    if str(row.get("source_kind") or "") == "shared" and str(row.get("filename") or "").strip():
+        fname = Path(str(row["filename"])).name
+        raw_cat = str(row.get("category") or "其他").strip()
+        if raw_cat not in (".", "..") and ".." not in raw_cat:
+            cat = re.sub(r'[\\/:*?"<>|]+', "_", raw_cat).strip(" .") or "其他"
+            ref = _v7_db.fetchone_dict(
+                conn,
+                "SELECT 1 AS hit FROM kb_documents WHERE category = %s AND filename = %s LIMIT 1",
+                (row.get("category") or "", row["filename"]),
+            )
+            if not ref:
+                shared_root = (ROOT / "projects" / SHARED).resolve()
+                target_path = (shared_root / cat / fname).resolve()
+                if target_path.is_relative_to(shared_root) and target_path.is_file():
+                    try:
+                        target_path.unlink(missing_ok=True)
+                    except OSError as exc:
+                        log.warning("删除知识库物理文件失败 (%s): %s", target_path, exc)
     audit(conn, user.get("id"), "kb_delete", SHARED, token, {})
     return {"ok": True, "deleted": token}
 

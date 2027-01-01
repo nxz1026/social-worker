@@ -173,6 +173,8 @@ def build_fill_data_from_facts(
 
     data: dict[str, Any] = {
         "项目名称": str(proj.get("name") or ""),
+        "社区名称": str(proj.get("community") or ""),
+        "联系电话": str((proj.get("extra_meta") or {}).get("contact_phone") or ""),
         "项目编号": str(unit.get("code") or ""),
         "活动编号": str(unit.get("code") or ""),
         "活动名称": str(unit.get("title") or ""),
@@ -224,6 +226,24 @@ def build_fill_data_from_facts(
             data[f"预计困难_{idx}"] = str(d.get("困难") or "")
             data[f"解决方案_{idx}"] = str(d.get("方案") or "")
 
+    if include_plan_materials:
+        for src_keys, dst_key in (
+            (("背景", "活动背景内容"), "活动背景内容"),
+            (("目的", "活动目的内容"), "活动目的内容"),
+            (("目标", "活动目标内容"), "活动目标内容"),
+            (("目标人群",), "目标人群"),
+            (("宣传方式",), "宣传方式"),
+            (("筛选方式",), "筛选方式"),
+            (("项目社工人数",), "项目社工人数"),
+        ):
+            for sk in src_keys:
+                val = str(plan_payload.get(sk) or "").strip()
+                if val:
+                    data[dst_key] = val
+                    break
+        if not data.get("目标人群") and data.get("服务对象"):
+            data["目标人群"] = data["服务对象"]
+
     if include_plan_materials and isinstance(plan_payload.get("物资"), list):
         total = 0.0
         for idx, m in enumerate(plan_payload["物资"], start=1):
@@ -231,36 +251,65 @@ def build_fill_data_from_facts(
                 continue
             data[f"物资类别_{idx}"] = str(m.get("类别") or "")
             data[f"物资名称_{idx}"] = str(m.get("名称") or "")
-            data[f"物资规格_{idx}"] = str(m.get("规格") or "")
+            spec_text = str(m.get("规格") or "").strip()
+            data[f"物资规格_{idx}"] = spec_text
             try:
                 price = float(str(m.get("单价") or "0").replace("元", "").strip() or 0.0)
             except (TypeError, ValueError):
                 price = 0.0
-            try:
-                qty = float(str(m.get("数量") or "1").replace("份", "").replace("个", "").strip() or 1.0)
-            except (TypeError, ValueError):
-                qty = 1.0
-            sub = round(price * qty, 2)
+            raw_qty = m.get("数量")
+            if raw_qty not in (None, ""):
+                try:
+                    qty = float(str(raw_qty).replace("份", "").replace("个", "").strip() or 1.0)
+                except (TypeError, ValueError):
+                    qty = 1.0
+            else:
+                m_qty = re.match(r"^\s*(\d+(?:\.\d+)?)", spec_text)
+                qty = float(m_qty.group(1)) if m_qty else 1.0
+            raw_sub = m.get("小计")
+            sub = 0.0
+            if raw_sub not in (None, ""):
+                try:
+                    sub = float(str(raw_sub).replace("元", "").strip() or 0.0)
+                except (TypeError, ValueError):
+                    sub = 0.0
+            if sub <= 0 and price > 0:
+                sub = round(price * qty, 2)
             total += sub
             data[f"物资单价_{idx}"] = f"{price:.2f}" if price else ""
             data[f"物资小计_{idx}"] = f"{sub:.2f}" if sub else ""
-        if total > 0 and not data.get("合计金额"):
+        if total > 0:
             data["合计金额"] = f"{total:.2f}"
             data["人民币大写"] = _rmb_upper_safe(total)
+        elif facts.get("planned_budget") is not None:
+            pb = round(float(facts["planned_budget"]), 2)
+            data["合计金额"] = f"{pb:.2f}"
+            data["人民币大写"] = _rmb_upper_safe(pb)
 
-    # 已确认的实际报销明细行（用于 finance_pack 与简报已确认事实引用）
+    # 已确认的实际报销明细行（用于 finance_pack 决算表与简报已确认事实引用）
     if expenses:
         confirmed_items = [str(e.get("item_name") or "").strip() for e in expenses if str(e.get("item_name") or "").strip()]
         if confirmed_items:
             data["已确认物资"] = "、".join(confirmed_items)
         for idx, e in enumerate(expenses, start=1):
+            item_name = str(e.get("item_name") or "")
+            spec_str = str(e.get("spec") or (f"{e.get('quantity') or 1}" if e.get("quantity") else ""))
+            uprice_str = f"{float(e.get('unit_price') or 0.0):.2f}"
+            amt_str = f"{float(e.get('amount') or 0.0):.2f}"
+            note_str = str(e.get("merchant") or e.get("invoice_no") or "")
             data[f"支出类别_{idx}"] = str(e.get("budget_category") or "")
-            data[f"支出名称_{idx}"] = str(e.get("item_name") or "")
-            data[f"支出规格_{idx}"] = str(e.get("spec") or "")
+            data[f"支出名称_{idx}"] = item_name
+            data[f"支出规格_{idx}"] = spec_str
             data[f"支出数量_{idx}"] = str(e.get("quantity") or 1)
-            data[f"支出单价_{idx}"] = f"{float(e.get('unit_price') or 0.0):.2f}"
-            data[f"支出金额_{idx}"] = f"{float(e.get('amount') or 0.0):.2f}"
+            data[f"支出单价_{idx}"] = uprice_str
+            data[f"支出金额_{idx}"] = amt_str
             data[f"商户_{idx}"] = str(e.get("merchant") or "")
+            # 兼容益嘉仁等模板套 08-决算表.docx 占位符命名
+            data[f"物品名称_{idx}"] = item_name
+            data[f"规格_{idx}"] = spec_str
+            data[f"单价_{idx}"] = uprice_str
+            data[f"金额_{idx}"] = amt_str
+            data[f"备注_{idx}"] = note_str
     return data
 
 
@@ -517,8 +566,71 @@ _PRE_TARGETS = [
 _POST_TARGETS = [
     ("brief", "template", "brief", True),
     ("supervision", "draft_template", "supervision", True),
-    ("summary", "template", "summary", False),
+    ("summary", "template", "summary", True),
 ]
+
+
+def _validate_pack_keys(pack_kind: str, wanted: set[str] | None, allowed: set[str]) -> None:
+    if not wanted:
+        return
+    unknown = wanted - allowed
+    if unknown:
+        raise ValueError(
+            f"打包类型 {pack_kind} 不支持以下交付物键：{', '.join(sorted(unknown))}"
+            f"（支持：{', '.join(sorted(allowed))}）"
+        )
+
+
+def _expand_settlement_docx_rows(tpl_path: Path, out_tpl_path: Path, expense_count: int) -> Path:
+    """若费用明细行数超过决算表模板占位行数，动态深拷贝最后一条明细行并重编号插入合计行之前。"""
+    if expense_count <= 6:
+        return tpl_path
+    import copy
+    from docx import Document
+
+    doc = Document(str(tpl_path))
+    item_re = re.compile(r"\{\{物品名称_(\d+)\}\}")
+    matched_tbl = None
+    max_idx = 0
+    base_row_idx = -1
+    for tbl in doc.tables:
+        for ri, row in enumerate(tbl.rows):
+            row_text = " ".join(c.text for c in row.cells)
+            m = item_re.search(row_text)
+            if m:
+                n = int(m.group(1))
+                if n > max_idx:
+                    max_idx = n
+                    matched_tbl = tbl
+                    base_row_idx = ri
+    if matched_tbl is None or max_idx <= 0 or expense_count <= max_idx:
+        return tpl_path
+
+    base_tr = matched_tbl.rows[base_row_idx]._tr
+    anchor_tr = base_tr
+    suffix_re = re.compile(rf"_{max_idx}(?=\}}\}})")
+    for new_idx in range(max_idx + 1, expense_count + 1):
+        new_tr = copy.deepcopy(base_tr)
+        tc_list = new_tr.findall(".//{http://schemas.openxmlformats.org/wordprocessingml/2006/main}tc")
+        for ci, tc in enumerate(tc_list):
+            t_nodes = tc.findall(".//{http://schemas.openxmlformats.org/wordprocessingml/2006/main}t")
+            full = "".join(n.text or "" for n in t_nodes)
+            if ci == 0 and full.strip() == str(max_idx):
+                if t_nodes:
+                    t_nodes[0].text = str(new_idx)
+                    for extra in t_nodes[1:]:
+                        extra.text = ""
+                continue
+            replaced = suffix_re.sub(f"_{new_idx}", full)
+            if replaced != full and t_nodes:
+                t_nodes[0].text = replaced
+                for extra in t_nodes[1:]:
+                    extra.text = ""
+        anchor_tr.addnext(new_tr)
+        anchor_tr = new_tr
+
+    doc.save(str(out_tpl_path))
+    return out_tpl_path
 
 
 def plan_pack(
@@ -554,6 +666,10 @@ def plan_pack(
 
     if pk in ("pre_pack", "post_pack"):
         items = _PRE_TARGETS if pk == "pre_pack" else [(k, f, t) for k, f, t, _ in _POST_TARGETS]
+        allowed_pk = {k for k, _, _ in items}
+        if pk == "post_pack":
+            allowed_pk.add("satisfaction_summary")
+        _validate_pack_keys(pk, wanted, allowed_pk)
         for dkey, tpl_field, llm_task in items:
             if wanted is not None and dkey not in wanted:
                 continue
@@ -580,6 +696,7 @@ def plan_pack(
                 sat_tpl = _resolve_template(suite_name, str(sat_spec.get("template") or "满意度测评汇总表.docx"), template_resolver)
                 templates["satisfaction_summary"] = sat_tpl.name if sat_tpl is not None else "builtin:满意度测评汇总表.docx"
     elif pk == "finance_pack":
+        _validate_pack_keys(pk, wanted, {"settlement", "invoice_detail", "reimbursement", "catalog"})
         if wanted is None or "settlement" in wanted:
             s_spec = spec_map.get("settlement")
             if s_spec:
@@ -600,6 +717,17 @@ def plan_pack(
                 templates["invoice_detail"] = det_tpl.name
             else:
                 missing_templates.append("invoice_detail")
+        if wanted is None or "reimbursement" in wanted:
+            r_spec = spec_map.get("reimbursement")
+            if r_spec:
+                planned_keys.append("reimbursement")
+                if _is_wps_protected(conn, pid, unit_id, "reimbursement", forced):
+                    lock_conflicts.append("reimbursement")
+                r_tp = _resolve_template(suite_name, str(r_spec.get("template") or "报销单.xlsx"), template_resolver)
+                if r_tp is None:
+                    missing_templates.append("reimbursement")
+                else:
+                    templates["reimbursement"] = r_tp.name
         if wanted is not None and "catalog" in wanted:
             planned_keys.append("catalog")
             if _is_wps_protected(conn, pid, unit_id, "catalog", forced):
@@ -665,6 +793,7 @@ def generate_pre_pack(
     ctx_block = _series.build_series_context_block(conn, unit_id)
     forced = set(force_overwrite_keys or ())
     wanted = {str(k).strip() for k in keys if str(k).strip()} if keys else None
+    _validate_pack_keys("pre_pack", wanted, {k for k, _, _ in _PRE_TARGETS})
 
     generated_list: list[dict[str, Any]] = []
     skipped_wps: list[str] = []
@@ -747,6 +876,7 @@ def generate_post_pack(
     ctx_block = _series.build_series_context_block(conn, unit_id)
     forced = set(force_overwrite_keys or ())
     wanted = {str(k).strip() for k in keys if str(k).strip()} if keys else None
+    _validate_pack_keys("post_pack", wanted, {k for k, _, _, _ in _POST_TARGETS} | {"satisfaction_summary"})
 
     generated_list: list[dict[str, Any]] = []
     skipped_wps: list[str] = []
@@ -926,6 +1056,7 @@ def generate_finance_pack(
     expenses = _repo.list_unit_expenses(conn, unit_id)
     forced = set(force_overwrite_keys or ())
     wanted = {str(k).strip() for k in keys if str(k).strip()} if keys else None
+    _validate_pack_keys("finance_pack", wanted, {"settlement", "invoice_detail", "reimbursement", "catalog"})
 
     total_amount = round(sum(float(e.get("amount") or 0.0) for e in expenses), 2)
     if expenses:
@@ -951,20 +1082,31 @@ def generate_finance_pack(
                 skipped_missing.append("settlement")
             else:
                 export_name = str(s_spec.get("export_pattern") or "08-决算表.docx").replace("{ext}", tpl_path.suffix.lower())
-                generated_list.append(
-                    _render_and_store(
-                        conn,
-                        project_id=pid,
-                        unit_id=unit_id,
-                        deliverable_key="settlement",
-                        tpl_path=tpl_path,
-                        export_name=export_name,
-                        fill_data=fill_data,
-                        facts=facts,
-                        blobs_root=blobs_root,
-                        uploaded_by=uploaded_by,
+                expanded_tpl: Path | None = None
+                use_tpl = tpl_path
+                try:
+                    if len(expenses) > 6 and tpl_path.suffix.lower() == ".docx":
+                        fd_t, tmp_tpl_name = tempfile.mkstemp(prefix="sw-v7-settle-tpl-", suffix=".docx")
+                        os.close(fd_t)
+                        expanded_tpl = Path(tmp_tpl_name)
+                        use_tpl = _expand_settlement_docx_rows(tpl_path, expanded_tpl, len(expenses))
+                    generated_list.append(
+                        _render_and_store(
+                            conn,
+                            project_id=pid,
+                            unit_id=unit_id,
+                            deliverable_key="settlement",
+                            tpl_path=use_tpl,
+                            export_name=export_name,
+                            fill_data=fill_data,
+                            facts=facts,
+                            blobs_root=blobs_root,
+                            uploaded_by=uploaded_by,
+                        )
                     )
-                )
+                finally:
+                    if expanded_tpl is not None:
+                        expanded_tpl.unlink(missing_ok=True)
 
     # 2. 发票明细表（复用 engine.invoice_report.render_detail）
     det_tpl = Path(invoice_detail_template) if invoice_detail_template else _inv_report.default_template()

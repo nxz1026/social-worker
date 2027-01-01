@@ -76,6 +76,8 @@ def api_v7_put_unit_satisfaction(
 ):
     """人工录分 / 校对问卷分数明细，同步事实卡并可选自动生成 05-满意度测评汇总表.docx。"""
     _unit, proj = require_v7_unit(conn, user, unit_id, write=True)
+    if not body.entries and not body.allow_clear:
+        raise HTTPException(422, "entries 不能为空数组；如确需清空已录明细请显式传 allow_clear: true")
     username = str(user.get("username") or "")
     saved = satisfaction.save_unit_satisfaction_entries(
         conn,

@@ -120,6 +120,8 @@ def grade(average: float | None) -> str:
 
 
 def _score_of(entry: dict[str, Any]) -> float | None:
+    if entry.get("blank"):
+        return None
     value = entry.get("score")
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None

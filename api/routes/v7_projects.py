@@ -247,8 +247,26 @@ def _parse_proposal_bytes(raw: bytes, filename: str) -> tuple[dict[str, Any], li
             md_text = _markdown.docx_to_md(tmp_path)
         elif suffix == ".doc":
             md_text = _markdown.doc_to_md(tmp_path)
+        elif suffix == ".pdf":
+            try:
+                import pymupdf
+
+                pdf_doc = pymupdf.open(str(tmp_path))
+                try:
+                    page_count = int(pdf_doc.page_count)
+                finally:
+                    pdf_doc.close()
+                if page_count <= 0:
+                    raise ValueError("PDF 文件不包含有效页面")
+            except ValueError:
+                raise
+            except Exception as exc:
+                raise ValueError(f"PDF 文件损坏或无法解析，请重新导出后上传（{exc}）") from exc
+            md_text = _proj_docx.convert(tmp_path, lambda p: "")
         else:
             md_text = _proj_docx.convert(tmp_path, lambda p: "")
+        if not str(md_text or "").strip():
+            raise ValueError("申报书内容为空或无法解析，请检查文件是否损坏")
         res = _proj_fields.markdown_to_project(md_text)
         if isinstance(res, tuple) and len(res) == 2:
             return res[0] if isinstance(res[0], dict) else {}, list(res[1] or [])
@@ -935,13 +953,17 @@ def api_v7_create_export_pack_job(
     if b.unit_ids is not None:
         unit_map = {str(u["id"]): u for u in all_units}
         eff_unit_ids = []
+        missing_ids: list[str] = []
         for uid in b.unit_ids:
             u = unit_map.get(str(uid))
             if u is None:
+                missing_ids.append(str(uid))
                 continue
             if not can_access_unit(conn, user, u, proj):
                 raise HTTPException(403, f"无权导出保密个案：{uid}")
             eff_unit_ids.append(str(uid))
+        if missing_ids:
+            raise HTTPException(400, f"包含不存在或不属于当前项目的服务单元：{', '.join(missing_ids[:5])}")
     elif has_restricted:
         eff_unit_ids = [str(u["id"]) for u in all_units if can_access_unit(conn, user, u, proj)]
     job_id = _db.new_id("exp")

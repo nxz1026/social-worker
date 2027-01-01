@@ -19,7 +19,8 @@
 
 > **请求契约**：全部 `/api/v7/*` JSON 写端点均为具名 Pydantic v2 模型且开启 `extra="forbid"`，传入拼错或未声明的字段一律返回 `422`（不再静默忽略）。
 > - **路径参数规范**：`{project_id}` 推荐使用 `prj_*` ID（为兼容旧链接与改名别名，后端同时支持按项目 `slug`/历史别名/`name` 解析）；`{unit_id}` 严格仅接受 `unt_*` ID（不支持中文活动名）。
-> - **日期字段规范**：所有业务日期字段（`period_start`/`period_end`/`date_start`/`date_end`/`occurred_date`/`incurred_date`/`invoice_date`）严格要求 `YYYY-MM-DD` 格式（允许留空 `""` 或省略），非法日期统一返回 `422`（仅 `POST /catalog` 的 `archive_date` 兼容中文日期）。
+> - **日期字段规范**：所有业务日期字段（`period_start`/`period_end`/`date_start`/`date_end`/`occurred_date`/`incurred_date`/`invoice_date`）严格要求 `YYYY-MM-DD` 格式（允许留空 `""` 或省略），非法日期及 `start > end` 反向区间统一返回 `422`（仅 `POST /catalog` 的 `archive_date` 兼容中文日期）。
+> - **数值与集合边界规范**：金额类字段上限为 `9,999,999,999.99`（匹配 PG `NUMERIC(12, 2)`，禁止 `NaN`/`Infinity`/负数），人数类字段 `0~1,000,000`，满意度均分 `0~100`；`PATCH /assets/{asset_id}/tags` 的 `matched_items` 最多 100 项、单项 ≤100 字符。
 
 ### 功能范围与角色权限矩阵
 
@@ -88,7 +89,7 @@
 | `DELETE` | `/api/v7/projects/{project_id}/deliverables/{deliverable_key}` | `editor` / `supervisor` / `admin` | 删除项目级档案交付物 |
 | `POST` | `/api/v7/projects/{project_id}/reports/generate` | `editor` / `supervisor` / `admin` | 按 `report_kind` **单次起草并返回 1 份二进制文件流**（`quarterly`/`midterm`/`final` → `.docx`，`progress_table`/`media_list` → `.xlsx`；响应头附 `X-Report-Asset-Id` 与 `X-Report-Deliverable-Key`；归档时尊重 `source='wps_edited'` 精修锁） |
 | `POST` | `/api/v7/projects/{project_id}/units/batch-workflow` | `editor` / `supervisor` / `admin` | 对项目下多个服务单元执行批量审阅流转（`approve`/`reject` 支持只读授权项目的 `supervisor`；自动隔离无权保密个案） |
-| `POST` | `/api/v7/projects/{project_id}/export-pack/jobs` | 登录 | 创建项目总包异步导出任务（任务目录位于 `var/export_jobs`（`0700`）；自动剔除无权保密个案，显式指定返回 `403`；支持 `date_start` / `date_end` / `unit_ids` 筛选，返回 `202` + `{job_id, status, download_url}`） |
+| `POST` | `/api/v7/projects/{project_id}/export-pack/jobs` | 登录 | 创建项目总包异步导出任务（任务目录位于 `var/export_jobs`（`0700`）；自动剔除无权保密个案，显式指定返回 `403`；支持 `date_start` / `date_end`（要求 `start <= end`） / `unit_ids`（禁传空数组 `[]`，不存在/非本项目单元返 `400`），返回 `202` + `{job_id, status, download_url}`） |
 | `GET` | `/api/v7/projects/{project_id}/export-pack/jobs/{job_id}` | 登录 | 查询异步导出任务进度（`queued`/`running`/`ready`/`failed`） |
 | `GET` | `/api/v7/projects/{project_id}/export-pack/jobs/{job_id}/download` | 登录 | 流式下载已就绪的异步导出包 `.zip`（未完成返回 `409`，保留 1h） |
 | `GET` | `/api/v7/projects/{project_id}/units` | 登录 | 列出项目下所有服务单元（附 `occurred_date`、`actual_count`、`settled_amount`） |
@@ -109,7 +110,7 @@
 | `DELETE` | `/api/v7/units/{unit_id}/participants/{person_id}` | `editor` / `supervisor` / `admin` | 从服务单元移出参与人 |
 | `POST` | `/api/v7/units/{unit_id}/sessions` | `editor` / `supervisor` / `admin` | 小组单元动态新增节次（`group_session`） |
 | `GET` | `/api/v7/units/{unit_id}/attendance-matrix` | 登录 | 小组跨节次出勤矩阵（`?format=json\|xlsx`） |
-| `POST` | `/api/v7/units/{unit_id}/packs/{pack_kind}` | `editor` / `supervisor` / `admin` | 触发三脉冲同源生成：`pre_pack` / `post_pack` / `finance_pack` / `case_pack`（均尊重 `source='wps_edited'` 精修锁：批量打包默认返回 `200` 并在 `result.skipped_wps_edited` 中列出跳过项，不阻断同包其他交付物，如需覆盖传 `force_overwrite_keys`；支持 `dry_run`、`keys`、`use_llm:false`、`de_ai`、`style`） |
+| `POST` | `/api/v7/units/{unit_id}/packs/{pack_kind}` | `editor` / `supervisor` / `admin` | 触发三脉冲同源生成：`pre_pack` / `post_pack` / `finance_pack` / `case_pack`（均尊重 `source='wps_edited'` 精修锁：批量打包默认返回 `200` 并在 `result.skipped_wps_edited` 中列出跳过项，不阻断同包其他交付物，如需覆盖传 `force_overwrite_keys`；传入当前打包类型不支持的 `keys` 返回 `400`；支持 `dry_run`、`use_llm:false`、`de_ai`、`style`） |
 | `POST` | `/api/v7/units/{unit_id}/deliverables/{deliverable_key}/upload` | `editor` / `supervisor` / `admin` | 显式上传交付物文件（`deliverable_key` 严格按当前套系配置校验，未定义键返回 `400`；支持 `slot=primary\|signed` 区分原件与签字件；上传 `signin` / `satisfaction_raw` PDF 或图片时自动触发扫描识别，写回 `actual_count` / `questionnaire_count` / `satisfaction_score` 并生成 `05-满意度测评汇总表.docx`） |
 | `PATCH` | `/api/v7/units/{unit_id}/deliverables/{deliverable_key}/status` | `editor` / `supervisor` / `admin` | 标记单元交付物状态（`active` / `na` 不适用） |
 | `POST` | `/api/v7/units/{unit_id}/deliverables/{key}/wps-sync` | `editor` / `supervisor` / `admin` | WPS 精修回传（支持 `expected_sha256` 并发冲突保护，不匹配返回 `409`；写 `source='wps_edited'` 锁定） |
@@ -119,7 +120,7 @@
 | `POST` | `/api/v7/units/{unit_id}/catalog` | `editor` / `supervisor` / `admin` | 按单元标题、项目编号、社工/负责人与归档日期生成 15 项归档清单《活动目录.docx》（默认 `save_as_deliverable:true` 时尊重 `wps_edited` 精修锁并返回 `409 WPS_LOCK_CONFLICT`，`force:true` 覆盖；显式传 `save_as_deliverable:false` 时仅渲染返回元数据不落库，返回 `200` 且 `asset:null, deliverable:null`） |
 | `GET` | `/api/v7/units/{unit_id}/catalog` | 登录 | 单独下载单元《活动目录.docx》（只读；优先返回未过期或人工精修定稿，否则实时生成；支持 `?refresh=true`、`?archive_date=...`、`?archiver=...`） |
 | `GET` | `/api/v7/units/{unit_id}/satisfaction` | 登录 | 只读查询单元满意度明细、统计摘要、事实卡分值及 `05-满意度测评汇总表.docx` 交付物信息 |
-| `PUT` | `/api/v7/units/{unit_id}/satisfaction` | `editor` / `supervisor` / `admin` | 人工录分 / 校对问卷分数明细，同步事实卡 `questionnaire_count` / `satisfaction_score`（支持 `auto_fill:true` 自动重生成汇总表） |
+| `PUT` | `/api/v7/units/{unit_id}/satisfaction` | `editor` / `supervisor` / `admin` | 人工录分 / 校对问卷分数明细，同步事实卡 `questionnaire_count` / `satisfaction_score`（`entries: []` 默认返 `422`，清空须显式传 `allow_clear:true`；`blank:true` 禁止同时传 `score`/`satisfied`/`dims`；支持 `auto_fill:true` 自动重生成汇总表） |
 | `POST` | `/api/v7/units/{unit_id}/satisfaction/scan` | `editor` / `supervisor` / `admin` | 触发满意度问卷扫描件识别（5 题打勾 OMR 优先，手写总分仅裁切底部「总计」条带交多模态拼图识别，降级本地 OCR），同步事实卡并默认生成 `05-满意度测评汇总表.docx` |
 | `POST` | `/api/v7/units/{unit_id}/satisfaction/fill` | `editor` / `supervisor` / `admin` | 按已保存分数明细（或事实卡均分/份数）渲染并落库 `05-满意度测评汇总表.docx`（尊重 `wps_edited` 精修锁，默认 `409 WPS_LOCK_CONFLICT`，`force:true` 覆盖） |
 | `POST` | `/api/v7/units/{unit_id}/signin/scan` | `editor` / `supervisor` / `admin` | 触发签到表扫描件识别（表格网格去线 + 姓名列墨迹判定，无网格回退 OCR）并将识别人数回写 `facts.actual_count` |
@@ -295,7 +296,7 @@ curl -X POST "https://<host>/sw-api/api/v7/units/<UNIT_ID>/deliverables/brief/wp
 | `GET` | `/api/kb/public/search` | 登录 | 全文检索政策法规与机构公共资料库 |
 | `GET` | `/api/kb/public/docs` | 登录 | 分页列出资料库文档 |
 | `GET` | `/api/kb/public/doc/{token}` | 登录 | 读取指定文档正文 |
-| `DELETE` | `/api/kb/public/doc/{token}` | 上传者 / `supervisor` / `admin` | 删除资料库文档（普通 `editor` 仅可删本人上传的文档） |
+| `DELETE` | `/api/kb/public/doc/{token}` | 上传者 / `supervisor` / `admin` | 删除资料库文档（普通 `editor` 仅可删本人上传的文档；`shared` 文档无其他引用时同步清理磁盘物理文件） |
 | `GET` | `/api/kb/public/stats` | 登录 | 资料库统计 |
 | `POST` | `/api/kb/public/upload` | `editor` / `supervisor` / `admin` | 上传文档入资料中心（受允许后缀校验、拒绝 `category` 中的 `..` 穿越，上传即写入 PG `kb_documents` 索引） |
 | `POST` | `/api/kb/public/from-deliverable` | `editor` / `supervisor` / `admin` | 从 v7 服务单元/项目交付物一键收录至机构资料中心（校验单元写权限，**严禁发布保密个案 `case`，返回 `403`**） |

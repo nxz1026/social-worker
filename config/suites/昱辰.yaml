@@ -56,7 +56,7 @@ unit_profiles:
     packs:
       pre_pack: [plan, notice, signin_blank, satisfaction_blank]
       post_pack: [brief, supervision, summary, satisfaction_summary]
-      finance_pack: [settlement, invoice_detail]
+      finance_pack: [settlement, invoice_detail, reimbursement]
     deliverables:
       - {key: catalog, seq: 0, prefix: "00-", name: 活动目录, kind: generated_doc, template: 目录.docx, export_pattern: "活动目录.docx", keywords: [活动目录, 归档目录, 目录]}
       - {key: plan, seq: 1, prefix: "01-", name: 活动计划, kind: generated_doc, template: 01计划书.docx, llm_task: plan, export_pattern: "01-活动计划书.docx"}

@@ -5,8 +5,8 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, ConfigDict, field_validator
-from .v7_schemas import validate_iso_date_str
+from pydantic import BaseModel, ConfigDict, field_validator, model_validator
+from .v7_schemas import validate_date_range, validate_iso_date_str
 
 from api import state as api_state
 from api.apikey import is_readonly_key
@@ -115,6 +115,11 @@ class _PptRequestBody(BaseModel):
     def _val_ppt_dates(cls, v: str | None) -> str | None:
         return validate_iso_date_str(v)
 
+    @model_validator(mode="after")
+    def _val_ppt_range(self) -> "_PptRequestBody":
+        validate_date_range(self.date_start, self.date_end)
+        return self
+
 
 @router.post("/projects/{project_id}/ppt/preview")
 def api_v7_ppt_preview(
@@ -127,6 +132,8 @@ def api_v7_ppt_preview(
     if not is_ppt_enabled():
         raise HTTPException(503, "PPT 模块已关闭")
     proj = require_v7_project(conn, user, project_id)
+    if body.deck_spec is not None:
+        _validate_deck_spec_access(conn, user, proj, body.deck_spec)
     from engine.v7 import ppt_builder
     mat = ppt_builder.collect_project_ppt_materials(
         conn,
@@ -155,6 +162,8 @@ def api_v7_ppt_plan(
         raise HTTPException(503, "PPT 模块已关闭")
     proj = require_v7_project(conn, user, project_id)
     _require_ai_ppt_permission(user, body)
+    if body.deck_spec is not None:
+        _validate_deck_spec_access(conn, user, proj, body.deck_spec)
     from engine.v7 import ppt_builder
     try:
         return ppt_builder.plan_project_ppt(

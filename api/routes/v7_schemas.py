@@ -9,6 +9,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 
 _ISO_DATE_RE = _re.compile(r"^\d{4}-\d{2}-\d{2}$")
+MAX_MONEY = 9_999_999_999.99  # 精确匹配 PG NUMERIC(12, 2)
+MAX_COUNT = 1_000_000
 
 
 def validate_iso_date_str(v: str | None) -> str | None:
@@ -27,6 +29,14 @@ def validate_iso_date_str(v: str | None) -> str | None:
     return s
 
 
+def validate_date_range(start: str | None, end: str | None) -> None:
+    """当起止日期均非空时，校验开始日期不能晚于结束日期。"""
+    s = str(start or "").strip()
+    e = str(end or "").strip()
+    if s and e and s > e:
+        raise ValueError(f"开始日期 {s} 不能晚于结束日期 {e}")
+
+
 class _StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -43,7 +53,7 @@ class CreateProjectBody(_StrictModel):
     code_prefix: str = Field(default="", description="编号前缀")
     period_start: str = Field(default="", description="合同开始日期 YYYY-MM-DD")
     period_end: str = Field(default="", description="合同结束日期 YYYY-MM-DD")
-    total_budget: float = Field(default=0.0, ge=0, description="总预算（元）")
+    total_budget: float = Field(default=0.0, ge=0, le=MAX_MONEY, allow_inf_nan=False, description="总预算（元）")
     extra_meta: dict[str, Any] = Field(default_factory=dict, description="扩展元数据")
     budget_lines: list[dict[str, Any]] = Field(default_factory=list, description="预算科目清单")
     indicators: list[dict[str, Any]] = Field(default_factory=list, description="量化指标清单")
@@ -52,6 +62,11 @@ class CreateProjectBody(_StrictModel):
     @classmethod
     def _val_period_dates(cls, v: str) -> str:
         return validate_iso_date_str(v) or ""
+
+    @model_validator(mode="after")
+    def _val_period_range(self) -> "CreateProjectBody":
+        validate_date_range(self.period_start, self.period_end)
+        return self
 
 
 class UpdateProjectBody(_StrictModel):
@@ -66,7 +81,7 @@ class UpdateProjectBody(_StrictModel):
     code_prefix: str | None = None
     period_start: str | None = None
     period_end: str | None = None
-    total_budget: float | None = Field(default=None, ge=0)
+    total_budget: float | None = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)
     status: str | None = None
     extra_meta: dict[str, Any] | None = None
     budget_lines: list[dict[str, Any]] | None = None
@@ -76,6 +91,11 @@ class UpdateProjectBody(_StrictModel):
     @classmethod
     def _val_period_dates(cls, v: str | None) -> str | None:
         return validate_iso_date_str(v)
+
+    @model_validator(mode="after")
+    def _val_period_range(self) -> "UpdateProjectBody":
+        validate_date_range(self.period_start, self.period_end)
+        return self
 
 
 class CreateUnitBody(_StrictModel):
@@ -97,8 +117,24 @@ class CreateUnitBody(_StrictModel):
     @field_validator("initial_facts", mode="after")
     @classmethod
     def _val_initial_facts_date(cls, v: dict[str, Any] | None) -> dict[str, Any] | None:
-        if isinstance(v, dict) and v.get("occurred_date") not in (None, ""):
+        if not isinstance(v, dict):
+            return v
+        if v.get("occurred_date") not in (None, ""):
             v["occurred_date"] = validate_iso_date_str(v.get("occurred_date"))
+        for k in ("expected_count", "actual_count", "volunteer_count", "questionnaire_count"):
+            if v.get(k) not in (None, ""):
+                val = int(v[k])
+                if val < 0 or val > MAX_COUNT:
+                    raise ValueError(f"{k} 必须在 0~{MAX_COUNT} 之间")
+        if v.get("satisfaction_score") not in (None, ""):
+            sc = float(v["satisfaction_score"])
+            if sc != sc or sc < 0 or sc > 100:
+                raise ValueError("satisfaction_score 必须在 0~100 之间")
+        for k in ("planned_budget", "settled_amount"):
+            if v.get(k) not in (None, ""):
+                amt = float(v[k])
+                if amt != amt or amt < 0 or amt > MAX_MONEY:
+                    raise ValueError(f"{k} 必须在 0~{MAX_MONEY} 之间")
         return v
 
 
@@ -121,9 +157,9 @@ class ExpenseItemBody(_StrictModel):
     budget_category: str = "活动物资费"
     item_name: str
     spec: str = ""
-    quantity: float = 1.0
-    unit_price: float = 0.0
-    amount: float = 0.0
+    quantity: float = Field(default=1.0, ge=0, le=MAX_COUNT, allow_inf_nan=False)
+    unit_price: float = Field(default=0.0, ge=0, le=MAX_MONEY, allow_inf_nan=False)
+    amount: float = Field(default=0.0, ge=0, le=MAX_MONEY, allow_inf_nan=False)
     merchant: str = ""
     invoice_no: str = ""
     invoice_date: str = ""
@@ -153,13 +189,13 @@ class UpdateFactsBody(_StrictModel):
     target_audience: str | None = None
     leader_name: str | None = None
     worker_names: str | None = None
-    expected_count: int | None = None
-    actual_count: int | None = None
-    volunteer_count: int | None = None
-    questionnaire_count: int | None = None
-    satisfaction_score: float | None = None
-    planned_budget: float | None = None
-    settled_amount: float | None = None
+    expected_count: int | None = Field(default=None, ge=0, le=MAX_COUNT)
+    actual_count: int | None = Field(default=None, ge=0, le=MAX_COUNT)
+    volunteer_count: int | None = Field(default=None, ge=0, le=MAX_COUNT)
+    questionnaire_count: int | None = Field(default=None, ge=0, le=MAX_COUNT)
+    satisfaction_score: float | None = Field(default=None, ge=0, le=100, allow_inf_nan=False)
+    planned_budget: float | None = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)
+    settled_amount: float | None = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)
     highlights: list[str] | None = None
     plan_payload: dict[str, Any] | None = None
     extra_facts: dict[str, Any] | None = None
@@ -233,8 +269,18 @@ class DismissAuditBody(_StrictModel):
 
 
 class UpdateAssetTagsBody(_StrictModel):
-    matched_items: list[str] | None = None
-    collection_key: str | None = None
+    matched_items: list[str] | None = Field(default=None, max_length=100)
+    collection_key: str | None = Field(default=None, max_length=64)
+
+    @field_validator("matched_items", mode="after")
+    @classmethod
+    def _val_matched_items(cls, v: list[str] | None) -> list[str] | None:
+        if v is None:
+            return None
+        for item in v:
+            if len(str(item)) > 100:
+                raise ValueError("单个标签长度不能超过 100 个字符")
+        return v
 
 
 class ReviewCommentBody(_StrictModel):
@@ -255,9 +301,11 @@ class BatchResolveInboxBody(_StrictModel):
     def _val_inbox_ids(cls, v: list[str] | None) -> list[str] | None:
         if v is None:
             return None
+        if not v:
+            raise ValueError("inbox_ids 不能为空列表；如需全量处理请省略 inbox_ids 字段")
         cleaned = [str(x).strip() for x in v if str(x).strip()]
         if not cleaned:
-            raise ValueError("inbox_ids 不能为空列表；如需全量处理请省略 inbox_ids 字段")
+            raise ValueError("inbox_ids 不能仅包含空白 ID；如需全量处理请省略 inbox_ids 字段")
         return cleaned
 
 
@@ -277,11 +325,26 @@ class ExportPackJobBody(_StrictModel):
     def _val_export_dates(cls, v: str | None) -> str | None:
         return validate_iso_date_str(v)
 
+    @field_validator("unit_ids", mode="after")
+    @classmethod
+    def _val_unit_ids(cls, v: list[str] | None) -> list[str] | None:
+        if v is None:
+            return None
+        cleaned = [str(x).strip() for x in v if str(x).strip()]
+        if not cleaned:
+            raise ValueError("unit_ids 不能为空列表；如需导出全部单元请省略 unit_ids 字段")
+        return cleaned
+
+    @model_validator(mode="after")
+    def _val_export_range(self) -> "ExportPackJobBody":
+        validate_date_range(self.date_start, self.date_end)
+        return self
+
 
 class CreateProjectExpenseBody(_StrictModel):
     item_name: str = Field(..., min_length=1)
     budget_category: str = "管理费"
-    amount: float = Field(default=0.0, ge=0)
+    amount: float = Field(default=0.0, ge=0, le=MAX_MONEY, allow_inf_nan=False)
     incurred_date: str = ""
     reimbursement_status: Literal["unclaimed", "submitted", "paid"] = "unclaimed"
     note: str = ""
@@ -296,7 +359,7 @@ class CreateProjectExpenseBody(_StrictModel):
 class UpdateProjectExpenseBody(_StrictModel):
     item_name: str | None = None
     budget_category: str | None = None
-    amount: float | None = Field(default=None, ge=0)
+    amount: float | None = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)
     incurred_date: str | None = None
     reimbursement_status: Literal["unclaimed", "submitted", "paid"] | None = None
     note: str | None = None
@@ -319,6 +382,11 @@ class StageReportBody(_StrictModel):
     @classmethod
     def _val_report_dates(cls, v: str | None) -> str | None:
         return validate_iso_date_str(v)
+
+    @model_validator(mode="after")
+    def _val_report_range(self) -> "StageReportBody":
+        validate_date_range(self.date_start, self.date_end)
+        return self
 
 
 class AddGroupSessionBody(_StrictModel):
@@ -361,11 +429,18 @@ class SatisfactionEntryBody(_StrictModel):
     blank: bool = False
     method: str = "manual"
 
+    @model_validator(mode="after")
+    def _val_blank_mutex(self) -> "SatisfactionEntryBody":
+        if self.blank and (self.score is not None or self.satisfied is not None or bool(self.dims)):
+            raise ValueError("空白问卷（blank=true）不能同时填写 score / satisfied / dims")
+        return self
+
 
 class PutSatisfactionBody(_StrictModel):
     entries: list[SatisfactionEntryBody]
     auto_fill: bool = False
     force_fill: bool = False
+    allow_clear: bool = Field(default=False, description="显式传 true 才允许用空数组清空已录明细")
 
 
 class ScanSatisfactionBody(_StrictModel):

@@ -16,7 +16,7 @@ from api import state as api_state
 from api.deps import current_user, db
 from engine.v7 import db as _db, repo
 from .v7_common import allowed_project_keys
-from .v7_schemas import validate_iso_date_str
+from .v7_schemas import validate_date_range, validate_iso_date_str
 
 log = logging.getLogger("social-work.v7.calendar")
 router = APIRouter(prefix="/api/v7", tags=["v7-calendar"])
@@ -187,6 +187,7 @@ def api_v7_calendar(
     try:
         date_start = validate_iso_date_str(date_start) or ""
         date_end = validate_iso_date_str(date_end) or ""
+        validate_date_range(date_start, date_end)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
     items = _collect_calendar_items(conn, user, date_start=date_start, date_end=date_end)

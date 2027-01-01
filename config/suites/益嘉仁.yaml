@@ -46,7 +46,7 @@ unit_profiles:
     packs:
       pre_pack: [plan, notice, signin_blank, satisfaction_blank]
       post_pack: [brief, supervision, summary, satisfaction_summary]
-      finance_pack: [settlement, invoice_detail]
+      finance_pack: [settlement, invoice_detail, reimbursement]
     deliverables:
       - {key: catalog, seq: 0, prefix: "00-", name: 活动目录, kind: generated_doc, template: 活动目录.docx, export_pattern: "活动目录.docx", keywords: [活动目录, 归档目录, 目录]}
       - {key: plan, seq: 1, prefix: "01-", name: 活动计划, kind: generated_doc, template: 计划书.docx, llm_task: plan, export_pattern: "01-活动计划书.docx"}
@@ -54,7 +54,7 @@ unit_profiles:
       - {key: signin, seq: 3, prefix: "03-", name: 签到表, kind: signed_scan, blank_template: 签到表.docx, export_pattern: "03-签到表{ext}"}
       - {key: satisfaction_raw, seq: 14, prefix: "04-", name: 满意度测评表, kind: signed_scan, blank_template: 服务对象满意度调查表.docx, export_pattern: "04-满意度测评表{ext}"}
       - {key: satisfaction_summary, seq: 4, prefix: "05-", name: 满意度测评汇总表, kind: numeric_sheet, template: 满意度测评汇总表.docx, export_pattern: "05-满意度测评汇总表.docx"}
-      - {key: summary, seq: 5, prefix: "06-", name: 总结报告, kind: generated_doc, template: 总结报告.docx, llm_task: summary, export_pattern: "06-总结报告.docx"}
+      - {key: summary, seq: 5, prefix: "06-", name: 总结报告, kind: generated_doc, template: 总结报告.docx, llm_task: summary, with_images: true, export_pattern: "06-总结报告.docx"}
       - {key: brief, seq: 6, prefix: "07-", name: 简报, kind: generated_doc, template: 简报.docx, llm_task: brief, with_images: true, export_pattern: "07-简报.docx"}
       - {key: settlement, seq: 7, prefix: "08-", name: 决算表, kind: numeric_sheet, template: 决算表.docx, export_pattern: "08-决算表.docx"}
       - {key: supervision, seq: 8, prefix: "09-", name: 监督记录表, kind: signed_scan, draft_template: 监督记录.docx, llm_task: supervision, with_images: true, export_pattern: "09-监督记录表{ext}"}

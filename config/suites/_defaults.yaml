@@ -223,6 +223,7 @@ activity_deliverables:
   kind: generated_doc
   template: 总结报告.docx
   llm_task: summary
+  with_images: true
   export_pattern: 06-总结报告.docx
   keywords:
   - 总结报告
@@ -367,6 +368,7 @@ unit_profiles:
       finance_pack:
       - settlement
       - invoice_detail
+      - reimbursement
     deliverables:
     - catalog
     - plan
@@ -392,6 +394,7 @@ unit_profiles:
       finance_pack:
       - settlement
       - invoice_detail
+      - reimbursement
     deliverables:
     - plan
     - settlement

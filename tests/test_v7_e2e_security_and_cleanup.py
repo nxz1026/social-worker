@@ -113,6 +113,9 @@ class _AsgiClient:
     def post(self, path: str, **kw):
         return self.request("POST", path, **kw)
 
+    def put(self, path: str, **kw):
+        return self.request("PUT", path, **kw)
+
     def patch(self, path: str, **kw):
         return self.request("PATCH", path, **kw)
 
@@ -414,3 +417,165 @@ def test_p2_3_iso_date_validation(sec_env):
     assert client.post(f"/api/v7/projects/{pid}/expenses", json={"item_name": "办公", "incurred_date": "昨天"}).status_code == 422
     assert client.get("/api/v7/calendar", params={"date_start": "昨天"}).status_code == 422
     assert client.get("/api/v7/calendar", params={"date_start": "2027-01-01"}).status_code == 200
+
+
+def test_chaos_round_p1_p2_p3_validation_and_kb_physical_delete(sec_env, monkeypatch):
+    import zipfile
+    from api.routes import kb as kb_routes, v7_ppt
+    from engine.v7 import pack_generator
+
+    client, conn, tmp_path = sec_env
+
+    # P1: 超大预算 1e18 返回 422（不再 500）
+    assert client.post("/api/v7/projects", json={"name": "超大预算", "slug": "huge_b", "total_budget": 1e18}).status_code == 422
+
+    # P1: 截断 PDF 传 parse-proposal 与 from-docx 必须 400 且不创建脏项目
+    trunc_pdf = b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\n"
+    before_cnt = len(repo.list_projects(conn))
+    assert client.post("/api/v7/projects/parse-proposal", files={"file": ("trunc.pdf", trunc_pdf, "application/pdf")}).status_code == 400
+    assert client.post("/api/v7/projects/from-docx", files={"file": ("trunc.pdf", trunc_pdf, "application/pdf")}).status_code == 400
+    assert len(repo.list_projects(conn)) == before_cnt
+
+    # P2: 事实卡负数/超界 & 项目支出 1e18
+    proj = repo.create_project(conn, slug="chaos_val_p", name="校验项目")
+    unit = repo.create_unit(conn, project_id=proj["id"], title="校验单元")
+    pid, uid = proj["id"], unit["id"]
+    assert client.patch(f"/api/v7/units/{uid}/facts", json={"actual_count": -5}).status_code == 422
+    assert client.patch(f"/api/v7/units/{uid}/facts", json={"satisfaction_score": 150}).status_code == 422
+    assert client.patch(f"/api/v7/units/{uid}/facts", json={"satisfaction_score": -10}).status_code == 422
+    assert client.patch(f"/api/v7/units/{uid}/facts", json={"planned_budget": -100}).status_code == 422
+    assert client.post(f"/api/v7/projects/{pid}/units", json={"title": "坏初值", "initial_facts": {"actual_count": -1}}).status_code == 422
+    assert client.post(f"/api/v7/projects/{pid}/expenses", json={"item_name": "超大", "amount": 1e18}).status_code == 422
+
+    # P2: 满意度空数组 422、allow_clear=True 200、blank+score 互斥 422
+    assert client.put(f"/api/v7/units/{uid}/satisfaction", json={"entries": []}).status_code == 422
+    assert client.put(f"/api/v7/units/{uid}/satisfaction", json={"entries": [], "allow_clear": True}).status_code == 200
+    assert client.put(f"/api/v7/units/{uid}/satisfaction", json={"entries": [{"file": "q.pdf", "blank": True, "score": 95}]}).status_code == 422
+
+    # P2: 反向日期区间与导出 unit_ids 校验
+    assert client.post("/api/v7/projects", json={"name": "反期", "slug": "rev_p", "period_start": "2027-12-31", "period_end": "2027-01-01"}).status_code == 422
+    assert client.post(f"/api/v7/projects/{pid}/reports/generate", json={"report_kind": "quarterly", "date_start": "2027-12-31", "date_end": "2027-01-01"}).status_code == 422
+    assert client.post(f"/api/v7/projects/{pid}/export-pack/jobs", json={"date_start": "2027-12-31", "date_end": "2027-01-01"}).status_code == 422
+    assert client.post(f"/api/v7/projects/{pid}/export-pack/jobs", json={"unit_ids": []}).status_code == 422
+    assert client.post(f"/api/v7/projects/{pid}/export-pack/jobs", json={"unit_ids": ["unt_不存在"]}).status_code == 400
+    assert client.get("/api/v7/calendar", params={"date_start": "2027-12-31", "date_end": "2027-01-01"}).status_code == 422
+
+    # P3: post_pack 未知 keys 400
+    assert client.post(f"/api/v7/units/{uid}/packs/post_pack", json={"keys": ["不存在"], "use_llm": False}).status_code == 400
+    assert client.post(f"/api/v7/units/{uid}/packs/post_pack", json={"dry_run": True, "keys": ["不存在"], "use_llm": False}).status_code == 400
+
+    # P3: PPT preview / plan 同样校验恶意 deck_spec
+    monkeypatch.setattr(v7_ppt, "is_ppt_enabled", lambda: True)
+    bad_spec_61 = {"slides": [{"layout": "content"} for _ in range(61)]}
+    bad_spec_trav = {"slides": [{"blob_rel_path": "../../etc/passwd"}]}
+    assert client.post(f"/api/v7/projects/{pid}/ppt/preview", json={"deck_spec": bad_spec_61}).status_code == 400
+    assert client.post(f"/api/v7/projects/{pid}/ppt/plan", json={"deck_spec": bad_spec_trav}).status_code == 400
+
+    # P3: 资产标签数组上限 100
+    ast = blob_store.put_blob(conn, b"tagtest", orig_filename="tag.txt", project_id=pid, unit_id=uid, blobs_root=tmp_path / "blobs")
+    assert client.patch(f"/api/v7/assets/{ast['id']}/tags", json={"matched_items": ["x"] * 101}).status_code == 422
+
+    # 知识库上传再删除同步清理物理文件
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS kb_documents (
+            id TEXT PRIMARY KEY,
+            title TEXT,
+            category TEXT,
+            source_kind TEXT,
+            project_id TEXT,
+            unit_id TEXT,
+            asset_id TEXT,
+            filename TEXT,
+            content_text TEXT,
+            summary TEXT,
+            uploaded_by TEXT,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
+    conn.commit()
+    monkeypatch.setattr(kb_routes, "ROOT", tmp_path)
+    monkeypatch.setattr(kb_routes, "audit", lambda *a, **kw: None)
+    r_kb_up = client.post("/api/kb/public/upload", files={"file": ("kb_gc_test.txt", "测试知识库".encode("utf-8"), "text/plain")}, data={"category": "其他"})
+    assert r_kb_up.status_code == 200
+    tok = r_kb_up.json()["token"]
+    phys = tmp_path / r_kb_up.json()["path"]
+    assert phys.is_file()
+    r_kb_del = client.delete(f"/api/kb/public/doc/{tok}")
+    assert r_kb_del.status_code == 200
+    assert not phys.exists()
+
+
+def test_yijiaren_template_suite_full_render_integrity(tmp_path: Path):
+    import zipfile
+    from docx import Document
+    from engine.v7 import pack_generator
+
+    lib_dir = Path("/srv/social-work/templates/library/益嘉仁")
+    if not lib_dir.is_dir():
+        pytest.skip("部署机益嘉仁模板库不存在")
+
+    broot = tmp_path / "blobs"
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    v7_db.init_sqlite_v7(conn)
+    proj = repo.create_project(
+        conn, slug="yjr_tpl_chk", name="益嘉仁模板完整性项目", short_name="益嘉仁测试",
+        suite_id="益嘉仁", community="幸福示范社区", leader_name="张负责", worker_names="李社工",
+        period_start="2026-01-01", period_end="2026-12-31", total_budget=100000.0,
+    )
+    unit = repo.create_unit(
+        conn, project_id=proj["id"], title="端午香囊制作活动", seq_no=1, code="CDYJR2026001-C-20260601",
+        initial_facts={
+            "occurred_date": "2026-06-01", "time_range": "09:30-11:30",
+            "location": "社区党群中心", "target_audience": "社区长者",
+            "expected_count": 30, "actual_count": 28, "volunteer_count": 4,
+            "questionnaire_count": 20, "satisfaction_score": 96.5,
+            "planned_budget": 1200.0, "settled_amount": 980.0,
+            "highlights": ["长者反馈氛围融洽"],
+            "plan_payload": {
+                "目的": "增进邻里交流",
+                "目标": "服务30名长者",
+                "物资": [{"类别": "活动物资", "名称": "香囊材料包", "规格": "30份", "单价": 20}],
+            },
+        },
+    )
+    uid = unit["id"]
+    for i in range(1, 9):
+        repo.add_unit_expense(conn, uid, f"测试物资{i}", spec=f"{i}箱", quantity=1, unit_price=100.0 + i * 5, amount=100.0 + i * 5, merchant="某超市", invoice_no=f"2651200000000000000{i}", invoice_date="2026-06-02", sort_order=i)
+    for i in range(1, 3):
+        a = blob_store.put_blob(conn, _make_png((50 * i, 120, 200)), orig_filename=f"act{i}.png", project_id=proj["id"], unit_id=uid, extracted_meta={"collection_key": "photos_activity"}, blobs_root=broot)
+        repo.set_photo_slot(conn, unit_id=uid, asset_id=a["id"], slot_seq=i, doc_key="brief", slot_role="activity", caption=f"活动现场{i}")
+
+    # 1. finance_pack dry_run 应包含 reimbursement
+    fin_dry = pack_generator.plan_pack(conn, uid, "finance_pack", use_llm=False)
+    assert "reimbursement" in fin_dry["keys"]
+
+    # 2. pre_pack：计划书物资小计/合计按计划计算 + 通知含社区名称
+    r_pre = pack_generator.generate_pre_pack(conn, uid, llm_fn=None, de_ai=False, blobs_root=broot)
+    pre_map = {g["deliverable_key"]: g for g in r_pre["generated"]}
+    plan_raw = blob_store.read_blob(blob_store.get_asset(conn, pre_map["plan"]["asset_id"])["blob_rel_path"], blobs_root=broot)
+    plan_text = "\n".join(c.text for t in Document(BytesIO(plan_raw)).tables for r in t.rows for c in r.cells)
+    assert "600.00" in plan_text
+    assert "980.00" not in plan_text
+
+    notice_raw = blob_store.read_blob(blob_store.get_asset(conn, pre_map["notice"]["asset_id"])["blob_rel_path"], blobs_root=broot)
+    notice_text = "\n".join(p.text for p in Document(BytesIO(notice_raw)).paragraphs)
+    assert "幸福示范社区" in notice_text
+
+    # 3. post_pack：总结报告必须实际嵌入活动照片（media > 2）
+    r_post = pack_generator.generate_post_pack(conn, uid, keys=["summary"], llm_fn=None, de_ai=False, blobs_root=broot)
+    sum_raw = blob_store.read_blob(blob_store.get_asset(conn, r_post["generated"][0]["asset_id"])["blob_rel_path"], blobs_root=broot)
+    with zipfile.ZipFile(BytesIO(sum_raw)) as zf:
+        media_cnt = len([n for n in zf.namelist() if n.startswith("word/media/")])
+    assert media_cnt >= 4  # 模板自带 2 张页眉图 + 2 张活动照
+
+    # 4. finance_pack：决算表 8 条明细全部写入且无残留 {{}}
+    r_fin = pack_generator.generate_finance_pack(conn, uid, keys=["settlement"], blobs_root=broot)
+    set_raw = blob_store.read_blob(blob_store.get_asset(conn, r_fin["generated"][0]["asset_id"])["blob_rel_path"], blobs_root=broot)
+    set_text = "\n".join(c.text for t in Document(BytesIO(set_raw)).tables for r in t.rows for c in r.cells)
+    for i in range(1, 9):
+        assert f"测试物资{i}" in set_text
+    assert "{{" not in set_text
