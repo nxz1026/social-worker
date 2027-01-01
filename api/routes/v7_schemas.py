@@ -1,9 +1,30 @@
 """v7 写端点具名 Pydantic v2 请求契约（extra='forbid'，杜绝静默忽略字段与猜字段）。"""
 from __future__ import annotations
 
+from datetime import date as _date
+import re as _re
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+
+_ISO_DATE_RE = _re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def validate_iso_date_str(v: str | None) -> str | None:
+    """校验日期字符串严格符合 YYYY-MM-DD（允许 None 或空串表示未填/不限）。"""
+    if v is None:
+        return None
+    s = str(v).strip()
+    if s == "":
+        return ""
+    if not _ISO_DATE_RE.fullmatch(s):
+        raise ValueError(f"日期格式无效：{s!r}，必须为 YYYY-MM-DD")
+    try:
+        _date.fromisoformat(s)
+    except ValueError as exc:
+        raise ValueError(f"日期无效：{s!r}，必须为合法的 YYYY-MM-DD") from exc
+    return s
 
 
 class _StrictModel(BaseModel):
@@ -27,6 +48,11 @@ class CreateProjectBody(_StrictModel):
     budget_lines: list[dict[str, Any]] = Field(default_factory=list, description="预算科目清单")
     indicators: list[dict[str, Any]] = Field(default_factory=list, description="量化指标清单")
 
+    @field_validator("period_start", "period_end", mode="after")
+    @classmethod
+    def _val_period_dates(cls, v: str) -> str:
+        return validate_iso_date_str(v) or ""
+
 
 class UpdateProjectBody(_StrictModel):
     slug: str | None = None
@@ -46,6 +72,11 @@ class UpdateProjectBody(_StrictModel):
     budget_lines: list[dict[str, Any]] | None = None
     indicators: list[dict[str, Any]] | None = None
 
+    @field_validator("period_start", "period_end", mode="after")
+    @classmethod
+    def _val_period_dates(cls, v: str | None) -> str | None:
+        return validate_iso_date_str(v)
+
 
 class CreateUnitBody(_StrictModel):
     title: str = Field(..., min_length=1, description="服务单元标题")
@@ -62,6 +93,13 @@ class CreateUnitBody(_StrictModel):
     case_stage: Literal["", "intake", "assessment", "plan", "intervention", "evaluation", "closed"] = ""
     case_owner_id: int | None = None
     initial_facts: dict[str, Any] | None = None
+
+    @field_validator("initial_facts", mode="after")
+    @classmethod
+    def _val_initial_facts_date(cls, v: dict[str, Any] | None) -> dict[str, Any] | None:
+        if isinstance(v, dict) and v.get("occurred_date") not in (None, ""):
+            v["occurred_date"] = validate_iso_date_str(v.get("occurred_date"))
+        return v
 
 
 class UpdateUnitBody(_StrictModel):
@@ -93,6 +131,11 @@ class ExpenseItemBody(_StrictModel):
     is_consumable: bool = False
     sort_order: int = 0
 
+    @field_validator("invoice_date", mode="after")
+    @classmethod
+    def _val_invoice_date(cls, v: str) -> str:
+        return validate_iso_date_str(v) or ""
+
 
 class PhotoSlotBody(_StrictModel):
     asset_id: str
@@ -122,6 +165,11 @@ class UpdateFactsBody(_StrictModel):
     extra_facts: dict[str, Any] | None = None
     expenses: list[ExpenseItemBody] | None = None
     photo_slots: list[PhotoSlotBody] | None = None
+
+    @field_validator("occurred_date", mode="after")
+    @classmethod
+    def _val_occurred_date(cls, v: str | None) -> str | None:
+        return validate_iso_date_str(v)
 
 
 class AddNoteBody(_StrictModel):
@@ -202,6 +250,16 @@ class BatchResolveInboxBody(_StrictModel):
     decision: Literal["apply", "dismiss", "ignore", "cancel"] = "apply"
     inbox_ids: list[str] | None = None
 
+    @field_validator("inbox_ids", mode="after")
+    @classmethod
+    def _val_inbox_ids(cls, v: list[str] | None) -> list[str] | None:
+        if v is None:
+            return None
+        cleaned = [str(x).strip() for x in v if str(x).strip()]
+        if not cleaned:
+            raise ValueError("inbox_ids 不能为空列表；如需全量处理请省略 inbox_ids 字段")
+        return cleaned
+
 
 class BatchWorkflowBody(_StrictModel):
     unit_ids: list[str] = Field(..., min_length=1)
@@ -214,6 +272,11 @@ class ExportPackJobBody(_StrictModel):
     date_end: str | None = None
     unit_ids: list[str] | None = None
 
+    @field_validator("date_start", "date_end", mode="after")
+    @classmethod
+    def _val_export_dates(cls, v: str | None) -> str | None:
+        return validate_iso_date_str(v)
+
 
 class CreateProjectExpenseBody(_StrictModel):
     item_name: str = Field(..., min_length=1)
@@ -223,6 +286,11 @@ class CreateProjectExpenseBody(_StrictModel):
     reimbursement_status: Literal["unclaimed", "submitted", "paid"] = "unclaimed"
     note: str = ""
     invoice_asset_id: str | None = None
+
+    @field_validator("incurred_date", mode="after")
+    @classmethod
+    def _val_incurred_date(cls, v: str) -> str:
+        return validate_iso_date_str(v) or ""
 
 
 class UpdateProjectExpenseBody(_StrictModel):
@@ -234,6 +302,11 @@ class UpdateProjectExpenseBody(_StrictModel):
     note: str | None = None
     invoice_asset_id: str | None = None
 
+    @field_validator("incurred_date", mode="after")
+    @classmethod
+    def _val_incurred_date(cls, v: str | None) -> str | None:
+        return validate_iso_date_str(v)
+
 
 class StageReportBody(_StrictModel):
     report_kind: Literal["quarterly", "midterm", "final", "progress_table", "media_list"] = "quarterly"
@@ -242,10 +315,20 @@ class StageReportBody(_StrictModel):
     title: str = ""
     save_as_deliverable: bool = True
 
+    @field_validator("date_start", "date_end", mode="after")
+    @classmethod
+    def _val_report_dates(cls, v: str | None) -> str | None:
+        return validate_iso_date_str(v)
+
 
 class AddGroupSessionBody(_StrictModel):
     title: str = ""
     occurred_date: str = ""
+
+    @field_validator("occurred_date", mode="after")
+    @classmethod
+    def _val_session_date(cls, v: str) -> str:
+        return validate_iso_date_str(v) or ""
 
 
 class GenerateUnitImageBody(_StrictModel):

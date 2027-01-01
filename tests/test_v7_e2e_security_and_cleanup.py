@@ -113,6 +113,9 @@ class _AsgiClient:
     def post(self, path: str, **kw):
         return self.request("POST", path, **kw)
 
+    def patch(self, path: str, **kw):
+        return self.request("PATCH", path, **kw)
+
     def delete(self, path: str, **kw):
         return self.request("DELETE", path, **kw)
 
@@ -325,3 +328,89 @@ def test_p3_4_delete_project_cascades_physical_files(sec_env):
     assert (exp_dir / "exp_b.zip").exists()
     assert (ppt_dir / "ppt_b.json").exists()
     assert (ppt_dir / "ppt_b.pptx").exists()
+
+
+def test_p2_1_batch_resolve_rejects_empty_list_and_allows_omitted(sec_env):
+    client, conn, _tmp_path = sec_env
+    proj = repo.create_project(conn, slug="p2_1_batch", name="批量确认防误操作测试")
+    unit = repo.create_unit(conn, project_id=proj["id"], title="活动一")
+    uid = unit["id"]
+
+    r1 = client.post(f"/api/v7/units/{uid}/inbox", json={"raw_text": "速记一：实到10人", "auto_apply": False})
+    r2 = client.post(f"/api/v7/units/{uid}/inbox", json={"raw_text": "速记二：实到12人", "auto_apply": False})
+    assert r1.status_code == 200 and r2.status_code == 200
+    id1 = r1.json()["items"][0]["id"]
+    id2 = r2.json()["items"][0]["id"]
+    assert len(inbox_pipeline.list_inbox_items(conn, uid, status="pending")) == 2
+
+    # 传空列表 [] 或仅含空白字符串 -> 422 且不修改任何条目
+    r_empty = client.post(f"/api/v7/units/{uid}/inbox/batch-resolve", json={"decision": "apply", "inbox_ids": []})
+    assert r_empty.status_code == 422
+    r_blank = client.post(f"/api/v7/units/{uid}/inbox/batch-resolve", json={"decision": "apply", "inbox_ids": ["   "]})
+    assert r_blank.status_code == 422
+    assert len(inbox_pipeline.list_inbox_items(conn, uid, status="pending")) == 2
+
+    # 仅指定 1 条 ID -> 只处理该条目
+    r_one = client.post(f"/api/v7/units/{uid}/inbox/batch-resolve", json={"decision": "apply", "inbox_ids": [id1]})
+    assert r_one.status_code == 200
+    assert r_one.json()["resolved_count"] == 1
+    rem = inbox_pipeline.list_inbox_items(conn, uid, status="pending")
+    assert [it["id"] for it in rem] == [id2]
+
+    # 省略 inbox_ids -> 处理剩余全部待确认项
+    r_all = client.post(f"/api/v7/units/{uid}/inbox/batch-resolve", json={"decision": "apply"})
+    assert r_all.status_code == 200
+    assert r_all.json()["resolved_count"] == 1
+    assert inbox_pipeline.list_inbox_items(conn, uid, status="pending") == []
+
+
+def test_p2_2_deliverable_key_whitelist(sec_env):
+    client, conn, _tmp_path = sec_env
+    proj = repo.create_project(conn, slug="p2_2_dlvkey", name="交付物键枚举测试")
+    unit = repo.create_unit(conn, project_id=proj["id"], title="活动一")
+    pid, uid = proj["id"], unit["id"]
+    docx_file = ("ok.docx", b"PK\x03\x04docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+
+    # 非法单元交付物键
+    assert client.post(f"/api/v7/units/{uid}/deliverables/随便/upload", files={"file": docx_file}).status_code == 400
+    assert client.patch(f"/api/v7/units/{uid}/deliverables/随便/status", json={"status": "na"}).status_code == 400
+    assert client.post(f"/api/v7/units/{uid}/deliverables/随便/wps-sync", files={"file": docx_file}).status_code == 400
+    assert client.post(f"/api/v7/units/{uid}/deliverables/随便/rollback").status_code == 400
+
+    # 非法项目交付物键
+    assert client.post(f"/api/v7/projects/{pid}/deliverables/随便/upload", files={"file": docx_file}).status_code == 400
+    assert client.patch(f"/api/v7/projects/{pid}/deliverables/随便/status", json={"status": "na"}).status_code == 400
+    assert client.delete(f"/api/v7/projects/{pid}/deliverables/随便").status_code == 400
+
+    # 合法键（含 packs 派生键 invoice_detail）正常放行
+    assert client.post(f"/api/v7/units/{uid}/deliverables/notice/upload", files={"file": docx_file}).status_code == 200
+    assert client.post(f"/api/v7/units/{uid}/deliverables/catalog/upload", files={"file": docx_file}).status_code == 200
+    assert client.patch(f"/api/v7/units/{uid}/deliverables/invoice_detail/status", json={"status": "na"}).status_code == 200
+    assert client.post(f"/api/v7/projects/{pid}/deliverables/proj_plan/upload", files={"file": docx_file}).status_code == 200
+
+
+def test_p2_3_iso_date_validation(sec_env):
+    client, conn, _tmp_path = sec_env
+
+    # 项目创建：非法日期 422，合法 YYYY-MM-DD / 空串 200
+    assert client.post("/api/v7/projects", json={"name": "坏日期1", "slug": "bad_d1", "period_start": "2027年1月1日"}).status_code == 422
+    assert client.post("/api/v7/projects", json={"name": "坏日期2", "slug": "bad_d2", "period_end": "2027-02-30"}).status_code == 422
+    rp_ok = client.post("/api/v7/projects", json={"name": "好日期", "slug": "good_d1", "period_start": "2027-01-01", "period_end": ""})
+    assert rp_ok.status_code == 200
+    pid = rp_ok.json()["id"]
+
+    # 更新项目、异步导出、阶段汇报
+    assert client.patch(f"/api/v7/projects/{pid}", json={"period_start": "昨天"}).status_code == 422
+    assert client.post(f"/api/v7/projects/{pid}/export-pack/jobs", json={"date_start": "昨天"}).status_code == 422
+    assert client.post(f"/api/v7/projects/{pid}/reports/generate", json={"report_kind": "quarterly", "date_start": "2027/01/01"}).status_code == 422
+
+    # 单元事实卡、建单元 initial_facts、项目公共支出、日历查询
+    assert client.post(f"/api/v7/projects/{pid}/units", json={"title": "坏单元", "initial_facts": {"occurred_date": "明天"}}).status_code == 422
+    unit = repo.create_unit(conn, project_id=pid, title="好单元")
+    uid = unit["id"]
+    assert client.patch(f"/api/v7/units/{uid}/facts", json={"occurred_date": "明天"}).status_code == 422
+    assert client.patch(f"/api/v7/units/{uid}/facts", json={"occurred_date": "2027-01-01"}).status_code == 200
+    assert client.patch(f"/api/v7/units/{uid}/facts", json={"occurred_date": ""}).status_code == 200
+    assert client.post(f"/api/v7/projects/{pid}/expenses", json={"item_name": "办公", "incurred_date": "昨天"}).status_code == 422
+    assert client.get("/api/v7/calendar", params={"date_start": "昨天"}).status_code == 422
+    assert client.get("/api/v7/calendar", params={"date_start": "2027-01-01"}).status_code == 200

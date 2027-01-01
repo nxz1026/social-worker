@@ -37,6 +37,7 @@ from .v7_common import (
     require_v7_project,
     set_v7_dashboard_cache,
     v7_blobs_root,
+    validate_project_deliverable_key,
     validate_upload_extension,
 )
 from .v7_schemas import (
@@ -1028,6 +1029,7 @@ async def api_v7_upload_project_deliverable(
     conn=Depends(db),
 ):
     proj = require_v7_project(conn, user, project_id, write=True)
+    deliverable_key = validate_project_deliverable_key(str(proj.get("suite_id") or ""), deliverable_key)
     pid = proj["id"]
     raw = await read_upload_bounded(file)
     if not raw:
@@ -1073,6 +1075,7 @@ def api_v7_delete_project_deliverable(
     conn=Depends(db),
 ):
     proj = require_v7_project(conn, user, project_id, write=True)
+    deliverable_key = validate_project_deliverable_key(str(proj.get("suite_id") or ""), deliverable_key)
     pid = proj["id"]
     _db.execute_write(
         conn,
@@ -1094,6 +1097,7 @@ def api_v7_set_project_deliverable_status(
     conn=Depends(db),
 ):
     proj = require_v7_project(conn, user, project_id, write=True)
+    deliverable_key = validate_project_deliverable_key(str(proj.get("suite_id") or ""), deliverable_key)
     pid = proj["id"]
     dlv = repo.upsert_deliverable(
         conn,

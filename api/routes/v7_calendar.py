@@ -16,6 +16,7 @@ from api import state as api_state
 from api.deps import current_user, db
 from engine.v7 import db as _db, repo
 from .v7_common import allowed_project_keys
+from .v7_schemas import validate_iso_date_str
 
 log = logging.getLogger("social-work.v7.calendar")
 router = APIRouter(prefix="/api/v7", tags=["v7-calendar"])
@@ -183,6 +184,11 @@ def api_v7_calendar(
     conn=Depends(db),
 ):
     """跨项目活动排期、结项截止日与居民待回访聚合日历。"""
+    try:
+        date_start = validate_iso_date_str(date_start) or ""
+        date_end = validate_iso_date_str(date_end) or ""
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
     items = _collect_calendar_items(conn, user, date_start=date_start, date_end=date_end)
     return {"total": len(items), "items": items}
 

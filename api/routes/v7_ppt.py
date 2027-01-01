@@ -5,7 +5,8 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, field_validator
+from .v7_schemas import validate_iso_date_str
 
 from api import state as api_state
 from api.apikey import is_readonly_key
@@ -108,6 +109,11 @@ class _PptRequestBody(BaseModel):
     use_llm: bool = False
     ai_cover_image: bool = False
     deck_spec: dict[str, Any] | None = None
+
+    @field_validator("date_start", "date_end", mode="after")
+    @classmethod
+    def _val_ppt_dates(cls, v: str | None) -> str | None:
+        return validate_iso_date_str(v)
 
 
 @router.post("/projects/{project_id}/ppt/preview")

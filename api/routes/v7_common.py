@@ -13,6 +13,7 @@ from fastapi import HTTPException, Request, UploadFile
 from api import state as api_state
 from api.apikey import is_readonly_key
 from api.settings import SETTINGS
+from engine import suites as _suites
 from engine.v7 import db as _db
 from engine.v7 import repo as _repo
 
@@ -118,6 +119,42 @@ def validate_upload_extension(
     if not ext or ext not in allowed:
         raise HTTPException(400, f"不支持的{label}类型：{ext or '(无后缀)'}")
     return safe_name
+
+
+def validate_unit_deliverable_key(suite_name: str, unit_kind: str, deliverable_key: str) -> str:
+    """按当前套系配置校验服务单元交付物键（含 packs 派生键如 invoice_detail）。"""
+    profile = _suites.suite_unit_profile(
+        str(suite_name or "").strip() or _suites.DEFAULT_SUITE_NAME,
+        unit_kind=str(unit_kind or "activity").strip() or "activity",
+    )
+    allowed = {
+        str(s.get("key") or "").strip()
+        for s in (profile.get("deliverables") or [])
+        if isinstance(s, dict) and str(s.get("key") or "").strip()
+    }
+    for keys in (profile.get("packs") or {}).values():
+        if isinstance(keys, (list, tuple, set)):
+            allowed.update(str(k).strip() for k in keys if str(k).strip())
+    key = str(deliverable_key or "").strip()
+    if not key or key not in allowed:
+        raise HTTPException(400, f"不支持的服务单元交付物键：{key or '(空)'}")
+    return key
+
+
+def validate_project_deliverable_key(suite_name: str, deliverable_key: str) -> str:
+    """按当前套系配置校验项目级交付物键。"""
+    specs = _suites.suite_project_deliverables(
+        str(suite_name or "").strip() or _suites.DEFAULT_SUITE_NAME
+    )
+    allowed = {
+        str(s.get("key") or "").strip()
+        for s in specs
+        if isinstance(s, dict) and str(s.get("key") or "").strip()
+    }
+    key = str(deliverable_key or "").strip()
+    if not key or key not in allowed:
+        raise HTTPException(400, f"不支持的项目级交付物键：{key or '(空)'}")
+    return key
 
 
 def default_max_upload_bytes() -> int:

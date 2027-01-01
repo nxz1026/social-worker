@@ -31,6 +31,7 @@ from .v7_common import (
     require_v7_project,
     require_v7_unit,
     v7_blobs_root,
+    validate_unit_deliverable_key,
     validate_upload_extension,
 )
 from .v7_schemas import (
@@ -311,6 +312,11 @@ def api_v7_rollback_deliverable(
     conn=Depends(db),
 ):
     unit, proj = require_v7_unit(conn, user, unit_id, write=True)
+    key = validate_unit_deliverable_key(
+        str(proj.get("suite_id") or ""),
+        str(unit.get("unit_kind") or "activity"),
+        key,
+    )
     b = body or RollbackBody()
     try:
         dlv, meta = pack_generator.rollback_deliverable(conn, proj["id"], key, unit_id=unit["id"], force=b.force)
@@ -351,6 +357,11 @@ async def api_v7_wps_sync_deliverable(
 ):
     """桌面端 WPS/Word/Excel 保存静默回传专用协议（expected_sha256 冲突返回 409 + 精修锁 + 反向金额感知）。"""
     unit, proj = require_v7_unit(conn, user, unit_id, write=True)
+    key = validate_unit_deliverable_key(
+        str(proj.get("suite_id") or ""),
+        str(unit.get("unit_kind") or "activity"),
+        key,
+    )
     pid = proj["id"]
     broot = v7_blobs_root()
     existing = repo.get_deliverable(conn, pid, key, unit_id=unit_id)
@@ -481,7 +492,7 @@ def api_v7_batch_resolve_inbox(
     """批量确认/忽略服务单元内待处理的收件箱条目。"""
     require_v7_unit(conn, user, unit_id, write=True)
     pending = inbox_pipeline.list_inbox_items(conn, unit_id, status="pending")
-    target_ids = {str(x) for x in body.inbox_ids} if body.inbox_ids else None
+    target_ids = {str(x).strip() for x in body.inbox_ids if str(x).strip()} if body.inbox_ids is not None else None
     resolved: list[dict[str, Any]] = []
     errors: list[dict[str, Any]] = []
     for it in pending:

@@ -26,6 +26,7 @@ from .v7_common import (
     require_v7_project,
     require_v7_unit,
     v7_blobs_root,
+    validate_unit_deliverable_key,
     validate_upload_extension,
 )
 from .v7_schemas import (
@@ -595,7 +596,12 @@ async def api_v7_upload_unit_deliverable(
 ):
     """显式上传服务单元交付物原件或签字扫描件（slot=primary|signed）。"""
     from pathlib import Path as _Path
-    _unit, proj = require_v7_unit(conn, user, unit_id, write=True)
+    unit, proj = require_v7_unit(conn, user, unit_id, write=True)
+    deliverable_key = validate_unit_deliverable_key(
+        str(proj.get("suite_id") or ""),
+        str(unit.get("unit_kind") or "activity"),
+        deliverable_key,
+    )
     slot_clean = str(slot or "primary").strip().lower()
     if slot_clean not in ("primary", "signed"):
         raise HTTPException(400, "slot 仅支持 primary 或 signed")
@@ -705,6 +711,11 @@ def api_v7_set_unit_deliverable_status(
 ):
     """统一管理交付物是否适用（active | na），同步维护 unit.na_deliverables。"""
     unit, proj = require_v7_unit(conn, user, unit_id, write=True)
+    deliverable_key = validate_unit_deliverable_key(
+        str(proj.get("suite_id") or ""),
+        str(unit.get("unit_kind") or "activity"),
+        deliverable_key,
+    )
     na_set = {str(x) for x in (unit.get("na_deliverables") or []) if str(x)}
     if body.status == "na":
         na_set.add(deliverable_key)

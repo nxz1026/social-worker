@@ -18,6 +18,8 @@
 > **安全边界**：所有管理与敏感配置接口（`/api/admin/*`（含 `/api/admin/ai-config`）、`/api/sw/client-logs`、`/api/sw/keys*`、`/api/feishu/bind`、`/api/feishu/binding` 删除）**统一仅允许 Web 登录会话**，使用 API Key 调用一律返回 `403`。通过 `X-Feishu-Open-Id` 代理调用时继承当前 API Key 的 `readonly` 权限限制；`POST /api/sw/feishu/login-token` 拒绝 `readonly` API Key，且禁止通过 API Key 为 `admin` 账号签发 Web 会话。登录与用户密码 UTF-8 长度上限为 **72 字节**（超长拒绝）。
 
 > **请求契约**：全部 `/api/v7/*` JSON 写端点均为具名 Pydantic v2 模型且开启 `extra="forbid"`，传入拼错或未声明的字段一律返回 `422`（不再静默忽略）。
+> - **路径参数规范**：`{project_id}` 推荐使用 `prj_*` ID（为兼容旧链接与改名别名，后端同时支持按项目 `slug`/历史别名/`name` 解析）；`{unit_id}` 严格仅接受 `unt_*` ID（不支持中文活动名）。
+> - **日期字段规范**：所有业务日期字段（`period_start`/`period_end`/`date_start`/`date_end`/`occurred_date`/`incurred_date`/`invoice_date`）严格要求 `YYYY-MM-DD` 格式（允许留空 `""` 或省略），非法日期统一返回 `422`（仅 `POST /catalog` 的 `archive_date` 兼容中文日期）。
 
 ### 功能范围与角色权限矩阵
 
@@ -81,7 +83,7 @@
 | `POST` | `/api/v7/projects/{project_id}/expenses` | `editor` / `supervisor` / `admin` | 新增项目公共非活动支出（自动汇入 `ledger`） |
 | `PATCH` | `/api/v7/projects/{project_id}/expenses/{expense_id}` | `editor` / `supervisor` / `admin` | 更新项目公共非活动支出 |
 | `DELETE` | `/api/v7/projects/{project_id}/expenses/{expense_id}` | `editor` / `supervisor` / `admin` | 删除项目公共非活动支出 |
-| `POST` | `/api/v7/projects/{project_id}/deliverables/{deliverable_key}/upload` | `editor` / `supervisor` / `admin` | 上传项目级 19 项档案交付物（支持覆盖） |
+| `POST` | `/api/v7/projects/{project_id}/deliverables/{deliverable_key}/upload` | `editor` / `supervisor` / `admin` | 上传项目级 19 项档案交付物（支持覆盖；`deliverable_key` 严格按当前套系配置校验，未定义键返回 `400`） |
 | `PATCH` | `/api/v7/projects/{project_id}/deliverables/{deliverable_key}/status` | `editor` / `supervisor` / `admin` | 标记项目级档案状态（`active` / `na` 不适用） |
 | `DELETE` | `/api/v7/projects/{project_id}/deliverables/{deliverable_key}` | `editor` / `supervisor` / `admin` | 删除项目级档案交付物 |
 | `POST` | `/api/v7/projects/{project_id}/reports/generate` | `editor` / `supervisor` / `admin` | 按 `report_kind` **单次起草并返回 1 份二进制文件流**（`quarterly`/`midterm`/`final` → `.docx`，`progress_table`/`media_list` → `.xlsx`；响应头附 `X-Report-Asset-Id` 与 `X-Report-Deliverable-Key`；归档时尊重 `source='wps_edited'` 精修锁） |
@@ -108,7 +110,7 @@
 | `POST` | `/api/v7/units/{unit_id}/sessions` | `editor` / `supervisor` / `admin` | 小组单元动态新增节次（`group_session`） |
 | `GET` | `/api/v7/units/{unit_id}/attendance-matrix` | 登录 | 小组跨节次出勤矩阵（`?format=json\|xlsx`） |
 | `POST` | `/api/v7/units/{unit_id}/packs/{pack_kind}` | `editor` / `supervisor` / `admin` | 触发三脉冲同源生成：`pre_pack` / `post_pack` / `finance_pack` / `case_pack`（均尊重 `source='wps_edited'` 精修锁：批量打包默认返回 `200` 并在 `result.skipped_wps_edited` 中列出跳过项，不阻断同包其他交付物，如需覆盖传 `force_overwrite_keys`；支持 `dry_run`、`keys`、`use_llm:false`、`de_ai`、`style`） |
-| `POST` | `/api/v7/units/{unit_id}/deliverables/{deliverable_key}/upload` | `editor` / `supervisor` / `admin` | 显式上传交付物文件（支持 `slot=primary\|signed` 区分原件与签字件；上传 `signin` / `satisfaction_raw` PDF 或图片时自动触发扫描识别，写回 `actual_count` / `questionnaire_count` / `satisfaction_score` 并生成 `05-满意度测评汇总表.docx`） |
+| `POST` | `/api/v7/units/{unit_id}/deliverables/{deliverable_key}/upload` | `editor` / `supervisor` / `admin` | 显式上传交付物文件（`deliverable_key` 严格按当前套系配置校验，未定义键返回 `400`；支持 `slot=primary\|signed` 区分原件与签字件；上传 `signin` / `satisfaction_raw` PDF 或图片时自动触发扫描识别，写回 `actual_count` / `questionnaire_count` / `satisfaction_score` 并生成 `05-满意度测评汇总表.docx`） |
 | `PATCH` | `/api/v7/units/{unit_id}/deliverables/{deliverable_key}/status` | `editor` / `supervisor` / `admin` | 标记单元交付物状态（`active` / `na` 不适用） |
 | `POST` | `/api/v7/units/{unit_id}/deliverables/{key}/wps-sync` | `editor` / `supervisor` / `admin` | WPS 精修回传（支持 `expected_sha256` 并发冲突保护，不匹配返回 `409`；写 `source='wps_edited'` 锁定） |
 | `POST` | `/api/v7/units/{unit_id}/deliverables/{key}/rollback` | `editor` / `supervisor` / `admin` | 从 `history_asset_ids` 回滚交付物至上一版本（当前为 `wps_edited` 时返回 `409 WPS_LOCK_ROLLBACK`，需显式传 `{"force":true,"reason":"..."}`；写审计日志） |
@@ -135,7 +137,7 @@
 | `GET` | `/api/v7/units/{unit_id}/inbox` | 登录 | 查看服务单元收件箱条目 |
 | `POST` | `/api/v7/units/{unit_id}/inbox` | `editor` / `supervisor` / `admin` | 投喂多文件/图片/发票/音频/文字速记（单次最多 **30** 个文件；自动 OCR/ASR/分类/提炼，送 LLM 前先做 PII 脱敏；干净活动/物资照与纯文本速记高置信直入，发票/签字扫描件/文档留待确认；`.txt`/`.md` 纯文本附件提取正文归类 `text_note`；同单元按原始字节 `sha256` 自动拦截重复投喂并写入响应 `skipped_duplicates`） |
 | `POST` | `/api/v7/inbox/{inbox_id}/resolve` | `editor` / `supervisor` / `admin` | 确认或忽略单条收件箱建议（`decision: "apply" \| "dismiss"`） |
-| `POST` | `/api/v7/units/{unit_id}/inbox/batch-resolve` | `editor` / `supervisor` / `admin` | 批量确认或忽略收件箱建议 |
+| `POST` | `/api/v7/units/{unit_id}/inbox/batch-resolve` | `editor` / `supervisor` / `admin` | 批量确认或忽略收件箱建议（省略 `inbox_ids` 表示处理全部待确认项；传入空列表 `[]` 返回 `422` 防误操作） |
 | `GET` | `/api/v7/units/{unit_id}/audit` | 登录 | 运行单单元红黄灯体检（结果缓存至 `audit_summary_json`） |
 | `POST` | `/api/v7/units/{unit_id}/audit/dismiss` | `editor` / `supervisor` / `admin` | 按指纹忽略单条黄灯警告（金额/文本变动自动重新亮起） |
 | `GET` | `/api/v7/assets/{asset_id}/download` | 登录 | 下载原始资产文件（`blobs/` 内容寻址） |
