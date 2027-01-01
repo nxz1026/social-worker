@@ -16,6 +16,7 @@ from api.routes import client_ops as _client_ops
 from engine import suites
 from engine.v7 import audit_engine, blob_store, catalog, db as _db, exporter, inbox_pipeline, repo, satisfaction, series_and_case
 from .v7_common import (
+    ALLOWED_DELIVERABLE_EXTS,
     can_access_unit,
     can_review_project,
     content_disposition,
@@ -25,6 +26,7 @@ from .v7_common import (
     require_v7_project,
     require_v7_unit,
     v7_blobs_root,
+    validate_upload_extension,
 )
 from .v7_schemas import (
     AddGroupSessionBody,
@@ -600,7 +602,11 @@ async def api_v7_upload_unit_deliverable(
     raw = await read_upload_bounded(file)
     if not raw:
         raise HTTPException(400, "上传文件为空")
-    fname = _Path(str(file.filename or f"{deliverable_key}.bin")).name
+    fname = validate_upload_extension(
+        str(file.filename or ""),
+        allowed=ALLOWED_DELIVERABLE_EXTS,
+        label="交付物文件",
+    )
     meta = {"deliverable_key": deliverable_key}
     if slot_clean == "signed":
         meta["signed_for"] = deliverable_key

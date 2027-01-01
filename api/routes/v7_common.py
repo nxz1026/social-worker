@@ -92,6 +92,34 @@ def set_v7_dashboard_cache(
         _DASHBOARD_CACHE[(user_key, _DASHBOARD_CACHE_EPOCH)] = (now, payload)
 
 
+ALLOWED_DELIVERABLE_EXTS = frozenset({
+    ".docx", ".doc", ".xlsx", ".xls", ".pptx", ".ppt", ".pdf",
+    ".png", ".jpg", ".jpeg", ".bmp", ".webp", ".gif",
+    ".txt", ".md", ".csv",
+})
+ALLOWED_WPS_SYNC_EXTS = frozenset({
+    ".docx", ".doc", ".xlsx", ".xls", ".pptx", ".ppt", ".pdf",
+})
+ALLOWED_AUDIO_EXTS = frozenset({
+    ".m4a", ".ogg", ".wav", ".mp3", ".opus", ".aac", ".flac",
+})
+ALLOWED_INBOX_EXTS = ALLOWED_DELIVERABLE_EXTS | ALLOWED_AUDIO_EXTS
+
+
+def validate_upload_extension(
+    filename: str,
+    *,
+    allowed: frozenset[str],
+    label: str = "文件",
+) -> str:
+    """校验上传文件扩展名白名单并返回安全文件名，拒绝无后缀或非法后缀。"""
+    safe_name = Path(str(filename or "")).name
+    ext = Path(safe_name).suffix.lower()
+    if not ext or ext not in allowed:
+        raise HTTPException(400, f"不支持的{label}类型：{ext or '(无后缀)'}")
+    return safe_name
+
+
 def default_max_upload_bytes() -> int:
     try:
         mb = int((SETTINGS.upload or {}).get("max_mb") or 50)

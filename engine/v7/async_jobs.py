@@ -121,3 +121,40 @@ class DiskJobStore:
         target = self.artifact_path(job_id)
         os.replace(tmp_path, target)
         return target.stat().st_size if target.is_file() else 0
+
+    def purge_by_project(self, project_id: str) -> int:
+        """删除指定 project_id 名下的全部任务元数据与产物文件。"""
+        pid = str(project_id or "").strip()
+        if not pid:
+            return 0
+        removed = 0
+        with self._lock:
+            try:
+                jdir = Path(self._dir_resolver())
+                if not jdir.is_dir():
+                    return 0
+                meta_files = list(jdir.glob("*.json"))
+            except Exception as exc:  # noqa: BLE001
+                log.debug("遍历异步任务目录失败：%s", exc)
+                return 0
+            for meta_file in meta_files:
+                try:
+                    meta = json.loads(meta_file.read_text(encoding="utf-8"))
+                except Exception:
+                    continue
+                if not isinstance(meta, dict) or str(meta.get("project_id") or "") != pid:
+                    continue
+                job_id = meta_file.stem
+                for cand in (
+                    meta_file,
+                    jdir / f"{job_id}{self._ext}",
+                    jdir / f"{job_id}{self._ext}.part",
+                    jdir / f"{job_id}.tmp",
+                ):
+                    try:
+                        if cand.is_file():
+                            cand.unlink(missing_ok=True)
+                            removed += 1
+                    except OSError as exc:
+                        log.debug("删除项目任务文件跳过 (%s): %s", cand, exc)
+        return removed

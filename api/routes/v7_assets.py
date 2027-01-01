@@ -16,6 +16,8 @@ from api.errors import ApiError
 from engine import office_convert as _office_convert
 from engine.v7 import blob_store, db as _db
 from .v7_common import (
+    ALLOWED_AUDIO_EXTS,
+    ALLOWED_DELIVERABLE_EXTS,
     content_disposition,
     finish_v7_write,
     is_admin,
@@ -64,11 +66,23 @@ def api_v7_download_asset(asset_id: str, user=Depends(current_user), conn=Depend
         raise HTTPException(400, str(exc)) from None
     if not path.is_file():
         raise HTTPException(404, "资产物理文件缺失")
+    orig_name = str(asset.get("orig_filename") or asset["id"])
+    ext = Path(orig_name).suffix.lower()
+    raw_mime = str(asset.get("mime_type") or "application/octet-stream").strip() or "application/octet-stream"
+    low_mime = raw_mime.lower()
+    if (
+        ext not in (ALLOWED_DELIVERABLE_EXTS | ALLOWED_AUDIO_EXTS)
+        or any(tok in low_mime for tok in ("svg", "html", "javascript", "xml"))
+    ):
+        media_type = "application/octet-stream"
+    else:
+        media_type = raw_mime
     headers = {
-        "Content-Disposition": content_disposition(str(asset.get("orig_filename") or asset["id"])),
+        "Content-Disposition": content_disposition(orig_name),
         "ETag": f"\"{asset['sha256']}\"",
+        "X-Content-Type-Options": "nosniff",
     }
-    return FileResponse(str(path), media_type=asset.get("mime_type") or "application/octet-stream", headers=headers)
+    return FileResponse(str(path), media_type=media_type, headers=headers)
 
 
 @router.get(

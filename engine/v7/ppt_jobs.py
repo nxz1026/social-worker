@@ -56,6 +56,11 @@ def _cleanup_expired_jobs(max_age_days: int = 7) -> int:
     return _STORE.cleanup_expired(ttl_sec=ttl_sec)
 
 
+def purge_project_ppt_jobs(project_id: str) -> int:
+    """删除指定项目名下的异步 PPT 任务元数据与产物文件。"""
+    return _STORE.purge_by_project(project_id)
+
+
 def _verify_summary_message(report: dict[str, Any]) -> str:
     pages = int(report.get("slide_count") or 0)
     pics = int(report.get("pic_count") or 0)

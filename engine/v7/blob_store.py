@@ -9,14 +9,17 @@
 """
 from __future__ import annotations
 
+import logging
 import mimetypes
 import os
 from io import BytesIO
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 
 from engine.common import atomic_write_bytes, sha256_of
 from . import db as _db
+
+log = logging.getLogger("social-work.v7.blob_store")
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".webp", ".gif"}
 PDF_EXTS = {".pdf"}
@@ -445,3 +448,56 @@ def store_generated_deliverable(
             pass
         raise
     return asset, dlv
+
+
+def gc_orphan_blobs(
+    conn: Any,
+    candidates: Iterable[tuple[str, str]],
+    *,
+    blobs_root: Path | str | None = None,
+) -> int:
+    """删除无任何 `v7_assets` 记录引用的物理 blob 文件及对应 `preview_cache` 预览缓存。"""
+    rel_set: set[str] = set()
+    sha_set: set[str] = set()
+    for rel, sha in candidates:
+        r = str(rel or "").strip()
+        s = str(sha or "").strip().lower()
+        if r:
+            rel_set.add(r)
+        if len(s) == 64:
+            sha_set.add(s)
+
+    removed = 0
+    for rel in sorted(rel_set):
+        ref = _db.fetchone_dict(
+            conn,
+            "SELECT 1 AS hit FROM v7_assets WHERE blob_rel_path = %s LIMIT 1",
+            (rel,),
+        )
+        if ref:
+            continue
+        try:
+            target = blob_abs_path(rel, blobs_root=blobs_root)
+            if target.is_file():
+                target.unlink(missing_ok=True)
+                removed += 1
+        except (OSError, ValueError) as exc:
+            log.debug("清理孤儿 blob 跳过 (%s): %s", rel, exc)
+
+    cache_dir = _resolve_blobs_root(blobs_root).parent / "var" / "preview_cache"
+    for sha in sorted(sha_set):
+        ref = _db.fetchone_dict(
+            conn,
+            "SELECT 1 AS hit FROM v7_assets WHERE sha256 = %s LIMIT 1",
+            (sha,),
+        )
+        if ref:
+            continue
+        cached = cache_dir / f"{sha}.pdf"
+        try:
+            if cached.is_file():
+                cached.unlink(missing_ok=True)
+                removed += 1
+        except OSError as exc:
+            log.debug("清理预览缓存跳过 (%s): %s", cached, exc)
+    return removed

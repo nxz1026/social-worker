@@ -20,6 +20,7 @@ from engine import asr as _asr
 from engine import invoice as _invoice
 from engine import llm_guardrails as _guardrails
 from engine import suites
+from engine.common import sha256_of
 
 
 def _compress_image(data: bytes, max_edge: int = 1600, quality: int = 85) -> tuple[bytes, int, int]:
@@ -441,6 +442,73 @@ def _ingest_audio_file(
     return aid, "voice_note", confidence, proposed, stored_text
 
 
+def _decode_plain_text(data: bytes) -> str:
+    """按 utf-8-sig → gb18030 → utf-8(replace) 顺序安全解码纯文本附件。"""
+    for enc in ("utf-8-sig", "gb18030"):
+        try:
+            return data.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return data.decode("utf-8", errors="replace")
+
+
+def _find_unit_duplicate_by_sha256(
+    conn: Any,
+    unit_id: str,
+    raw_sha: str,
+) -> dict[str, Any] | None:
+    """在当前服务单元的收件箱条目（pending/applied）内按原始字节 sha256 查重。
+
+    - 若条目关联资产已被解绑（asset_row 不存在或 unit_id 变更），则跳过以允许重新投喂；
+    - 不拦截仅通过 deliverables/.../upload 直传而未经收件箱投喂的资产；
+    - 兼容图片压缩后的 extracted_meta.orig_sha256 以及纯文本附件（.txt/.md）的 proposed_action.source_sha256。
+    """
+    if not unit_id or not raw_sha:
+        return None
+    norm_sha = str(raw_sha).strip().lower()
+    inb_rows = _db.fetchall_dict(
+        conn,
+        """
+        SELECT * FROM v7_inbox_items
+        WHERE unit_id = %s AND status IN ('pending', 'applied')
+        ORDER BY created_at DESC, id DESC
+        """,
+        (unit_id,),
+    )
+    for ir in inb_rows:
+        pa = _db.json_loads(ir.get("proposed_action"), {})
+        if not isinstance(pa, dict):
+            pa = {}
+        pa_sha = str(pa.get("source_sha256") or "").strip().lower()
+        aid = ir.get("asset_id")
+        if aid:
+            asset_row = _db.fetchone_dict(
+                conn,
+                "SELECT id, unit_id, orig_filename, sha256, extracted_meta FROM v7_assets WHERE id = %s",
+                (aid,),
+            )
+            if asset_row is None or str(asset_row.get("unit_id") or "") != str(unit_id):
+                continue
+            meta = _db.json_loads(asset_row.get("extracted_meta"), {})
+            if not isinstance(meta, dict):
+                meta = {}
+            asset_sha = str(asset_row.get("sha256") or "").strip().lower()
+            orig_sha = str(meta.get("orig_sha256") or "").strip().lower()
+            if norm_sha in (asset_sha, orig_sha, pa_sha):
+                return {
+                    "asset_id": asset_row["id"],
+                    "inbox_item": _hydrate_inbox_row(ir),
+                    "orig_filename": str(asset_row.get("orig_filename") or pa.get("orig_filename") or ""),
+                }
+        elif pa_sha == norm_sha:
+            return {
+                "asset_id": None,
+                "inbox_item": _hydrate_inbox_row(ir),
+                "orig_filename": str(pa.get("orig_filename") or ""),
+            }
+    return None
+
+
 def _ingest_photo_file(
     conn: Any,
     *,
@@ -455,6 +523,7 @@ def _ingest_photo_file(
     do_ocr: Callable[[bytes], str],
     blobs_root: Path | str | None,
 ) -> tuple[str, str, float, dict[str, Any]]:
+    raw_sha = sha256_of(data)
     ocr_text = ""
     try:
         ocr_text = str(do_ocr(data) or "").strip()
@@ -491,10 +560,13 @@ def _ingest_photo_file(
     matched_items = _match_expense_items(hay, known_items)
     is_material = bool(matched_items) or any(kw in hay for kw in _MATERIAL_KEYWORDS)
     ckey = "photos_material" if is_material else "photos_activity"
+    photo_meta: dict[str, Any] = {"collection_key": ckey, "matched_items": matched_items}
+    if compressed is not data:
+        photo_meta["orig_sha256"] = raw_sha
     asset = _blobs.put_blob(
         conn, compressed, orig_filename=save_filename, project_id=pid, unit_id=uid,
         mime_type=save_mime, media_kind="photo", uploaded_by=uploaded_by,
-        ocr_text=ocr_stored, extracted_meta={"collection_key": ckey, "matched_items": matched_items},
+        ocr_text=ocr_stored, extracted_meta=photo_meta,
         blobs_root=blobs_root,
     )
     return asset["id"], ("photo_material" if is_material else "photo_activity"), (0.86 if is_material else 0.82), {
@@ -601,6 +673,21 @@ def ingest_inbox_item(
     warnings: list[str] = []
 
     if data is not None and filename:
+        raw_sha = sha256_of(data)
+        if uid is not None:
+            dup = _find_unit_duplicate_by_sha256(conn, uid, raw_sha)
+            if dup is not None:
+                existing_inb = dup.get("inbox_item")
+                return {
+                    **(existing_inb or {"id": None, "project_id": pid, "unit_id": uid, "asset_id": dup.get("asset_id"), "status": "duplicate"}),
+                    "duplicate": True,
+                    "duplicate_of_asset_id": dup.get("asset_id"),
+                    "duplicate_of_inbox_id": existing_inb["id"] if existing_inb else None,
+                    "duplicate_of_filename": dup.get("orig_filename") or "",
+                    "orig_filename": filename,
+                    "sha256": raw_sha,
+                    "duplicate_reason": "同单元已存在相同字节文件（sha256 重复），已自动拦截",
+                }
         if media_kind == "audio":
             asset_id, detected_kind, confidence, proposed, stored_text = _ingest_audio_file(
                 conn, data=data, filename=filename, pid=pid, uid=uid, mime_type=mime_type,
@@ -635,14 +722,21 @@ def ingest_inbox_item(
                 {"bind_deliverable": {"deliverable_key": dkey, "asset_id": asset_id, "source": "uploaded"}}
                 if dkey else {"collection_key": "extra_evidence"}
             )
-        elif ext == ".md":
-            # 拒绝将旧版 Obsidian .md 摘要文件作为 Word/Excel 交付物或佐证入库，仅提取正文作速记
-            confidence = 0.72
-            md_body = data.decode("utf-8", errors="ignore").strip()
-            combined = "\n".join(x for x in (stored_text, md_body) if x).strip()[:4000]
+        elif ext in (".md", ".txt"):
+            # 纯文本附件不作为 Word/Excel 交付物或佐证文件落盘，仅提取正文归类为 text_note 速记
+            detected_kind = "text_note"
+            confidence = 0.85 if ext == ".txt" else 0.72
+            text_body = _decode_plain_text(data).strip()
+            combined = "\n".join(x for x in (stored_text, text_body) if x).strip()[:4000]
             stored_text = _mask_and_check_pii(combined, warnings) if combined else ""
             fpatch, _ = _parse_text_fact_patch(stored_text) if stored_text else ({}, [])
-            proposed = {"note": {"content": stored_text, "source": "web"}, "facts_patch": fpatch, "warnings": warnings}
+            proposed = {
+                "note": {"content": stored_text, "source": "web"},
+                "facts_patch": fpatch,
+                "warnings": warnings,
+                "source_sha256": raw_sha,
+                "orig_filename": filename,
+            }
         else:
             detected_kind, confidence = "doc", 0.60
             asset = _blobs.put_blob(
@@ -652,6 +746,9 @@ def ingest_inbox_item(
             )
             asset_id = asset["id"]
             proposed = {"collection_key": "extra_evidence"}
+        if isinstance(proposed, dict):
+            proposed.setdefault("source_sha256", raw_sha)
+            proposed.setdefault("orig_filename", filename)
     elif stored_text:
         stored_text = _mask_and_check_pii(stored_text, warnings)
         fpatch, _ = _parse_text_fact_patch(stored_text)

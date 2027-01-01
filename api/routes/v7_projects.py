@@ -22,6 +22,7 @@ from engine import project_fields as _proj_fields
 from engine import suites
 from engine.v7 import audit_engine, blob_store, db as _db, exporter, ledger, repo
 from .v7_common import (
+    ALLOWED_DELIVERABLE_EXTS,
     allowed_project_keys,
     can_access_unit,
     can_global_write,
@@ -36,6 +37,7 @@ from .v7_common import (
     require_v7_project,
     set_v7_dashboard_cache,
     v7_blobs_root,
+    validate_upload_extension,
 )
 from .v7_schemas import (
     BatchWorkflowBody,
@@ -839,7 +841,13 @@ def api_v7_delete_project(
         raise HTTPException(403, "仅管理员可删除项目")
     pid = proj["id"]
     slug = proj["slug"]
-    repo.delete_project(conn, pid)
+    repo.delete_project(conn, pid, blobs_root=v7_blobs_root())
+    _EXPORT_STORE.purge_by_project(pid)
+    try:
+        from engine.v7 import ppt_jobs
+        ppt_jobs.purge_project_ppt_jobs(pid)
+    except Exception as exc:
+        log.debug("清理项目 PPT 任务跳过 (%s): %s", pid, exc)
     invalidate_v7_dashboard_cache()
     _safe_audit(conn, user, "v7_delete_project", project=slug, target=pid, request=request)
     return {"ok": True, "deleted_id": pid, "slug": slug}
@@ -1024,7 +1032,11 @@ async def api_v7_upload_project_deliverable(
     raw = await read_upload_bounded(file)
     if not raw:
         raise HTTPException(400, "上传文件为空")
-    fname = Path(str(file.filename or f"{deliverable_key}.bin")).name
+    fname = validate_upload_extension(
+        str(file.filename or ""),
+        allowed=ALLOWED_DELIVERABLE_EXTS,
+        label="交付物文件",
+    )
     specs = suites.suite_project_deliverables(str(proj.get("suite_id") or suites.DEFAULT_SUITE_NAME))
     spec = next((s for s in specs if str(s.get("key") or "") == deliverable_key), {})
     export_dir = str(spec.get("export_dir") or "其他")

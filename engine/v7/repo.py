@@ -395,17 +395,36 @@ def update_project(
     return get_project(conn, pid)
 
 
-def delete_project(conn: Any, project_id: str, *, commit: bool = True) -> bool:
-    """删除项目及其级联单元/事实/交付物/指标/预算行，并清理本项目归属的 `v7_assets` 元数据行。"""
+def delete_project(
+    conn: Any,
+    project_id: str,
+    *,
+    commit: bool = True,
+    blobs_root: Any = None,
+) -> bool:
+    """删除项目及其级联单元/事实/交付物/指标/预算行，并清理本项目归属的 `v7_assets` 元数据行与无引用物理文件。"""
     proj = get_project(conn, project_id)
     if proj is None:
         return False
     pid = proj["id"]
+    blob_rows = _db.fetchall_dict(
+        conn,
+        "SELECT DISTINCT blob_rel_path, sha256 FROM v7_assets WHERE project_id = %s",
+        (pid,),
+    )
     _db.execute_write(conn, "DELETE FROM v7_inbox_items WHERE project_id = %s", (pid,))
     _db.execute_write(conn, "DELETE FROM v7_assets WHERE project_id = %s", (pid,))
     _db.execute_write(conn, "DELETE FROM v7_projects WHERE id = %s", (pid,))
     if commit:
         conn.commit()
+    if blobs_root is not None and blob_rows:
+        from . import blob_store as _blob_store
+
+        candidates = [
+            (str(r.get("blob_rel_path") or ""), str(r.get("sha256") or ""))
+            for r in blob_rows
+        ]
+        _blob_store.gc_orphan_blobs(conn, candidates, blobs_root=blobs_root)
     return True
 
 

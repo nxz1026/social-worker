@@ -74,7 +74,7 @@
 | `POST` | `/api/v7/projects/from-docx` | `editor` / `supervisor` / `admin` | 上传项目申报书（`.docx`/`.doc`/`.pdf`/`.md`），自动解析周期、预算、指标并拆分活动单元 |
 | `GET` | `/api/v7/projects/{project_id}` | 登录 | 项目详情（含项目级 19 项档案与服务单元概览） |
 | `PATCH` | `/api/v7/projects/{project_id}` | `editor` / `supervisor` / `admin` | 更新项目基础信息与套系（支持改 `slug`/`name` 并自动记别名） |
-| `DELETE` | `/api/v7/projects/{project_id}` | `admin` | 删除项目 |
+| `DELETE` | `/api/v7/projects/{project_id}` | `admin` | 删除项目（同步级联清理无其他项目引用的物理 `blobs/`、对应 `preview_cache` 及该项目的异步导出/PPT 任务文件） |
 | `POST` | `/api/v7/projects/{project_id}/proposal` | `editor` / `supervisor` / `admin` | 为已有空白项目补传项目书并自动拆分活动单元 |
 | `GET` | `/api/v7/projects/{project_id}/ledger` | 登录 | 项目预算执行率与指标完成度活账本（自动汇入活动支出与项目公共非活动支出） |
 | `GET` | `/api/v7/projects/{project_id}/expenses` | 登录 | 列出项目公共非活动支出（薪酬/管理费/税费/督导费/办公费等） |
@@ -107,14 +107,14 @@
 | `DELETE` | `/api/v7/units/{unit_id}/participants/{person_id}` | `editor` / `supervisor` / `admin` | 从服务单元移出参与人 |
 | `POST` | `/api/v7/units/{unit_id}/sessions` | `editor` / `supervisor` / `admin` | 小组单元动态新增节次（`group_session`） |
 | `GET` | `/api/v7/units/{unit_id}/attendance-matrix` | 登录 | 小组跨节次出勤矩阵（`?format=json\|xlsx`） |
-| `POST` | `/api/v7/units/{unit_id}/packs/{pack_kind}` | `editor` / `supervisor` / `admin` | 触发三脉冲同源生成：`pre_pack` / `post_pack` / `finance_pack` / `case_pack`（均尊重 `source='wps_edited'` 精修锁；支持 `dry_run`、`keys`、`use_llm:false`、`de_ai`、`force_overwrite_keys`、`style`） |
+| `POST` | `/api/v7/units/{unit_id}/packs/{pack_kind}` | `editor` / `supervisor` / `admin` | 触发三脉冲同源生成：`pre_pack` / `post_pack` / `finance_pack` / `case_pack`（均尊重 `source='wps_edited'` 精修锁：批量打包默认返回 `200` 并在 `result.skipped_wps_edited` 中列出跳过项，不阻断同包其他交付物，如需覆盖传 `force_overwrite_keys`；支持 `dry_run`、`keys`、`use_llm:false`、`de_ai`、`style`） |
 | `POST` | `/api/v7/units/{unit_id}/deliverables/{deliverable_key}/upload` | `editor` / `supervisor` / `admin` | 显式上传交付物文件（支持 `slot=primary\|signed` 区分原件与签字件；上传 `signin` / `satisfaction_raw` PDF 或图片时自动触发扫描识别，写回 `actual_count` / `questionnaire_count` / `satisfaction_score` 并生成 `05-满意度测评汇总表.docx`） |
 | `PATCH` | `/api/v7/units/{unit_id}/deliverables/{deliverable_key}/status` | `editor` / `supervisor` / `admin` | 标记单元交付物状态（`active` / `na` 不适用） |
 | `POST` | `/api/v7/units/{unit_id}/deliverables/{key}/wps-sync` | `editor` / `supervisor` / `admin` | WPS 精修回传（支持 `expected_sha256` 并发冲突保护，不匹配返回 `409`；写 `source='wps_edited'` 锁定） |
 | `POST` | `/api/v7/units/{unit_id}/deliverables/{key}/rollback` | `editor` / `supervisor` / `admin` | 从 `history_asset_ids` 回滚交付物至上一版本（当前为 `wps_edited` 时返回 `409 WPS_LOCK_ROLLBACK`，需显式传 `{"force":true,"reason":"..."}`；写审计日志） |
 | `POST` | `/api/v7/units/{unit_id}/workflow` | `editor` / `supervisor` / `admin` | 审阅状态流转（`submit` / `approve` / `reject` / `reopen`；有红灯禁止 `submit`；`approve`/`reject` 限 `supervisor`/`admin` 且允许仅对项目只读的授权 `supervisor`（拒绝只读 API Key）；`approved` 状态仅 `supervisor`/`admin` 可 `reopen`；保密个案审阅通知仅发给 `case_owner_id`） |
 | `POST` | `/api/v7/units/{unit_id}/review-comments` | `editor` / `supervisor` / `admin` | 添加审阅或退回修改批注（持久化至 `v7_review_comments`） |
-| `POST` | `/api/v7/units/{unit_id}/catalog` | `editor` / `supervisor` / `admin` | 按单元标题、项目编号、社工/负责人与归档日期生成 15 项归档清单《活动目录.docx》（尊重 `wps_edited` 精修锁，默认 `409 WPS_LOCK_CONFLICT`，`force:true` 覆盖；支持 `save_as_deliverable:false` 仅生成） |
+| `POST` | `/api/v7/units/{unit_id}/catalog` | `editor` / `supervisor` / `admin` | 按单元标题、项目编号、社工/负责人与归档日期生成 15 项归档清单《活动目录.docx》（默认 `save_as_deliverable:true` 时尊重 `wps_edited` 精修锁并返回 `409 WPS_LOCK_CONFLICT`，`force:true` 覆盖；显式传 `save_as_deliverable:false` 时仅渲染返回元数据不落库，返回 `200` 且 `asset:null, deliverable:null`） |
 | `GET` | `/api/v7/units/{unit_id}/catalog` | 登录 | 单独下载单元《活动目录.docx》（只读；优先返回未过期或人工精修定稿，否则实时生成；支持 `?refresh=true`、`?archive_date=...`、`?archiver=...`） |
 | `GET` | `/api/v7/units/{unit_id}/satisfaction` | 登录 | 只读查询单元满意度明细、统计摘要、事实卡分值及 `05-满意度测评汇总表.docx` 交付物信息 |
 | `PUT` | `/api/v7/units/{unit_id}/satisfaction` | `editor` / `supervisor` / `admin` | 人工录分 / 校对问卷分数明细，同步事实卡 `questionnaire_count` / `satisfaction_score`（支持 `auto_fill:true` 自动重生成汇总表） |
@@ -133,7 +133,7 @@
 | 方法 | 路径 | 权限 | 说明 |
 | --- | --- | --- | --- |
 | `GET` | `/api/v7/units/{unit_id}/inbox` | 登录 | 查看服务单元收件箱条目 |
-| `POST` | `/api/v7/units/{unit_id}/inbox` | `editor` / `supervisor` / `admin` | 投喂多文件/图片/发票/音频/文字速记（单次最多 **30** 个文件；自动 OCR/ASR/分类/提炼，送 LLM 前先做 PII 脱敏；干净活动/物资照与纯文本速记高置信直入，发票/签字扫描件/文档留待确认；`.md` 仅提正文作速记） |
+| `POST` | `/api/v7/units/{unit_id}/inbox` | `editor` / `supervisor` / `admin` | 投喂多文件/图片/发票/音频/文字速记（单次最多 **30** 个文件；自动 OCR/ASR/分类/提炼，送 LLM 前先做 PII 脱敏；干净活动/物资照与纯文本速记高置信直入，发票/签字扫描件/文档留待确认；`.txt`/`.md` 纯文本附件提取正文归类 `text_note`；同单元按原始字节 `sha256` 自动拦截重复投喂并写入响应 `skipped_duplicates`） |
 | `POST` | `/api/v7/inbox/{inbox_id}/resolve` | `editor` / `supervisor` / `admin` | 确认或忽略单条收件箱建议（`decision: "apply" \| "dismiss"`） |
 | `POST` | `/api/v7/units/{unit_id}/inbox/batch-resolve` | `editor` / `supervisor` / `admin` | 批量确认或忽略收件箱建议 |
 | `GET` | `/api/v7/units/{unit_id}/audit` | 登录 | 运行单单元红黄灯体检（结果缓存至 `audit_summary_json`） |
@@ -144,7 +144,9 @@
 | `DELETE` | `/api/v7/units/{unit_id}/assets/{asset_id}` | `editor` / `supervisor` / `admin` | 从单元解绑资产 |
 | `POST` | `/api/v7/units/{unit_id}/ai-image` | `editor` / `supervisor` / `admin` | 调用已配置的 OpenAI 兼容文生图网关生成海报底图/封面/插画（`scene`/`style`/`size`/`prompt`/`model`）；严格隔离入库至 `extra_evidence`（`ai_generated: true`），绝不混入真实活动照；未配置返回 `503` |
 
-> **跨活动照片查重说明**：同字节重复按 `sha256` 自动拦截；跨活动真实活动现场照片感知哈希 `dHash <= 4` 相似降级为**可按指纹忽略的黄灯提醒**；标准化表单与票据扫描件（签到表、满意度调查表、物资领取表、排查记录表、发票、签字件等）不做 `dHash` 误报。
+> **上传白名单与跨活动照片查重说明**：
+> - **上传后缀白名单**：交付物上传（单元/项目）允许 Office（`.docx`/`.doc`/`.xlsx`/`.xls`/`.pptx`/`.ppt`）、`.pdf`、位图图片（`.png`/`.jpg`/`.jpeg`/`.bmp`/`.webp`/`.gif`）及 `.txt`/`.md`/`.csv`；收件箱额外允许音频（`.m4a`/`.ogg`/`.wav`/`.mp3`/`.opus`/`.aac`/`.flac`）；WPS 回传仅允许 Office 与 `.pdf`；其余类型（如 `.exe`/`.svg`/`.html` 或无后缀）统一返回 `400`。`/download` 对存量高风险后缀/MIME 强制降级为 `application/octet-stream` 并附 `X-Content-Type-Options: nosniff`。
+> - **查重策略**：同单元收件箱按原始字节 `sha256` 自动拦截重复投喂（不新增资产与条目，记录在 `skipped_duplicates`）；跨活动同字节照片由体检引擎亮红灯拦截，感知哈希 `dHash <= 4` 相似降级为**可按指纹忽略的黄灯提醒**；标准化表单与票据扫描件（签到表、满意度调查表、物资领取表、排查记录表、发票、签字件等）不做 `dHash` 误报。
 
 ### 3.4 跨项目日历与 `.ics` 订阅
 

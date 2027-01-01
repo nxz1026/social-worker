@@ -23,12 +23,15 @@ from engine.v7 import (
     series_and_case,
 )
 from .v7_common import (
+    ALLOWED_INBOX_EXTS,
+    ALLOWED_WPS_SYNC_EXTS,
     finish_v7_write,
     invalidate_v7_dashboard_cache,
     read_upload_bounded,
     require_v7_project,
     require_v7_unit,
     v7_blobs_root,
+    validate_upload_extension,
 )
 from .v7_schemas import (
     BatchResolveInboxBody,
@@ -76,6 +79,7 @@ async def api_v7_ingest_inbox(
     username = str(user.get("username") or "")
     content_type = str(request.headers.get("content-type") or "").lower()
     created: list[dict[str, Any]] = []
+    skipped_duplicates: list[dict[str, Any]] = []
 
     if "multipart/form-data" in content_type:
         form = await request.form()
@@ -88,8 +92,12 @@ async def api_v7_ingest_inbox(
         for uf in uploads:
             if not hasattr(uf, "read"):
                 continue
+            fname = validate_upload_extension(
+                str(getattr(uf, "filename", "") or ""),
+                allowed=ALLOWED_INBOX_EXTS,
+                label="收件箱附件",
+            )
             data = await read_upload_bounded(uf)
-            fname = Path(str(getattr(uf, "filename", "") or "upload.bin")).name
             if not data:
                 continue
             item = await run_in_threadpool(
@@ -104,6 +112,16 @@ async def api_v7_ingest_inbox(
                 auto_apply=bool(explicit_auto) if explicit_auto is not None else False,
                 blobs_root=broot,
             )
+            if item.get("duplicate"):
+                skipped_duplicates.append({
+                    "filename": fname,
+                    "sha256": item.get("sha256") or "",
+                    "existing_asset_id": item.get("duplicate_of_asset_id"),
+                    "existing_inbox_id": item.get("duplicate_of_inbox_id"),
+                    "existing_filename": item.get("duplicate_of_filename") or "",
+                    "reason": item.get("duplicate_reason") or "同字节重复，已按 sha256 自动拦截",
+                })
+                continue
             # 未显式指定 auto_apply=false 时，高置信度的活动照/物资照自动入账，发票/签字扫描件/文档留待确认
             if (
                 explicit_auto is None
@@ -158,11 +176,11 @@ async def api_v7_ingest_inbox(
             )
         )
 
-    if not created:
+    if not created and not skipped_duplicates:
         raise HTTPException(400, "未收到有效文件或文本")
     invalidate_v7_dashboard_cache()
     aud = await run_in_threadpool(audit_engine.run_unit_audit, conn, unit_id, blobs_root=broot)
-    return {"items": created, "audit": aud}
+    return {"items": created, "skipped_duplicates": skipped_duplicates, "audit": aud}
 
 
 @router.post("/inbox/{inbox_id}/resolve")
@@ -371,7 +389,11 @@ async def api_v7_wps_sync_deliverable(
                         "expected_sha256": exp_sha,
                     },
                 )
-    fname = Path(str(file.filename or f"{key}.docx")).name
+    fname = validate_upload_extension(
+        str(file.filename if file.filename else f"{key}.docx"),
+        allowed=ALLOWED_WPS_SYNC_EXTS,
+        label="WPS 回传文件",
+    )
     asset = blob_store.put_blob(
         conn,
         raw,
